@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#174d42">
+  <title>Nomad101 — Энциклопедия знаний</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="languages.css">
+  <link rel="stylesheet" href="range-map.css">
+  <link rel="stylesheet" href="collection-deck.css">
+  <style id="print-sheet">@page{size:A4 portrait;margin:12mm}</style>
+  <script src="content.js" defer></script>
+  <script src="languages.js" defer></script>
+  <script src="assets/map/land-50m.js" defer></script>
+  <script src="assets/map/plant-ranges.js" defer></script>
+  <script src="range-map.js" defer></script>
+  <script src="poster-layout.js" defer></script>
+  <script src="collection-deck.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+<header class="brandbar">
+  <a class="brand" href="#catalog" aria-label="Nomad101, коллекция"><span class="brandmark">N<span>↗</span></span><span>NOMAD<span class="num">101</span><small>Иллюстрированная энциклопедия</small></span></a>
+  <button id="language-settings" class="outline" type="button">Языки</button>
+</header>
+<div class="shell">
+  <aside class="catalog" aria-label="Каталог">
+    <div class="catalog-label">ЭНЦИКЛОПЕДИЯ</div>
+    <nav id="catalog-nav"></nav>
+  </aside>
+  <main id="main">
+    <div class="toolbar">
+      <div class="mode-tabs" role="group" aria-label="Режим">
+        <button id="read-tab" class="tab active" type="button" aria-pressed="true">Читать</button>
+        <button id="learn-tab" class="tab" type="button" aria-pressed="false">Изучать</button>
+      </div>
+      <div class="exports">
+        <button id="print-btn" type="button" class="outline" aria-label="Печать или PDF">Печать / PDF</button>
+        <button id="poster-btn" type="button" class="outline" aria-label="Скачать карточку PNG">Карточка PNG</button>
+      </div>
+    </div>
+    <div id="reading"></div>
+    <section id="lesson" hidden aria-label="Интерактивный урок"></section>
+    <noscript>Для просмотра гида включи JavaScript.</noscript>
+    <p id="fatal" hidden role="alert"></p>
+  </main>
+</div>
+<footer class="page-footer"><b>NOMAD101</b> <span>Знания для самостоятельного изучения · <span id="edition">локальный прототип</span></span> <a href="credits.html">Лицензии и атрибуция</a></footer>
+<dialog id="print-dialog" aria-labelledby="print-title">
+  <form method="dialog"><div class="dialog-top"><h2 id="print-title">Печатная статья</h2><button class="close" aria-label="Закрыть" value="cancel">×</button></div><p>В печатной версии есть все этапы, справочные сведения и источники. Выбери бумагу; в диалоге браузера можно сохранить PDF.</p><div class="choice-row"><label><input type="radio" name="paper" value="A4" checked>A4</label><label><input type="radio" name="paper" value="letter">Letter</label></div><button id="print-confirm" class="primary" type="button">Открыть печать</button></form>
+</dialog>
+<dialog id="poster-dialog" aria-labelledby="poster-title">
+  <form method="dialog"><div class="dialog-top"><h2 id="poster-title">Коллекционная карточка</h2><button class="close" aria-label="Закрыть" value="cancel">×</button></div><p>Краткая версия с иллюстрацией для заметки или поста. Для полной статьи выбери печать / PDF.</p><div class="choice-row"><label><input type="radio" name="ratio" value="portrait" checked>4:5</label><label><input type="radio" name="ratio" value="square">1:1</label></div><canvas id="poster-preview" width="1080" height="1350" aria-label="Предпросмотр изображения"></canvas><p id="poster-status" role="status"></p><button id="poster-confirm" class="primary" type="button">Скачать PNG</button></form>
+</dialog>
+</body>
+</html>
