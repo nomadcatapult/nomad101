@@ -1,0 +1,56 @@
+@media screen {
+  html:not([data-theme='dark']):has(body.is-collection) {
+    background: #f4ead9 url('assets/design/paper-grain.webp') center / 440px;
+    background-blend-mode: multiply;
+  }
+
+  .is-collection .brandbar {
+    background: transparent;
+  }
+
+  .is-collection .shell {
+    display: block;
+    width: min(100%, 1280px);
+    padding: 10px clamp(13px, 4.3vw, 52px) 44px;
+  }
+
+  .is-collection .catalog {
+    padding: 0 0 10px;
+  }
+
+  .is-collection .catalog-label {
+    display: none;
+  }
+
+  .is-collection #catalog-nav {
+    display: block;
+    margin: 0;
+  }
+
+  .is-collection .catalog-shortcuts {
+    margin: 0;
+    padding: 0;
+  }
+
+  .collection {
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .collection .article-head {
+    padding: clamp(10px, 2vw, 21px) 0 12px;
+    border-bottom: 0;
+  }
+
+  .collection .article-head h1 {
+    font: 700 clamp(34px, 5.4vw, 68px)/1.07 'Nomad Oswald', 'Arial Narrow', sans-serif;
+    letter-spacing: -.022em;
+  }
+
+  .collection .article-body {
+    padding: 0;
+  }
+}

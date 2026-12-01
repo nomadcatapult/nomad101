@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#174d42">
+  <meta name="theme-color" content="#f4ead9">
   <title>Nomad101 — Энциклопедия знаний</title>
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="languages.css">
   <link rel="stylesheet" href="range-map.css">
-  <link rel="stylesheet" href="collection-deck.css">
+  <link rel="stylesheet" href="collection-deck.css?v=2">
+  <link rel="stylesheet" href="collection-layout.css">
+  <link rel="stylesheet" href="theme.css">
   <style id="print-sheet">@page{size:A4 portrait;margin:12mm}</style>
   <script src="content.js" defer></script>
   <script src="languages.js" defer></script>
@@ -16,13 +19,18 @@
   <script src="assets/map/plant-ranges.js" defer></script>
   <script src="range-map.js" defer></script>
   <script src="poster-layout.js" defer></script>
-  <script src="collection-deck.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="collection-deck.js?v=2" defer></script>
+  <script src="app.js?v=2" defer></script>
 </head>
 <body>
 <header class="brandbar">
   <a class="brand" href="#catalog" aria-label="Nomad101, коллекция"><span class="brandmark">N<span>↗</span></span><span>NOMAD<span class="num">101</span><small>Иллюстрированная энциклопедия</small></span></a>
-  <button id="language-settings" class="outline" type="button">Языки</button>
+  <div class="header-actions">
+    <button id="theme-toggle" class="outline theme-toggle" type="button" aria-label="Ночная тема" aria-pressed="false" title="Ночная тема">
+      <span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Ночная тема</span>
+    </button>
+    <button id="language-settings" class="outline" type="button">Языки</button>
+  </div>
 </header>
 <div class="shell">
   <aside class="catalog" aria-label="Каталог">

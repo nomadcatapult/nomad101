@@ -9,6 +9,9 @@ function start(data){
  $('#edition').textContent=edition;
  const state={id:null,collection:null,collectionBack:null,articleBack:null,mode:'read',returnToArticle:null};
  const all=data.articles;
+ const featuredIds=['coconut','ornate-sunbird','sea-salt'];
+ const catalogEntries=featuredIds.flatMap(id=>all.filter(a=>a.id===id))
+   .concat(all.filter(a=>!featuredIds.includes(a.id)));
  const lessons=new Map(all.map(a=>[a.id,{step:0,visited:new Set(),revealed:new Set(),answers:new Map(),answerFirst:Math.random()<.5,water:100}]));
  const names=window.NomadLanguages;
  const maps=window.NomadRangeMap;
@@ -61,13 +64,13 @@ function start(data){
  const familyRoute=family=>'family-'+family.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-');
  const isAmed=a=>a.locality==='amed'||a.id==='coconut';
  function collectionFor(id){
-   if(id==='catalog')return {id,title:'Коллекция',entries:all,deck:true};
+   if(id==='catalog')return {id,title:'Коллекция',entries:catalogEntries};
    if(id==='amed-birds'){
      const group=data.groups?.find(group=>group.id===id);
      if(!group)return null;
      const entries=all.filter(a=>group.articleIds.includes(a.id))
        .sort((a,b)=>(a.localSample?.rank??Infinity)-(b.localSample?.rank??Infinity));
-     return {id,title:group.title,entries,deck:true};
+     return {id,title:group.title,entries};
    }
    if(id==='amed'){
      const group=data.groups?.find(group=>group.id===id);
@@ -88,7 +91,7 @@ function start(data){
    return '<a href="'+articleHref(a)+'" lang="'+primary.code+'">'+esc(primary.name)+'</a>';
  }
  function nav(){
-   const pinned=all.filter(a=>a.id==='coconut'||a.id==='sea-salt');
+   const pinned=state.collection?[]:all.filter(a=>a.id==='coconut'||a.id==='sea-salt');
    const shortcuts=[['catalog','Коллекция'],['amed','Растения Амеда'],['amed-birds','Птицы Амеда']]
      .filter(([id])=>Boolean(collectionFor(id))).map(([id,label])=>
      '<a href="#'+id+'" aria-current="'+(state.collection?.id===id?'page':'false')+'">'+label+'</a>'
@@ -154,8 +157,7 @@ function start(data){
      ?'<section class="section"><h2>Связанные статьи</h2>'+collectionTiles(collection.examples)+'</section>':'';
    const showSample=collection.id==='amed-birds';
    const note=showSample?'<p class="lead collection-intro">От чаще к реже отмеченным в местной выборке iNaturalist. Повторы одного автора за день объединены. На порядок влияют сезон, маршрут и усилие наблюдателей.</p>':'';
-   const content=collection.deck?deck.markup({articles:collection.entries,title:'',primary:names.primary,progress:cardLevel,showSample,...deckViews.get(collection.id)})
-     :collection.entries.length?collectionTiles(collection.entries):'';
+   const content=deck.markup({articles:collection.entries,title:'',primary:names.primary,progress:cardLevel,showSample,...deckViews.get(collection.id)});
    return '<article class="article collection"><header class="article-head">'+back+'<h1 tabindex="-1">'+esc(title)+'</h1>'+note+'</header>'+
      '<div class="article-body">'+content+related+'</div></article>';
  }
@@ -232,12 +234,13 @@ function start(data){
    return '<article class="article">'+header(a)+'<div class="article-body"><h2>Принцип</h2><div class="principle">'+useCards(a.principle)+'</div><p class="intro">'+esc(a.explanation)+'</p>'+banner(a)+'<section class="section"><p class="kicker">Один из региональных способов</p><h2>Амед, Бали</h2><p class="intro">'+esc(a.region)+'</p><div class="steps">'+steps+'</div></section><section class="section"><h2>Материалы и инструменты</h2><div class="use-grid">'+useCards(a.materials)+'</div><p class="article-links"><a href="#coconut">Кокосовая пальма →</a><a href="#amed">Растения Амеда →</a></p></section>'+warnings(a)+readSources(a)+'</div></article>';
  }
  function render(){
+   document.body.classList.toggle('is-collection',Boolean(state.collection));
    $('.toolbar').hidden=Boolean(state.collection);
    if(state.collection){
      document.title=state.collection.title+' · Nomad101';
      $('#reading').innerHTML=collectionPage(state.collection);
      const viewId=state.collection.id;
-     if(state.collection.deck)deck.bind($('#reading'),{onChange:filters=>deckViews.set(viewId,filters)});
+     deck.bind($('#reading'),{onChange:filters=>deckViews.set(viewId,filters)});
      $('#reading').hidden=false;
      $('#lesson').hidden=true;
      return;

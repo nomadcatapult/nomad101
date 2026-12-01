@@ -1,0 +1,83 @@
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.theme-icon {
+  display: block;
+  min-width: 16px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.theme-icon::before { content: '☾'; }
+.theme-toggle[aria-pressed='true'] .theme-icon::before { content: '☀'; }
+
+@media (max-width: 570px) {
+  .theme-label { display: none; }
+}
+
+@media screen {
+  html[data-theme='dark'] {
+    color-scheme: dark;
+    --paper: #1b1d19;
+    --white: #242720;
+    --ink: #f1e9d6;
+    --muted: #bab7a9;
+    --forest: #c1d3ae;
+    --forest2: #a6bf94;
+    --sage: #333f31;
+    --sand: #41372a;
+    --line: #55564a;
+    --orange: #e9ad7b;
+    --gold: #e0b877;
+    --shadow: 0 10px 30px #0003;
+  }
+
+  [data-theme='dark'] .brandbar { background: #21221e; }
+  [data-theme='dark'] .theme-toggle[aria-pressed='true'] { background: var(--sage); }
+
+  [data-theme='dark'] :is(.mode-tabs, .taxonomy, .feedback) { background: #2f332a; }
+  [data-theme='dark'] :is(.use, .collection-tiles a, .model) { background: #2b2e26; }
+  [data-theme='dark'] .collection-tiles a:hover { background: var(--sage); }
+  [data-theme='dark'] .feature { border-color: var(--line); }
+  [data-theme='dark'] :is(.lead, .feature p, .section .intro, .region p, .step-copy p, .model .legend) {
+    color: #d3cdbb;
+  }
+  [data-theme='dark'] .step-copy .why { color: var(--forest2); }
+  [data-theme='dark'] .language-tag { border-color: #687762; }
+  [data-theme='dark'] .region { background: #343027; border-color: #63543a; }
+  [data-theme='dark'] .region .kicker { color: var(--orange); }
+  [data-theme='dark'] .warning { background: #3b2d24; color: #f2d1b6; }
+
+  [data-theme='dark'] :is(.hero-art, .lesson-art, .step-card .step-photo) {
+    background: #352f26;
+    border-color: #5b5343;
+  }
+  [data-theme='dark'] .progress-bar button::before { background: #57564a; }
+  [data-theme='dark'] .progress-bar button.passed::before { background: #7b9475; }
+  [data-theme='dark'] .progress-bar button:hover::before { background: var(--gold); }
+  [data-theme='dark'] .progress-bar button[aria-current='step']::before { background: var(--forest); }
+  [data-theme='dark'] .choice.correct { background: var(--sage); }
+  [data-theme='dark'] .choice.wrong { background: #4a3427; }
+  [data-theme='dark'] .vessel { background: #31372d; }
+  [data-theme='dark'] .vessel .water { background: #4b7e78; border-color: #8cb5a4; }
+
+  [data-theme='dark'] .range-globe { background: #293830; border-color: #5c6d5b; }
+  [data-theme='dark'] .range-land { fill: #484b40; stroke: #818779; }
+  [data-theme='dark'] .range-bali { fill: #e1d7a2; }
+  [data-theme='dark'] .range-bali:is(:hover, :focus-visible) { stroke: #e1d7a2; }
+  [data-theme='dark'] dialog::backdrop { background: #11140ec4; }
+}
