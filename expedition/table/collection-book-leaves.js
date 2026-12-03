@@ -1,6 +1,6 @@
 /* Millimetres, XY spread, positive Z towards the reader. The front carries the left half. */
 
-import './collection-book-layout.js';
+import './collection-book-layout.js?v=book-motion1';
 
 export function create(THREE, materials) {
   const {pockets, miniatureScale, miniatureWidth, miniatureHeight, seatHeight} = globalThis.NomadCollectionBookLayout;
@@ -9,6 +9,7 @@ export function create(THREE, materials) {
   left.name = 'left-folio-block';
   right.name = 'right-folio-block';
   const slots = [];
+  const changingDetail = {rest:[], motion:[]};
 
   const tint = hex => new THREE.Color(hex);
   const thread = new THREE.MeshStandardMaterial({ color: 0xaf976d, roughness: 1 });
@@ -70,7 +71,7 @@ export function create(THREE, materials) {
   // under a blade. The thin scores wander together locally, then lose their
   // tracks. Broader bands survive mipmapping when the book is seen on a table.
   function makeCutStock() {
-    const width = 1024, height = 192;
+    const width = 512, height = 128;
     const bytes = new Uint8Array(width * height * 4);
     let seed = 247947;
     function grit() {
@@ -172,20 +173,27 @@ export function create(THREE, materials) {
       level += thickness;
       rings.push([level - (i === folds - 1 ? 0 : thickness * 0.05), leaf, 0.035, 0.98]);
     }
-    const edge = surface(perimeter.length - 1, rings.length - 1, (along, up) => {
-      const [u, v] = perimeter[Math.round(along * (perimeter.length - 1))];
-      const [z, leaf, bevel, shadow] = rings[Math.round(up * (rings.length - 1))];
+    const sampleEdge = (along, up, outline, layers) => {
+      const [u, v] = outline[Math.round(along * (outline.length - 1))];
+      const [z, leaf, bevel, shadow] = layers[Math.round(up * (layers.length - 1))];
       const foreCorner = smooth(0.72, 1, u) * smooth(.31, .5, Math.abs(v - .5));
       const patina = 0.26 + 0.085 * Math.sin(leaf * 0.72) + 0.10 * Math.sin(v * 7 + u * 5.5)
         + 0.32 * (random(Math.floor(leaf / 4) + hand) - 0.5)
         + foreCorner * (0.14 * Math.cos(leaf * .9) - 0.09);
       const color = light.clone().lerp(shade, patina).multiplyScalar(shadow);
       return [...pagePoint(hand, u, v, z, leaf, bevel), color];
-    }, hand < 0);
-    mesh(group, 'layered-cut-edges', edge, cutEdge);
+    };
+    const edge = surface(perimeter.length - 1, rings.length - 1, (u, v) => sampleEdge(u, v, perimeter, rings), hand < 0);
+    changingDetail.rest.push(mesh(group, 'layered-cut-edges', edge, cutEdge));
+    const corners = [horizontal,horizontal + vertical,2 * horizontal + vertical];
+    const coarseOutline = perimeter.filter((_, index) => index % 4 === 0 || corners.includes(index));
+    const coarseRings = rings.filter((_, index) => index % 5 === 0 || index === rings.length - 1);
+    const movingEdge = surface(coarseOutline.length - 1, coarseRings.length - 1,
+      (u,v) => sampleEdge(u, v, coarseOutline, coarseRings), hand < 0);
+    changingDetail.motion.push(mesh(group, 'turning-cut-edges', movingEdge, cutEdge));
 
     const ivory = tint(0xffffff), bound = tint(0xaa8760);
-    const page = surface(horizontal, vertical, (u, v) => {
+    const samplePaper = (u, v) => {
       u = eased(u);
       v = eased(v);
       const [x, y, z] = pagePoint(hand, u, v, 1, lastLeaf, 0.035);
@@ -195,8 +203,11 @@ export function create(THREE, materials) {
       const gutterTint = 0.30 * Math.exp(-u * 24);
       const color = ivory.clone().lerp(bound, Math.min(1, edgeTint + gutterTint));
       return [x, y, z, color];
-    }, hand < 0);
-    mesh(group, 'curved-ivory-endpaper', page, frontPaper);
+    };
+    const page = surface(horizontal, vertical, samplePaper, hand < 0);
+    changingDetail.rest.push(mesh(group, 'curved-ivory-endpaper', page, frontPaper));
+    const movingPage = surface(16, 20, samplePaper, hand < 0);
+    changingDetail.motion.push(mesh(group, 'turning-ivory-endpaper', movingPage, frontPaper));
 
     const foldedGuard = surface(10, 34, (u, v) => {
       const x = 2.85 + u * 3.8;
@@ -204,18 +215,20 @@ export function create(THREE, materials) {
       const point = pagePoint(hand, u * 3.8 / 134.3, 0.5 + y / 192, 1, lastLeaf, 0.035);
       return [hand * x, y, point[2] + 0.14 + 0.19 * bell((u - 0.26) / 0.18)];
     }, hand < 0);
-    mesh(group, 'pasted-spine-guard', foldedGuard, gum);
+    changingDetail.rest.push(mesh(group, 'pasted-spine-guard', foldedGuard, gum));
     for (const y of [-70, -23, 23, 70]) {
       const px = hand * 3.65;
       const z = 10.76;
       const points = [[px, y - 3.2, z], [px + hand * 0.17, y - 1.8, z + 0.25],
         [px + hand * 0.19, y + 1.2, z + 0.26], [px, y + 3.2, z]]
         .map(p => new THREE.Vector3(...p));
-      mesh(group, 'linen-sewing', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 8, 0.18, 6, false), thread);
+      changingDetail.rest.push(mesh(group, 'linen-sewing',
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 8, 0.18, 6, false), thread));
       for (const yy of [y - 3.18, y + 3.18]) {
         const hole = mesh(group, 'sewing-entry', new THREE.CircleGeometry(0.33, 8), crease);
         hole.scale.set(0.83, 1.25, 1);
         hole.position.set(px, yy, z + 0.03);
+        changingDetail.rest.push(hole);
       }
     }
   }
@@ -268,6 +281,32 @@ export function create(THREE, materials) {
     const inset = roundedInset(y - (bottom + 36.75), 36.75, 2.2);
     return [(u - 0.5) * (halfWidth * 2 - 2 * inset), y, 11.35];
   });
+
+  function makeTurningRim() {
+    const points = Array.from({length:13}, (_, i) => {
+      const x = halfWidth * (i / 6 - 1);
+      return [x, upper(x)];
+    });
+    points.push([halfWidth,bottom + 2], [halfWidth - 2,bottom], [2 - halfWidth,bottom], [-halfWidth,bottom + 2]);
+    const positions = [], colors = [], indices = [];
+    const tintEdge = tint(0xd4d3bc);
+    for (const [i, [x,y]] of points.entries()) {
+      const [ax,ay] = points[(i + points.length - 1) % points.length];
+      const [bx,by] = points[(i + 1) % points.length];
+      const length = Math.hypot(bx - ax, by - ay);
+      const dx = .48 * (by - ay) / length, dy = .48 * (ax - bx) / length;
+      positions.push(x-dx,y-dy,pocketZ(x,y)+.12, x+dx,y+dy,pocketZ(x,y)+.12);
+      colors.push(tintEdge.r,tintEdge.g,tintEdge.b, tintEdge.r,tintEdge.g,tintEdge.b);
+      const a = i * 2, b = (i + 1) % points.length * 2;
+      indices.push(a,b,b+1,a,b+1,a+1);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(indices);
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    return geometry;
+  }
+  const turningRim = makeTurningRim();
 
   // The perforated margin is a punched sheet. Each actual through-hole has a
   // light and a shaded rim; the paper beneath shows through its centre.
@@ -373,14 +412,15 @@ export function create(THREE, materials) {
       group.add(slot);
       slots.push(slot);
     });
-    plastic(group, 'clear-sleeve-back', backingGeometry, backFilm, 1, matrices);
-    plastic(group, 'punched-binding-flange', punched, [weldStock, cutPlastic], 2, matrices);
-    plastic(group, 'clear-sleeve-front', frontGeometry, film, 3, matrices);
-    plastic(group, 'embossed-weld-and-perforation-rims', edge, seamStock, 4, matrices);
+    plastic(group, 'clear-sleeve-back', backingGeometry, backFilm, 1, matrices).userData.pocketDetail = 2;
+    plastic(group, 'punched-binding-flange', punched, [weldStock, cutPlastic], 2, matrices).userData.pocketDetail = 2;
+    plastic(group, 'clear-sleeve-front', frontGeometry, film, 3, matrices).userData.pocketDetail = 2;
+    plastic(group, 'embossed-weld-and-perforation-rims', edge, seamStock, 4, matrices).userData.pocketDetail = 2;
+    plastic(group, 'sleeve-rim-during-motion', turningRim, seamStock, 4, matrices).userData.pocketDetail = 1;
   }
   makePaperBlock(left, -1);
   makePaperBlock(right, 1);
   makePagePockets(left, 0, 1);
   makePagePockets(right, 1, -1);
-  return { left, right, slots };
+  return { left, right, slots, changingDetail };
 }

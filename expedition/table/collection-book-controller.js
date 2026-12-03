@@ -10,7 +10,6 @@
     const scale = origin.scale ?? geometry.scale;
     const pages = {...geometry.pageBounds(origin), elevation: 13.35 * scale};
     const cover = {...geometry.closedBounds(origin), elevation: 33.04 * scale};
-    const closedSupport = {...cover, elevation:geometry.closedCaseElevation * scale};
     const openBounds = geometry.openBounds(origin);
     const inMotion = {...geometry.movingBounds(origin), elevation:cover.elevation};
     const pockets = geometry.pocketRects(origin);
@@ -18,6 +17,10 @@
     let opened = false;
     let progress = 0;
     let turn = 0;
+    let waitTimer = 0;
+    let transition;
+    let rendererExpected = false;
+    let focusAfterTurn;
     let page = 0;
     let selected = null;
     let hovered = null;
@@ -32,7 +35,7 @@
     let snapshot;
 
     const view = window.NomadCollectionBook.mount({
-      world, dock, rect: pages, closedRect: relative(cover), slots: pockets.map(relative),
+      world, dock, rect: pages, closedRect: relative({...cover, elevation:geometry.closedCaseElevation * scale}), slots: pockets.map(relative),
       articleFor, thumb, titleFor,
       onToggle,
       onWithdraw: withdraw,
@@ -61,7 +64,6 @@
       const first = page * slotsPerSpread;
       const visible = ids.slice(first, first + slotsPerSpread).map((id, i) => id && first + i !== extracting ? [id, levelFor(id)] : null);
       const key = JSON.stringify(visible);
-      if (key === contentsKey && snapshot?.open === progress && snapshot.animating === animating) return;
       if (key !== contentsKey) {
         contentsKey = key;
         content = visible.map(item => item && ({id:item[0], title:titleFor(articleFor(item[0])), image:thumb(item[0]), level:item[1]}));
@@ -70,7 +72,11 @@
     }
 
     function publish() {
-      snapshot = {...origin, open:progress, animating, slots:content, bounds:progress > .002 ? inMotion : cover};
+      const mesh = webgl || transition?.clock !== 'flat';
+      if (snapshot?.open === progress && snapshot.target === opened && snapshot.animating === animating
+        && snapshot.mesh === mesh && snapshot.slots === content) return;
+      snapshot = {...origin, open:progress, target:opened, animating, mesh, slots:content, bounds:animating || progress > .002 ? inMotion : cover};
+      view.setPose(progress, animating);
       paint(snapshot);
     }
 
@@ -81,34 +87,76 @@
       refresh();
     }
 
-    function setOpen(value, immediate = false) {
+    function clearClock() {
+      if (turn) cancelAnimationFrame(turn);
+      clearTimeout(waitTimer);
+      turn = waitTimer = 0;
+    }
+
+    function flatStep(now) {
+      turn = 0;
+      advance(now, 'flat');
+      if (transition?.clock === 'flat') turn = requestAnimationFrame(flatStep);
+    }
+
+    function useFlatClock() {
+      if (!transition || transition.clock === 'flat') return;
+      clearClock();
+      transition.clock = 'flat';
+      transition.last = undefined;
+      publish();
+      turn = requestAnimationFrame(flatStep);
+    }
+
+    function advance(now, clock) {
+      if (transition?.clock !== clock) return;
+      const step = transition;
+      const duration = (step.target ? 470 : 390) * Math.abs(step.target - step.from);
+      const lateFirstFrame = step.target && step.waitStarted !== undefined && now - step.waitStarted > 250;
+      const elapsed = step.last === undefined ? lateFirstFrame ? duration * .18 : 16.7 : Math.max(1, now - step.last);
+      step.last = now;
+      // Keep intermediate cover poses when several compositor frames are missed.
+      // On a responsive device the clock still follows elapsed wall time.
+      step.fraction = Math.min(1, step.fraction + Math.min(.23, elapsed / duration));
+      const eased = step.fraction * step.fraction * (3 - 2 * step.fraction);
+      progress = step.from + (step.target - step.from) * eased;
+      if (step.fraction === 1) {
+        transition = undefined;
+        animating = false;
+        progress = step.target;
+        publish();
+        if (opened && Number.isInteger(focusAfterTurn)) view.focusSlot(focusAfterTurn);
+        focusAfterTurn = undefined;
+        step.onSettled?.();
+        return;
+      }
+      publish();
+    }
+
+    function setOpen(value, {immediate = false, onSettled} = {}) {
       if (opened === value) return;
       opened = value;
+      if (!opened) focusAfterTurn = undefined;
       hovered = selected = extracting = null;
       carrying = false;
-      if (turn) cancelAnimationFrame(turn);
-      turn = 0;
+      clearClock();
       const from = progress;
       const target = value ? 1 : 0;
       if (immediate || from === target || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        transition = undefined;
         animating = false;
         progress = target;
         refresh();
+        onSettled?.();
         return;
       }
-      const start = performance.now();
-      const duration = (value ? 460 : 370) * Math.abs(target - from);
       animating = true;
-      function step(now) {
-        const fraction = Math.min(1, (now - start) / duration);
-        const eased = fraction * fraction * (3 - 2 * fraction);
-        progress = from + (target - from) * eased;
-        animating = fraction < 1;
-        publish();
-        turn = fraction < 1 ? requestAnimationFrame(step) : 0;
-      }
+      const clock = webgl ? 'webgl' : rendererExpected ? 'waiting' : 'flat';
+      transition = {from, target, fraction:0, last:undefined, clock, onSettled,
+        waitStarted:clock === 'waiting' ? performance.now() : undefined};
       refresh();
-      turn = requestAnimationFrame(step);
+      if (clock === 'flat') turn = requestAnimationFrame(flatStep);
+      else if (clock === 'waiting') waitTimer = setTimeout(useFlatClock, 3000);
     }
 
     function inside(point, rect) {
@@ -120,7 +168,7 @@
     return {
       get open() { return opened; },
       get snapshot() { return snapshot; },
-      get surface() { return opened ? pages : closedSupport; },
+      get surface() { return progress >= 1 ? pages : cover; },
       get frame() { return openBounds; },
       refresh, select, setOpen,
       pocketRect(slot) { return Number.isInteger(slot) && slot >= 0 ? pockets[slot % slotsPerSpread] : null; },
@@ -133,10 +181,22 @@
       setWebGL(value) {
         if (webgl === value) return;
         webgl = value;
+        if (value && transition?.clock === 'waiting') {
+          clearClock();
+          transition.clock = 'webgl';
+        }
         refresh();
       },
+      expectRenderer(value) {
+        rendererExpected = value;
+        if (!value) {
+          useFlatClock();
+          this.setWebGL(false);
+        }
+      },
+      afterWebGLFrame(now) { advance(now, 'webgl'); },
       hit(point) {
-        if (!opened || progress < .75) return null;
+        if (!opened || animating) return null;
         if (unproject) {
           const worldPoint = unproject(point, pages.elevation);
           const index = pockets.findIndex(rect => inside(worldPoint, rect));
@@ -158,7 +218,13 @@
       },
       focusCover: view.focusCover,
       focusOpen: view.focusOpen,
-      focusSlot: view.focusSlot,
+      focusSlot(slot) {
+        if (!animating) view.focusSlot(slot);
+        else {
+          focusAfterTurn = slot;
+          view.focusOpen();
+        }
+      },
     };
   }
 

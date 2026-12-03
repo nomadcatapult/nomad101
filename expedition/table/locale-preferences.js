@@ -14,6 +14,7 @@
     'book.foldArticle': ['Сначала сверни статью карточки.', 'Fold the card’s article first.', 'Lipat artikel kartu terlebih dahulu.'],
     'book.detachSalt': ['Сначала сложи соляные пруды.', 'Pack up the salt ponds first.', 'Lipat kolam garam terlebih dahulu.'],
     'book.waitCard': ['Дождись, пока карточка остановится.', 'Wait for the card to stop.', 'Tunggu hingga kartu berhenti.'],
+    'book.clearCover': ['Освободи место у обложки журнала.', 'Clear some space beside the journal cover.', 'Kosongkan ruang di dekat sampul jurnal.'],
     'book.occupied': ['Карман уже занят.', 'This pocket is occupied.', 'Kantong ini sudah terisi.'],
     'book.stored': ['Карточка в журнале.', 'Card stored in the journal.', 'Kartu disimpan di jurnal.'],
     'book.noRoom': ['Здесь нет свободного места на столе.', 'There is no room here on the table.', 'Tidak ada ruang di sini.'],

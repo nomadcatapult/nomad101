@@ -1,4 +1,4 @@
-import { create as createBook } from './collection-book-model.js';
+import { create as createBook } from './collection-book-model.js?v=book-motion1';
 import { createBookMaterials } from './collection-book-materials.js';
 
 const {scale:unitsPerMillimetre, miniatureScale} = globalThis.NomadCollectionBookLayout;
@@ -70,6 +70,15 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
   seats[0].parent.add(prints);
   const entries = Array(seats.length).fill('');
   let disposed = false;
+  let paused = false;
+  let dirty = false;
+
+  function upload() {
+    if (paused || !dirty) return;
+    dirty = false;
+    texture.needsUpdate = true;
+    invalidate?.();
+  }
 
   function set(edition, first) {
     let changed = false;
@@ -87,8 +96,8 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
         context.scale(tileWidth / printWidth, tileHeight / printHeight);
         printCard(context, stock, entry.title, picture);
         context.restore();
-        texture.needsUpdate = true;
-        invalidate?.();
+        dirty = true;
+        upload();
       };
       redraw();
       if (entry.image) {
@@ -111,6 +120,10 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
   }
   return {
     set,
+    pauseUploads(value) {
+      paused = value;
+      upload();
+    },
     show(open) { prints.visible = open && geometry.drawRange.count > 0; },
     retire() { disposed = true; },
   };
@@ -130,28 +143,56 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
     .map(seats => createPagePrints(THREE, seats, miniStock, anisotropy, invalidate));
   let currentEdition;
   let open = 0;
+  let animating = false;
+  let prepared;
+  let disposed = false;
 
   function set(layout) {
-    if (!layout || layout.visible === false) {
+    if (!layout) {
       root.visible = false;
       return;
     }
-    root.visible = true;
-    root.position.set(layout.x, -layout.y, layout.elevation ?? 0);
-    root.scale.setScalar(layout.scale ?? unitsPerMillimetre);
+    root.visible = layout.visible !== false;
     const progress = layout.open ?? 0;
-    if (open !== progress) {
-      open = progress;
-      model.setOpen(open);
+    const moving = Boolean(layout.animating) && progress > .0001 && progress < .9999;
+    if (animating !== moving) {
+      for (const page of pagePrints) page.pauseUploads(moving);
     }
-    if (currentEdition !== layout.slots) {
+    if (!moving && currentEdition !== layout.slots) {
       currentEdition = layout.slots;
       pagePrints.forEach((page, side) => page.set(currentEdition, side * middle));
+    }
+    if (!root.visible) return;
+    root.position.set(layout.x, -layout.y, layout.elevation ?? 0);
+    root.scale.setScalar(layout.scale ?? unitsPerMillimetre);
+    if (open !== progress || animating !== moving) {
+      open = progress;
+      animating = moving;
+      model.setOpen(open, animating);
     }
     for (const page of pagePrints) page.show(open > .10);
   }
 
+  function prewarm(camera, lightingScene = scene) {
+    prepared ??= Promise.resolve().then(() => {
+      if (disposed || renderer.getContext().isContextLost()) return;
+      const maps = new Set(textures);
+      root.traverse(object => {
+        for (const material of [object.material].flat()) {
+          if (!material) continue;
+          for (const key of ['map','normalMap','envMap']) if (material[key]) maps.add(material[key]);
+        }
+      });
+      for (const map of maps) renderer.initTexture(map);
+      // Three visits the folded-away detail and uses the main scene's lights.
+      // Neither the hinge angle nor the visibility of a mesh changes here.
+      return renderer.compileAsync(root, camera, lightingScene);
+    });
+    return prepared;
+  }
+
   function dispose() {
+    disposed = true;
     for (const page of pagePrints) page.retire();
     root.removeFromParent();
     const geometries = new Set();
@@ -169,5 +210,5 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
     for (const map of maps) map.dispose();
   }
 
-  return {root, set, dispose};
+  return {root, set, prewarm, dispose};
 }

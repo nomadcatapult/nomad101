@@ -11,6 +11,8 @@
   const miniatureScale = .52;
   const miniatureWidth = 44 * miniatureScale;
   const miniatureHeight = 70.4 * miniatureScale;
+  const bookLift = 1.95;
+  const hingeHeight = 13.4;
   const seatHeight = 11.40;
   const miniatureFace = seatHeight + .62 * miniatureScale;
   const closedCaseElevation = 27.95;
@@ -38,6 +40,11 @@
   const tonguePly = t => .54 * ease(clamp((t - .5) / .18));
   const tongueRelease = progress => ease(clamp(progress / .29));
 
+  function frontCasePose(progress) {
+    const opening = clamp((progress - .12) / .88);
+    return {opening, angle:Math.PI * (1 - opening), shift:-10 * ease(opening)};
+  }
+
   function tonguePath(t, release) {
     const lower = lerp(Math.PI / 2, .232, release);
     const upper = lerp(Math.PI, -.042, release);
@@ -63,6 +70,35 @@
       width:16.95 + 2.45 * ease(taper) - round * 2};
   }
 
+  function bindingPath(t, pose) {
+    const rear = .427, round = .151;
+    const bandZ = x => .17 - .46 * (1 - ease(clamp((x - 14.8) / 3)));
+    let x, z, nx, nz;
+    if (t < rear) {
+      x = 117 * (1 - t / rear);
+      z = bandZ(x);
+      nx = 0;
+      nz = -1;
+    } else if (t <= rear + round) {
+      const span = (t - rear) / round;
+      const angle = pose.angle * span;
+      const radius = hingeHeight - bandZ(0);
+      nx = -Math.sin(angle);
+      nz = -Math.cos(angle);
+      x = radius * nx + pose.shift * span;
+      z = hingeHeight + radius * nz;
+    } else {
+      const distance = 113 * (t - rear - round) / (1 - rear - round);
+      const arm = bandZ(distance) - hingeHeight;
+      nx = -Math.sin(pose.angle);
+      nz = -Math.cos(pose.angle);
+      x = pose.shift + distance * nz - arm * nx;
+      z = hingeHeight - distance * nx - arm * nz;
+    }
+    return {x, z, nx, nz, y:-6.3 + .39 * Math.sin(Math.PI * t) + .33 * Math.sin(2 * Math.PI * t),
+      width:17.1 + .19 * Math.cos(t * 19)};
+  }
+
   function rectangle({x, y, scale: unit = scale}, [left, top, right, bottom]) {
     return {x:x + left * unit, y:y + top * unit, width:(right - left) * unit, height:(bottom - top) * unit};
   }
@@ -72,54 +108,122 @@
     return pockets.map(({spreadX:x, y}, index) => ({
       ...rectangle(layout, [x - miniatureWidth / 2, y - miniatureHeight / 2,
         x + miniatureWidth / 2, y + miniatureHeight / 2]),
-      index, elevation:13.35 * unit, cardElevation:(layout.elevation ?? 0) + (1.95 + miniatureFace) * unit,
+      index, elevation:(layout.elevation ?? 0) + (bookLift + seatHeight) * unit,
+      cardElevation:(layout.elevation ?? 0) + (bookLift + miniatureFace) * unit,
     }));
   }
 
+  function tapeSample(p, high) {
+    const low = -.53;
+    return {left:p.x + Math.min(low * p.nx, high * p.nx), right:p.x + Math.max(low * p.nx, high * p.nx),
+      bottom:p.z + Math.min(low * p.nz, high * p.nz) + bookLift, top:p.z + Math.max(low * p.nz, high * p.nz) + bookLift,
+      first:-p.y - p.width * .5025, last:-p.y + p.width * .5025};
+  }
+
   function strapSurfaces(layout, progress = 0) {
-    const unit = layout.scale ?? scale;
     const release = tongueRelease(progress);
-    const edge = progress === 0 ? 92 : bounds.pages[2];
-    const sample = t => {
-      const p = tonguePath(t, release);
-      const h = .72 + tonguePly(t);
-      const top = p.z + Math.max(-.53 * p.nz, h * p.nz);
-      const bottom = p.z + Math.min(-.53 * p.nz, h * p.nz);
-      return {left:p.x + Math.min(-.53 * p.nx, h * p.nx),
-        right:p.x + Math.max(-.53 * p.nx, h * p.nx),
-        bottom:bottom + 1.95, top:top + 1.95, first:-p.y - p.width / 2, last:-p.y + p.width / 2};
-    };
-    const samples = Array.from({length:81}, (_, i) => sample(i / 80));
+    const samples = Array.from({length:81}, (_, i) => {
+      const t = i / 80;
+      return tapeSample(tonguePath(t, release), .72 + tonguePly(t));
+    });
     const stud = tonguePath(studT, release);
     const capOffset = tonguePly(studT);
-    const studFacing = stud.nz >= 0 ? (2.7 + capOffset) * stud.nz : -1.20 * stud.nz;
-    const studBottom = Math.min(
-      ...capProfile.map(([radius, z]) => (z + capOffset) * stud.nz - radius * Math.abs(stud.nx)),
-      ...socketProfile.map(([radius, z]) => z * stud.nz - radius * Math.abs(stud.nx)),
-    );
-    samples.push({left:stud.x - 6.3, right:stud.x + 6.3, top:stud.z + studFacing + 1.95,
-      bottom:stud.z + studBottom + 1.95,
-      first:-stud.y - 6.3, last:-stud.y + 6.3});
-    const exposed = progress === 0 ? samples.filter(p => p.top > closedCaseElevation) : samples;
-    const limit = Math.max(...exposed.map(p => p.right));
+    const studExtent = [...capProfile.map(([radius, z]) => [radius, z + capOffset]), ...socketProfile];
+    const axialBound = (axis, radial, side) => Math[side > 0 ? 'max' : 'min'](
+      ...studExtent.map(([radius, z]) => z * axis + side * radius * Math.abs(radial)));
+    const hardware = {left:stud.x + axialBound(stud.nx, stud.nz, -1), right:stud.x + axialBound(stud.nx, stud.nz, 1),
+      top:stud.z + axialBound(stud.nz, stud.nx, 1) + bookLift,
+      bottom:stud.z + axialBound(stud.nz, stud.nx, -1) + bookLift,
+      first:-stud.y - 6.3, last:-stud.y + 6.3};
+    return tapeSurfaces(layout, 'strap', [...ribbonSegments(samples), hardware]);
+  }
+
+  function ribbonSegments(samples) {
+    return samples.slice(0,-1).map((p, i) => {
+      const q = samples[i + 1];
+      return {left:Math.min(p.left,q.left), right:Math.max(p.right,q.right), top:Math.max(p.top,q.top),
+        bottom:Math.min(p.bottom,q.bottom), first:Math.min(p.first,q.first), last:Math.max(p.last,q.last)};
+    });
+  }
+
+  function tapeSurfaces(layout, id, samples) {
+    if (!samples.length) return [];
+    const unit = layout.scale ?? scale;
     const surfaces = [];
-    for (let left = edge; left < limit; left += 8) {
+    const start = Math.floor(Math.min(...samples.map(p => p.left)) / 8) * 8;
+    const limit = Math.max(...samples.map(p => p.right));
+    for (let left = start; left < limit; left += 8) {
       const right = Math.min(left + 8, limit);
-      const across = exposed.filter(p => p.right >= left - .7 && p.left <= right + .7);
+      const across = samples.filter(p => p.right >= left - .7 && p.left <= right + .7);
       if (!across.length) continue;
       const first = Math.min(...across.map(p => p.first));
       const last = Math.max(...across.map(p => p.last));
       const top = Math.max(...across.map(p => p.top));
       const bottom = Math.min(...across.map(p => p.bottom));
-      surfaces.push({...rectangle(layout, [left, first, right, last]),
-        elevation:(layout.elevation ?? 0) + top * unit, bottom:(layout.elevation ?? 0) + bottom * unit});
+      const begin = Math.max(left, Math.min(...across.map(p => p.left)));
+      const end = Math.min(right, Math.max(...across.map(p => p.right)));
+      if (end <= begin) continue;
+      surfaces.push({...rectangle(layout, [begin, first, end, last]), id:`${id}-${left}`,
+        elevation:(layout.elevation ?? 0) + top * unit, bottom:(layout.elevation ?? 0) + bottom * unit, slopeX:0});
     }
     return surfaces;
+  }
+
+  function elevationAt(corners, x) {
+    const hits = [];
+    for (let i = 0; i < corners.length; i++) {
+      const a = corners[i], b = corners[(i + 1) % corners.length];
+      if (x + 1e-6 < Math.min(a.x, b.x) || x - 1e-6 > Math.max(a.x, b.x)) continue;
+      if (Math.abs(a.x - b.x) < 1e-6) hits.push(a.z, b.z);
+      else hits.push(lerp(a.z, b.z, clamp((x - a.x) / (b.x - a.x))));
+    }
+    return {top:Math.max(...hits), bottom:Math.min(...hits)};
+  }
+
+  // The cloth board and its leaf block rotate together. The upper envelope of
+  // their XZ cross-sections is a short chain of planar support strips.
+  function supportPart(layout, id, extent, pose) {
+    const [left, right, yMin, yMax, zMin, zMax] = extent;
+    const unit = layout.scale ?? scale;
+    const base = layout.elevation ?? 0;
+    const sin = Math.sin(pose?.angle ?? 0), cos = Math.cos(pose?.angle ?? 0);
+    const corners = [[left, zMin], [left, zMax], [right, zMax], [right, zMin]].map(([x, z]) => {
+      if (!pose) return {x, z:z + bookLift};
+      const arm = z - hingeHeight;
+      return {x:pose.shift + x * cos + arm * sin, z:hingeHeight + bookLift - x * sin + arm * cos};
+    });
+    const cuts = corners.map(point => point.x).sort((a, b) => a - b)
+      .filter((x, index, sorted) => index === 0 || x - sorted[index - 1] >= 1e-6);
+    return cuts.slice(0, -1).map((start, index) => {
+      const end = cuts[index + 1];
+      const first = elevationAt(corners, start), last = elevationAt(corners, end);
+      return {...rectangle(layout, [start, yMin, end, yMax]), id:cuts.length > 2 ? `${id}-${index}` : id,
+        elevation:base + first.top * unit, bottom:base + Math.min(first.bottom, last.bottom) * unit,
+        slopeX:(last.top - first.top) / (end - start)};
+    });
+  }
+
+  function supportSurfaces(layout, progress = 0) {
+    const pose = frontCasePose(progress);
+    const edge = 1.3 * (1 - ease(clamp(pose.opening / .35)));
+    const tape = Array.from({length:85}, (_, i) => tapeSample(bindingPath(i / 84, pose), .72));
+    return [
+      ...supportPart(layout, 'back-cover', [0, 141, -100, 100, .8, 4.18]),
+      ...supportPart(layout, 'back-leaves', [2.85, 137.15, -96, 96, 4.32, 11.4 + edge]),
+      ...supportPart(layout, 'back-sleeves', [12, 135, -84, 84, 11.4, 12.42]),
+      ...supportPart(layout, 'front-cover', [-141, 0, -100, 100, .8, 4.18], pose),
+      ...supportPart(layout, 'front-leaves', [-137.15, -2.85, -96, 96, 4.32, 11.4 + edge], pose),
+      ...supportPart(layout, 'front-sleeves', [-135, -12, -84, 84, 11.4, 12.42], pose),
+      ...tapeSurfaces(layout, 'binding', ribbonSegments(tape).filter(p => p.top > bookLift + .8)),
+      ...strapSurfaces(layout, progress),
+    ];
   }
 
   globalThis.NomadCollectionBookLayout = Object.freeze({
     scale, slotCount:pockets.length, pocketRects, miniatureScale, miniatureWidth, miniatureHeight, closedCaseElevation,
     seatHeight, pockets, strapLength, studT, capProfile, socketProfile, tonguePath, tongueRelease, tonguePly, strapSurfaces,
+    supportSurfaces, frontCasePose, bindingPath,
+    motionFootprint:layout => rectangle(layout, [-154, -101, 216, 101]),
     openBounds:layout => rectangle(layout, bounds.open),
     pageBounds:layout => rectangle(layout, bounds.pages),
     closedBounds:layout => rectangle(layout, bounds.closed),

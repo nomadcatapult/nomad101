@@ -44,9 +44,9 @@
     return { points, bounds: bounds(points), heightAt: p => elevation + gx * (p.x - x) + gy * (p.y - y) };
   }
 
-  function rectangle({ x, y, width, height, elevation }) {
+  function rectangle({ x, y, width, height, elevation, slopeX = 0, clearance: gap = clearance }) {
     return makeSurface([{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }],
-      elevation + clearance);
+      elevation + gap, x, y, slopeX);
   }
 
   function cardPlane(card, pose, localZ, spacing) {

@@ -62,7 +62,8 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  viewport, camera, tabs, woodRect, map, mapRect, onFirstFrame, onCardReady, onCardError, onCollectionBookReady, onUnavailable,
+  viewport, camera, tabs, woodRect, map, mapRect, onFirstFrame, onCardReady, onCardError,
+  onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onUnavailable,
 }) {
   const canvas = document.createElement('canvas');
   canvas.className = 'table-webgl';
@@ -116,6 +117,9 @@ export async function makeTableRenderer({
   let renderedBook;
   let bookLoaded;
   let bookPending = false;
+  let bookWarming = false;
+  let bookPrepared = false;
+  let bookWarmTimer;
   let bookAnnounced = false;
 
   const cards = new Map();
@@ -151,6 +155,7 @@ export async function makeTableRenderer({
 
   function frameRatio(width, height, pose, now) {
     const compact = width <= 660;
+    if (compact && collectionBook?.animating) return Math.min(devicePixelRatio, 1.08);
     const zoomShowsPrint = pose.zoom >= .6 && pose.zoom <= 1.55;
     const usable = compact && devicePixelRatio > 1.3 && zoomShowsPrint;
     const moving = pose !== previousPose || camera.flying || collectionBook?.animating
@@ -231,23 +236,37 @@ export async function makeTableRenderer({
     const visible = !(points.every(point => point.x < -22)
       || points.every(point => point.x > width + 22) || points.every(point => point.y < -22)
       || points.every(point => point.y > height + 22));
-    const nearby = !camera.flying && presented && points.some(point => point.x > -160 && point.x < width + 160
-      && point.y > -160 && point.y < height + 160);
-    if ((visible || nearby) && !bookLoaded && !bookPending) {
+    const nearby = !camera.flying && viewport.dataset.view !== 'map'
+      && !(points.every(point => point.x < -340) || points.every(point => point.x > width + 340)
+        || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
+    if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       bookPending = true;
-      import('./collection-book-3d.js').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=book-motion1').then(({createCollectionBook3D}) => {
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate);
       }).then(model => {
         if (dead) { model?.dispose(); return; }
         bookLoaded = model;
+        bookLoaded?.set({...collectionBook, visible:false});
         invalidate();
-      }).catch(() => { /* The view keeps its accessible flat book. */ });
+      }).catch(() => { if (!dead) onCollectionBookError?.(); });
     }
     if (!bookLoaded) return;
-    if (bookLoaded.root.visible !== visible || visible && renderedBook !== collectionBook) {
-      bookLoaded.set({...collectionBook, visible});
-      renderedBook = visible ? collectionBook : undefined;
+    const show = visible && collectionBook.mesh;
+    if (bookLoaded.root.visible !== show || show && renderedBook !== collectionBook) {
+      bookLoaded.set({...collectionBook, visible:show});
+      renderedBook = show ? collectionBook : undefined;
       shadowsDirty = true;
+    }
+    if ((show || nearby) && !collectionBook.animating && !bookWarming && !bookPrepared) {
+      bookWarming = true;
+      bookWarmTimer = setTimeout(async () => {
+        if (dead || collectionBook.animating) { bookWarming = false; return; }
+        try { await bookLoaded.prewarm?.(view, scene); }
+        catch { /* The normal draw can still compile a context-specific program. */ }
+        if (dead) return;
+        bookPrepared = true;
+        invalidate();
+      }, 0);
     }
   }
 
@@ -595,7 +614,7 @@ export async function makeTableRenderer({
     updateCollectionBook(width, height);
     let waiting = false;
     for (const entry of cards.values()) {
-      if (!presented && !cardOnScreen(entry, width, height)) continue;
+      if ((!presented || collectionBook?.animating && !entry.loading) && !cardOnScreen(entry, width, height)) continue;
       if (!presented && entry.failed) { unavailable(); return; }
       loadCard(entry, pose.zoom);
       if (!entry.model) waiting = true;
@@ -636,10 +655,10 @@ export async function makeTableRenderer({
     const mapFlight = viewport.dataset.view === 'map' && camera.flying;
     const mapOverview = compact && (visible && pose.zoom < .31 || mapFlight)
       && ![...cards.values()].some(({snapshot}) => snapshot.held);
-    const bookAnimating = compact && (collectionBook?.animating || viewport.dataset.view === 'book' && camera.flying);
+    const bookAnimating = collectionBook?.animating || viewport.dataset.view === 'book' && camera.flying;
     const shadows = !mapOverview && (bookAnimating ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
     floor.visible = !coversView || !mapPaper.ready;
-    floor.material = mapOverview ? overviewStock : paper.material;
+    floor.material = mapOverview || compact && bookAnimating ? overviewStock : paper.material;
     if (map.wantsTiles) map.tiles.update(visible ? bounds : undefined);
     if (mapPaper.update({visible, detailed:map.detailed, overviewRevision:map.overviewRevision,
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale})) invalidate();
@@ -654,6 +673,9 @@ export async function makeTableRenderer({
       bookAnnounced = true;
       onCollectionBookReady?.();
     }
+    if (bookAnnounced && collectionBook?.animating && (bookLoaded.root.visible || !collectionBook.target)) {
+      onCollectionBookFrame?.(now);
+    }
 
     for (const [id, entry] of cards) {
       if (!entry.pivot?.visible || entry.announced) continue;
@@ -666,7 +688,7 @@ export async function makeTableRenderer({
       presented = true;
       onFirstFrame?.();
       // Start the remaining artwork after the first scene has been presented.
-      if ([...cards.values()].some(entry => !entry.loading)) invalidate();
+      if (collectionBook || [...cards.values()].some(entry => !entry.loading)) invalidate();
     }
   }
 
@@ -690,6 +712,7 @@ export async function makeTableRenderer({
     dead = true;
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(detailTimer);
+    clearTimeout(bookWarmTimer);
     resize.disconnect();
     window.removeEventListener('resize', invalidate);
     reduceMotion.removeEventListener('change', invalidate);

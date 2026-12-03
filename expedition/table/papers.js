@@ -14,6 +14,11 @@
   const cardOverlap = 12;
   const elevation = 2.4;
   const labels = { order: 'Порядок', family: 'Семейство', genus: 'Род' };
+  const leafLabels = {
+    ru: {title:'Нижний лист', fold:'Свернуть нижний лист', unfold:'Развернуть нижний лист'},
+    en: {title:'Lower page', fold:'Fold the lower page', unfold:'Unfold the lower page'},
+    id: {title:'Lembar bawah', fold:'Lipat lembar bawah', unfold:'Buka lembar bawah'},
+  };
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
   const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
@@ -48,6 +53,7 @@
 
     const lower = document.createElement('section');
     lower.className = 'foldout-lower';
+    lower.id = `foldout-lower-${article.id}`;
     lower.setAttribute('aria-labelledby', `foldout-process-${article.id}`);
     lower.innerHTML = `<div class="foldout-lower-ink">
       <header class="foldout-process-heading">
@@ -342,7 +348,7 @@
   }
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, articles = window.NOMAD_CONTENT?.articles ?? [],
-    onOpenArticle, onShowMap, onShowPonds, onInsertChange, onClose, onLayout, onFocus }) {
+    onOpenArticle, onShowMap, onShowPonds, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
 
@@ -367,27 +373,36 @@
     paper.innerHTML = `<div class="table-paper-surface">
       <div class="table-paper-toolbar">
         <button type="button" data-paper-control="close" data-paper-close aria-label="${t('reader.close')}"><span aria-hidden="true">←</span> ${t('reader.fold')}</button>
+        ${foldout ? `<button type="button" class="foldout-toggle" data-foldout-lower-toggle aria-expanded="true" aria-controls="foldout-lower-${article.id}">${leafLabels[primary].title} <span aria-hidden="true">↑</span></button>` : ''}
         ${branch ? '' : sodiumChloride
           ? '<a data-paper-control="reference" href="../../chemistry/index.html#sodium-chloride">Чтение и печать <span aria-hidden="true">↗</span></a>'
-          : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${t(primary === 'ru' ? 'reader.reference' : 'reader.russianReference')} <span aria-hidden="true">↗</span></a>`}
+          : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}"${primary !== 'ru' && foldout ? ` aria-label="${t('reader.russianReference')}"` : ''}>${t(primary === 'ru' || foldout ? 'reader.reference' : 'reader.russianReference')} <span aria-hidden="true">↗</span></a>`}
       </div>
       <div class="table-paper-content"${fallback ? ' lang="ru"' : ''}></div>
     </div>`;
     const content = paper.querySelector('.table-paper-content');
+    let fallbackNotice;
     if (fallback) {
-      const notice = document.createElement('p');
+      const notice = fallbackNotice = document.createElement('p');
       notice.className = 'sheet-language-fallback';
       notice.lang = primary;
       notice.textContent = t('reader.fallback');
-      paper.querySelector('.table-paper-toolbar').append(notice);
+      if (!foldout) paper.querySelector('.table-paper-toolbar').append(notice);
     }
     let nacl;
     let spread;
+    let lowerOpen = true;
+    let lowerProgress = 1;
+    let lowerFrame = 0;
+    const lowerToggle = foldout && paper.querySelector('[data-foldout-lower-toggle]');
     let lifted = false;
     let latticeAvailable = false;
     if (foldout) {
       paper.style.setProperty('--foldout-half', `${foldoutHalf}px`);
       spread = assembleFoldout(paper, article, () => onInsertChange?.());
+      if (fallbackNotice) paper.querySelector('.foldout-heading').append(fallbackNotice);
+      lowerToggle.setAttribute('aria-label',leafLabels[primary].fold);
+      lowerToggle.addEventListener('click',() => setLowerOpen(!lowerOpen));
       if (onShowPonds) paper.querySelector('[data-foldout-ponds]').addEventListener('click', event => {
         if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         event.preventDefault();
@@ -434,11 +449,13 @@
     let progress = 1;
     let snapshot;
     const controlNodes = [...paper.querySelectorAll('[data-paper-control]')];
-    const sheetBounds = () => ({ x: left, y: top, width, height });
-    const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : height });
+    const currentHeight = () => foldout && !lowerOpen ? foldoutHalf : height;
+    const sheetBounds = () => ({ x: left, y: top, width, height: currentHeight() });
+    const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : currentHeight() });
+    const lowerReveal = () => lowerProgress * Math.max(0, (progress - .35) / .65);
     function foldoutFootprints() {
       const upper = Math.min(1, progress / .55);
-      const lower = Math.max(0, (progress - .35) / .65);
+      const lower = lowerReveal();
       const sheets = [];
       if (upper > .001) sheets.push({x:left, y:top, width:width * upper, height:foldoutHalf, elevation});
       if (lower > .94) sheets.push({x:left, y:top + foldoutHalf, width, height:foldoutHalf * Math.cos((1 - lower) * Math.PI / 2), elevation});
@@ -470,21 +487,55 @@
       return layout();
     }
 
+    function paintFoldout() {
+      const upper = Math.min(1, progress / .55);
+      const lower = lowerReveal();
+      paper.style.setProperty('--foldout-width-reveal', String(upper));
+      paper.style.setProperty('--foldout-hinge-angle', `${(1 - lower) * 90}deg`);
+      paper.style.setProperty('--foldout-lower-ink', String(Math.max(0, (lower - .67) / .33)));
+      spread.lower.inert = !lowerOpen || lower < .999;
+      paper.dataset.hingeOpen = String(lower > .001);
+      paper.toggleAttribute('data-lower-folded', lowerProgress === 0);
+    }
+
+    function setLowerOpen(value, notify = true) {
+      if (!spread || lowerOpen === Boolean(value)) return;
+      lowerOpen = Boolean(value);
+      lowerToggle.setAttribute('aria-expanded', String(lowerOpen));
+      lowerToggle.setAttribute('aria-label',leafLabels[primary][lowerOpen ? 'fold' : 'unfold']);
+      lowerToggle.querySelector('span').textContent = lowerOpen ? '↑' : '↓';
+      spread.lower.inert = true;
+      if (lowerFrame) cancelAnimationFrame(lowerFrame);
+      lowerFrame = 0;
+      const apply = amount => {
+        lowerProgress = amount;
+        snapshot = undefined;
+        paintFoldout();
+        onLayout?.(layout());
+      };
+      const target = Number(lowerOpen);
+      const from = lowerProgress;
+      const duration = 270 * Math.abs(target - from);
+      if (!notify || !duration || matchMedia('(prefers-reduced-motion: reduce)').matches) apply(target);
+      else {
+        const start = performance.now();
+        const step = now => {
+          const t = Math.min(1, (now - start) / duration);
+          apply(t === 1 ? target : from + (target - from) * t * t * (3 - 2 * t));
+          lowerFrame = t < 1 ? requestAnimationFrame(step) : 0;
+        };
+        lowerFrame = requestAnimationFrame(step);
+      }
+      if (notify) onLowerChange?.();
+    }
+
     function setProgress(value) {
       progress = Math.max(0, Math.min(1, value));
       snapshot = undefined;
       paper.style.setProperty('--paper-progress', String(progress));
       const reveal = Math.max(0, (progress - .78) / .22);
       paper.style.setProperty('--paper-ink-opacity', String(reveal * reveal * (3 - 2 * reveal)));
-      if (foldout) {
-        const upper = Math.min(1, progress / .55);
-        const lower = Math.max(0, (progress - .35) / .65);
-        paper.style.setProperty('--foldout-width-reveal', String(upper));
-        paper.style.setProperty('--foldout-hinge-angle', `${(1 - lower) * 90}deg`);
-        paper.style.setProperty('--foldout-lower-ink', String(Math.max(0, (lower - .67) / .33)));
-        spread.lower.inert = progress < .999;
-        paper.dataset.hingeOpen = String(progress > .35);
-      }
+      if (foldout) paintFoldout();
       paper.dataset.unfolding = String(progress < .999);
     }
 
@@ -515,6 +566,7 @@
     measure();
 
     function dispose() {
+      if (lowerFrame) cancelAnimationFrame(lowerFrame);
       observer?.disconnect?.();
       paper.remove();
     }
@@ -525,12 +577,14 @@
         const x0 = Math.min(left, x - cardHalfWidth);
         const y0 = Math.min(top, y - cardHalfHeight);
         return { x: x0, y: y0, width: Math.max(left + width, x + cardHalfWidth) - x0,
-          height: Math.max(top + height, y + cardHalfHeight) - y0 };
+          height: Math.max(top + currentHeight(), y + cardHalfHeight) - y0 };
       },
       get sheetBounds() { return sheetBounds(); },
       get entryBounds() { return entryBounds(); },
       get insertOpen() { return spread?.insertOpen ?? false; },
       setInsertOpen(value, notify) { spread?.setInsertOpen(value, notify); },
+      get lowerOpen() { return foldout ? lowerOpen : undefined; },
+      setLowerOpen,
       measure, layout, setProgress, setWebGL, setLatticeAvailable, dispose,
     };
   }

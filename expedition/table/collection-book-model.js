@@ -1,9 +1,10 @@
-import { create as createLeaves } from './collection-book-leaves.js';
+import { create as createLeaves } from './collection-book-leaves.js?v=book-motion1';
 
 /* A hollow-back, cloth-bound field album. Distances are millimetres; Z is up.
  Built in the open pose. The front case rotates around its Y-axis shoulder. */
 export function create(T, materials) {
-  const {strapLength, studT, capProfile, socketProfile, tonguePath:closurePath, tongueRelease, tonguePly} = globalThis.NomadCollectionBookLayout;
+  const {strapLength, studT, capProfile, socketProfile, tonguePath:closurePath, tongueRelease, tonguePly,
+    frontCasePose} = globalThis.NomadCollectionBookLayout;
   const root = new T.Group();
   root.name = 'Field collection journal';
   const W = 141, H = 100, axisZ = 13.4, skinZ = 0.8, radius = axisZ - skinZ;
@@ -34,6 +35,8 @@ export function create(T, materials) {
   const headCloth = mat(0x534733);
   const innerGutter = twoSided(materials.liner);
   innerGutter.color.multiplyScalar(.76);
+  const hideInMotion = [];
+  const showInMotion = [];
   function part(parent, name, geometry, material) {
     const mesh = new T.Mesh(geometry, material);
     mesh.name = name;
@@ -71,7 +74,7 @@ export function create(T, materials) {
     return {mesh, redraw};
   }
   // Asymmetrical corners: the turning edge has a wider roll than the joint.
-  function outline(inset, detail = 14) {
+  function outline(inset, detail = 14, span = 28) {
     const out = [];
     const corners = [[3.8, -H+3.8, 3.8, PI], [W-7.6,-H+7.6,7.6,-PI/2],
       [W-6.8,H-6.8,6.8,0], [3.4,H-3.4,3.4,PI/2]];
@@ -83,7 +86,7 @@ export function create(T, materials) {
       }
       const p=out[out.length-1];
       const q=[next[0]+(next[2]-inset)*cos(next[3]),next[1]+(next[2]-inset)*sin(next[3])];
-      for(let i=1;i<28;i++) out.push([mix(p[0],q[0],i/28),mix(p[1],q[1],i/28)]);
+      for(let i=1;i<span;i++) out.push([mix(p[0],q[0],i/span),mix(p[1],q[1],i/span)]);
     });
     return out;
   }
@@ -92,9 +95,30 @@ export function create(T, materials) {
     unsigned.scale.x = sign;
     parent.add(unsigned);
     const rings = [[1.47,.8],[.75,.92],[.25,1.25],[.04,1.75],[0,2.5],[.14,3.28],[.61,3.88],[1.25,4.18]];
+    const surface = [materials.coverEdge,isFront?materials.cover:materials.coverEdge,materials.coverEdge];
+    hideInMotion.push(part(unsigned,'Rolled cloth case',caseShape(rings,14,28),surface));
+    showInMotion.push(part(unsigned,'Turning cloth case',caseShape(rings,7,10),surface));
+    // A continuous bookcloth turn-in runs over both short ends of each board.
+    const endProfile = [
+      [-96,4.39],[-98.8,4.38],[-99.8,4.01],[-100.15,3.53],[-100.4,2.45],
+      [-100.35,1.42],[-100.04,.9],[-99.53,.49],[-98.9,.38],[-98,.37],
+      [98,.37],[98.9,.38],[99.53,.49],[100.04,.9],[100.35,1.42],
+      [100.4,2.45],[100.15,3.53],[99.8,4.01],[98.8,4.38],[96,4.39]
+    ];
+    const width=isFront?14.8:15.4;
+    patch(unsigned,'Wide bookcloth shoulder and turn-ins',endProfile.length-1,18,shoulderMat,(u,v)=>{
+      const [y,z] = endProfile[Math.round(u*(endProfile.length-1))];
+      const x = width*v+.08*sin(y*.08)*v;
+      const raised = .23*sin(PI*v)**.55 + .19*Math.exp(-(((v-.94)/.036)**2));
+      return v3(x,y,z+(z>3.5?raised:-raised));
+    },(u,v)=>[(endProfile[Math.round(u*(endProfile.length-1))][0]+100)/200,v]);
+    hideInMotion.push(stitchLine(unsigned, width-.88, -98.7, 98.7, -.015, .18, lineCord));
+    hideInMotion.push(edgeWear(unsigned,isFront?19:73));
+  }
+  function caseShape(rings, curves, lines) {
     const verts=[],tex=[],ids=[],geom=new T.BufferGeometry();
     for (const [inset,z] of rings) {
-      for (const [x,y] of outline(inset)) {
+      for (const [x,y] of outline(inset,curves,lines)) {
         const warp = .075*sin(.07*y+.03*x) + .045*sin(.13*x+.021*y);
         verts.push(x,y,z+warp);
         tex.push(x/W,y/(2*H)+.5);
@@ -120,24 +144,7 @@ export function create(T, materials) {
     geom.setAttribute('uv',new T.Float32BufferAttribute(tex,2));
     geom.setIndex(ids);
     geom.computeVertexNormals();
-    part(unsigned,'Rolled cloth case',geom,[materials.coverEdge,isFront?materials.cover:materials.coverEdge,materials.coverEdge]);
-    // A continuous bookcloth turn-in runs over both short ends of each board.
-    const endProfile = [
-      [-96,4.39],[-98.8,4.38],[-99.8,4.01],[-100.15,3.53],[-100.4,2.45],
-      [-100.35,1.42],[-100.04,.9],[-99.53,.49],[-98.9,.38],[-98,.37],
-      [98,.37],[98.9,.38],[99.53,.49],[100.04,.9],[100.35,1.42],
-      [100.4,2.45],[100.15,3.53],[99.8,4.01],[98.8,4.38],[96,4.39]
-    ];
-    const width=isFront?14.8:15.4;
-    patch(unsigned,'Wide bookcloth shoulder and turn-ins',endProfile.length-1,18,shoulderMat,(u,v)=>{
-      const [y,z] = endProfile[Math.round(u*(endProfile.length-1))];
-      const x = width*v+.08*sin(y*.08)*v;
-      const raised = .23*sin(PI*v)**.55 + .19*Math.exp(-(((v-.94)/.036)**2));
-      return v3(x,y,z+(z>3.5?raised:-raised));
-    },(u,v)=>[(endProfile[Math.round(u*(endProfile.length-1))][0]+100)/200,v]);
-    // The shoulder seam casts a narrow shadow; individual flax dashes skip at the ends.
-    stitchLine(unsigned, width-.88, -98.7, 98.7, -.015, .18, lineCord);
-    edgeWear(unsigned,isFront?19:73);
+    return geom;
   }
   function stitchLine(parent,x,ya,yb,z,r,material) {
     const positions=[], indices=[];
@@ -156,7 +163,7 @@ export function create(T, materials) {
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(positions,3));
     g.setIndex(indices);g.computeVertexNormals();
-    part(parent,'Recessed shoulder stitching',g,twoSided(material));
+    return part(parent,'Recessed shoulder stitching',g,twoSided(material));
   }
   function edgeWear(parent,seed) {
     const rand=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;};
@@ -174,18 +181,20 @@ export function create(T, materials) {
     }
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-    g.computeVertexNormals();part(parent,'Exposed cloth fibres at fore-edge',g,mat(0xffffff,{vertexColors:true,side:T.DoubleSide}));
+    g.computeVertexNormals();return part(parent,'Exposed cloth fibres at fore-edge',g,mat(0xffffff,{vertexColors:true,side:T.DoubleSide}));
   }
   casing(back,1,false);
   casing(front,-1,true);
   const pages=createLeaves(T, materials);
   back.add(pages.right);
   front.add(pages.left);
+  hideInMotion.push(...pages.changingDetail.rest);
+  showInMotion.push(...pages.changingDetail.motion);
   // Within the spread the pocket backs keep a little air between the leaves.
   // Beyond the pockets, the free ends settle against each other when closed.
   const paperCuts=[];
-  for(const half of [pages.left,pages.right]) half.traverse(object=>{
-    if(!['curved-ivory-endpaper','layered-cut-edges','pasted-spine-guard'].includes(object.name)) return;
+  for (const object of [...pages.changingDetail.rest,...pages.changingDetail.motion]) {
+    if(!['curved-ivory-endpaper','layered-cut-edges','pasted-spine-guard','turning-ivory-endpaper','turning-cut-edges'].includes(object.name)) continue;
     const geom=object.geometry,pos=geom.attributes.position;
     const rest=new Float32Array(pos.count), flex=new Float32Array(pos.count);
     for(let i=0;i<pos.count;i++){
@@ -197,24 +206,40 @@ export function create(T, materials) {
       const shoulder=ease(clamp((x-2.8)/8));
       flex[i]=max(end,fore)*shoulder*level**1.75*(13.35-max(10.95,z));
     }
-    paperCuts.push({geom,pos,rest,flex});
-  });
+    const normal = geom.attributes.normal;
+    paperCuts.push({object,geom,pos,rest,flex,normal,endNormals:[normal.array.slice()]});
+  }
   function settlePages(closed) {
-    for(const {geom,pos,rest,flex} of paperCuts){
+    for(const {object,geom,pos,rest,flex,normal,endNormals} of paperCuts){
+      if (!object.visible) continue;
       for(let i=0;i<pos.count;i++)pos.array[i*3+2]=rest[i]+closed*flex[i];
       pos.needsUpdate=true;
-      geom.computeVertexNormals();
+      const settled = endNormals[closed];
+      if (settled) {
+        normal.array.set(settled);
+        normal.needsUpdate = true;
+      } else {
+        geom.computeVertexNormals();
+        if (closed === 1) endNormals[1] = normal.array.slice();
+      }
     }
   }
   let phi = PI, shift = 0, release = 0, opening = 0;
-  const moving = [];
+  const delicateMotion = [];
+  const coarseMotion = [];
+  const commonMotion = [];
   function hinge(s,r) {
     const a=phi*s;
     return {x: -r*sin(a)+shift*s, z:axisZ-r*cos(a)};
   }
   function bendPiece(name,nv,material,sample,uv) {
     const surface=patch(root,name,32,nv,material,sample,uv,true);
-    moving.push(surface.redraw);
+    hideInMotion.push(surface.mesh);
+    delicateMotion.push(surface.redraw);
+    if (name !== 'Convex flexible spine' && name !== 'Hollow case lining' && name !== 'Linen gutter between the two pastedowns') return;
+    const coarse = patch(root,name + ' during motion',14,Math.max(2,Math.floor(nv / 3)),material,sample,uv,true);
+    showInMotion.push(coarse.mesh);
+    coarseMotion.push(coarse.redraw);
   }
   const spineRadius=radius+.46;
   for(const outside of [true,false]) {
@@ -246,7 +271,8 @@ export function create(T, materials) {
       for(let k=0;k<6;k++)stripeIndices.push(idx[offset+k]);
     }
     bands.mesh.geometry.setIndex(stripeIndices);
-    moving.push(bands.redraw);
+    hideInMotion.push(bands.mesh);
+    delicateMotion.push(bands.redraw);
   }
   bendPiece('Linen backing of sewn sections',8,twoSided(headCloth),(s,v)=>{
     const p=hinge(s,8.77);
@@ -312,15 +338,30 @@ export function create(T, materials) {
     surface.mesh.geometry.addGroup(0,2*row,1);
     surface.mesh.geometry.addGroup(2*row,11*row,0);
     surface.mesh.geometry.addGroup(13*row,(profile.length-14)*row,1);
-    moving.push(() => {
+    hideInMotion.push(surface.mesh);
+    delicateMotion.push(() => {
       samples.length = 0;
       surface.redraw();
+    });
+    const compactProfile = [0,2,3,7,11,12,14,16,17,18,20].map(index => profile[index]);
+    const compactTess = Math.round(tess * .46);
+    const sampled = [];
+    const coarse = patch(root,name + ' during motion',compactTess,compactProfile.length-1,beltMat,(u,v)=>{
+      const [q,h] = compactProfile[Math.round(v*(compactProfile.length-1))];
+      const index = Math.round(u * compactTess);
+      const center = sampled[index] ?? (sampled[index] = path(u));
+      return ribbonPoint(center,q,h+reinforcement(u)*clamp((h+.48)/1.03));
+    },(u,v)=>[u*length/145,1-(compactProfile[Math.round(v*(compactProfile.length-1))][0]+1)/2],true);
+    showInMotion.push(coarse.mesh);
+    coarseMotion.push(() => {
+      sampled.length = 0;
+      coarse.redraw();
     });
     for(const end of [0,1]){
       const cap=patch(root,'Cut end of woven tape',8,1,selvedge,(u,v)=>{
         return ribbonPoint(path(end),u*2-1,mix(-.48,.52+reinforcement(end)+.16*sin(PI*u),v));
       }, undefined, true);
-      moving.push(cap.redraw);
+      commonMotion.push(cap.redraw);
     }
     return ribbonPoint;
   }
@@ -341,7 +382,8 @@ export function create(T, materials) {
       for(let k=0;k<6;k++)picked.push(idx[offset+k]);
     }
     stitches.mesh.geometry.setIndex(picked);
-    moving.push(stitches.redraw);
+    hideInMotion.push(stitches.mesh);
+    delicateMotion.push(stitches.redraw);
   }
   // A quiet studio reflection gives the domed brass a readable bevel even
   // when the host scene uses only direct lighting.
@@ -386,24 +428,35 @@ export function create(T, materials) {
     [.05,.55],[3.92,.55],[4.20,.75],[4.18,.83],[3.84,.93],[1.88,.94],
     [1.53,1.10],[1.63,1.42],[1.9,1.51],[1.88,1.69],[1.50,1.84],[.1,1.86]
   ],socket);
+  const pocketsByPage = [...pages.left.children,...pages.right.children].filter(item => item.userData.pocketDetail);
   let lastSettle=-1;
-  function setOpen(value) {
+  let reducedDetail;
+  let pocketsVisible;
+  function setOpen(value, animating = false) {
     const t=clamp(Number(value)||0);
+    if (reducedDetail !== animating) {
+      reducedDetail = animating;
+      for (const mesh of hideInMotion) mesh.visible = !animating;
+      for (const mesh of showInMotion) mesh.visible = animating;
+      lastSettle = -1;
+    }
     release=tongueRelease(t);
-    opening=clamp((t-.12)/.88);
-    phi=PI*(1-opening);
-    shift=-10*ease(opening);
+    const casePose = frontCasePose(t);
+    ({opening, shift} = casePose);
+    phi = casePose.angle;
     const settle=1-ease(clamp(opening/.35));
     if(settle!==lastSettle){settlePages(settle);lastSettle=settle;}
     frontPivot.position.x=shift;
     frontPivot.rotation.y=phi;
-    for(const redraw of moving)redraw();
+    for(const redraw of animating ? coarseMotion : delicateMotion) redraw();
+    for(const redraw of commonMotion) redraw();
     const p=tonguePath(studT);
     button.position.set(p.x,p.y,p.z);
     button.rotation.y=Math.atan2(p.nx,p.nz);
-    const showInserts = t > .10;
-    for (const group of [pages.left, pages.right]) {
-      for (const item of group.children) if (item.isInstancedMesh || item.name.startsWith('slot-')) item.visible = showInserts;
+    const showInserts = t <= .10 ? 0 : animating ? 1 : 2;
+    if (showInserts !== pocketsVisible) {
+      pocketsVisible = showInserts;
+      for (const item of pocketsByPage) item.visible = showInserts === item.userData.pocketDetail;
     }
   }
   setOpen(0);

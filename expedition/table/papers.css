@@ -501,6 +501,7 @@
   transform-style: preserve-3d;
   --foldout-stock: #f1e4c7 url('../../assets/design/card-3d/studio-stock.webp') top left / 455px;
 }
+.table-paper--foldout[data-lower-folded] { height: var(--foldout-half); }
 
 .table-paper--foldout .table-paper-surface,
 .table-paper--foldout .foldout-lower {
@@ -520,13 +521,25 @@
   border-block-end: 0;
   transform: scaleX(var(--foldout-width-reveal, 1));
 }
+.table-paper--foldout[data-lower-folded] .table-paper-surface {
+  border-block-end: 1px solid #ae956c;
+  border-radius: 6px 8px 8px 6px;
+}
 
 .table-paper--foldout .table-paper-toolbar { padding-inline: 18px; }
+.table-paper--foldout .foldout-toggle {
+  position: relative;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.foldout-toggle::after { position: absolute; inset: -5px -2px; content: ''; }
+.foldout-toggle[aria-expanded='false'] { background: #f2e2bf; }
 .table-paper--foldout .table-paper-content { padding: 0 20px; }
 .foldout-copy { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; gap: 7px; padding-block-end: 5px; }
 .foldout-heading .reader-category span { margin-inline-start: 9px; color: #745d3f; }
 .table-paper--foldout .foldout-heading h2 { font-size: 38px; }
 .table-paper--foldout .foldout-heading .reader-summary { margin: 5px 0 0; font: 500 19px/1.17 Georgia, serif; }
+.foldout-heading .sheet-language-fallback { margin: 5px 0 0; }
 .foldout-diagram {
   min-height: 0;
   margin: 0;

@@ -42,6 +42,35 @@
   box-shadow: none;
 }
 .collection-book[data-webgl="true"] .collection-book-stock { visibility: hidden; }
+.collection-book[data-webgl="false"][data-book-moving] .collection-book-cover {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  transform-origin: left center;
+  transform: translateZ(var(--book-cover-rise, 0px)) rotateY(var(--book-fold-angle, 0deg));
+  transform-style: preserve-3d;
+}
+.collection-book[data-webgl="false"][data-book-moving] .collection-book-cover::before,
+.collection-book[data-webgl="false"][data-book-moving] .collection-book-cover::after {
+  position: absolute;
+  inset: -3px;
+  border: 3px solid #494332;
+  border-radius: 18px;
+  box-shadow: 0 6px 0 #a89470, 0 10px 8px #46392b70;
+  backface-visibility: hidden;
+  content: '';
+}
+.collection-book[data-webgl="false"][data-book-moving] .collection-book-cover::before {
+  background: #444733 url('collection-book-assets/cover.webp') center / 100% 100% no-repeat;
+}
+.collection-book[data-webgl="false"][data-book-moving] .collection-book-cover::after {
+  background: #eee0be url('../../assets/design/paper-fiber.webp');
+  transform: rotateY(180deg);
+}
+.collection-book[data-webgl="false"][data-book-moving] .collection-book-stock {
+  clip-path: inset(0 0 0 var(--book-flat-left-clip, 50%));
+}
+.collection-book[data-book-moving] .collection-book-pocket { visibility: hidden; }
 .collection-book-pocket {
   position: absolute;
   display: grid;

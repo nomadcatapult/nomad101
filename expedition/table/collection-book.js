@@ -141,6 +141,8 @@
     controls.append(row, details, hint, list);
 
     let state = { open:false, ids:[], page:0, pageCount:1, selected:null };
+    let progress = 0;
+    let moving = false;
     let focused = 0;
     const perPage = slots.length / 2;
     const columns = Math.sqrt(perPage);
@@ -276,15 +278,35 @@
       if (id) onWithdraw?.(id, state.selected);
     });
 
+    function presentPose() {
+      const {open, webgl} = state;
+      cover.hidden = webgl ? open || moving : progress === 1 && !moving;
+      spread.hidden = webgl ? !open : progress === 0 && !moving;
+      cover.inert = moving || open;
+      spread.inert = moving || !open;
+      root.toggleAttribute('data-book-moving', moving);
+      if (!webgl && moving) {
+        const opening = Math.max(0, (progress - .12) / .88);
+        root.style.setProperty('--book-fold-angle', `${-180 * opening}deg`);
+        root.style.setProperty('--book-flat-left-clip', `${(1 - opening) * 50}%`);
+      }
+    }
+
+    function setPose(value, animating) {
+      const changed = moving !== animating;
+      progress = value;
+      moving = animating;
+      if (changed || !state.webgl) presentPose();
+    }
+
     function render(nextState) {
       const wasOpen = state.open;
       state = {...state, ...nextState};
       const {open, ids, page, pageCount, hovered, selected, webgl, canPlace, articleOpen, carrying, extracting} = state;
       root.dataset.webgl = String(Boolean(webgl));
       root.toggleAttribute('data-open', open);
-      cover.hidden = open;
       cover.setAttribute('aria-expanded', String(open));
-      spread.hidden = !open;
+      presentPose();
       controls.hidden = !open;
       dock.toggleAttribute('data-book-selected', open);
       if (open !== wasOpen && dockSize) {
@@ -348,7 +370,7 @@
 
     render(state);
     return {
-      element:root, render, slotAt, rectForSlot,
+      element:root, render, setPose, slotAt, rectForSlot,
       containsPoint:(x, y) => hit(state.open ? spreadMarkers : coverMarkers, x, y),
       focusCover:() => cover.focus({preventScroll:true}),
       focusOpen() {
