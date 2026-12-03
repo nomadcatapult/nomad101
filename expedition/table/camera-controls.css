@@ -123,13 +123,12 @@
 }
 
 #zoom-percent {
-  position: absolute;
-  right: calc(100% + 10px);
-  top: var(--zoom-thumb);
-  transform: translateY(-50%);
-  color: #342819;
-  text-shadow: 0 0 3px #fff3da, 0 0 8px #fff5e2;
-  font: 600 .96rem/1 Georgia, serif;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  min-block-size: 18px;
+  color: inherit;
+  font: 650 .73rem/1 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
@@ -192,7 +191,6 @@
   }
 
   .zoom-track { height: clamp(42px, 13svh, 93px); }
-  #zoom-percent { right: calc(100% + 8px); font-size: .86rem; }
 
   .zoom-ruler .panel-handle, .toolbox .panel-handle {
     display: grid;
@@ -268,6 +266,11 @@
   .toolbox .toolbox-row button { min-height: 36px; padding-inline: 4px; font-size: .74rem; }
   .toolbox .salt-context button { min-height: 38px; }
   .toolbox:not(.is-panel-collapsed), .toolbox:not(.is-panel-collapsed):has(.selection-bar:not([hidden])) { max-width: calc(100vw - max(112px, 2 * var(--table-dock-safe))); }
+}
+
+@media (max-height: 360px) and (any-pointer: coarse), (max-height: 360px) and (max-width: 660px) {
+  .zoom-ruler button:not(.zoom-handle) { height: 35px; }
+  .zoom-track { height: 38px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

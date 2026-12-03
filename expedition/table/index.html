@@ -24,10 +24,10 @@
   <link rel="icon" href="../../assets/design/app/icon-192.png">
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
-  <link rel="stylesheet" href="table.css?v=world-map-v2">
+  <link rel="stylesheet" href="table.css?v=table-ui-hotfix1">
   <link rel="stylesheet" href="materials.css?v=stackload1">
-  <link rel="stylesheet" href="glass-overlay.css?v=tablefirst1">
-  <link rel="stylesheet" href="camera-controls.css?v=polish1">
+  <link rel="stylesheet" href="glass-overlay.css?v=table-ui-hotfix1">
+  <link rel="stylesheet" href="camera-controls.css?v=table-ui-hotfix1">
   <link rel="stylesheet" href="board-map.css?v=world-map-v2">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=current1">
@@ -59,7 +59,7 @@
   <script defer src="camera.js?v=world-map-v2"></script>
   <script defer src="salt-table.js?v=polish1"></script>
   <script defer src="navigation.js?v=locale1"></script>
-  <script defer src="table.js?v=world-map-v2"></script>
+  <script defer src="table.js?v=floor-overview1"></script>
 </head>
 <body>
   <header class="table-header">
@@ -173,7 +173,6 @@
       <span class="tool-icon" data-icon="zoom-in" aria-hidden="true"></span>
     </button>
     <div class="zoom-track">
-      <output id="zoom-percent" for="table-zoom" aria-hidden="true">100%</output>
       <input id="table-zoom" data-l10n-aria="table.zoom" type="range" min="0" max="1000" step="1" aria-label="Масштаб полотна" aria-describedby="zoom-pitch-label">
       <div class="zoom-marks" aria-hidden="true"></div>
     </div>
@@ -181,6 +180,7 @@
     <button type="button" class="zoom-step" data-zoom-step="out" data-l10n-aria="table.zoomOut" data-l10n-title="table.zoomOut" aria-label="Отдалить" title="Отдалить">
       <span class="tool-icon" data-icon="zoom-out" aria-hidden="true"></span>
     </button>
+    <output id="zoom-percent" for="table-zoom" aria-hidden="true">100%</output>
     <button type="button" class="zoom-mode" data-camera-mode="auto" aria-label="Вид сверху" aria-pressed="false" title="Выставить вид сверху и сбросить поворот">
       <span class="tool-icon" data-icon="camera-grid" aria-hidden="true"></span>
     </button>

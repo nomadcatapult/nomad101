@@ -16,12 +16,14 @@ const toolingShader = /* glsl */ `
     return exp(-offset * offset) * width / radius;
   }
 
-  vec2 studioImpression(vec2 position, vec2 pixelFootprint) {
+  vec2 studioImpression(vec2 position, vec2 pixelFootprint, bool sparse) {
     // The shared middle line separates the cards. The horizontal lines sit
     // half a cell away so Y=0 is the center of both neighboring squares.
     vec2 shiftedPosition = position - vec2(0., uStudioGrid * .5);
     vec2 line = floor(shiftedPosition / uStudioGrid + .5);
     vec2 distanceToLine = shiftedPosition - line * uStudioGrid;
+    // Beyond four effective profile radii the emboss cannot affect an 8-bit pixel.
+    if (sparse && all(greaterThan(abs(distanceToLine), 8. + 2. * pixelFootprint))) return vec2(0.);
     vec2 phase = studioFingerprint(line) * 6.2831853;
     vec2 along = position.yx;
     float toolingSpan = sqrt(max(1., uStudioGrid / 48.));
@@ -157,22 +159,22 @@ function setTexture(THREE, texture, width, height, unitsPerPixel, colorSpace) {
   return texture;
 }
 
-function studioEmboss(material, dimensions, grid, persistent, stockRate) {
+function studioEmboss(material, dimensions, grid, {persistent, stockRate, colorOnly = false}) {
   const tooling = {value: persistent ? 1 : 0};
   material.onBeforeCompile = shader => {
     shader.uniforms.uStudioTooling = tooling;
     shader.uniforms.uStudioGrid = {value: grid};
     shader.uniforms.uStudioPlane = {value: dimensions};
-    if (persistent) shader.uniforms.uStudioStockRate = {value: stockRate};
+    if (persistent && !colorOnly) shader.uniforms.uStudioStockRate = {value: stockRate};
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\nuniform vec2 uStudioPlane;\nvarying vec2 vStudioPosition;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvStudioPosition = (uv - .5) * uStudioPlane;');
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <bumpmap_pars_fragment>', `#include <bumpmap_pars_fragment>\n${toolingShader}${persistent ? tableStockShader : ''}`)
+      .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${toolingShader}${persistent && !colorOnly ? tableStockShader : ''}`)
       .replace('#include <map_fragment>', `
-        ${persistent ? `
+        ${persistent && !colorOnly ? `
         vec2 stockDx = dFdx(vStudioPosition);
         vec2 stockDy = dFdy(vStudioPosition);
         vec4 studioStockColor = studioTableStock(stockDx, stockDy);
@@ -185,7 +187,7 @@ function studioEmboss(material, dimensions, grid, persistent, stockRate) {
           vec2 dx = dFdx(vStudioPosition);
           vec2 dy = dFdy(vStudioPosition);
           vec2 footprint = sqrt(dx * dx + dy * dy);
-          studioRelief = studioImpression(vStudioPosition, footprint) * uStudioTooling;
+          studioRelief = studioImpression(vStudioPosition, footprint, ${colorOnly}) * uStudioTooling;
           diffuseColor.rgb *= 1. + studioRelief.y;
         }
       `)
@@ -205,7 +207,8 @@ function studioEmboss(material, dimensions, grid, persistent, stockRate) {
         `}
       `);
   };
-  material.customProgramCacheKey = () => persistent ? 'nomad-table-stock-1' : 'nomad-studio-paper-emboss-1';
+  material.customProgramCacheKey = () => colorOnly ? 'nomad-table-stock-ink-1'
+    : persistent ? 'nomad-table-stock-1' : 'nomad-studio-paper-emboss-1';
 
   return function setScale(zoom) {
     if (persistent || !Number.isFinite(zoom)) return;
@@ -214,12 +217,19 @@ function studioEmboss(material, dimensions, grid, persistent, stockRate) {
   };
 }
 
+export function makeStudioOverviewPaper(THREE, map, {width, height, grid}) {
+  // Match the lit stock's base tint with the table's fixed lights.
+  const material = new THREE.MeshBasicMaterial({color:0xf6edde, map, toneMapped:false});
+  studioEmboss(material, new THREE.Vector2(width, height), grid, {persistent:true, colorOnly:true});
+  return material;
+}
+
 export async function makeStudioPaper(THREE, {width = 2800, height = 2400, grid = 48, persistent = false} = {}) {
   const {texture, color, unitsPerPixel} = await loadStock(THREE);
   const map = setTexture(THREE, texture, width, height, unitsPerPixel, THREE.SRGBColorSpace);
   const bumpMap = setTexture(THREE, texture.clone(), width, height, unitsPerPixel, THREE.NoColorSpace);
   const material = new THREE.MeshStandardMaterial({color, map, bumpMap, bumpScale: .23, roughness: .91, metalness: 0});
   const stockRate = new THREE.Vector2(1 / (texture.image.width * unitsPerPixel), 1 / (texture.image.height * unitsPerPixel));
-  const setScale = studioEmboss(material, new THREE.Vector2(width, height), grid, persistent, stockRate);
+  const setScale = studioEmboss(material, new THREE.Vector2(width, height), grid, {persistent, stockRate});
   return {material, setScale};
 }

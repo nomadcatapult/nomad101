@@ -1,6 +1,6 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=locale1';
-import { makeStudioPaper } from '../card-3d/studio-paper.js';
+import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
 import { createNaclWorld } from './nacl-world.js';
@@ -76,12 +76,13 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
   const key = setupLighting(renderer, scene, mobile);
+  const floorStock = {width: floorSize, height: floorSize, grid: boardHeight / .66};
   let paper;
   let boards;
   let worldPaper;
   try {
     [paper, boards, worldPaper] = await Promise.all([
-      makeStudioPaper(THREE, {width: floorSize, height: floorSize, grid: boardHeight / .66, persistent: true}),
+      makeStudioPaper(THREE, {...floorStock, persistent: true}),
       createBoardMaterials(THREE, renderer),
       createWorldPaper(THREE, renderer),
       viewport.dataset.view === 'map' ? map.print.decode() : undefined,
@@ -96,7 +97,7 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
   const originUV = floorUV.array.slice();
   floor.receiveShadow = true;
   scene.add(floor);
-  const overviewStock = new THREE.MeshBasicMaterial({color:0xf0e4c9, map:paper.material.map, toneMapped:false});
+  const overviewStock = makeStudioOverviewPaper(THREE, paper.material.map, floorStock);
   const mapPaper = createMapPaper(renderer, mapRect, map, invalidate);
   scene.add(mapPaper.group);
   const vegetation = createVegetation3D(THREE);

@@ -8,6 +8,7 @@
 :root {
   color-scheme: light;
   --table-ink: #293a2d;
+  --substance-accent: #5b5277;
   font-family: 'Segoe UI', system-ui, sans-serif;
 }
 
@@ -112,7 +113,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .board-card[data-kind='bird'] { --ribbon: #365d6b; }
 .board-card[data-kind='technology'] { --ribbon: #8b4b32; }
-.board-card[data-kind='substance'] { --ribbon: #5b5277; }
+.board-card[data-kind='substance'] { --ribbon: var(--substance-accent); }
 .board-card[data-kind='substance'] .board-card-title { align-content: center; display: grid; }
 .board-card-formula { display: block; margin-top: 2px; font: 600 15px/1.1 Georgia, serif; }
 .board-card[data-journal='open'] { cursor: pointer; }

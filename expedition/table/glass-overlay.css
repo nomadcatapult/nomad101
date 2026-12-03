@@ -103,6 +103,23 @@
   --glass-rim: rgb(146 99 73 / .69);
 }
 
+.toolbox[data-kind='substance'] {
+  --glass-solid: #dbd3e2;
+  --glass-tint: rgb(219 211 226 / .78);
+  --glass-ink: #302638;
+  --glass-rim: rgb(91 82 119 / .62);
+  --glass-line: rgb(91 82 119 / .29);
+}
+
+@supports (color: color-mix(in srgb, black, white)) {
+  .toolbox[data-kind='substance'] {
+    --glass-solid: color-mix(in srgb, var(--substance-accent) 19%, #f9f1fb);
+    --glass-tint: color-mix(in srgb, var(--glass-solid) 78%, transparent);
+    --glass-rim: color-mix(in srgb, var(--substance-accent) 62%, transparent);
+    --glass-line: color-mix(in srgb, var(--substance-accent) 29%, transparent);
+  }
+}
+
 .toolbox:has(.selection-bar:not([hidden])) {
   width: min(734px, calc(100vw - 24px));
 }

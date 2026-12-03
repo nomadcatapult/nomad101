@@ -2084,7 +2084,7 @@
   const awaitingWebGL = () => startupPage.dataset.tableStartup === 'pending';
   if (awaitingWebGL()) {
     window.addEventListener('nomad-table-startup-timeout', restoreFlatTable, {once: true});
-    import('./table-render.js?v=world-map-v2').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=floor-overview1').then(async ({ makeTableRenderer }) => {
       if (!awaitingWebGL()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, map, mapRect, onUnavailable: restoreFlatTable,
