@@ -78,6 +78,7 @@
 .salt-actions button:is(:hover, :focus-visible), .salt-note button:is(:hover, :focus-visible) { background: #ead8ae; }
 .salt-note button[aria-pressed='true'] { background: #e6c69d; border-color: #965e3e; color: #582e21; }
 .salt-note {
+  pointer-events: auto;
   width: min(320px, 100%);
   padding: 12px 14px 13px;
   background: #fbf1d7 url('../../assets/design/paper-fiber.webp') center / 450px;
@@ -133,6 +134,7 @@
     max-height: min(180px, 26svh);
     overflow: auto;
     overscroll-behavior: contain;
+    touch-action: pan-y;
     font-size: 12px;
   }
   .salt-note h2 { font-size: 16px; margin-top: 5px; }

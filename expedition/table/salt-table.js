@@ -87,9 +87,9 @@
       <button type="button" data-salt-action="pack">Сложить пруды</button>
       <button type="button" data-salt-action="article">К статье</button>
       <button type="button" data-salt-action="back">К прудам</button>
-    </div><article class="salt-note" hidden>
+    </div><article class="salt-note" aria-labelledby="salt-note-title" tabindex="0" data-board-interactive hidden>
       <div class="salt-note-steps" aria-label="Этапы получения соли"></div>
-      <h2></h2><p></p><p class="salt-note-detail"></p>
+      <h2 id="salt-note-title"></h2><p></p><p class="salt-note-detail"></p>
       <a class="salt-chemistry-link" href="../../chemistry/index.html#sodium-chloride" hidden>Хлорид натрия (NaCl)</a>
       <a href="../../cards/sea-salt/sources.html">Источники схемы</a>
     </article>`;

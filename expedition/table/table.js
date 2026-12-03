@@ -900,6 +900,8 @@
   function scenePoint(event) { return { x: event.clientX, y: event.clientY }; }
 
   viewport.addEventListener('wheel', event => {
+    const saltNote = event.target.closest('.salt-note');
+    if (saltNote && saltNote.scrollHeight > saltNote.clientHeight) return;
     event.preventDefault();
     pointer = scenePoint(event);
     if (event.shiftKey && showStack(pointer, event.deltaY >= 0 ? 1 : -1)) return;
@@ -1256,6 +1258,7 @@
     }
     const step = { ArrowLeft: [56, 0], ArrowRight: [-56, 0], ArrowUp: [0, 56], ArrowDown: [0, -56] }[event.key];
     if (step) {
+      if (event.target.closest('.salt-note')) return;
       event.preventDefault();
       const card = cards.find(item => item.id === event.target.dataset.card);
       if (card && !openPaper) {
