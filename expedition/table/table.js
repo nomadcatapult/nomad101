@@ -19,6 +19,8 @@
   const journalSlider = $('[data-journal-slider]');
   const toolbox = $('#table-toolbox');
   const catalog = $('#table-catalog');
+  const catalogGroup = $('#catalog-group');
+  const collectionGroups = new Map(window.NOMAD_CONTENT.groups.map(group => [group.id, group]));
   const gestureHelp = $('#gesture-details');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const mapRect = { x: 1060, y: -680, width: 2700, height: 1520 };
@@ -131,7 +133,7 @@
   const camera = window.NomadTableCamera.create(world, ground, viewport, motion, showZoom);
   const mapSheet = $('#map-sheet');
   Object.assign(mapSheet.style, { left: `${mapRect.x}px`, top: `${mapRect.y}px`, width: `${mapRect.width}px`, height: `${mapRect.height}px` });
-  const map = window.NomadTableMap.mount(mapSheet, { onAmed: () => openCatalog('amed'), onLayer: toggleRange });
+  const map = window.NomadTableMap.mount(mapSheet, { onAmed: () => navigation.open('amed'), onLayer: toggleRange });
   const physics = window.NomadTablePhysics.create({ cards, onChange: drawCards, onSettled: savePositions });
   const vegetation = window.NomadTableVegetation.mount(plantLayer);
   salt = window.NomadSaltTable?.mount({
@@ -147,6 +149,7 @@
   });
   const amed = new Set(['coconut', 'sea-salt', ...window.NOMAD_CONTENT.groups
     .filter(group => group.id === 'amed' || group.id === 'amed-birds').flatMap(group => group.articleIds)]);
+  const navigation = window.NomadTableNavigation.create({captureScene, showScene: showRouteScene, showOverlay: showCatalog});
 
   function thumb(id) { return `../../assets/thumbs/${id}.jpg`; }
 
@@ -771,12 +774,6 @@
       notice('Карточка закреплена. Соляные пруды открыты.');
     }
     setView('salt');
-    const locator = new URL(location.href);
-    if (locator.searchParams.get('scene') !== salt.id) {
-      locator.searchParams.set('scene', salt.id);
-      locator.searchParams.delete('card');
-      try { history.replaceState(history.state, '', locator); } catch { /* Direct file preview. */ }
-    }
     const frame = visibleFrame();
     camera.fly(camera.fit(salt.focusRect(card), frame, compact() ? .85 : 1.16), duration);
     if (focus) salt.focus(salt.state?.mode === 'pinned' ? 'carry' : salt.state?.mode === 'away' ? 'return' : 'pin');
@@ -927,6 +924,26 @@
     });
   }
 
+  function mountSheet(mode, article, origin) {
+    const panel = window.NomadTablePapers.open(paperLayer, {
+      article, mode, ...origin, compact: compact(), articles,
+      onOpenArticle: id => {
+        const card = getCard(id, true);
+        if (!card) return;
+        select(card);
+        requestPaper('article');
+      },
+      onShowMap: id => {
+        navigation.go({view: 'map', card: id});
+      },
+      onClose: () => closeStudyPaper(panel),
+      onLayout: syncPaper,
+      onFocus: paperFocus,
+    });
+    if (panel) Object.assign(panel, { mode, id: article.id, origin });
+    return panel;
+  }
+
   function paper(mode, article) {
     if (!selected || (mode === 'tree' && !byId.get(selected.id).taxonomy?.family)) return;
     const existing = mode === 'article' && journals.get(article.id);
@@ -936,22 +953,7 @@
     } else discardPaper(openPaper);
     discardPaper(foldingPaper);
     const below = mode === 'article' && viewport.clientWidth <= 660 && viewport.clientWidth < viewport.clientHeight;
-    const panel = existing || window.NomadTablePapers.open(paperLayer, {
-      article, mode, x: selected.x, y: selected.y, compact: compact(), below, articles,
-      onOpenArticle: id => {
-        const card = getCard(id, true);
-        if (!card) return;
-        select(card);
-        requestPaper('article');
-      },
-      onShowMap: id => {
-        select(getCard(id));
-        flight('map');
-      },
-      onClose: () => closeStudyPaper(panel),
-      onLayout: syncPaper,
-      onFocus: paperFocus,
-    });
+    const panel = existing || mountSheet(mode, article, { x: selected.x, y: selected.y, below });
     if (!panel) return;
     openPaper = Object.assign(panel, { mode, id: article.id, backToSalt: returnToSalt });
     if (mode === 'article') journals.set(article.id, panel);
@@ -979,6 +981,49 @@
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
     }
+  }
+
+  function captureScene() {
+    return {pose: {...camera.pose}, view, flatView, selected: selected?.id, active: openPaper?.id,
+      journals: [...journals.values()].filter(panel => !panel.element.hidden)
+        .map(panel => ({id: panel.id, origin: panel.origin, backToSalt: panel.backToSalt}))};
+  }
+
+  function showRouteScene(route, saved, initial = false) {
+    if (saved && ['desk', 'free', 'map', 'salt', 'paper'].includes(saved.view)
+      && ['x','y','zoom','zoomTilt','side','manualPitch','roll'].every(key => Number.isFinite(saved.pose?.[key]))
+      && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
+      select(byId.has(saved.selected) ? getCard(saved.selected) : undefined);
+      if (flatView !== Boolean(saved.flatView)) setCameraMode(Boolean(saved.flatView));
+      camera.stop();
+      camera.set(saved.pose);
+      setView(saved.view);
+      if (initial && Array.isArray(saved.journals)) {
+        Promise.all(saved.journals.filter(item => byId.has(item.id) && [item.origin?.x, item.origin?.y].every(Number.isFinite))
+          .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null)))
+          .then(entries => {
+            for (const entry of entries) {
+              if (!entry || journals.has(entry.item.id)) continue;
+              const panel = mountSheet('article', entry.article, entry.item.origin);
+              if (!panel) continue;
+              panel.backToSalt = Boolean(entry.item.backToSalt);
+              journals.set(panel.id, panel);
+              if (!openPaper && panel.id === saved.active) openPaper = panel;
+            }
+            drawCards();
+            setView(view);
+          });
+      }
+      return;
+    }
+    if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial);
+    else if (route.view === 'map') {
+      if (byId.has(route.card)) select(getCard(route.card));
+      flight('map', initial ? 0 : undefined);
+    } else if (byId.has(route.card)) {
+      if (initial) flight('desk', 0);
+      goToCard(route.card);
+    } else flight('desk', initial ? 0 : undefined);
   }
 
   function foldPaper(focusCard, panel = openPaper) {
@@ -1399,10 +1444,12 @@
   function listCatalog() {
     const query = $('#catalog-query').value.trim().toLowerCase().replaceAll('ё', 'е');
     const category = $('#catalog-filter').value;
+    const group = collectionGroups.get(catalogGroup.value);
     const results = articles.filter(article => {
       const text = [article.title, article.english, article.indonesian, article.scientific].join(' ').toLowerCase().replaceAll('ё', 'е');
       return (catalogMode !== 'mine' || mine(article.id)) && (catalogMode !== 'amed' || amed.has(article.id))
-        && (!category || category === article.type) && query.split(/\s+/).every(word => text.includes(word));
+        && (!category || category === article.type) && (!group || group.articleIds.includes(article.id))
+        && query.split(/\s+/).every(word => text.includes(word));
     });
     $('#catalog-status').textContent = results.length ? `Карточек: ${results.length}` : catalogMode === 'mine' && !query
       ? 'Карточка появится здесь, когда свернёшь её статью.' : 'Карточек по этому запросу нет.';
@@ -1411,39 +1458,57 @@
       <small>${escape(article.scientific || titleOf[article.type])}</small></span><span aria-hidden="true">↗</span></button></li>`).join('');
   }
 
-  function openCatalog(mode) {
-    catalogMode = mode;
-    $('#catalog-title').textContent = { mine: 'Моя коллекция', amed: 'Карточки Амеда', all: 'Найти карточку' }[mode];
-    $('#catalog-query').value = '';
-    $('#catalog-filter').value = '';
+  function showCatalog(route) {
+    if (!route.panel) {
+      if (catalog.open) {
+        catalog.close();
+        if (document.activeElement === document.body) viewport.focus({preventScroll: true});
+      }
+      return;
+    }
+    catalogMode = route.panel;
+    const heading = $('#catalog-title');
+    const query = $('#catalog-query');
+    heading.textContent = { mine: 'Моя коллекция', amed: 'Карточки Амеда', collection: 'Коллекция', search: 'Найти карточку' }[route.panel];
+    query.value = route.q;
+    $('#catalog-filter').value = route.kind;
+    catalogGroup.value = route.group;
     listCatalog();
-    catalog.showModal();
-    $('#catalog-query').focus();
+    if (!catalog.open) catalog.showModal();
+    (route.panel === 'search' ? query : heading).focus({preventScroll: true});
+  }
+
+  function refineCatalog() {
+    navigation.refine({q: $('#catalog-query').value, kind: $('#catalog-filter').value, group: catalogGroup.value});
+    listCatalog();
   }
 
   document.addEventListener('click', event => {
+    if (event.target.closest('[data-table-home]') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      navigation.go({view: 'desk'});
+      return;
+    }
     const button = event.target.closest('button');
     if (!button) return;
     if (event.detail && button.dataset.tab && handledPointer?.tab && performance.now() - handledPointer.time < 450
       && Math.hypot(event.clientX - handledPointer.x, event.clientY - handledPointer.y) < 14) return;
     const { flight: next, paper: mode, layer, catalog: list, find, card } = button.dataset;
-    if (next) flight(next);
+    if (next) navigation.go({view: next, card: next === 'map' ? selected?.id : undefined});
     else if (mode) {
       if (mode === 'article' && selected?.id === salt?.id && view === 'salt') returnToSalt = true;
       requestPaper(mode);
     } else if (button.hasAttribute('data-collapse')) closeStudyPaper();
-    else if (button.hasAttribute('data-salt-open')) openSalt();
+    else if (button.hasAttribute('data-salt-open')) navigation.go({scene: salt.id});
     else if (button.hasAttribute('data-align')) alignCard(selected);
     else if (layer) toggleRange(layer);
-    else if (list) openCatalog(list);
-    else if (find) {
-      catalog.close();
-      goToCard(find);
-    } else if (button.hasAttribute('data-catalog-close')) catalog.close();
+    else if (list) navigation.open(list);
+    else if (find) navigation.go({card: find});
+    else if (button.hasAttribute('data-catalog-close')) navigation.close();
     else if (button.hasAttribute('data-random')) {
       const pool = articles.filter(article => !mine(article.id));
       const choices = pool.length ? pool : articles;
-      goToCard(choices[Math.floor(Math.random() * choices.length)].id);
+      navigation.go({card: choices[Math.floor(Math.random() * choices.length)].id});
     } else if (card) {
       // Touch browsers can deliver a retargeted click without the expected capture sequence.
       const fromHandledPointer = event.detail && handledPointer && performance.now() - handledPointer.time < 450
@@ -1503,13 +1568,16 @@
       event.preventDefault();
       const factor = event.key === '+' || event.key === '=' ? 1.2 : 1 / 1.2;
       zoomCentered(camera.pose.zoom * factor);
-    } else if (event.key === '0') flight('desk');
+    } else if (event.key === '0') navigation.go({view: 'desk'});
   });
 
   document.addEventListener('keyup', event => { if (event.key === 'Shift') clearStack(); });
   window.addEventListener('blur', clearStack);
-  $('#catalog-query').addEventListener('input', listCatalog);
-  $('#catalog-filter').addEventListener('change', listCatalog);
+  $('#catalog-query').addEventListener('input', refineCatalog);
+  $('#catalog-filter').addEventListener('change', refineCatalog);
+  catalogGroup.addEventListener('change', refineCatalog);
+  for (const {id, title} of collectionGroups.values()) catalogGroup.append(new Option(title, id));
+  catalog.addEventListener('cancel', event => { event.preventDefault(); navigation.close(); });
   $('#catalog-query').addEventListener('keydown', event => { if (event.key === 'Enter') $('#catalog-results button')?.click(); });
   zoomRange.addEventListener('input', () => zoomCentered(minZoom * Math.exp(Number(zoomRange.value) * zoomSpan / 1000)));
   zoomIn.addEventListener('click', () => zoomCentered(camera.pose.zoom * 1.2));
@@ -1533,12 +1601,7 @@
   setupFullscreen();
   restoreCards();
   announceStatus();
-  const startup = new URLSearchParams(location.search);
-  if (salt && startup.get('scene') === salt.id && byId.has(salt.id)) openSalt(!salt.state, 0, false);
-  else {
-    flight(startup.get('view') === 'map' ? 'map' : 'desk', 0);
-    if (byId.has(startup.get('card'))) goToCard(startup.get('card'));
-  }
+  navigation.start();
   new ResizeObserver(camera.resize).observe(viewport);
 
   function restoreFlatTable() {

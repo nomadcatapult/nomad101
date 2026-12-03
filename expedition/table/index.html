@@ -8,9 +8,9 @@
   <link rel="icon" href="../../assets/design/app/icon-192.png">
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
-  <link rel="stylesheet" href="table.css?v=journal1">
+  <link rel="stylesheet" href="table.css?v=tablefirst1">
   <link rel="stylesheet" href="materials.css?v=polish1">
-  <link rel="stylesheet" href="glass-overlay.css?v=polish1">
+  <link rel="stylesheet" href="glass-overlay.css?v=tablefirst1">
   <link rel="stylesheet" href="camera-controls.css?v=polish1">
   <link rel="stylesheet" href="board-map.css">
   <link rel="stylesheet" href="vegetation.css">
@@ -32,11 +32,12 @@
   <script defer src="surface-orientation.js"></script>
   <script defer src="camera.js?v=polish1"></script>
   <script defer src="salt-table.js?v=polish1"></script>
-  <script defer src="table.js?v=journal1"></script>
+  <script defer src="navigation.js?v=tablefirst1"></script>
+  <script defer src="table.js?v=tablefirst1"></script>
 </head>
 <body>
   <header class="table-header">
-    <a href="../../index.html" class="table-brand" aria-label="Nomad101, открыть справочник"><span class="table-compass" aria-hidden="true"></span>Nomad<b>101</b></a>
+    <a href="../../index.html" class="table-brand" data-table-home aria-label="Nomad101, к столу"><span class="table-compass" aria-hidden="true"></span>Nomad<b>101</b></a>
     <h1>Стол коллекционера</h1>
   </header>
 
@@ -133,8 +134,8 @@
     <nav class="toolbox-row" id="dock-navigation" aria-label="Навигация по столу">
       <button type="button" data-flight="desk" aria-pressed="true" title="Стол"><span class="tool-icon" data-icon="desk" aria-hidden="true"></span><span class="tool-caption">Стол</span></button>
       <button type="button" data-flight="map" aria-pressed="false" title="Карта мира"><span class="tool-icon" data-icon="map" aria-hidden="true"></span><span class="tool-caption">Карта мира</span></button>
-      <button type="button" data-catalog="all" title="Поиск"><span class="tool-icon" data-icon="search" aria-hidden="true"></span><span class="tool-caption">Поиск</span></button>
-      <button type="button" class="random-button" data-random aria-label="Наудачу, случайная карточка" title="Случайная карточка"><span class="tool-icon" data-icon="random" aria-hidden="true"></span><span class="tool-caption">Наудачу</span></button>
+      <button type="button" data-catalog="collection" title="Коллекция"><span class="tool-icon" data-icon="desk" aria-hidden="true"></span><span class="tool-caption">Коллекция</span></button>
+      <button type="button" data-catalog="search" title="Поиск"><span class="tool-icon" data-icon="search" aria-hidden="true"></span><span class="tool-caption">Поиск</span></button>
       <button type="button" data-catalog="mine" title="Моя коллекция"><span class="tool-icon" data-icon="mine" aria-hidden="true"></span><span class="tool-caption">Мои</span><strong id="my-count">0</strong></button>
       <button type="button" data-gesture-help aria-haspopup="dialog" aria-controls="gesture-details" title="Жесты"><span class="tool-icon" data-icon="help" aria-hidden="true"></span><span class="tool-caption">Жесты</span></button>
     </nav>
@@ -142,12 +143,16 @@
 
   <p class="table-status" id="table-status" role="status"></p>
   <dialog id="table-catalog" aria-labelledby="catalog-title">
-    <header><h2 id="catalog-title">Найти карточку</h2><button type="button" data-catalog-close aria-label="Закрыть поиск">×</button></header>
+    <header><h2 id="catalog-title" tabindex="-1">Найти карточку</h2><button type="button" data-catalog-close aria-label="Вернуться к столу">×</button></header>
     <input type="search" id="catalog-query" aria-label="Название карточки" placeholder="Например, пальма или kelapa" autocomplete="off">
     <label for="catalog-filter">Категория</label>
     <select id="catalog-filter"><option value="">Все</option><option value="resource">Растения</option><option value="bird">Птицы</option><option value="technology">Технологии</option></select>
+    <label for="catalog-group">Подборка</label>
+    <select id="catalog-group"><option value="">Все</option></select>
+    <button type="button" data-random>Наудачу</button>
     <p id="catalog-status" role="status"></p>
     <ul id="catalog-results"></ul>
   </dialog>
+  <noscript><p class="table-noscript"><a href="../../index.html#catalog">Открыть список статей</a></p></noscript>
 </body>
 </html>

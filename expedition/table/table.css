@@ -179,6 +179,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 #table-catalog header button { width: 39px; padding: 0; font-size: 1.3rem; }
 #table-catalog input { display: block; width: 100%; min-height: 44px; margin: 12px 0 9px; padding: 7px 9px; }
 #table-catalog label, #table-catalog select, #catalog-status { font-size: .8rem; }
+#table-catalog [data-random] { padding: 0 8px; font-size: .8rem; }
+.table-noscript { position: fixed; top: 75px; left: 18px; z-index: 9; padding: 12px; background: #fcf3dd; }
 #catalog-status { color: #5d503a; }
 #catalog-results { margin: 0; padding: 0; list-style: none; }
 #catalog-results button { display: grid; grid-template-columns: 46px minmax(0, 1fr) 16px; align-items: center; gap: 9px; width: 100%; padding: 7px; border: 0; border-top: 1px solid #bdab8575; background: transparent; text-align: left; }

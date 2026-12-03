@@ -249,7 +249,7 @@
 
   .toolbox .toolbox-row {
     display: grid;
-    grid-template-columns: .86fr 1.22fr .92fr 1fr .83fr .87fr;
+    grid-template-columns: .76fr 1.22fr 1.13fr .86fr .80fr .86fr;
   }
 
   .toolbox .toolbox-row button {

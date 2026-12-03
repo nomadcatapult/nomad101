@@ -1,0 +1,90 @@
+'use strict';
+
+(() => {
+  const scenes = ['view', 'scene', 'card'];
+  const overlay = ['panel', 'q', 'kind', 'group'];
+  const fields = [...scenes, ...overlay];
+  const panels = new Set(['collection', 'search', 'mine', 'amed']);
+
+  function read() {
+    const params = new URLSearchParams(location.search);
+    const result = Object.fromEntries(fields.map(field => [field, params.get(field) || '']));
+    if (!panels.has(result.panel)) for (const field of overlay) result[field] = '';
+    return result;
+  }
+
+  function create({captureScene, showScene, showOverlay}) {
+    let route = read();
+    const stateKey = 'nomadTableNavigation';
+    const state = () => history.state?.[stateKey];
+
+    function write(method, next, record) {
+      // Local files can replace history at the same pathname. Browser settings may deny it.
+      const url = new URL(location.href);
+      for (const key of fields) {
+        if (next[key]) url.searchParams.set(key, next[key]);
+        else url.searchParams.delete(key);
+      }
+      try {
+        history[method]({ ...history.state, [stateKey]: record }, '', url);
+        return true;
+      } catch { return false; }
+    }
+
+    function persist() {
+      write('replaceState', route, { parent: state()?.parent ?? false, scene: captureScene() });
+    }
+
+    function transition(next, saved, changeScene) {
+      const changed = scenes.some(key => next[key] !== route[key]);
+      route = next;
+      if (!next.panel) showOverlay(next);
+      if (changeScene || changed) showScene(next, saved);
+      if (next.panel) showOverlay(next);
+    }
+
+    function move(next, method, parent, changeScene = false) {
+      const snapshot = captureScene();
+      if (method === 'pushState') persist();
+      write(method, next, {parent, scene: changeScene ? undefined : snapshot});
+      transition(next, undefined, changeScene);
+    }
+
+    function withScene(next) {
+      return Object.fromEntries(fields.map(key => [key, scenes.includes(key) ? next[key] || '' : '']));
+    }
+
+    function start() {
+      const saved = state();
+      showScene(route, saved?.scene, true);
+      if (route.panel && !saved?.parent) {
+        write('replaceState', withScene(route), {parent: false, scene: captureScene()});
+        write('pushState', route, {parent: true, scene: captureScene()});
+      }
+      showOverlay(route);
+      addEventListener('popstate', () => transition(read(), state()?.scene));
+      addEventListener('pagehide', persist);
+    }
+
+    return {
+      start,
+      open(panel) {
+        if (!panels.has(panel) || route.panel === panel) return;
+        move({...route, panel, q: '', kind: '', group: ''}, 'pushState', true);
+      },
+      close() {
+        if (!route.panel) return;
+        if (state()?.parent) history.back();
+        else move(withScene(route), 'replaceState', false);
+      },
+      refine(filters) {
+        if (!route.panel) return;
+        route = {...route, ...filters};
+        persist();
+      },
+      go(destination) { move(withScene(destination), 'pushState', false, true); },
+    };
+  }
+
+  window.NomadTableNavigation = {create};
+})();

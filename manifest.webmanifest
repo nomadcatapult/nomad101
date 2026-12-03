@@ -3,7 +3,7 @@
   "name": "Nomad101 — Энциклопедия знаний",
   "short_name": "Nomad101",
   "lang": "ru",
-  "start_url": "./",
+  "start_url": "./expedition/table/",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f4ead9",
