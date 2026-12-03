@@ -401,12 +401,9 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
         minY = Math.min(minY, -y - scale * 3); maxY = Math.max(maxY, -y + scale * 3);
       }
     }
-    let span = 800;
-    if (minX === Infinity) receiver.copy(target);
-    else {
-      receiver.set((minX + maxX) * .5, (minY + maxY) * .5, 0);
-      span = Math.max(span, Math.hypot(maxX - minX, maxY - minY) + 500);
-    }
+    if (minX === Infinity) return;
+    receiver.set((minX + maxX) * .5, (minY + maxY) * .5, 0);
+    const span = Math.max(800, Math.hypot(maxX - minX, maxY - minY) + 500);
     const snap = span / key.shadow.mapSize.x;
     receiver.x = Math.round(receiver.x / snap) * snap;
     receiver.y = Math.round(receiver.y / snap) * snap;

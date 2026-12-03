@@ -1,7 +1,8 @@
 'use strict';
 
 (() => {
-  const articleWidth = 640;
+  const articleWidth = 560;
+  const articleHeight = 350;
   const branchWidth = 680;
   const compactWidth = 360;
   const cardHalfWidth = 95;
@@ -69,6 +70,88 @@
     return content;
   }
 
+  function assembleArticle(content, article, toolbar) {
+    const heading = content.querySelector('.reader-heading');
+    const summary = content.querySelector('.reader-summary');
+    const copy = content.querySelector('.reader-copy');
+    const chooser = content.querySelector('.plant-depth-choice');
+    const range = content.querySelector('.table-paper-map');
+    const related = [...copy.querySelectorAll(':scope > .table-paper-relatives, :scope > .reader-sources')];
+    const reading = document.createElement('div');
+    reading.className = 'sheet-reading';
+    reading.tabIndex = 0;
+    reading.setAttribute('aria-label', 'Содержимое листа');
+    const navigation = document.createElement('nav');
+    navigation.className = 'sheet-navigation';
+    navigation.setAttribute('aria-label', 'Разделы листа');
+    const sections = new Map();
+    function switchTo(id) {
+      for (const [key, {panel, button}] of sections) {
+        panel.hidden = key !== id;
+        button.setAttribute('aria-pressed', String(key === id));
+      }
+      reading.scrollTop = 0;
+    }
+    function register(id, title, nodes) {
+      const panel = document.createElement('section');
+      panel.dataset.sheetPanel = id;
+      panel.className = 'reader-copy';
+      panel.append(...nodes);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.sheetSection = id;
+      button.textContent = title;
+      button.addEventListener('click', () => switchTo(id));
+      reading.append(panel);
+      navigation.append(button);
+      sections.set(id, {panel, button});
+      return sections.get(id);
+    }
+
+    const overview = document.createElement('div');
+    overview.className = 'sheet-overview';
+    const introduction = document.createElement('div');
+    const levelLabel = heading.querySelector('.plant-depth-label');
+    if (levelLabel) introduction.append(levelLabel);
+    if (summary) introduction.append(summary);
+    overview.append(introduction);
+    if (article.images?.[0]) {
+      const image = document.createElement('img');
+      image.src = new URL(article.images[0], new URL('../../', location.href)).href;
+      image.alt = `Иллюстрация · ${article.title}`;
+      image.decoding = 'async';
+      overview.append(image);
+    }
+    register('overview', 'Обзор', [overview]);
+    if (range && !range.closest('[data-depth-level]')) related.unshift(range);
+    if (related.length) register('links', 'Связи', related);
+    const details = register('details', article.type === 'technology' ? 'Процесс' : 'Детали', [...copy.children]);
+    if (sections.has('links')) navigation.append(sections.get('links').button);
+
+    if (chooser) {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', 'Глубина статьи');
+      select.dataset.depthSelect = '';
+      for (const input of chooser.querySelectorAll('input[type="radio"]')) {
+        const number = input.value;
+        const name = input.nextElementSibling.textContent.trim().slice(number.length).trim();
+        select.add(new Option(`Уровень ${number} · ${name}`, number, input.defaultChecked, input.checked));
+      }
+      chooser.replaceChildren(select);
+      toolbar.prepend(chooser);
+      const syncDepth = () => {
+        details.button.hidden = !Number(select.value);
+        if (details.button.hidden && !details.panel.hidden) switchTo('overview');
+      };
+      select.addEventListener('change', syncDepth);
+      syncDepth();
+    }
+    copy.remove();
+    content.append(reading, navigation);
+    switchTo('overview');
+    for (const control of reading.querySelectorAll('[data-paper-control]')) control.removeAttribute('data-paper-control');
+  }
+
   function plantBranch(article, articles, canOpen) {
     const chosen = article.taxonomy;
     const species = articles.filter((entry) => entry.type === 'resource' && entry.taxonomy?.order === chosen.order);
@@ -123,12 +206,13 @@
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
 
     const branch = mode === 'tree';
-    const width = compact ? compactWidth : branch ? branchWidth : articleWidth;
-    const top = compact ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight;
-    const left = compact ? x - width / 2 : x + cardHalfWidth - cardOverlap;
-    const anchor = compact ? { x, y: top } : { x: left, y: top + cardHalfHeight };
+    const stackBranch = branch && compact;
+    const width = branch ? (stackBranch ? compactWidth : branchWidth) : articleWidth;
+    const top = stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight;
+    const left = stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13);
+    const anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
     const paper = document.createElement('section');
-    paper.className = `table-paper table-paper--${mode}${compact ? ' table-paper--compact' : ''}`;
+    paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}`;
     paper.setAttribute('aria-labelledby', 'table-paper-heading');
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
     paper.innerHTML = `<div class="table-paper-surface">
@@ -140,8 +224,13 @@
     </div>`;
     const content = paper.querySelector('.table-paper-content');
     if (branch) content.innerHTML = plantBranch(article, articles, Boolean(onOpenArticle));
-    else content.append(read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle)));
-    window.NomadPlantDepth?.bind(content, article.id);
+    else {
+      paper.style.setProperty('--sheet-height', `${articleHeight}px`);
+      const reader = read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
+      assembleArticle(reader, article, paper.querySelector('.table-paper-toolbar'));
+      content.append(reader);
+      window.NomadPlantDepth?.bind(paper, article.id);
+    }
 
     paper.querySelector('[data-paper-close]').addEventListener('click', () => onClose ? onClose() : dispose());
     paper.querySelector('[data-paper-map]')?.addEventListener('click', () => onShowMap?.(article.id));
@@ -155,10 +244,10 @@
     let progress = 1;
     const controlNodes = [...paper.querySelectorAll('[data-paper-control]')];
     const sheetBounds = () => ({ x: left, y: top, width, height });
-    const entryBounds = () => ({ x: left, y: top, width, height: Math.min(height, compact ? 470 : 515) });
+    const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : height });
 
     function layout() {
-      return { id: article.id, mode, compact, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
+      return { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
         anchor, progress, controls, elevation };
     }
 

@@ -46,6 +46,8 @@
   const zoomRuler = $('.zoom-ruler');
   const cameraMode = $('[data-camera-mode]');
   const touchOrbitButton = $('[data-touch-orbit]');
+  const fullscreenButton = $('[data-fullscreen]');
+  const mobileControls = matchMedia('(max-width: 660px), (any-pointer: coarse) and (max-height: 500px)');
   const seeds = [
     ['ornate-sunbird', -410, 12], ['palmyra-palm', -197, 44],
     ['coconut', -114, -45], ['foxtail-palm', -21, 52],
@@ -68,6 +70,9 @@
     'glass-close': 'm10 7-5 5 5 5m-5-5h14m1-6.5v13',
     salt: 'm3 8 9-4 9 4-9 4-9-4zm0 4 9 4 9-4M3 16l9 4 9-4',
     orbit: 'M19.8 10a8 8 0 1 0-1.6 7.3M20 5v5h-5M12 10v4m-2-2h4',
+    chevron: 'm9 5 7 7-7 7',
+    fullscreen: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+    'fullscreen-exit': 'M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5',
   };
 
   let selected;
@@ -92,6 +97,8 @@
   let tabContent = '';
   let flatView = false;
   let touchOrbit = false;
+  let hideZoomForPaper = false;
+  let syncZoomPanel;
   let reflectionX = 26;
   let reflectionY = 28;
   let targetReflectionX = reflectionX;
@@ -122,7 +129,6 @@
   salt = window.NomadSaltTable?.mount({
     world, viewport, camera, motion, mapRect,
     onRender: snapshot => tableRenderer?.setSalt(snapshot),
-    onNotice: notice,
     onFocus: pin => openSalt(pin),
     onArticle: () => {
       select(getCard(salt.id));
@@ -172,12 +178,65 @@
     const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     camera.stop();
     camera.set(camera.anchored(camera.toWorld(center), center, zoom));
-    if (!openPaper) setView('free');
+    if (!openPaper && view !== 'salt') setView('free');
   }
 
   function setTouchOrbit(active) {
     touchOrbit = active;
     touchOrbitButton.setAttribute('aria-pressed', String(active));
+    if (!active && gesture?.mode === 'orbit' && gesture.touch) gesture = { mode: 'wait-release' };
+  }
+
+  function setupMobilePanels() {
+    for (const [key, panel, label] of [[ 'zoom', zoomRuler, 'шкалу' ], [ 'dock', toolbox, 'панель' ]]) {
+      const handle = $(`[data-panel-toggle="${key}"]`, panel);
+      const controls = handle.getAttribute('aria-controls').split(' ').map(id => document.getElementById(id));
+      let collapsed = false;
+      const update = () => {
+        const hidden = mobileControls.matches && (collapsed || (key === 'zoom' && hideZoomForPaper));
+        panel.classList.toggle('is-panel-collapsed', hidden);
+        handle.setAttribute('aria-expanded', String(!hidden));
+        handle.setAttribute('aria-label', `${hidden ? 'Развернуть' : 'Свернуть'} ${label}`);
+        handle.title = handle.getAttribute('aria-label');
+        for (const control of controls) control.inert = hidden;
+        if (hidden && key === 'zoom') setTouchOrbit(false);
+      };
+      handle.addEventListener('click', () => {
+        collapsed = handle.getAttribute('aria-expanded') === 'true';
+        if (key === 'zoom') hideZoomForPaper = false;
+        update();
+      });
+      if (key === 'zoom') syncZoomPanel = update;
+      mobileControls.addEventListener('change', update);
+      update();
+    }
+  }
+
+  function setupFullscreen() {
+    const root = document.documentElement;
+    const enter = root.requestFullscreen || root.webkitRequestFullscreen;
+    const leave = document.exitFullscreen || document.webkitExitFullscreen;
+    const supported = Boolean(enter && leave && (document.fullscreenEnabled || document.webkitFullscreenEnabled));
+    const active = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    const update = () => {
+      const enabled = active();
+      const label = !supported ? 'Полный экран недоступен в этом браузере' : enabled ? 'Выйти из полного экрана' : 'Полный экран';
+      fullscreenButton.setAttribute('aria-label', label);
+      fullscreenButton.setAttribute('aria-pressed', String(enabled));
+      fullscreenButton.title = label;
+      fullscreenButton.toggleAttribute('data-unavailable', !supported);
+      fullscreenButton.firstElementChild.innerHTML = icon(enabled ? 'fullscreen-exit' : 'fullscreen', true);
+    };
+    fullscreenButton.addEventListener('click', async () => {
+      if (!supported) { notice('Этот браузер оставляет свои панели на экране.'); return; }
+      try {
+        if (active()) await leave.call(document);
+        else await enter.call(root);
+      } catch { notice('Браузер не разрешил переключить полный экран.'); }
+    });
+    document.addEventListener('fullscreenchange', update);
+    document.addEventListener('webkitfullscreenchange', update);
+    update();
   }
 
   function setCameraMode(flat) {
@@ -500,14 +559,14 @@
     tabs.style.top = `${selected.y - 73}px`;
   }
 
-  function compact() { return viewport.clientWidth <= 660; }
+  function compact() { return mobileControls.matches; }
 
   function visibleFrame() {
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
-    const margin = width <= 660 ? 12 : 73;
-    const top = width <= 660 ? 71 : 86;
-    const bottom = toolbox.offsetHeight + (width <= 660 ? 19 : 30);
+    const margin = compact() ? 12 : 73;
+    const top = compact() ? $('.table-header').getBoundingClientRect().bottom + 14 : 86;
+    const bottom = height - toolbox.getBoundingClientRect().top + (compact() ? 27 : 14);
     return { x: margin, y: top, width: Math.max(100, width - margin * 2), height: Math.max(100, height - top - bottom) };
   }
 
@@ -657,9 +716,10 @@
       try { history.replaceState(history.state, '', locator); } catch { /* Direct file preview. */ }
     }
     const frame = visibleFrame();
-    const inset = compact() ? 74 : 40;
+    const controls = $('.salt-actions').getBoundingClientRect();
+    const inset = Math.max(0, controls.bottom + 12 - frame.y);
     frame.y += inset;
-    frame.height = Math.max(100, frame.height - inset - (compact() && salt.state?.mode !== 'free' ? 240 : 0));
+    frame.height = Math.max(100, frame.height - inset);
     camera.fly(camera.fit(salt.focusRect(card), frame, compact() ? .85 : 1.16), duration);
     if (focus) salt.focus(salt.state?.mode === 'pinned' ? 'carry' : salt.state?.mode === 'away' ? 'return' : 'pin');
   }
@@ -837,7 +897,19 @@
     tabs.hidden = true;
     setView('paper');
     drawCards();
-    paperFocus({ ...panel.entryBounds, height: Math.min(panel.entryBounds.height, compact() ? 285 : 320) });
+    hideZoomForPaper = mode === 'article' && viewport.clientWidth <= 660;
+    syncZoomPanel();
+    if (mode === 'article' && compact()) {
+      const frame = visibleFrame();
+      const top = returnToSalt ? Math.max(frame.y, $('.salt-actions').getBoundingClientRect().bottom + 8) : frame.y;
+      const right = $('.zoom-controls').getBoundingClientRect().left;
+      const gap = right - frame.x;
+      const railIsVisible = !zoomRuler.classList.contains('is-panel-collapsed');
+      camera.fly(camera.fit(panel.entryBounds, { ...frame, y: top, height: Math.max(100, frame.height + frame.y - top),
+        width: railIsVisible ? Math.min(frame.width, gap - 12) : frame.width }, .9), 270, false);
+    } else {
+      paperFocus(mode === 'article' ? panel.entryBounds : { ...panel.entryBounds, height: Math.min(panel.entryBounds.height, compact() ? 285 : 320) });
+    }
     animatePaper(panel, 1);
     const heading = $('h2', panel.element);
     if (heading) {
@@ -852,6 +924,10 @@
     if (openPaper.mode === 'article') markRead(openPaper.id);
     const panel = openPaper;
     openPaper = undefined;
+    if (hideZoomForPaper) {
+      hideZoomForPaper = false;
+      syncZoomPanel();
+    }
     discardPaper(foldingPaper);
     foldingPaper = panel;
     panel.element.inert = true;
@@ -900,8 +976,7 @@
   function scenePoint(event) { return { x: event.clientX, y: event.clientY }; }
 
   viewport.addEventListener('wheel', event => {
-    const saltNote = event.target.closest('.salt-note');
-    if (saltNote && saltNote.scrollHeight > saltNote.clientHeight) return;
+    if (!event.ctrlKey && !event.shiftKey && scrollableSheet(event.target)) return;
     event.preventDefault();
     pointer = scenePoint(event);
     if (event.shiftKey && showStack(pointer, event.deltaY >= 0 ? 1 : -1)) return;
@@ -909,13 +984,17 @@
     camera.stop();
     const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
     camera.set(camera.anchored(camera.toWorld(pointer), pointer, camera.pose.zoom * Math.exp(-clamp(amount, -300, 300) * .0023)));
-    if (!openPaper) setView('free');
+    if (!openPaper && view !== 'salt') setView('free');
   }, { passive: false });
 
   function pinch() {
     const [a, b] = pointers.values();
-    return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
-      bearing: Math.atan2(b.y - a.y, b.x - a.x) };
+    return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)) };
+  }
+
+  function scrollableSheet(target) {
+    const reading = target.closest('.sheet-reading');
+    return reading && reading.scrollHeight > reading.clientHeight;
   }
 
   function faceOffset(card, point) {
@@ -942,7 +1021,9 @@
     const node = event.target.closest('[data-card]');
     const touch = event.pointerType === 'touch';
     if (touch) document.documentElement.dataset.touchInput = '';
-    const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && touchOrbit)));
+    const control = event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
+    const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && touchOrbit && !control)));
+    if (touch && !wantsOrbit && pointers.size === 0 && scrollableSheet(event.target)) return;
     const paintedTab = !wantsOrbit && event.button === 0 && !event.shiftKey && !tabs.hidden && !tabs.classList.contains('is-sliding')
       ? tableRenderer?.pickTab(point) : undefined;
     const nativeTab = event.target.closest('[data-tab]');
@@ -955,13 +1036,14 @@
     event.preventDefault();
     if (pointers.size > 1) {
       endMove();
-      const { middle, distance, bearing } = pinch();
-      gesture = { mode: 'pinch', distance, bearing, side: camera.pose.side, origin: camera.toWorld(middle), zoom: camera.pose.zoom };
+      const { middle, distance } = pinch();
+      gesture = { mode: 'pinch', middle, distance, origin: camera.toWorld(middle), zoom: camera.pose.zoom,
+        angles: { side: camera.pose.side, manualPitch: camera.optics.pitch, zoomTilt: 0 } };
       clearStack();
       return;
     }
     if (wantsOrbit) {
-      gesture = beginOrbit(event.pointerId, point);
+      gesture = { ...beginOrbit(event.pointerId, point), touch };
       clearStack();
       return;
     }
@@ -1059,11 +1141,10 @@
       return;
     }
     pointers.set(event.pointerId, pointer);
+    if (gesture.mode === 'wait-release') return;
     if (gesture.mode === 'pinch') {
-      const { middle, distance, bearing } = pinch();
-      const turn = Math.atan2(Math.sin(bearing - gesture.bearing), Math.cos(bearing - gesture.bearing));
-      const side = clamp(gesture.side + turn * .68, -orbitSide, orbitSide);
-      camera.set(camera.anchored(gesture.origin, middle, gesture.zoom * distance / gesture.distance, { side }));
+      const { distance } = pinch();
+      camera.set(camera.anchored(gesture.origin, gesture.middle, gesture.zoom * distance / gesture.distance, gesture.angles));
       if (!openPaper && view !== 'salt') setView('free');
       return;
     }
@@ -1080,7 +1161,7 @@
       const side = orbitAngle(gesture.side, -dx * .0035, orbitSide, Math.PI / 240);
       const manualPitch = orbitAngle(gesture.pitch, -dy * .13, orbitTilt, .75);
       camera.set(camera.anchored(gesture.origin, gesture.center, gesture.zoom, { side, manualPitch, zoomTilt: 0 }));
-      if (!openPaper) setView('free');
+      if (!openPaper && view !== 'salt') setView('free');
       return;
     }
     if (gesture.mode === 'pending') {
@@ -1146,7 +1227,10 @@
   function endPointer(event) {
     if (!pointers.delete(event.pointerId) || !gesture) return;
     const previous = gesture;
-    if (previous.mode === 'pinch' && pointers.size > 1) return;
+    if (previous.mode === 'pinch' && pointers.size) {
+      gesture = { mode: 'wait-release' };
+      return;
+    }
     endMove(event.type === 'pointerup');
     gesture = undefined;
     if (pointers.size === 1) {
@@ -1258,7 +1342,7 @@
     }
     const step = { ArrowLeft: [56, 0], ArrowRight: [-56, 0], ArrowUp: [0, 56], ArrowDown: [0, -56] }[event.key];
     if (step) {
-      if (event.target.closest('.salt-note')) return;
+      if (scrollableSheet(event.target)) return;
       event.preventDefault();
       const card = cards.find(item => item.id === event.target.dataset.card);
       if (card && !openPaper) {
@@ -1299,6 +1383,8 @@
     element.innerHTML = icon(element.dataset.icon, Boolean(element.closest('.glass-panel')));
   }
   setupZoomRuler();
+  setupMobilePanels();
+  setupFullscreen();
   restoreCards();
   announceStatus();
   const startup = new URLSearchParams(location.search);
@@ -1321,7 +1407,7 @@
   }
 
   if (location.protocol !== 'file:') {
-    import('./table-render.js').then(({ makeTableRenderer }) => makeTableRenderer({
+    import('./table-render.js?v=mobile1').then(({ makeTableRenderer }) => makeTableRenderer({
       viewport, camera, tabs, onUnavailable: restoreFlatTable,
       onCardReady(id) {
         readyMeshes.add(id);

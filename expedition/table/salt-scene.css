@@ -50,7 +50,7 @@
   max-width: min(630px, calc(100vw - 184px));
   color: #383e31;
 }
-.salt-hud button, .salt-hud a, .salt-marker {
+.salt-hud button, .salt-note a, .salt-marker {
   pointer-events: auto;
   touch-action: manipulation;
   cursor: pointer;
@@ -67,7 +67,7 @@
   box-shadow: 2px 3px #8d6e3b30;
 }
 .salt-actions strong { padding: 5px 6px 5px 0; font: 700 18px/1.1 Georgia, serif; }
-.salt-actions button, .salt-note button {
+.salt-actions button {
   min-height: 36px;
   padding: 4px 9px;
   border: 1px solid #b49b75;
@@ -75,22 +75,28 @@
   background: #f9f1db;
   font: 650 13px/1.1 system-ui, sans-serif;
 }
-.salt-actions button:is(:hover, :focus-visible), .salt-note button:is(:hover, :focus-visible) { background: #ead8ae; }
-.salt-note button[aria-pressed='true'] { background: #e6c69d; border-color: #965e3e; color: #582e21; }
+.salt-actions button:is(:hover, :focus-visible) { background: #ead8ae; }
 .salt-note {
+  position: absolute;
+  left: -345px;
   pointer-events: auto;
-  width: min(320px, 100%);
-  padding: 12px 14px 13px;
-  background: #fbf1d7 url('../../assets/design/paper-fiber.webp') center / 450px;
+  touch-action: none;
+  width: 690px;
+  padding: 18px 23px 20px;
+  transform: translateZ(8px);
+  color: #353b2e;
+  background: #fbf1d7 url('../../assets/design/card-3d/studio-stock.webp') center / 450px;
   background-blend-mode: multiply;
   border: 1px solid #ad946a;
-  box-shadow: 2px 4px 7px #51382028;
-  font: 14px/1.35 Georgia, serif;
+  border-radius: 6px 9px 6px 8px;
+  box-shadow: 1px 4px 0 #ac9069, 2px 7px 9px #51382047;
+  font: 26px/1.23 Georgia, serif;
 }
-.salt-note-steps { display: flex; flex-wrap: wrap; gap: 4px; }
-.salt-note h2 { margin: 10px 0 4px; font-size: 20px; line-height: 1.08; }
-.salt-note p { margin: 5px 0; }
-.salt-note a { display: inline-block; margin: 3px 10px 0 0; color: #36554b; }
+.salt-note h2 { margin: 7px 0 4px; font-size: 33px; line-height: 1.08; }
+.salt-note p { margin: 6px 0; }
+.salt-note .salt-note-step { color: #805237; font: 700 20px/1.1 system-ui, sans-serif; }
+.salt-note .salt-note-detail { color: #625944; }
+.salt-note a { display: inline-block; margin: 5px 16px 0 0; padding-block: 6px; color: #36554b; font-size: 24px; }
 .salt-marker {
   position: absolute;
   top: 0;
@@ -120,23 +126,11 @@
 .salt-marker[aria-pressed='true']::before, .salt-marker:hover::before { background: #faddad; inset: 6px; }
 .salt-hud [hidden], .salt-hud[hidden], .salt-slot[hidden], .salt-marker-layer[hidden], .salt-marker[hidden] { display: none; }
 
-@media (max-width: 660px) {
-  .salt-hud { inset: 62px 11px 136px; max-width: none; justify-items: start; }
-  .salt-actions { justify-content: start; padding-left: 7px; max-width: calc(100vw - 108px); }
+@media (max-width: 660px), (any-pointer: coarse) and (max-height: 500px) {
+  .salt-hud { top: max(62px, calc(env(safe-area-inset-top) + 54px)); left: max(11px, env(safe-area-inset-left)); right: auto; max-width: none; justify-items: start; }
+  .salt-actions { justify-content: start; padding-left: 7px; max-width: calc(100vw - 109px - env(safe-area-inset-left) - env(safe-area-inset-right)); }
   .salt-actions strong { font-size: 16px; }
-  .salt-actions button, .salt-note button { min-height: 35px; font-size: 12px; padding-inline: 7px; }
-  .salt-note {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    padding: 8px;
-    width: min(100% - 44px, 310px);
-    max-height: min(180px, 26svh);
-    overflow: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    font-size: 12px;
-  }
-  .salt-note h2 { font-size: 16px; margin-top: 5px; }
-  .salt-note a { margin-top: 0; }
+  .salt-actions button { min-height: 35px; font-size: 12px; padding-inline: 7px; }
+  .salt-note { font-size: 30px; }
+  .salt-note h2 { font-size: 38px; }
 }

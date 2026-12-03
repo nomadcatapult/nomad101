@@ -6,6 +6,8 @@
   const scale = 57;
   const siteOffset = 425;
   const footprint = {width: 730, height: 356};
+  const noteOffset = footprint.height / 2 + 26;
+  const noteWidth = 690;
   const positions = [[-3.8, .35], [.03, -1.5], [1.55, 1.31], [3.85, -.75]];
   const radii = [[1.55, .68], [2.35, 1.3], [2.13, 1.02], [1.41, .83]];
   const validPoint = value => value && Number.isFinite(value.x) && Number.isFinite(value.y);
@@ -44,7 +46,7 @@
     </g>
   </svg>`;
 
-  function mount({world, viewport, camera, motion, mapRect, onRender, onNotice, onFocus, onArticle, onReturn}) {
+  function mount({world, viewport, camera, motion, mapRect, onRender, onFocus, onArticle, onReturn}) {
     let state = readState();
     let amount = state && state.mode !== 'free' ? 1 : 0;
     let change;
@@ -52,11 +54,19 @@
     let pulseStart = -Infinity;
     let shown = false;
     let reading = false;
+    const sideNote = () => viewport.clientHeight < 500 && viewport.clientWidth > viewport.clientHeight * 1.3;
 
     const plane = document.createElement('div');
     plane.className = 'salt-plane';
     plane.hidden = true;
-    plane.innerHTML = `<div class="salt-flat">${diagram}</div><button type="button" class="salt-slot" aria-label="Вернуть карточку в слот" hidden><span>Место для карточки</span></button>`;
+    plane.innerHTML = `<div class="salt-flat">${diagram}</div><button type="button" class="salt-slot" aria-label="Вернуть карточку в слот" hidden><span>Место для карточки</span></button>
+    <article class="salt-note" aria-labelledby="salt-note-title" hidden>
+      <p class="salt-note-step"></p>
+      <div aria-live="polite"><h2 id="salt-note-title"></h2><p class="salt-note-body"></p></div>
+      <p class="salt-note-detail"></p>
+      <a class="salt-chemistry-link" href="../../chemistry/index.html#sodium-chloride" hidden>Хлорид натрия (NaCl)</a>
+      <a href="../../cards/sea-salt/sources.html">Источники схемы</a>
+    </article>`;
     world.prepend(plane);
 
     const markerLayer = document.createElement('div');
@@ -87,34 +97,11 @@
       <button type="button" data-salt-action="pack">Сложить пруды</button>
       <button type="button" data-salt-action="article">К статье</button>
       <button type="button" data-salt-action="back">К прудам</button>
-    </div><article class="salt-note" aria-labelledby="salt-note-title" tabindex="0" data-board-interactive hidden>
-      <div class="salt-note-steps" aria-label="Этапы получения соли"></div>
-      <h2 id="salt-note-title"></h2><p></p><p class="salt-note-detail"></p>
-      <a class="salt-chemistry-link" href="../../chemistry/index.html#sodium-chloride" hidden>Хлорид натрия (NaCl)</a>
-      <a href="../../cards/sea-salt/sources.html">Источники схемы</a>
-    </article>`;
+    </div>`;
     viewport.append(hud);
     const slot = plane.querySelector('.salt-slot');
     const flat = plane.querySelector('.salt-flat');
-    const note = hud.querySelector('.salt-note');
-    const stepButtons = stages.map(({id, title}) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = title;
-      button.addEventListener('click', () => choose(id));
-      note.querySelector('.salt-note-steps').append(button);
-      return button;
-    });
-    note.querySelector('.salt-note-steps').addEventListener('keydown', event => {
-      const direction = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
-      const current = stepButtons.indexOf(event.target);
-      if (!direction || current < 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const next = (current + direction + stages.length) % stages.length;
-      stepButtons[next].focus({preventScroll: true});
-      choose(stages[next].id);
-    });
+    const note = plane.querySelector('.salt-note');
     const actions = new Map([...hud.querySelectorAll('[data-salt-action]')].map(button => [button.dataset.saltAction, button]));
     for (const [action, button] of actions) button.addEventListener('click', () => {
       const handler = {pin: () => onFocus(true), carry: onReturn.carry, return: onReturn.attach,
@@ -134,19 +121,20 @@
       actions.get('back').hidden = !reading;
       slot.hidden = state?.mode !== 'away';
       markerLayer.hidden = reading || !open;
-      note.hidden = reading || !shown || !open;
       const selected = findStage(state?.selected);
+      note.hidden = reading || !open || !selected;
       for (const [index, stage] of stages.entries()) {
         const active = stage === selected;
         markers[index].setAttribute('aria-pressed', String(active));
-        stepButtons[index].setAttribute('aria-pressed', String(active));
         flat.querySelector(`[data-mark="${stage.id}"]`).classList.toggle('is-selected', active);
       }
-      note.querySelector('h2').textContent = selected?.heading ?? 'Как вода становится солью';
-      note.querySelector('p').textContent = selected?.body ?? 'Выбери этап на схеме солнечного промысла.';
-      note.querySelector('.salt-note-detail').textContent = selected?.detail ?? '';
-      note.querySelector('.salt-note-detail').hidden = !selected?.detail;
-      note.querySelector('.salt-chemistry-link').hidden = !['crystallization', 'harvest'].includes(selected?.id);
+      if (!selected || note.dataset.stage === selected.id) return;
+      note.dataset.stage = selected.id;
+      note.querySelector('.salt-note-step').textContent = `${stages.indexOf(selected) + 1} / ${stages.length} · ${selected.title}`;
+      note.querySelector('h2').textContent = selected.heading;
+      note.querySelector('.salt-note-body').textContent = selected.body;
+      note.querySelector('.salt-note-detail').textContent = selected.detail;
+      note.querySelector('.salt-chemistry-link').hidden = !['crystallization', 'harvest'].includes(selected.id);
     }
 
     function place() {
@@ -158,6 +146,9 @@
       plane.classList.toggle('is-over-map', overMap(siteOrigin(state.anchor)));
       flat.style.top = `${y - state.anchor.y}px`;
       flat.style.transform = `translate(-50%,-50%) scale(${Math.max(.003, amount)})`;
+      const side = sideNote();
+      note.style.left = `${side ? footprint.width / 2 + 28 : -noteWidth / 2}px`;
+      note.style.top = `${y - state.anchor.y + (side ? -footprint.height / 2 : noteOffset)}px`;
       for (const [index, [dx, dy]] of positions.entries()) {
         const point = camera.toScreen({x: x + dx * scale * amount, y: y + dy * scale * amount}, 20);
         const visible = Math.min(point.x, point.y) >= 16 && point.x <= viewport.clientWidth - 16 && point.y <= viewport.clientHeight - 20;
@@ -207,7 +198,6 @@
       pulseStart = motion.matches ? -Infinity : performance.now();
       save(state.mode, state.anchor, id);
       if (!shown) show(true);
-      onNotice(findStage(id).title);
     }
 
     function show(active, article = false) {
@@ -236,7 +226,8 @@
     function focusRect(card) {
       if (!state || state.mode === 'free') return { x: card.x - 130, y: card.y - 168, width: 260, height: 336 };
       const {x, y} = state.anchor;
-      return {x: x - 376, y: y - 168, width: 752, height: siteOffset + 350};
+      if (sideNote()) return {x: x - 376, y: y + siteOffset - 184, width: 376 + footprint.width / 2 + 28 + noteWidth + 8, height: 416};
+      return {x: x - 376, y: y - 168, width: 752, height: siteOffset + noteOffset + 570};
     }
 
     refresh();

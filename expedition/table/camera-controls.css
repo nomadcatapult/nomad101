@@ -28,6 +28,19 @@
 
 .zoom-ruler button:disabled { opacity: .48; cursor: default; }
 
+.zoom-controls { display: grid; justify-items: center; gap: 1px; }
+.zoom-ruler .panel-handle, .toolbox .panel-handle { display: none; }
+.zoom-ruler [data-unavailable] { color: #e4cdb3; }
+.zoom-ruler [data-unavailable]::after {
+  position: absolute;
+  width: 23px;
+  height: 1px;
+  transform: rotate(-45deg);
+  background: currentColor;
+  box-shadow: 1px 1px #625545;
+  content: '';
+}
+
 .zoom-ruler button:not(:disabled):is(:hover, [aria-pressed='true']) {
   background: radial-gradient(circle, #fff0ce35, transparent 73%);
 }
@@ -160,20 +173,82 @@
   content: '';
 }
 
-@media (max-width: 660px) {
+@media (max-width: 660px), (any-pointer: coarse) and (max-height: 500px) {
   .zoom-ruler {
-    top: 58px;
-    right: 8px;
+    top: max(62px, calc(env(safe-area-inset-top) + 54px));
+    right: max(8px, env(safe-area-inset-right));
     width: 54px;
     padding-block: 5px;
     border-radius: 27px;
     transform: none;
+    transition: transform .25s ease;
   }
 
   .zoom-track { height: clamp(42px, 13svh, 93px); }
   #zoom-percent { right: calc(100% + 8px); font-size: .86rem; }
+
+  .zoom-ruler .panel-handle, .toolbox .panel-handle {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    z-index: 1;
+    padding: 0;
+    border: 1px solid var(--glass-rim);
+    color: var(--glass-ink);
+    background: linear-gradient(155deg, #b6a58b, #766b5c);
+    box-shadow: inset 0 1px 2px #fff2d96b, 0 3px 6px #48361d30;
+    touch-action: manipulation;
+  }
+
+  .zoom-ruler .zoom-handle {
+    right: calc(100% - 2px);
+    top: 4px;
+    width: 34px;
+    height: 44px;
+    border-radius: 20px 0 0 20px;
+  }
+
+  .zoom-ruler.is-panel-collapsed { transform: translateX(100%); }
+  .zoom-ruler.is-panel-collapsed .zoom-controls { visibility: hidden; }
+  .zoom-ruler.is-panel-collapsed .zoom-handle { width: 44px; }
+  .zoom-ruler.is-panel-collapsed .zoom-handle svg { transform: rotate(180deg); }
+
+  .toolbox, .toolbox:has(.selection-bar:not([hidden])) {
+    --table-dock-safe: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
+    max-width: calc(100vw - 2 * var(--table-dock-safe));
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+
+  .toolbox .dock-handle {
+    top: -25px;
+    left: 50%;
+    width: 52px;
+    min-height: 31px;
+    transform: translateX(-50%);
+    border-radius: 16px 16px 8px 8px;
+  }
+  .dock-handle svg { transform: rotate(90deg); }
+  .toolbox.is-panel-collapsed { width: 64px; min-height: 38px; padding: 0; }
+  .toolbox.is-panel-collapsed :is(.toolbox-row, .selection-bar) { display: none; }
+  .toolbox.is-panel-collapsed .dock-handle { position: static; width: 100%; min-height: 42px; transform: none; border-radius: inherit; }
+  .toolbox.is-panel-collapsed .dock-handle svg { transform: rotate(-90deg); }
+
+  .table-header { left: max(9px, env(safe-area-inset-left)); top: max(9px, env(safe-area-inset-top)); }
+  .gesture-help { right: max(8px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); }
 }
 
 @media (max-height: 500px) {
   .zoom-track { height: 53px; }
+}
+
+@media (max-height: 500px) and (any-pointer: coarse), (max-height: 500px) and (max-width: 660px) {
+  .zoom-ruler button:not(.zoom-handle) { height: 38px; }
+  .zoom-track { height: 45px; }
+  .toolbox .selection-bar { --selection-height: 36px; }
+  .toolbox .selection-bar:not([hidden]) { padding-block: 0; }
+  .toolbox .toolbox-row button { min-height: 36px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zoom-ruler { transition: none; }
 }

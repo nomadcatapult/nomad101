@@ -2,18 +2,18 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#25382e">
   <title>Стол коллекционера · Nomad101</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="table.css">
+  <link rel="stylesheet" href="table.css?v=mobile1">
   <link rel="stylesheet" href="materials.css">
   <link rel="stylesheet" href="glass-overlay.css">
-  <link rel="stylesheet" href="camera-controls.css">
+  <link rel="stylesheet" href="camera-controls.css?v=mobile1">
   <link rel="stylesheet" href="board-map.css">
   <link rel="stylesheet" href="vegetation.css">
-  <link rel="stylesheet" href="papers.css">
-  <link rel="stylesheet" href="salt-scene.css">
+  <link rel="stylesheet" href="papers.css?v=mobile1">
+  <link rel="stylesheet" href="salt-scene.css?v=mobile1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <script defer src="../../content.js"></script>
   <script defer src="../../assets/depth/maize.js"></script>
@@ -24,13 +24,13 @@
   <script defer src="../article-source.js"></script>
   <script defer src="board-map.js"></script>
   <script defer src="vegetation.js"></script>
-  <script defer src="papers.js"></script>
+  <script defer src="papers.js?v=mobile1"></script>
   <script defer src="card-physics.js"></script>
   <script defer src="drag-pose.js"></script>
   <script defer src="surface-orientation.js"></script>
   <script defer src="camera.js"></script>
-  <script defer src="salt-table.js"></script>
-  <script defer src="table.js"></script>
+  <script defer src="salt-table.js?v=mobile1"></script>
+  <script defer src="table.js?v=mobile1"></script>
 </head>
 <body>
   <header class="table-header">
@@ -51,7 +51,7 @@
         <div><dt>Home</dt><dd>Сбросить ручной поворот</dd></div>
       </dl>
       <dl class="touch-help">
-        <div><dt>Два пальца</dt><dd>Масштаб, перемещение и поворот камеры</dd></div>
+        <div><dt>Два пальца</dt><dd>Приблизить или отдалить стол, сохраняя ракурс</dd></div>
         <div><dt>Орбита</dt><dd>Включи и потяни одним пальцем, чтобы изменить ракурс</dd></div>
         <div><dt>Потянуть пустое место</dt><dd>Передвинуть камеру</dd></div>
         <div><dt>Коснуться карточки</dt><dd>Показать действия</dd></div>
@@ -72,6 +72,13 @@
   </main>
 
   <aside class="zoom-ruler glass-panel" aria-label="Масштаб и ракурс камеры">
+    <button type="button" class="panel-handle zoom-handle" data-panel-toggle="zoom" aria-controls="zoom-controls" aria-expanded="true">
+      <span class="tool-icon" data-icon="chevron" aria-hidden="true"></span>
+    </button>
+    <div id="zoom-controls" class="zoom-controls">
+    <button type="button" data-fullscreen aria-label="Полный экран" aria-pressed="false" title="Полный экран">
+      <span class="tool-icon" data-icon="fullscreen" aria-hidden="true"></span>
+    </button>
     <button type="button" class="zoom-step" data-zoom-step="in" aria-label="Приблизить" title="Приблизить">
       <span class="tool-icon" data-icon="zoom-in" aria-hidden="true"></span>
     </button>
@@ -90,10 +97,14 @@
     <button type="button" class="zoom-orbit" data-touch-orbit aria-label="Орбита одним пальцем" aria-pressed="false" title="Орбита одним пальцем">
       <span class="tool-icon" data-icon="orbit" aria-hidden="true"></span>
     </button>
+    </div>
   </aside>
 
   <div id="stack-inspector" class="stack-inspector" aria-hidden="true" hidden></div>
   <section class="toolbox glass-panel" id="table-toolbox" aria-label="Инструменты стола">
+    <button type="button" class="panel-handle dock-handle" data-panel-toggle="dock" aria-controls="selection-bar dock-navigation" aria-expanded="true">
+      <span class="tool-icon" data-icon="chevron" aria-hidden="true"></span>
+    </button>
     <div id="selection-bar" class="selection-bar" hidden>
       <img id="selected-image" alt="" width="50" height="62">
       <div class="selection-label"><strong id="selected-name"></strong><i id="selected-species"></i></div>
@@ -108,7 +119,7 @@
       </div>
       <button type="button" class="collapse-button" data-collapse title="Свернуть лист" hidden><span class="tool-icon" data-icon="glass-close" aria-hidden="true"></span><span class="tool-caption">Свернуть</span></button>
     </div>
-    <nav class="toolbox-row" aria-label="Навигация по столу">
+    <nav class="toolbox-row" id="dock-navigation" aria-label="Навигация по столу">
       <button type="button" data-flight="desk" aria-pressed="true" title="Стол"><span class="tool-icon" data-icon="desk" aria-hidden="true"></span><span class="tool-caption">Стол</span></button>
       <button type="button" data-flight="map" aria-pressed="false" title="Карта мира"><span class="tool-icon" data-icon="map" aria-hidden="true"></span><span class="tool-caption">Карта мира</span></button>
       <button type="button" data-catalog="all" title="Поиск"><span class="tool-icon" data-icon="search" aria-hidden="true"></span><span class="tool-caption">Поиск</span></button>
