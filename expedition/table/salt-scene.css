@@ -38,44 +38,13 @@
 }
 .salt-slot:hover, .salt-slot:focus-visible { background: #c08d4052; }
 
-.salt-hud, .salt-marker-layer { position: absolute; z-index: 3; pointer-events: none; }
+.salt-marker-layer { position: absolute; z-index: 3; pointer-events: none; }
 .salt-marker-layer { inset: 0; }
-.salt-hud {
-  top: 73px;
-  right: 128px;
-  display: grid;
-  justify-items: end;
-  align-content: start;
-  gap: 7px;
-  max-width: min(630px, calc(100vw - 184px));
-  color: #383e31;
-}
-.salt-hud button, .salt-note a, .salt-marker {
+.salt-note a, .salt-marker {
   pointer-events: auto;
   touch-action: manipulation;
   cursor: pointer;
 }
-.salt-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: end;
-  gap: 4px;
-  padding: 4px 6px 4px 11px;
-  background: #f6ebd0;
-  border: 1px solid #ae9165;
-  box-shadow: 2px 3px #8d6e3b30;
-}
-.salt-actions strong { padding: 5px 6px 5px 0; font: 700 18px/1.1 Georgia, serif; }
-.salt-actions button {
-  min-height: 36px;
-  padding: 4px 9px;
-  border: 1px solid #b49b75;
-  color: #3e493b;
-  background: #f9f1db;
-  font: 650 13px/1.1 system-ui, sans-serif;
-}
-.salt-actions button:is(:hover, :focus-visible) { background: #ead8ae; }
 .salt-note {
   position: absolute;
   left: -345px;
@@ -124,13 +93,9 @@
 }
 .salt-marker[aria-pressed='true'] { color: #853e2a; }
 .salt-marker[aria-pressed='true']::before, .salt-marker:hover::before { background: #faddad; inset: 6px; }
-.salt-hud [hidden], .salt-hud[hidden], .salt-slot[hidden], .salt-marker-layer[hidden], .salt-marker[hidden] { display: none; }
+.salt-slot[hidden], .salt-marker-layer[hidden], .salt-marker[hidden] { display: none; }
 
 @media (max-width: 660px), (any-pointer: coarse) and (max-height: 500px) {
-  .salt-hud { top: max(62px, calc(env(safe-area-inset-top) + 54px)); left: max(11px, env(safe-area-inset-left)); right: auto; max-width: none; justify-items: start; }
-  .salt-actions { justify-content: start; padding-left: 7px; max-width: calc(100vw - 109px - env(safe-area-inset-left) - env(safe-area-inset-right)); }
-  .salt-actions strong { font-size: 16px; }
-  .salt-actions button { min-height: 35px; font-size: 12px; padding-inline: 7px; }
   .salt-note { font-size: 30px; }
   .salt-note h2 { font-size: 38px; }
 }

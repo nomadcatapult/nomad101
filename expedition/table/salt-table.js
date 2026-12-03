@@ -46,7 +46,7 @@
     </g>
   </svg>`;
 
-  function mount({world, viewport, camera, motion, mapRect, onRender, onFocus, onArticle, onReturn}) {
+  function mount({world, viewport, context, camera, motion, mapRect, onRender, onFocus, onArticle, onReturn}) {
     let state = readState();
     let amount = state && state.mode !== 'free' ? 1 : 0;
     let change;
@@ -85,24 +85,17 @@
     });
     viewport.append(markerLayer);
 
-    const hud = document.createElement('section');
-    hud.className = 'salt-hud';
-    hud.setAttribute('aria-label', 'Соляные пруды');
-    hud.hidden = true;
-    hud.innerHTML = `<div class="salt-actions">
-      <strong>Соляные пруды</strong>
-      <button type="button" data-salt-action="pin">Закрепить здесь</button>
-      <button type="button" data-salt-action="carry">Снять карточку</button>
-      <button type="button" data-salt-action="return">Вернуть в слот</button>
-      <button type="button" data-salt-action="pack">Сложить пруды</button>
+    context.innerHTML = `<strong>Соляные пруды</strong>
+      <button type="button" data-salt-action="pin" aria-label="Закрепить здесь">Закрепить</button>
+      <button type="button" data-salt-action="carry" aria-label="Снять карточку">Снять</button>
+      <button type="button" data-salt-action="return" aria-label="Вернуть в слот">В слот</button>
+      <button type="button" data-salt-action="pack" aria-label="Сложить пруды">Сложить</button>
       <button type="button" data-salt-action="article">К статье</button>
-      <button type="button" data-salt-action="back">К прудам</button>
-    </div>`;
-    viewport.append(hud);
+      <button type="button" data-salt-action="back">К прудам</button>`;
     const slot = plane.querySelector('.salt-slot');
     const flat = plane.querySelector('.salt-flat');
     const note = plane.querySelector('.salt-note');
-    const actions = new Map([...hud.querySelectorAll('[data-salt-action]')].map(button => [button.dataset.saltAction, button]));
+    const actions = new Map([...context.querySelectorAll('[data-salt-action]')].map(button => [button.dataset.saltAction, button]));
     for (const [action, button] of actions) button.addEventListener('click', () => {
       const handler = {pin: () => onFocus(true), carry: onReturn.carry, return: onReturn.attach,
         pack: onReturn.pack, article: onArticle, back: () => onFocus(false)}[action];
@@ -111,7 +104,7 @@
     slot.addEventListener('click', onReturn.attach);
 
     function refresh() {
-      hud.hidden = !shown && !reading;
+      context.hidden = !shown && !reading;
       const open = state?.mode === 'pinned' || state?.mode === 'away';
       actions.get('pin').hidden = reading || open;
       actions.get('carry').hidden = reading || state?.mode !== 'pinned';

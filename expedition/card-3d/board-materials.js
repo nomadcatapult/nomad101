@@ -1,5 +1,5 @@
 import { makeBoard } from './card-geometry.js';
-import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js';
+import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=polish1';
 
 const tabStamps = {
   article: 'M3 5c4-2 7-1 9 1v15c-2-2-5-3-9-1V5zm9 1c2-2 5-3 9-1v15c-4-2-7-1-9 1',
@@ -224,7 +224,7 @@ export async function createBoardMaterials(THREE, renderer) {
     foil.position.y = height * (.5 - art.y - art.height / 2);
     foil.position.z = .501;
 
-    let requested = { level, printScale };
+    let requested = { level, printScale, illustration: data.illustration };
     let applied = requested;
     let revision = 0;
     let removed = false;
@@ -234,7 +234,7 @@ export async function createBoardMaterials(THREE, renderer) {
       const request = ++revision;
       requested = { ...requested, ...changes };
       const next = requested;
-      if (next.level === applied.level && next.printScale === applied.printScale) return false;
+      if (next.level === applied.level && next.printScale === applied.printScale && next.illustration === applied.illustration) return false;
       const nextMap = await makeCardPrint(THREE, { ...data, ...next });
       if (request !== revision || removed) {
         nextMap.dispose();

@@ -1,5 +1,5 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=polish1';
 import { makeStudioPaper } from '../card-3d/studio-paper.js';
 import { createVegetation3D } from './vegetation-3d.js';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
@@ -271,9 +271,10 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     const data = entry.snapshot;
     entry.scale = visibleDetail(data, zoom);
     entry.level = data.level ?? 0;
+    entry.illustration = data.illustration;
     boards.card({
       id: data.id, title: data.title, latin: data.latin, category: data.category,
-      illustration: data.illustration, level: entry.level, printScale: entry.scale,
+      illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true,
       width: boardWidth, height: boardHeight,
     }).then(model => {
       if (dead || cards.get(data.id) !== entry) {
@@ -358,10 +359,11 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
 
     const level = data.level ?? 0;
     const detail = visibleDetail(data, zoom);
-    if (detail <= entry.scale && level === entry.level) return;
+    if (detail <= entry.scale && level === entry.level && data.illustration === entry.illustration) return;
     entry.scale = Math.max(entry.scale, detail);
     entry.level = level;
-    model.update({level, printScale: entry.scale}).then(invalidate).catch(error => onCardError?.(data.id, error));
+    entry.illustration = data.illustration;
+    model.update({level, printScale: entry.scale, illustration: entry.illustration}).then(invalidate).catch(error => onCardError?.(data.id, error));
   }
 
   function updateShadows(width, height, zoom) {

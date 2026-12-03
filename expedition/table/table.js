@@ -18,6 +18,7 @@
   const tabs = $('#table-tabs');
   const toolbox = $('#table-toolbox');
   const catalog = $('#table-catalog');
+  const gestureHelp = $('#gesture-details');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const mapRect = { x: 1060, y: -680, width: 2700, height: 1520 };
   const originalDesk = { x: -535, y: -278, width: 1077, height: 544 };
@@ -35,7 +36,9 @@
   const selectedDepth = 17.9;
   const surfacePoint = window.NomadTableSurface.cardSurfacePoint;
   const readyMeshes = new Set();
-  const { minZoom, maxZoom, pitchStart, orbitSide, orbitTilt } = window.NomadTableCamera;
+  const fullArtwork = new Map();
+  const requestedArtwork = new Set();
+  const { minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll } = window.NomadTableCamera;
   const zoomSpan = Math.log(maxZoom / minZoom);
   const zoomRange = $('#table-zoom');
   const zoomLabel = $('#zoom-percent');
@@ -69,7 +72,8 @@
     'glass-branch': 'm6.9 17.1 4-5.8m2.9-3.8 2.6-3.2m-3.2 6 5.5 1.1M7.4 19.1a2.1 2.1 0 1 1-4.2 0 2.1 2.1 0 1 1 4.2 0Zm6.8-9.8a2.1 2.1 0 1 1-4.2 0 2.1 2.1 0 1 1 4.2 0ZM20 3a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm2 8.9a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
     'glass-close': 'm10 7-5 5 5 5m-5-5h14m1-6.5v13',
     salt: 'm3 8 9-4 9 4-9 4-9-4zm0 4 9 4 9-4M3 16l9 4 9-4',
-    orbit: 'M19.8 10a8 8 0 1 0-1.6 7.3M20 5v5h-5M12 10v4m-2-2h4',
+    orbit: 'M3 7h12v10H3zm12 3 6-3v10l-6-3M7 12h4m-2-2v4',
+    help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-2.6-11a2.6 2.6 0 1 1 4 2.2c-1 .6-1.4 1.1-1.4 2.1m0 3h.01',
     chevron: 'm9 5 7 7-7 7',
     fullscreen: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
     'fullscreen-exit': 'M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5',
@@ -94,6 +98,7 @@
   let pendingArticle;
   let returnToSalt = false;
   let bodyFrame = 0;
+  let artworkTimer;
   let tabContent = '';
   let flatView = false;
   let touchOrbit = false;
@@ -127,7 +132,7 @@
   const physics = window.NomadTablePhysics.create({ cards, onChange: drawCards, onSettled: savePositions });
   const vegetation = window.NomadTableVegetation.mount(plantLayer);
   salt = window.NomadSaltTable?.mount({
-    world, viewport, camera, motion, mapRect,
+    world, viewport, context: $('#salt-context'), camera, motion, mapRect,
     onRender: snapshot => tableRenderer?.setSalt(snapshot),
     onFocus: pin => openSalt(pin),
     onArticle: () => {
@@ -141,6 +146,32 @@
     .filter(group => group.id === 'amed' || group.id === 'amed-birds').flatMap(group => group.articleIds)]);
 
   function thumb(id) { return `../../assets/thumbs/${id}.jpg`; }
+
+  function scheduleArtwork() {
+    clearTimeout(artworkTimer);
+    if (camera.pose.zoom < 1 || !window.NomadExpeditionArticle) return;
+    artworkTimer = setTimeout(() => {
+      const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+      let nearest;
+      let distance = Math.min(center.x, center.y) + 20;
+      for (const card of cards) {
+        const screen = camera.toScreen(card);
+        const radius = Math.hypot(screen.x - center.x, screen.y - center.y);
+        if (radius < distance) { nearest = card; distance = radius; }
+      }
+      if (!nearest || requestedArtwork.has(nearest.id)) return;
+      const { id } = nearest;
+      requestedArtwork.add(id);
+      window.NomadExpeditionArticle.load(id).then(article => {
+        if (!article.images?.[0]) return;
+        const image = new URL(article.images[0], catalogueRoot).href;
+        if (image === new URL(thumb(id), location.href).href) return;
+        fullArtwork.set(id, image);
+        $('.card-illustration img', nodes.get(id)).src = image;
+        drawCards();
+      }).catch(() => requestedArtwork.delete(id));
+    }, 200);
+  }
   function icon(name, engraved = false) {
     const path = symbols[name];
     const relief = engraved
@@ -161,6 +192,7 @@
     if (tableRenderer && selected) placeTabs();
     salt?.place();
     tableRenderer?.invalidate();
+    scheduleArtwork();
   }
 
   function setupZoomRuler() {
@@ -184,7 +216,7 @@
   function setTouchOrbit(active) {
     touchOrbit = active;
     touchOrbitButton.setAttribute('aria-pressed', String(active));
-    if (!active && gesture?.mode === 'orbit' && gesture.touch) gesture = { mode: 'wait-release' };
+    if (!active && (gesture?.mode === 'touch-roll' || (gesture?.mode === 'orbit' && gesture.touch))) gesture = { mode: 'wait-release' };
   }
 
   function setupMobilePanels() {
@@ -277,7 +309,7 @@
   }
 
   function moveGlassLight(event) {
-    if (!event.isPrimary || motion.matches || catalog.open) return;
+    if (!event.isPrimary || motion.matches || catalog.open || gestureHelp.open || (event.pointerType === 'touch' && event.type === 'pointermove')) return;
     targetReflectionX = clamp(event.clientX / viewport.clientWidth * 100, 0, 100);
     targetReflectionY = clamp(event.clientY / viewport.clientHeight * 100, 0, 100);
     if (!reflectionFrame) reflectionFrame = requestAnimationFrame(paintGlass);
@@ -290,13 +322,18 @@
     const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     camera.stop();
     camera.set(camera.anchored(camera.toWorld(center), center, camera.pose.zoom,
-      { zoomTilt: flatView ? 0 : 1, side: 0, manualPitch: 0 }));
+      { zoomTilt: flatView ? 0 : 1, side: 0, manualPitch: 0, roll: 0 }));
   }
 
-  function beginOrbit(id, start) {
+  function beginOrbit(id, start, touch = false) {
     const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     return { id, mode: 'orbit', start, center, origin: camera.toWorld(center), zoom: camera.pose.zoom,
-      side: camera.pose.side, pitch: camera.optics.pitch, moved: false };
+      side: camera.pose.side, pitch: camera.optics.pitch, roll: camera.pose.roll, moved: false, touch };
+  }
+
+  function rollCamera(base, degrees) {
+    camera.set(camera.anchored(base.origin, base.center, base.zoom, { roll: clamp(base.roll + degrees, -orbitRoll, orbitRoll) }));
+    if (!openPaper && view !== 'salt') setView('free');
   }
 
   function orbitAngle(initial, delta, limit, snap) {
@@ -498,7 +535,7 @@
           selected: active, held, dim: Boolean(openPaper && !active), dom, category: article.type,
           level: ['learned', 'verified'].includes(seen[card.id]) ? 1 : 0,
           title: article.title, latin: article.scientific,
-          illustration: article.images?.[0] ? new URL(article.images[0], catalogueRoot).href : thumb(card.id),
+          illustration: fullArtwork.get(card.id) || (article.images?.[0] ? new URL(article.images[0], catalogueRoot).href : thumb(card.id)),
           tabActions: active && !tabs.hidden ? actions : [],
         });
       }
@@ -716,10 +753,6 @@
       try { history.replaceState(history.state, '', locator); } catch { /* Direct file preview. */ }
     }
     const frame = visibleFrame();
-    const controls = $('.salt-actions').getBoundingClientRect();
-    const inset = Math.max(0, controls.bottom + 12 - frame.y);
-    frame.y += inset;
-    frame.height = Math.max(100, frame.height - inset);
     camera.fly(camera.fit(salt.focusRect(card), frame, compact() ? .85 : 1.16), duration);
     if (focus) salt.focus(salt.state?.mode === 'pinned' ? 'carry' : salt.state?.mode === 'away' ? 'return' : 'pin');
   }
@@ -901,7 +934,7 @@
     syncZoomPanel();
     if (mode === 'article' && compact()) {
       const frame = visibleFrame();
-      const top = returnToSalt ? Math.max(frame.y, $('.salt-actions').getBoundingClientRect().bottom + 8) : frame.y;
+      const top = frame.y;
       const right = $('.zoom-controls').getBoundingClientRect().left;
       const gap = right - frame.x;
       const railIsVisible = !zoomRuler.classList.contains('is-panel-collapsed');
@@ -989,7 +1022,8 @@
 
   function pinch() {
     const [a, b] = pointers.values();
-    return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)) };
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(dx, dy)), bearing: Math.atan2(dy, dx) };
   }
 
   function scrollableSheet(target) {
@@ -1036,14 +1070,16 @@
     event.preventDefault();
     if (pointers.size > 1) {
       endMove();
-      const { middle, distance } = pinch();
-      gesture = { mode: 'pinch', middle, distance, origin: camera.toWorld(middle), zoom: camera.pose.zoom,
-        angles: { side: camera.pose.side, manualPitch: camera.optics.pitch, zoomTilt: 0 } };
+      const { middle, distance, bearing } = pinch();
+      if (touch && touchOrbit) gesture = { ...beginOrbit(event.pointerId, point, true), mode: 'touch-roll', bearing };
+      else gesture = { mode: 'pinch', middle, distance, origin: camera.toWorld(middle), zoom: camera.pose.zoom,
+        angles: { side: camera.pose.side, manualPitch: camera.optics.pitch, zoomTilt: 0, roll: camera.pose.roll } };
       clearStack();
       return;
     }
     if (wantsOrbit) {
-      gesture = { ...beginOrbit(event.pointerId, point), touch };
+      gesture = beginOrbit(event.pointerId, point, touch);
+      if (event.button === 2 && event.shiftKey) gesture.mode = 'mouse-roll';
       clearStack();
       return;
     }
@@ -1142,6 +1178,14 @@
     }
     pointers.set(event.pointerId, pointer);
     if (gesture.mode === 'wait-release') return;
+    if (gesture.mode === 'touch-roll') {
+      const { bearing, distance } = pinch();
+      if (distance >= 18) {
+        const delta = bearing - gesture.bearing;
+        rollCamera(gesture, Math.atan2(Math.sin(delta), Math.cos(delta)) * 180 / Math.PI);
+      }
+      return;
+    }
     if (gesture.mode === 'pinch') {
       const { distance } = pinch();
       camera.set(camera.anchored(gesture.origin, gesture.middle, gesture.zoom * distance / gesture.distance, gesture.angles));
@@ -1155,12 +1199,16 @@
       if (Math.hypot(dx, dy) > 9) gesture.moved = true;
       return;
     }
+    if (gesture.mode === 'mouse-roll') {
+      rollCamera(gesture, dx * .16);
+      return;
+    }
     if (gesture.mode === 'orbit') {
       if (!gesture.moved && Math.hypot(dx, dy) < 2) return;
       gesture.moved = true;
       const side = orbitAngle(gesture.side, -dx * .0035, orbitSide, Math.PI / 240);
       const manualPitch = orbitAngle(gesture.pitch, -dy * .13, orbitTilt, .75);
-      camera.set(camera.anchored(gesture.origin, gesture.center, gesture.zoom, { side, manualPitch, zoomTilt: 0 }));
+      camera.set(camera.anchored(gesture.origin, gesture.center, gesture.zoom, { side, manualPitch, zoomTilt: 0, roll: gesture.roll }));
       if (!openPaper && view !== 'salt') setView('free');
       return;
     }
@@ -1227,15 +1275,17 @@
   function endPointer(event) {
     if (!pointers.delete(event.pointerId) || !gesture) return;
     const previous = gesture;
-    if (previous.mode === 'pinch' && pointers.size) {
-      gesture = { mode: 'wait-release' };
+    if (pointers.size && (previous.mode === 'pinch' || previous.mode === 'touch-roll' || previous.mode === 'wait-release')) {
+      const [[id, point]] = pointers;
+      gesture = previous.mode === 'touch-roll' && event.type === 'pointerup' && touchOrbit
+        ? beginOrbit(id, point, true) : { mode: 'wait-release' };
       return;
     }
     endMove(event.type === 'pointerup');
     gesture = undefined;
     if (pointers.size === 1) {
       const [[id, point]] = pointers;
-      gesture = touchOrbit ? beginOrbit(id, point)
+      gesture = touchOrbit ? beginOrbit(id, point, true)
         : { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
       return;
     }
@@ -1324,7 +1374,7 @@
   document.addEventListener('keydown', event => {
     viewport.dataset.focusInput = 'keyboard';
     if (event.key === 'Shift' && pointer && !gesture) showStack(pointer);
-    if (catalog.open) return;
+    if (catalog.open || gestureHelp.open) return;
     if (event.key === 'Escape') {
       if (pendingArticle) {
         pendingArticle = undefined;
@@ -1375,6 +1425,8 @@
   zoomOut.addEventListener('click', () => zoomCentered(camera.pose.zoom / 1.2));
   cameraMode.addEventListener('click', () => setCameraMode(!flatView));
   touchOrbitButton.addEventListener('click', () => setTouchOrbit(!touchOrbit));
+  $('[data-gesture-help]').addEventListener('click', () => gestureHelp.showModal());
+  $('[data-gesture-close]').addEventListener('click', () => gestureHelp.close());
   window.addEventListener('pointermove', moveGlassLight, { passive: true });
   window.addEventListener('pointerdown', moveGlassLight, { passive: true });
   window.addEventListener('blur', dimGlass);
@@ -1407,7 +1459,7 @@
   }
 
   if (location.protocol !== 'file:') {
-    import('./table-render.js?v=mobile1').then(({ makeTableRenderer }) => makeTableRenderer({
+    import('./table-render.js?v=polish1').then(({ makeTableRenderer }) => makeTableRenderer({
       viewport, camera, tabs, onUnavailable: restoreFlatTable,
       onCardReady(id) {
         readyMeshes.add(id);

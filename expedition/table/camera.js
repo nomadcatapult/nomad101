@@ -6,6 +6,7 @@
   const pitchStart = .65;
   const orbitSide = Math.PI / 6;
   const orbitTilt = 44;
+  const orbitRoll = 12;
   const limitZoom = zoom => Math.max(minZoom, Math.min(maxZoom, zoom));
   const smooth = value => value * value * (3 - 2 * value);
   const between = (value, lower, upper) => Math.max(0, Math.min(1, (value - lower) / (upper - lower)));
@@ -22,9 +23,15 @@
     const cos = Math.cos(angle);
     const yaw = pose.side || 0;
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const roll = pose.roll || 0;
+    const right = [cy, 0, -sy];
+    const down = [-sy * sin, cos, -cy * sin];
+    const sr = Math.sin(roll * Math.PI / 180), cr = Math.cos(roll * Math.PI / 180);
     return {
-      cx: size.width / 2, cy: size.height / 2, pitch, pitchRadians: angle, yaw, focal, sin, cos,
-      right: [cy, 0, -sy], down: [-sy * sin, cos, -cy * sin], normal: [sy * cos, sin, cy * cos],
+      cx: size.width / 2, cy: size.height / 2, pitch, pitchRadians: angle, yaw, roll, focal, sin, cos,
+      right: roll ? right.map((value, index) => cr * value - sr * down[index]) : right,
+      down: roll ? down.map((value, index) => sr * right[index] + cr * value) : down,
+      normal: [sy * cos, sin, cy * cos],
     };
   }
 
@@ -64,13 +71,13 @@
   function create(world, ground, viewport, reducedMotion, onZoom) {
     const measure = () => ({ width: viewport.clientWidth, height: viewport.clientHeight });
     let size = measure();
-    let pose = { x: 0, y: 0, zoom: 1, zoomTilt: 1, side: 0, manualPitch: 0 };
+    let pose = { x: 0, y: 0, zoom: 1, zoomTilt: 1, side: 0, manualPitch: 0, roll: 0 };
     let flight = 0;
     let groundBox = '';
     let density = 1;
 
-    function anchored(worldPoint, screenPoint, zoom, { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch } = {}) {
-      const next = { zoom: limitZoom(zoom), zoomTilt, side, manualPitch };
+    function anchored(worldPoint, screenPoint, zoom, { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch, roll = pose.roll } = {}) {
+      const next = { zoom: limitZoom(zoom), zoomTilt, side, manualPitch, roll };
       const target = planePosition(screenPoint, next, size);
       return { ...next, x: target.x - next.zoom * worldPoint.x, y: target.y - next.zoom * worldPoint.y };
     }
@@ -96,7 +103,7 @@
     }
 
     function render() {
-      const { cx, cy, right, down, normal, focal, pitch, yaw } = projection(pose, size);
+      const { cx, cy, right, down, normal, focal, pitch, yaw, roll } = projection(pose, size);
       const { x, y, zoom } = pose;
       const offsetX = x - cx;
       const offsetY = y - cy;
@@ -120,6 +127,7 @@
       world.dataset.zoom = String(zoom);
       world.dataset.pitch = String(pitch);
       world.dataset.yaw = String(yaw * 180 / Math.PI);
+      world.dataset.roll = String(roll);
       world.dataset.density = String(density);
       onZoom?.(zoom);
       const visible = corners({ x: 0, y: 0, ...size }).map(point => unproject(point, pose, size));
@@ -178,6 +186,7 @@
             zoomTilt: start.zoomTilt + (next.zoomTilt - start.zoomTilt) * ease,
             side: start.side + (next.side - start.side) * ease,
             manualPitch: start.manualPitch + (next.manualPitch - start.manualPitch) * ease,
+            roll: start.roll + (next.roll - start.roll) * ease,
           }));
         if (progress < 1) flight = requestAnimationFrame(tick);
         else flight = 0;
@@ -194,5 +203,5 @@
     };
   }
 
-  window.NomadTableCamera = { create, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt };
+  window.NomadTableCamera = { create, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll };
 })();

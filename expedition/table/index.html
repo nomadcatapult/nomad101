@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#25382e">
   <title>Стол коллекционера · Nomad101</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="table.css?v=mobile1">
-  <link rel="stylesheet" href="materials.css">
-  <link rel="stylesheet" href="glass-overlay.css">
-  <link rel="stylesheet" href="camera-controls.css?v=mobile1">
+  <link rel="stylesheet" href="table.css?v=polish1">
+  <link rel="stylesheet" href="materials.css?v=polish1">
+  <link rel="stylesheet" href="glass-overlay.css?v=polish1">
+  <link rel="stylesheet" href="camera-controls.css?v=polish1">
   <link rel="stylesheet" href="board-map.css">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=mobile1">
-  <link rel="stylesheet" href="salt-scene.css?v=mobile1">
+  <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <script defer src="../../content.js"></script>
   <script defer src="../../assets/depth/maize.js"></script>
@@ -28,9 +28,9 @@
   <script defer src="card-physics.js"></script>
   <script defer src="drag-pose.js"></script>
   <script defer src="surface-orientation.js"></script>
-  <script defer src="camera.js"></script>
-  <script defer src="salt-table.js?v=mobile1"></script>
-  <script defer src="table.js?v=mobile1"></script>
+  <script defer src="camera.js?v=polish1"></script>
+  <script defer src="salt-table.js?v=polish1"></script>
+  <script defer src="table.js?v=polish1"></script>
 </head>
 <body>
   <header class="table-header">
@@ -38,26 +38,26 @@
     <h1>Стол коллекционера</h1>
   </header>
 
-  <aside class="gesture-help" aria-label="Как управлять столом">
-    <details id="gesture-details">
-      <summary>Жесты</summary>
+  <dialog class="gesture-help" id="gesture-details" aria-labelledby="gesture-title">
+    <header><h2 id="gesture-title">Жесты</h2><button type="button" data-gesture-close aria-label="Закрыть подсказку">×</button></header>
       <dl class="mouse-help">
         <div><dt>Колесо</dt><dd>Приблизить точку под курсором</dd></div>
         <div><dt>Потянуть пустое место</dt><dd>Передвинуть камеру</dd></div>
         <div><dt>Потянуть правой кнопкой</dt><dd>Повернуть камеру по горизонтали и вертикали</dd></div>
+        <div><dt>Shift + правая кнопка</dt><dd>Потянуть вбок, чтобы накренить изображение</dd></div>
         <div><dt>Потянуть карточку</dt><dd>Переложить её или вытащить из-под соседей</dd></div>
         <div><dt>Shift + колесо</dt><dd>Перебрать стопку. Клик выбирает карточку</dd></div>
         <div><dt>+ / −, стрелки, Esc</dt><dd>Масштаб, перемещение, свернуть лист</dd></div>
-        <div><dt>Home</dt><dd>Сбросить ручной поворот</dd></div>
+        <div><dt>Home</dt><dd>Сбросить ручной поворот и крен</dd></div>
       </dl>
       <dl class="touch-help">
         <div><dt>Два пальца</dt><dd>Приблизить или отдалить стол, сохраняя ракурс</dd></div>
-        <div><dt>Орбита</dt><dd>Включи и потяни одним пальцем, чтобы изменить ракурс</dd></div>
+        <div><dt>Камера</dt><dd>Включи. Потяни одним пальцем для поворота или поверни два пальца для крена.</dd></div>
+        <div><dt>Вид сверху</dt><dd>Сбросить поворот и крен</dd></div>
         <div><dt>Потянуть пустое место</dt><dd>Передвинуть камеру</dd></div>
         <div><dt>Коснуться карточки</dt><dd>Показать действия</dd></div>
       </dl>
-    </details>
-  </aside>
+  </dialog>
 
   <main id="table-viewport" tabindex="0" aria-label="Бесконечный стол с карточками и картой мира">
     <div id="table-world">
@@ -94,7 +94,7 @@
     <button type="button" class="zoom-mode" data-camera-mode="auto" aria-label="Вид сверху" aria-pressed="false" title="Выставить вид сверху и сбросить поворот">
       <span class="tool-icon" data-icon="camera-grid" aria-hidden="true"></span>
     </button>
-    <button type="button" class="zoom-orbit" data-touch-orbit aria-label="Орбита одним пальцем" aria-pressed="false" title="Орбита одним пальцем">
+    <button type="button" class="zoom-orbit" data-touch-orbit aria-label="Режим камеры: поворот и крен" aria-pressed="false" title="Режим камеры: поворот и крен">
       <span class="tool-icon" data-icon="orbit" aria-hidden="true"></span>
     </button>
     </div>
@@ -102,9 +102,10 @@
 
   <div id="stack-inspector" class="stack-inspector" aria-hidden="true" hidden></div>
   <section class="toolbox glass-panel" id="table-toolbox" aria-label="Инструменты стола">
-    <button type="button" class="panel-handle dock-handle" data-panel-toggle="dock" aria-controls="selection-bar dock-navigation" aria-expanded="true">
+    <button type="button" class="panel-handle dock-handle" data-panel-toggle="dock" aria-controls="salt-context selection-bar dock-navigation" aria-expanded="true">
       <span class="tool-icon" data-icon="chevron" aria-hidden="true"></span>
     </button>
+    <div id="salt-context" class="salt-context" role="group" aria-label="Соляные пруды" hidden></div>
     <div id="selection-bar" class="selection-bar" hidden>
       <img id="selected-image" alt="" width="50" height="62">
       <div class="selection-label"><strong id="selected-name"></strong><i id="selected-species"></i></div>
@@ -125,6 +126,7 @@
       <button type="button" data-catalog="all" title="Поиск"><span class="tool-icon" data-icon="search" aria-hidden="true"></span><span class="tool-caption">Поиск</span></button>
       <button type="button" class="random-button" data-random aria-label="Наудачу, случайная карточка" title="Случайная карточка"><span class="tool-icon" data-icon="random" aria-hidden="true"></span><span class="tool-caption">Наудачу</span></button>
       <button type="button" data-catalog="mine" title="Моя коллекция"><span class="tool-icon" data-icon="mine" aria-hidden="true"></span><span class="tool-caption">Мои</span><strong id="my-count">0</strong></button>
+      <button type="button" data-gesture-help aria-haspopup="dialog" aria-controls="gesture-details" title="Жесты"><span class="tool-icon" data-icon="help" aria-hidden="true"></span><span class="tool-caption">Жесты</span></button>
     </nav>
   </section>
 

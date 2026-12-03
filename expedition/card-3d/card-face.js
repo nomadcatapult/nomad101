@@ -150,14 +150,14 @@ function drawCover(ctx, image) {
   ctx.stroke();
 }
 
-function drawRibbon(ctx, category) {
+function drawRibbon(ctx, category, strongPrint) {
   if (!category.label) return;
   ctx.fillStyle = category.color;
   ctx.beginPath();
   ctx.roundRect(ribbon.x, ribbon.y, ribbon.width, ribbon.height, 8);
   ctx.fill();
-  ctx.fillStyle = '#faf5e9';
-  ctx.font = '650 34px system-ui, sans-serif';
+  ctx.fillStyle = strongPrint ? '#fffdf0' : '#faf5e9';
+  ctx.font = strongPrint ? '760 45px system-ui, sans-serif' : '650 34px system-ui, sans-serif';
   ctx.textBaseline = 'middle';
   ctx.fillText(category.label.toLocaleUpperCase('ru'), ribbon.x + 18, ribbon.y + ribbon.height / 2 + .5, ribbon.width - 36);
 }
@@ -199,7 +199,7 @@ function drawIdentification(ctx, title, latin, family) {
   ctx.fillRect(art.x, 1431, art.width, 2);
 }
 
-function drawLevel(ctx, level) {
+function drawLevel(ctx, level, strongPrint) {
   const grade = `L ${Number(level) >= 1 ? '1' : '0'}`;
   const x = levelBounds.x * width;
   const y = levelBounds.y * height;
@@ -219,10 +219,12 @@ function drawLevel(ctx, level) {
   ctx.stroke();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '650 33px Georgia, serif';
-  ctx.fillStyle = '#fff9efad';
-  ctx.fillText(grade, x + w / 2 + 1, y + h / 2 + 2);
-  ctx.fillStyle = '#5a4e40';
+  ctx.font = strongPrint ? '750 42px system-ui, sans-serif' : '650 33px Georgia, serif';
+  if (!strongPrint) {
+    ctx.fillStyle = '#fff9efad';
+    ctx.fillText(grade, x + w / 2 + 1, y + h / 2 + 2);
+  }
+  ctx.fillStyle = strongPrint ? '#3d3024' : '#5a4e40';
   ctx.fillText(grade, x + w / 2, y + h / 2 + 1);
 }
 
@@ -256,7 +258,7 @@ function loadCardGrain() {
   return grainPromise;
 }
 
-export async function makeCardPrint(THREE, { title, latin, category, illustration, level = 0, printScale = 1.5 }) {
+export async function makeCardPrint(THREE, { title, latin, category, illustration, level = 0, printScale = 1.5, strongPrint = false }) {
   const [grain, image, oswald] = await Promise.all([loadCardGrain(), loadImage(illustration), loadHeadingFont()]);
   const style = typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
     : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())
@@ -265,10 +267,10 @@ export async function makeCardPrint(THREE, { title, latin, category, illustratio
   const { surface, context } = canvas(scale);
   context.imageSmoothingQuality = 'high';
   drawStock(context, grain.stock);
-  drawRibbon(context, style);
+  drawRibbon(context, style, strongPrint);
   drawCover(context, image);
   drawIdentification(context, String(title ?? ''), latin, oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif');
-  drawLevel(context, level);
+  drawLevel(context, level, strongPrint);
 
   const color = new THREE.CanvasTexture(surface);
   color.colorSpace = THREE.SRGBColorSpace;

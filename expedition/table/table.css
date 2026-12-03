@@ -52,11 +52,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .table-compass::after { inset: 6px 2px; }
 .table-header h1 { margin: 0; padding: 4px 0 4px 12px; border-left: 1px solid #ac986c; font-size: .81rem; white-space: nowrap; }
 
-.gesture-help { position: fixed; top: 20px; right: 24px; z-index: 6; color: #28372c; }
-.gesture-help details { min-width: 94px; }
-.gesture-help details[open] { width: min(330px, calc(100vw - 28px)); padding: 0 14px 13px; border: 1px solid #ae966c; background: #f4e8cc; box-shadow: 2px 6px 16px #4e351c2b; }
-.gesture-help summary { width: max-content; min-height: 40px; margin-left: auto; padding: 8px 12px; color: #314035; background: #f2e6c8f5; border: 1px solid #ae966c; font-size: .81rem; font-weight: 700; cursor: pointer; }
-.gesture-help details[open] summary { margin: 6px 0 0 auto; border-color: transparent; }
+.gesture-help { width: min(370px, calc(100vw - 28px)); max-height: 78svh; padding: 9px 16px 13px; border: 1px solid #ae966c; border-radius: 12px; color: #28372c; background: #f4e8cc; box-shadow: 2px 6px 16px #4e351c55; }
+.gesture-help::backdrop { background: #30261a45; }
+.gesture-help header { display: flex; align-items: center; justify-content: space-between; }
+.gesture-help h2 { margin: 0; font: 700 1.35rem/1.1 Georgia, serif; }
+.gesture-help header button { width: 44px; height: 44px; border: 0; background: transparent; color: inherit; font-size: 1.4rem; }
 .gesture-help :is(dl, dt, dd) { margin: 0; }
 .gesture-help dl > div { padding: 7px 0; border-bottom: 1px solid #b5a0777a; }
 .gesture-help dt { font-size: .78rem; font-weight: 700; }
@@ -191,9 +191,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .table-compass { width: 14px; height: 14px; margin-right: 6px; }
   .table-compass::before { inset-inline: 5px; }
   .table-compass::after { inset-block: 5px; }
-  .gesture-help { top: 10px; right: 8px; }
-  .gesture-help details { min-width: 0; }
-  .gesture-help summary { font-size: .69rem; min-height: 39px; padding: 7px 8px; }
   .selection-label i { margin-top: 3px; font-size: .73rem; }
   .range-buttons { grid-column: 1 / -1; justify-content: center; }
   .range-buttons button { min-height: 32px; }
