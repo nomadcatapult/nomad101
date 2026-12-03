@@ -1,0 +1,79 @@
+'use strict';
+
+(() => {
+  const yawLimit = 12.5;
+  const heldLimit = 18;
+  const tiltLimit = 7;
+  const restLimit = 12;
+  const duration = 310;
+  const degrees = Math.PI / 180;
+  const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
+  const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
+  const follow = (current, target, elapsed, response) => current + (target - current) * -Math.expm1(-elapsed / response);
+
+  function create({ grip, heading = 0, width = 190, height = 304 }) {
+    const initialHeading = finite(heading);
+    const gripX = clamp(finite(grip?.x) * 2 / Math.max(1, finite(width, 190)), -1, 1);
+    const gripY = clamp(finite(grip?.y) * 2 / Math.max(1, finite(height, 304)), -1, 1);
+    let velocityX = 0;
+    let velocityY = 0;
+    let pulled = 0;
+    let torque = 0;
+    let pose = { heading: initialHeading, yaw: 0, tiltX: 0, tiltY: 0 };
+
+    function step({ dx = 0, dy = 0, elapsed = 1000 / 60, lift = 1 } = {}) {
+      if (elapsed <= 0) return pose;
+      const deltaTime = Math.max(1, finite(elapsed, 1000 / 60));
+      const airborne = clamp(finite(lift, 1), 0, 1);
+      const radians = pose.heading * degrees;
+      const cos = Math.cos(radians);
+      const sin = Math.sin(radians);
+      const x = cos * finite(dx) + sin * finite(dy);
+      const y = cos * finite(dy) - sin * finite(dx);
+      velocityX = follow(velocityX, clamp(x / deltaTime, -4, 4), deltaTime, 52);
+      velocityY = follow(velocityY, clamp(y / deltaTime, -4, 4), deltaTime, 52);
+      const pullX = Math.tanh(velocityX / 1.05);
+      const pullY = Math.tanh(velocityY / 1.05);
+
+      // An off-center grab turns about the held point in the direction of the pull.
+      torque = clamp(.77 * (gripX * pullY - gripY * pullX), -1, 1);
+      pulled = clamp(pulled + .041 * (gripX * y - gripY * x), -8, 8);
+      const yawTarget = (.38 + .62 * airborne) * clamp(pulled + 7.2 * torque, -yawLimit, yawLimit);
+      const nextHeading = clamp(initialHeading + follow(pose.yaw, yawTarget, deltaTime, 63), -heldLimit, heldLimit);
+      const pitch = airborne * clamp(2.35 * gripY + 4.55 * pullY, -tiltLimit, tiltLimit);
+      const roll = airborne * clamp(-2.65 * gripX - 4.55 * pullX, -tiltLimit, tiltLimit);
+      pose = {
+        heading: nextHeading,
+        yaw: nextHeading - initialHeading,
+        tiltX: follow(pose.tiltX, pitch, deltaTime, 68),
+        tiltY: follow(pose.tiltY, roll, deltaTime, 68),
+      };
+      return pose;
+    }
+
+    function release() {
+      const start = pose;
+      const landed = clamp(initialHeading + .83 * start.yaw + .9 * torque, -restLimit, restLimit);
+      const target = { heading: landed, yaw: landed - initialHeading, tiltX: 0, tiltY: 0 };
+      const momentum = torque;
+
+      function sample(elapsed) {
+        const t = clamp(finite(elapsed) / duration, 0, 1);
+        if (t === 0) return start;
+        if (t === 1) return target;
+        const weight = (1 - t) ** 2;
+        const settle = weight * Math.cos(t * Math.PI * 1.28);
+        const carry = 1.8 * momentum * weight * Math.sin(t * Math.PI);
+        const current = clamp(landed + (start.heading - landed) * settle + carry, -heldLimit, heldLimit);
+        return { heading: current, yaw: current - initialHeading,
+          tiltX: start.tiltX * settle, tiltY: start.tiltY * settle };
+      }
+
+      return { duration, target, sample };
+    }
+
+    return { get pose() { return pose; }, step, release };
+  }
+
+  window.NomadTableDragPose = { create };
+})();

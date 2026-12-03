@@ -1,0 +1,198 @@
+'use strict';
+
+(() => {
+  const minZoom = .10;
+  const maxZoom = 2.8;
+  const pitchStart = .65;
+  const orbitSide = Math.PI / 6;
+  const orbitTilt = 44;
+  const limitZoom = zoom => Math.max(minZoom, Math.min(maxZoom, zoom));
+  const smooth = value => value * value * (3 - 2 * value);
+  const between = (value, lower, upper) => Math.max(0, Math.min(1, (value - lower) / (upper - lower)));
+  const dot = (vector, x, y, z = 0) => vector[0] * x + vector[1] * y + vector[2] * z;
+
+  function projection(pose, size) {
+    const approach = smooth(between(pose.zoom, .26, pitchStart));
+    const near = between(pose.zoom, pitchStart, maxZoom);
+    const adaptivePitch = orbitTilt * .5 * (approach + 1 - (1 - near) ** 1.55);
+    const pitch = adaptivePitch * pose.zoomTilt + pose.manualPitch;
+    const angle = pitch * Math.PI / 180;
+    const focal = Math.max(size.width, size.height, 840) * 2.3;
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
+    const yaw = pose.side || 0;
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    return {
+      cx: size.width / 2, cy: size.height / 2, pitch, pitchRadians: angle, yaw, focal, sin, cos,
+      right: [cy, 0, -sy], down: [-sy * sin, cos, -cy * sin], normal: [sy * cos, sin, cy * cos],
+    };
+  }
+
+  function project(point, pose, size, elevation = 0) {
+    const { cx, cy, right, down, normal, focal } = projection(pose, size);
+    const x = pose.x + pose.zoom * point.x - cx;
+    const y = pose.y + pose.zoom * point.y - cy;
+    const z = pose.zoom * elevation;
+    const w = 1 - dot(normal, x, y, z) / focal;
+    return { x: cx + dot(right, x, y, z) / w, y: cy + dot(down, x, y, z) / w };
+  }
+
+  function planePosition(point, pose, size, elevation = 0) {
+    const { cx, cy, right, down, normal, focal } = projection(pose, size);
+    const sx = point.x - cx;
+    const sy = point.y - cy;
+    const z = pose.zoom * elevation;
+    const a = right[0] + sx * normal[0] / focal, b = right[1] + sx * normal[1] / focal;
+    const c = down[0] + sy * normal[0] / focal, d = down[1] + sy * normal[1] / focal;
+    const u = sx - (right[2] + sx * normal[2] / focal) * z;
+    const v = sy - (down[2] + sy * normal[2] / focal) * z;
+    const determinant = a * d - b * c;
+    return { x: cx + (u * d - v * b) / determinant, y: cy + (a * v - c * u) / determinant };
+  }
+
+  function unproject(point, pose, size, elevation) {
+    const plane = planePosition(point, pose, size, elevation);
+    return { x: (plane.x - pose.x) / pose.zoom, y: (plane.y - pose.y) / pose.zoom };
+  }
+
+  function corners(rect) {
+    const right = rect.x + rect.width;
+    const bottom = rect.y + rect.height;
+    return [{ x: rect.x, y: rect.y }, { x: right, y: rect.y }, { x: rect.x, y: bottom }, { x: right, y: bottom }];
+  }
+
+  function create(world, ground, viewport, reducedMotion, onZoom) {
+    const measure = () => ({ width: viewport.clientWidth, height: viewport.clientHeight });
+    let size = measure();
+    let pose = { x: 0, y: 0, zoom: 1, zoomTilt: 1, side: 0, manualPitch: 0 };
+    let flight = 0;
+    let groundBox = '';
+    let density = 1;
+
+    function anchored(worldPoint, screenPoint, zoom, { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch } = {}) {
+      const next = { zoom: limitZoom(zoom), zoomTilt, side, manualPitch };
+      const target = planePosition(screenPoint, next, size);
+      return { ...next, x: target.x - next.zoom * worldPoint.x, y: target.y - next.zoom * worldPoint.y };
+    }
+
+    function fit(rect, frame, cap = maxZoom) {
+      const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      const target = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 };
+      const points = corners(rect);
+      let lower = minZoom;
+      let upper = limitZoom(cap);
+      for (let pass = 0; pass < 14; pass += 1) {
+        const zoom = (lower + upper) / 2;
+        const candidate = anchored(center, target, zoom);
+        const inside = points.every(point => {
+          const screen = project(point, candidate, size);
+          return screen.x >= frame.x && screen.x <= frame.x + frame.width
+            && screen.y >= frame.y && screen.y <= frame.y + frame.height;
+        });
+        if (inside) lower = zoom;
+        else upper = zoom;
+      }
+      return anchored(center, target, lower);
+    }
+
+    function render() {
+      const { cx, cy, right, down, normal, focal, pitch, yaw } = projection(pose, size);
+      const { x, y, zoom } = pose;
+      const offsetX = x - cx;
+      const offsetY = y - cy;
+      // Rasterize close content at a larger layout scale, then compensate in
+      // the camera matrix so positions, depth and cursor anchoring stay exact.
+      const front = Math.abs(pitch) < .01 && Math.abs(yaw) < .01;
+      const nextDensity = zoom >= 2.15 ? 3 : zoom >= 1.36 || (front && zoom >= .65) ? 2 : 1;
+      if (density !== nextDensity) {
+        density = nextDensity;
+        world.style.zoom = String(density);
+      }
+      const scale = zoom / density;
+      const stretch = 1 - dot(normal, offsetX, offsetY) / focal;
+      const matrix = normal.flatMap((depth, index) => [
+        (right[index] - cx * depth / focal) * scale, (down[index] - cy * depth / focal) * scale,
+        depth * scale, -depth * zoom / focal,
+      ]);
+      matrix.push((cx * stretch + dot(right, offsetX, offsetY)) / density,
+        (cy * stretch + dot(down, offsetX, offsetY)) / density, dot(normal, offsetX, offsetY) / density, stretch);
+      world.style.transform = `matrix3d(${matrix.join(',')})`;
+      world.dataset.zoom = String(zoom);
+      world.dataset.pitch = String(pitch);
+      world.dataset.yaw = String(yaw * 180 / Math.PI);
+      world.dataset.density = String(density);
+      onZoom?.(zoom);
+      const visible = corners({ x: 0, y: 0, ...size }).map(point => unproject(point, pose, size));
+      const edge = (axis, fn) => fn(...visible.map(point => point[axis]));
+      const tile = 304 / .66;
+      const left = Math.floor(edge('x', Math.min) / tile) * tile - tile;
+      const top = Math.floor(edge('y', Math.min) / tile) * tile - tile;
+      const east = Math.ceil(edge('x', Math.max) / tile) * tile + tile;
+      const bottom = Math.ceil(edge('y', Math.max) / tile) * tile + tile;
+      const nextBox = `${left},${top},${east},${bottom}`;
+      if (nextBox === groundBox) return;
+      groundBox = nextBox;
+      Object.assign(ground.style, { left: `${left}px`, top: `${top}px`, width: `${east - left}px`, height: `${bottom - top}px` });
+      ground.style.setProperty('--floor-grain-x', `${-left}px`);
+      ground.style.setProperty('--floor-grain-y', `${-top}px`);
+    }
+
+    function stop() {
+      if (flight) cancelAnimationFrame(flight);
+      flight = 0;
+    }
+
+    function set(next) {
+      pose = next;
+      render();
+    }
+
+    function resize() {
+      const next = measure();
+      if (next.width === size.width && next.height === size.height) return;
+      const center = unproject({ x: size.width / 2, y: size.height / 2 }, pose, size);
+      stop();
+      size = next;
+      set(anchored(center, { x: size.width / 2, y: size.height / 2 }, pose.zoom));
+    }
+
+    function fly(next, duration = 620, zoomDip = true) {
+      stop();
+      if (reducedMotion.matches || !duration) {
+        set(next);
+        return;
+      }
+      const start = pose;
+      const started = performance.now();
+      const longFlight = Math.hypot(next.x - start.x, next.y - start.y) > size.width * .75;
+      const center = { x: size.width / 2, y: size.height / 2 };
+      const first = unproject(center, start, size);
+      const last = unproject(center, next, size);
+      function tick(time) {
+        const progress = Math.min(1, (time - started) / duration);
+        const ease = smooth(progress);
+        const dip = longFlight && zoomDip ? Math.sin(Math.PI * progress) * .16 : 0;
+        const zoom = limitZoom((start.zoom + (next.zoom - start.zoom) * ease) * (1 - dip));
+        set(anchored({ x: first.x + (last.x - first.x) * ease, y: first.y + (last.y - first.y) * ease },
+          center, zoom, {
+            zoomTilt: start.zoomTilt + (next.zoomTilt - start.zoomTilt) * ease,
+            side: start.side + (next.side - start.side) * ease,
+            manualPitch: start.manualPitch + (next.manualPitch - start.manualPitch) * ease,
+          }));
+        if (progress < 1) flight = requestAnimationFrame(tick);
+        else flight = 0;
+      }
+      flight = requestAnimationFrame(tick);
+    }
+
+    return {
+      get pose() { return pose; },
+      get optics() { return projection(pose, size); },
+      set, stop, fly, fit, anchored, resize,
+      toWorld: (point, elevation) => unproject(point, pose, size, elevation),
+      toScreen: (point, elevation) => project(point, pose, size, elevation),
+    };
+  }
+
+  window.NomadTableCamera = { create, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt };
+})();

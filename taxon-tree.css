@@ -1,0 +1,304 @@
+.taxon-canvas {
+  --taxon-paper: #f1eadb;
+  --taxon-dot: #c5bca8;
+  --taxon-edge: #889d87;
+  --taxon-card: #fffaf0;
+  --taxon-focus: #2c674e;
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--taxon-card);
+  box-shadow: 0 8px 25px #4239190e;
+}
+
+[data-theme='dark'] .taxon-canvas {
+  --taxon-paper: #252b24;
+  --taxon-dot: #5b6556;
+  --taxon-edge: #a2b495;
+  --taxon-card: #30372d;
+  --taxon-focus: #bdd8b1;
+}
+
+.taxon-toolbar {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--taxon-card);
+}
+
+.taxon-map-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: .82rem;
+  line-height: 1.4;
+}
+
+.taxon-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.taxon-zoom,
+.taxon-fit,
+.taxon-reset {
+  min-width: 38px;
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.taxon-zoom { padding: 2px 8px; font-size: 1.08rem; }
+.taxon-fit, .taxon-reset { padding: 3px 10px; font-size: .82rem; }
+.taxon-scale { min-width: 38px; color: var(--muted); text-align: center; font-size: .78rem; font-variant-numeric: tabular-nums; }
+.taxon-tools button:disabled { opacity: .46; cursor: default; }
+.taxon-tools button:hover:not(:disabled) { background: var(--sage); }
+
+.taxon-viewport {
+  position: relative;
+  min-width: 0;
+  height: clamp(350px, 65vh, 720px);
+  overflow: auto;
+  scroll-behavior: auto;
+  overscroll-behavior-x: contain;
+  background: radial-gradient(circle, var(--taxon-dot) .8px, transparent 1.2px) 0 0 / 16px 16px, var(--taxon-paper);
+  scrollbar-color: var(--taxon-edge) var(--taxon-paper);
+  cursor: grab;
+}
+
+.taxon-viewport.is-dragging { cursor: grabbing; user-select: none; }
+.taxon-viewport:focus-visible { outline: 2px solid var(--taxon-focus); outline-offset: -3px; }
+
+.taxon-space { position: relative; overflow: clip; }
+.taxon-stage { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
+
+.taxon-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.taxon-edges path {
+  fill: none;
+  stroke: var(--taxon-edge);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.taxon-edges .is-path { stroke: var(--taxon-focus); stroke-width: 2.8; }
+
+.taxon-column {
+  position: absolute;
+  top: 24px;
+  color: var(--muted);
+  font-size: .70rem;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+
+.taxon-node {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+}
+
+.taxon-node.is-moving { z-index: 5; }
+.taxon-node.is-moving,
+.taxon-node.is-moving .deck-card { cursor: grabbing; }
+
+.taxon-flag {
+  --flag-ink: #314a2c;
+  --flag-cream: #fff3dc;
+  display: grid;
+  grid-template-rows: 22px 1fr;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid #59462d40;
+  border-radius: 7px;
+  background: var(--deck-paper);
+  color: var(--flag-ink);
+  text-align: left;
+  box-shadow: 0 2px 2px #3e2c2c33, 0 5px 8px #51412f21;
+}
+
+.taxon-flag { cursor: grab; }
+button.taxon-flag { cursor: pointer; }
+.taxon-flag[data-rank='family'] { --flag-ink: #4b542d; }
+.taxon-flag[data-rank='genus'] { --flag-ink: #62522d; }
+
+.taxon-band {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 9px;
+  isolation: isolate;
+  background: var(--flag-ink);
+  color: var(--flag-cream);
+}
+
+.taxon-rank { font: 650 12px/1 var(--deck-display); letter-spacing: .09em; text-transform: uppercase; }
+.taxon-count { font: 550 11px/1 system-ui, sans-serif; white-space: nowrap; }
+
+.taxon-name {
+  align-self: center;
+  justify-self: stretch;
+  margin: 0 9px;
+  padding: 0 0 4px;
+  border-bottom: 1px solid currentColor;
+  font: 650 19px/1.15 var(--deck-display);
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.taxon-flag[data-active='true'] {
+  outline: 2px solid var(--taxon-focus);
+  outline-offset: 2px;
+}
+
+.taxon-species .deck-card[aria-current='true'] {
+  outline: 2px solid var(--taxon-focus);
+  outline-offset: 3px;
+}
+
+button.taxon-flag:hover .taxon-band { background-color: #264739; }
+.taxon-node:focus-visible,
+.taxon-tools button:focus-visible { outline: 2px solid var(--taxon-focus); outline-offset: 2px; }
+
+.taxon-entry-link { margin-top: 7px; font-size: .9rem; }
+
+.taxon-sheet {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--taxon-card);
+  box-shadow: 0 10px 30px #36362331, 0 1px 3px #2b211a29;
+  cursor: auto;
+  overflow: hidden;
+}
+
+.taxon-sheet[hidden] { display: none; }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .taxon-sheet.is-unfolded {
+    transform-origin: left top;
+    animation: taxon-unfold .24s ease-out;
+  }
+  .taxon-sheet.is-unfolded.is-below {
+    transform-origin: center top;
+    animation-name: taxon-unfold-below;
+  }
+  @keyframes taxon-unfold {
+    from { opacity: .35; transform: translateX(-12px) scaleX(.96); }
+  }
+  @keyframes taxon-unfold-below {
+    from { opacity: .35; transform: translateY(-10px) scaleY(.98); }
+  }
+}
+
+.taxon-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 5px 8px 5px 13px;
+  border-bottom: 1px solid var(--line);
+  color: var(--forest);
+}
+
+.taxon-sheet-title { min-width: 0; overflow-wrap: anywhere; font-size: .85rem; line-height: 1.2; }
+.taxon-sheet-actions { display: flex; flex: none; align-items: center; gap: 7px; }
+.taxon-sheet-actions a { display: inline-flex; align-items: center; min-height: 40px; font-size: .77rem; font-weight: 670; }
+.taxon-sheet-actions .taxon-sheet-close {
+  justify-content: center;
+  min-width: 39px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--white);
+  font-size: 1.35rem;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.taxon-sheet-body {
+  max-height: min(69svh, 735px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--taxon-edge) var(--taxon-paper);
+  touch-action: pan-y;
+}
+
+.taxon-sheet-body:focus-visible { outline: 2px solid var(--taxon-focus); outline-offset: -2px; }
+.collection .taxon-sheet-body .article { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.collection .taxon-sheet-body .article-head { padding: 16px 17px 12px; }
+.collection .taxon-sheet-body .article-head h1 { font-size: clamp(29px, 5.1vw, 40px); }
+.collection .taxon-sheet-body .article-body { padding: 0 17px 18px; overflow-wrap: anywhere; }
+.taxon-sheet-body .resource-hero { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.taxon-sheet-body .hero-art img { max-height: 290px; object-fit: contain; }
+.taxon-sheet-body .taxonomy { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.taxon-sheet-body .use-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.taxon-sheet-body .section { margin-top: 18px; }
+.taxon-sheet-body .range-globe { max-width: 100%; }
+.taxon-sheet.is-below .taxon-sheet-body .use-grid { grid-template-columns: minmax(0, 1fr); }
+
+@media screen {
+  body.is-taxonomy .brandbar { padding-block: 8px; }
+  body.is-taxonomy .shell {
+    width: min(100%, 1840px);
+    max-width: none;
+    padding: 4px clamp(7px, 1.3vw, 22px) 18px;
+  }
+  body.is-taxonomy .catalog { padding: 0; }
+  body.is-taxonomy .catalog-shortcuts { margin: 0; padding: 0; gap: 2px 5px; }
+  body.is-taxonomy .catalog-shortcuts a { min-height: 30px; padding: 2px 6px; }
+  .collection.taxonomy-page > .article-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 14px;
+    padding: 4px 0 7px;
+  }
+  .collection.taxonomy-page > .article-head h1 { order: -1; margin: 0; font-size: clamp(26px, 3vw, 32px); }
+  .collection.taxonomy-page > .article-head .page-back { min-height: 27px; margin: 0 0 0 auto; }
+  .taxonomy-page .taxon-viewport { height: clamp(390px, calc(100svh - 145px), 1020px); }
+}
+
+@media (max-width: 600px) {
+  .taxon-toolbar { padding: 7px 9px; }
+  .taxon-viewport { height: clamp(320px, 62svh, 580px); }
+  .taxonomy-page .taxon-viewport { height: clamp(430px, calc(100svh - 154px), 860px); }
+  .taxon-zoom, .taxon-fit, .taxon-reset { min-width: 44px; min-height: 44px; }
+  .taxon-sheet-actions a { min-height: 44px; }
+  .taxon-sheet-actions .taxon-sheet-close { min-width: 44px; }
+}
+
+@media print {
+  .taxon-entry-link, .taxon-toolbar, .taxon-sheet { display: none !important; }
+  .taxon-canvas { display: block; overflow: visible; box-shadow: none; }
+  .taxon-viewport, .taxonomy-page .taxon-viewport { height: auto; overflow: visible; background: transparent; }
+  .taxon-space { width: auto !important; height: auto !important; overflow: visible; }
+  .taxon-stage {
+    position: relative;
+    width: var(--taxon-print-width, 1048px) !important;
+    height: var(--taxon-print-height, auto) !important;
+    transform: none !important;
+    zoom: var(--taxon-print-zoom, .64);
+  }
+}

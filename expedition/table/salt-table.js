@@ -1,0 +1,249 @@
+'use strict';
+
+(() => {
+  const {technologyId, stages} = window.NOMAD_SEA_SALT_SCENE;
+  const storageKey = 'nomad101.table.salt-site.v1';
+  const scale = 57;
+  const siteOffset = 425;
+  const footprint = {width: 730, height: 356};
+  const positions = [[-3.8, .35], [.03, -1.5], [1.55, 1.31], [3.85, -.75]];
+  const radii = [[1.55, .68], [2.35, 1.3], [2.13, 1.02], [1.41, .83]];
+  const validPoint = value => value && Number.isFinite(value.x) && Number.isFinite(value.y);
+  const findStage = id => stages.find(stage => stage.id === id);
+  const siteOrigin = (anchor, progress = 1) => ({x: anchor.x, y: anchor.y + siteOffset * progress});
+
+  function readState() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      if (saved?.version === 1 && ['free', 'pinned', 'away'].includes(saved.mode) && validPoint(saved.anchor)) {
+        return { mode: saved.mode, anchor: saved.anchor, selected: findStage(saved.selected)?.id ?? null };
+      }
+    } catch { /* The table also works with storage disabled. */ }
+    return null;
+  }
+
+  const diagram = `<svg viewBox="-365 -178 730 356" aria-hidden="true">
+    <path class="salt-flat-shore" d="M-353-32Q-370-67-303-64T-232-27L-233 46Q-264 91-326 66T-353-32Z"/>
+    <path class="salt-flat-wave" d="M-334-39q20-12 55-5m-63 26q19-12 66-7m-62 27q20-10 58-3m-50 22q20-9 48-5"/>
+    <path class="salt-flat-channel" d="M-282 17h70l35 19h42m24-5 9-42h38m75-51h42l22-23m19 36 1 44-23 42"/>
+    <rect class="salt-flat-water" x="-167" y="9" width="69" height="60" rx="2"/>
+    <rect class="salt-flat-brine" x="-118" y="-137" width="93" height="51" rx="2"/>
+    <rect class="salt-flat-brine" x="-117" y="-91" width="125" height="80" rx="2"/>
+    <rect class="salt-flat-brine is-pale" x="18" y="-128" width="105" height="76" rx="2"/>
+    <rect class="salt-flat-crystal" x="-16" y="23" width="138" height="95" rx="2"/>
+    <rect class="salt-flat-crystal" x="137" y="38" width="66" height="75" rx="2"/>
+    <rect class="salt-flat-yard" x="151" y="-90" width="134" height="84" rx="2"/>
+    <path class="salt-flat-bank" d="M-235 1v32m215-96 8-1"/>
+    <path class="salt-flat-salt" d="m172-35 21-27 25 24-11 13h-24zm44 4 13-22 24 18-11 11zm18-34 12-15 23 19-12 8z"/>
+    <path class="salt-flat-salt" d="m25 59 9-5 7 8-10 6zm31 10 7-9 8 7-6 9zm21-26 8-5 7 7-8 6zm-7 53 7-8 9 6-9 9zm89-21 5-9 10 5-5 9z"/>
+    <g class="salt-flat-mark">
+      <ellipse data-mark="intake" cx="-217" cy="20" rx="88" ry="39"/>
+      <ellipse data-mark="concentration" cx="2" cy="-86" rx="135" ry="75"/>
+      <ellipse data-mark="crystallization" cx="89" cy="75" rx="122" ry="58"/>
+      <ellipse data-mark="harvest" cx="219" cy="-43" rx="81" ry="48"/>
+    </g>
+  </svg>`;
+
+  function mount({world, viewport, camera, motion, mapRect, onRender, onNotice, onFocus, onArticle, onReturn}) {
+    let state = readState();
+    let amount = state && state.mode !== 'free' ? 1 : 0;
+    let change;
+    let frame;
+    let pulseStart = -Infinity;
+    let shown = false;
+    let reading = false;
+
+    const plane = document.createElement('div');
+    plane.className = 'salt-plane';
+    plane.hidden = true;
+    plane.innerHTML = `<div class="salt-flat">${diagram}</div><button type="button" class="salt-slot" aria-label="Вернуть карточку в слот" hidden><span>Место для карточки</span></button>`;
+    world.prepend(plane);
+
+    const markerLayer = document.createElement('div');
+    markerLayer.className = 'salt-marker-layer';
+    markerLayer.hidden = true;
+    const markers = stages.map(({id, title}, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'salt-marker';
+      button.textContent = index + 1;
+      button.title = title;
+      button.setAttribute('aria-label', title);
+      button.addEventListener('click', () => choose(id));
+      markerLayer.append(button);
+      return button;
+    });
+    viewport.append(markerLayer);
+
+    const hud = document.createElement('section');
+    hud.className = 'salt-hud';
+    hud.setAttribute('aria-label', 'Соляные пруды');
+    hud.hidden = true;
+    hud.innerHTML = `<div class="salt-actions">
+      <strong>Соляные пруды</strong>
+      <button type="button" data-salt-action="pin">Закрепить здесь</button>
+      <button type="button" data-salt-action="carry">Снять карточку</button>
+      <button type="button" data-salt-action="return">Вернуть в слот</button>
+      <button type="button" data-salt-action="pack">Сложить пруды</button>
+      <button type="button" data-salt-action="article">К статье</button>
+      <button type="button" data-salt-action="back">К прудам</button>
+    </div><article class="salt-note" hidden>
+      <div class="salt-note-steps" aria-label="Этапы получения соли"></div>
+      <h2></h2><p></p><p class="salt-note-detail"></p>
+      <a class="salt-chemistry-link" href="../../chemistry/index.html#sodium-chloride" hidden>Хлорид натрия (NaCl)</a>
+      <a href="../../cards/sea-salt/sources.html">Источники схемы</a>
+    </article>`;
+    viewport.append(hud);
+    const slot = plane.querySelector('.salt-slot');
+    const flat = plane.querySelector('.salt-flat');
+    const note = hud.querySelector('.salt-note');
+    const stepButtons = stages.map(({id, title}) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = title;
+      button.addEventListener('click', () => choose(id));
+      note.querySelector('.salt-note-steps').append(button);
+      return button;
+    });
+    note.querySelector('.salt-note-steps').addEventListener('keydown', event => {
+      const direction = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+      const current = stepButtons.indexOf(event.target);
+      if (!direction || current < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = (current + direction + stages.length) % stages.length;
+      stepButtons[next].focus({preventScroll: true});
+      choose(stages[next].id);
+    });
+    const actions = new Map([...hud.querySelectorAll('[data-salt-action]')].map(button => [button.dataset.saltAction, button]));
+    for (const [action, button] of actions) button.addEventListener('click', () => {
+      const handler = {pin: () => onFocus(true), carry: onReturn.carry, return: onReturn.attach,
+        pack: onReturn.pack, article: onArticle, back: () => onFocus(false)}[action];
+      handler();
+    });
+    slot.addEventListener('click', onReturn.attach);
+
+    function refresh() {
+      hud.hidden = !shown && !reading;
+      const open = state?.mode === 'pinned' || state?.mode === 'away';
+      actions.get('pin').hidden = reading || open;
+      actions.get('carry').hidden = reading || state?.mode !== 'pinned';
+      actions.get('return').hidden = reading || state?.mode !== 'away';
+      actions.get('pack').hidden = reading || !open;
+      actions.get('article').hidden = reading;
+      actions.get('back').hidden = !reading;
+      slot.hidden = state?.mode !== 'away';
+      markerLayer.hidden = reading || !open;
+      note.hidden = reading || !shown || !open;
+      const selected = findStage(state?.selected);
+      for (const [index, stage] of stages.entries()) {
+        const active = stage === selected;
+        markers[index].setAttribute('aria-pressed', String(active));
+        stepButtons[index].setAttribute('aria-pressed', String(active));
+        flat.querySelector(`[data-mark="${stage.id}"]`).classList.toggle('is-selected', active);
+      }
+      note.querySelector('h2').textContent = selected?.heading ?? 'Как вода становится солью';
+      note.querySelector('p').textContent = selected?.body ?? 'Выбери этап на схеме солнечного промысла.';
+      note.querySelector('.salt-note-detail').textContent = selected?.detail ?? '';
+      note.querySelector('.salt-note-detail').hidden = !selected?.detail;
+      note.querySelector('.salt-chemistry-link').hidden = !['crystallization', 'harvest'].includes(selected?.id);
+    }
+
+    function place() {
+      if (!state?.anchor) return;
+      const {x, y} = siteOrigin(state.anchor, amount);
+      plane.style.left = `${state.anchor.x}px`;
+      plane.style.top = `${state.anchor.y}px`;
+      plane.hidden = amount <= .003 && state.mode !== 'away';
+      plane.classList.toggle('is-over-map', overMap(siteOrigin(state.anchor)));
+      flat.style.top = `${y - state.anchor.y}px`;
+      flat.style.transform = `translate(-50%,-50%) scale(${Math.max(.003, amount)})`;
+      for (const [index, [dx, dy]] of positions.entries()) {
+        const point = camera.toScreen({x: x + dx * scale * amount, y: y + dy * scale * amount}, 20);
+        const visible = Math.min(point.x, point.y) >= 16 && point.x <= viewport.clientWidth - 16 && point.y <= viewport.clientHeight - 20;
+        markers[index].hidden = !visible || amount < .5;
+        markers[index].style.transform = `translate(${Math.round(point.x)}px,${Math.round(point.y)}px) translate(-50%,-50%)`;
+      }
+    }
+
+    function draw(now = performance.now()) {
+      frame = 0;
+      if (change) {
+        const elapsed = Math.min(1, (now - change.start) / change.duration);
+        amount = change.from + (change.to - change.from) * (1 - (1 - elapsed) ** 3);
+        if (elapsed === 1) change = undefined;
+      }
+      place();
+      const pulse = Math.max(0, 1 - (now - pulseStart) / 380);
+      if (state) {
+        const origin = siteOrigin(state.anchor, amount);
+        onRender({...origin, scale, amount, dom: overMap(siteOrigin(state.anchor)), selected: state.selected, pulse: Math.sin(pulse * Math.PI)});
+      }
+      if (change || pulse > 0) schedule();
+    }
+
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(draw);
+    }
+
+    function save(mode, anchor, selected = null) {
+      state = { mode, anchor, selected };
+      try { localStorage.setItem(storageKey, JSON.stringify({version: 1, ...state})); } catch {}
+      const target = Number(mode !== 'free');
+      if (target !== amount || change) {
+        if (motion.matches) {
+          amount = target;
+          change = undefined;
+        } else {
+          change = {from: amount, to: target, start: performance.now(), duration: target ? 545 : 360};
+        }
+      }
+      refresh();
+      schedule();
+    }
+
+    function choose(id) {
+      if (!findStage(id) || !state || state.mode === 'free' || reading) return;
+      pulseStart = motion.matches ? -Infinity : performance.now();
+      save(state.mode, state.anchor, id);
+      if (!shown) show(true);
+      onNotice(findStage(id).title);
+    }
+
+    function show(active, article = false) {
+      shown = active;
+      reading = article;
+      refresh();
+      place();
+    }
+
+    function overMap(origin) {
+      return mapRect && origin.x + footprint.width / 2 > mapRect.x && origin.x - footprint.width / 2 < mapRect.x + mapRect.width
+        && origin.y + footprint.height / 2 > mapRect.y && origin.y - footprint.height / 2 < mapRect.y + mapRect.height;
+    }
+
+    function pickFlat(point, webgl) {
+      if (!state || state.mode === 'free' || amount < .25) return undefined;
+      const origin = siteOrigin(state.anchor, amount);
+      if (webgl && !overMap(siteOrigin(state.anchor))) return undefined;
+      const ground = camera.toWorld(point, 1);
+      const localX = (ground.x - origin.x) / (scale * amount);
+      const localY = (ground.y - origin.y) / (scale * amount);
+      const index = positions.findIndex(([x, y], i) => Math.hypot((localX - x) / radii[i][0], (localY - y) / radii[i][1]) < 1);
+      return stages[index]?.id;
+    }
+
+    function focusRect(card) {
+      if (!state || state.mode === 'free') return { x: card.x - 130, y: card.y - 168, width: 260, height: 336 };
+      const {x, y} = state.anchor;
+      return {x: x - 376, y: y - 168, width: 752, height: siteOffset + 350};
+    }
+
+    refresh();
+    schedule();
+    return {id: technologyId, get state() {return state;}, show, place, choose, save, focusRect, pickFlat,
+      render: () => schedule(), focus: action => actions.get(action)?.focus({preventScroll: true})};
+  }
+
+  window.NomadSaltTable = {mount};
+})();

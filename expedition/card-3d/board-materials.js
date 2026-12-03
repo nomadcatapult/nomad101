@@ -1,0 +1,283 @@
+import { makeBoard } from './card-geometry.js';
+import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js';
+
+const tabStamps = {
+  article: 'M3 5c4-2 7-1 9 1v15c-2-2-5-3-9-1V5zm9 1c2-2 5-3 9-1v15c-4-2-7-1-9 1',
+  branch: 'M7 16l5-5m2-2 4-4m-4 5 4 3M7 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm8-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm6-6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  imprint: 'M5 3h14v18H5zM10 16h4m-3 0v-7l-2 1.5',
+  map: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16',
+  align: 'M3 18h18M5 13l14-5M8 5h8m-3-2 3 2-3 2',
+};
+
+function surface(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas.getContext('2d');
+}
+
+function texture(THREE, context, { color = true, anisotropy = 1 } = {}) {
+  const map = new THREE.CanvasTexture(context.canvas);
+  map.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  map.anisotropy = anisotropy;
+  return map;
+}
+
+function edgeStock(THREE, stock, anisotropy) {
+  const ctx = surface(1536, 96);
+  ctx.fillStyle = '#dbcbb3';
+  ctx.fillRect(0, 0, 1536, 96);
+  if (stock) {
+    ctx.drawImage(stock, 47, 172, 1154, 192, 0, 0, 1536, 96);
+    ctx.fillStyle = '#e5d9c790';
+    ctx.fillRect(0, 0, 1536, 96);
+  }
+
+  // Follow the perimeter with broken fibers and a few uneven, compressed strata.
+  for (const [y, weight] of [[5, .13], [18, .08], [38, .15], [61, .09], [85, .11]]) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    for (let x = 64; x <= 1536; x += 64) {
+      ctx.lineTo(x, y + Math.sin(x / 72 + y) * 1.3 + Math.sin(x / 29) * .45);
+    }
+    ctx.strokeStyle = `rgba(105, 88, 69, ${weight})`;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+  }
+  let seed = 184;
+  function rand() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  for (let index = 0; index < 1350; index++) {
+    const x = rand() * 1536;
+    const y = rand() * 96;
+    const length = 1.2 + rand() * 12;
+    ctx.strokeStyle = index % 3 ? 'rgba(89, 70, 51, .18)' : 'rgba(255, 250, 229, .34)';
+    ctx.lineWidth = .32 + rand() * .88;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + length, y + (rand() - .5) * 3.2);
+    ctx.stroke();
+  }
+  return {
+    map: texture(THREE, ctx, { anisotropy }),
+    bumpMap: texture(THREE, ctx, { color: false, anisotropy }),
+  };
+}
+
+function tabStock(THREE, stock, stamp, { width, height, leftSide, align }, anisotropy) {
+  const ctx = surface(Math.ceil(width * 8), Math.ceil(height * 8));
+  ctx.scale(ctx.canvas.width / width, ctx.canvas.height / height);
+  ctx.fillStyle = '#dec9a7';
+  ctx.fillRect(0, 0, width, height);
+  if (stock) {
+    const sourceScale = Math.min(8, (stock.width - 220) / width, (stock.height - 158) / height);
+    ctx.drawImage(stock, 214, 157, width * sourceScale, height * sourceScale, 0, 0, width, height);
+    ctx.fillStyle = '#b57f4942';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  const iconScale = Math.min(18, height * .57, width * .42) / 24;
+  const center = align === 'center' ? .5 : leftSide ? .34 : .66;
+  ctx.translate(width * center - 12 * iconScale, height / 2 - 12 * iconScale);
+  ctx.scale(iconScale, iconScale);
+  ctx.lineWidth = 1.25;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.save();
+  ctx.translate(.46, .68);
+  ctx.strokeStyle = '#faf0d8';
+  ctx.stroke(stamp);
+  ctx.restore();
+  ctx.strokeStyle = '#7a5e37';
+  ctx.stroke(stamp);
+  return {
+    map: texture(THREE, ctx, { anisotropy }),
+    bumpMap: texture(THREE, ctx, { color: false, anisotropy }),
+  };
+}
+
+function varnishMask(THREE, roughness) {
+  const ctx = surface(238, 380);
+  ctx.drawImage(roughness.image, 0, 0, 238, 380);
+  const pixels = ctx.getImageData(0, 0, 238, 380);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const reflectance = Math.min(255, Math.max(0, (161 - pixels.data[i + 1]) * 2.6));
+    pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = reflectance;
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return texture(THREE, ctx, { color: false });
+}
+
+function keepInkColors(THREE, material) {
+  material.onBeforeCompile = shader => {
+    const { x, y, width, height } = cardRibbonBounds;
+    shader.uniforms.pressRibbon = { value: new THREE.Vector4(x, y, x + width, y + height) };
+    shader.fragmentShader = `uniform vec4 pressRibbon;\n${shader.fragmentShader}`.replace(
+      '#include <tonemapping_fragment>', `
+        #include <tonemapping_fragment>
+        #if defined(USE_MAP) && defined(USE_ROUGHNESSMAP)
+          vec2 paperUV = vec2(vMapUv.x, 1.0 - vMapUv.y);
+          vec2 ribbonDistance = min(paperUV - pressRibbon.xy, pressRibbon.zw - paperUV);
+          float ribbon = smoothstep(.0, .004, min(ribbonDistance.x, ribbonDistance.y));
+          float artwork = 1.0 - smoothstep(.36, .58, texture2D(roughnessMap, vRoughnessMapUv).g);
+          vec3 ink = texture2D(map, vMapUv).rgb * diffuse;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, ink, max(.94 * ribbon, .91 * artwork));
+        #endif
+      `);
+  };
+  material.customProgramCacheKey = () => 'nomad-paper-board-calibrated-ink';
+}
+
+function foilTexture(THREE) {
+  const ctx = surface(256, 256);
+  const shine = ctx.createLinearGradient(21, 16, 174, 196);
+  shine.addColorStop(.23, '#fffdfa00');
+  shine.addColorStop(.35, '#fffdfa1b');
+  shine.addColorStop(.41, '#fffdfa68');
+  shine.addColorStop(.464, '#fffdf4ef');
+  shine.addColorStop(.493, '#fffdf6c4');
+  shine.addColorStop(.54, '#fffdfa45');
+  shine.addColorStop(.64, '#fffdfa00');
+  ctx.fillStyle = shine;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalCompositeOperation = 'destination-in';
+  const fade = ctx.createRadialGradient(103, 103, 22, 103, 103, 110);
+  fade.addColorStop(0, '#fff');
+  fade.addColorStop(.58, '#fffdf2d5');
+  fade.addColorStop(1, '#fff0');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, 256, 256);
+  return texture(THREE, ctx);
+}
+
+/** Meshes face +Z. Callers position them and set board.scale.z in scene units. */
+export async function createBoardMaterials(THREE, renderer) {
+  const [stock, { relief, roughness }] = await Promise.all([loadStudioStock(), makeCardMasks(THREE)]);
+  const anisotropy = Math.min(12, renderer?.capabilities.getMaxAnisotropy() ?? 8);
+  const side = edgeStock(THREE, stock, anisotropy);
+  const edge = new THREE.MeshStandardMaterial({
+    ...side, color: 0xf5efe7, bumpScale: .34, roughness: .96, emissive: 0x665b51, emissiveIntensity: .25,
+  });
+  const tabEdge = new THREE.MeshStandardMaterial({ ...side, color: 0xe0c7a0, bumpScale: .17, roughness: .95 });
+  const varnish = varnishMask(THREE, roughness);
+  const foilMap = foilTexture(THREE);
+  const tabPrints = new Map();
+  const tabShapes = new Map();
+  const cards = new Set();
+  let disposed = false;
+
+  function tabMaterials(action, { width = 43, height = 41, leftSide = false, align } = {}) {
+    const stamp = tabStamps[action];
+    if (!stamp) throw new RangeError(`Unknown card tab: ${action}`);
+    const key = `${action}/${width}/${height}/${leftSide}/${align}`;
+    if (!tabPrints.has(key)) {
+      const paper = tabStock(THREE, stock, new Path2D(stamp), { width, height, leftSide, align }, anisotropy);
+      const print = new THREE.MeshStandardMaterial({ ...paper, bumpScale: .21, roughness: .93 });
+      tabPrints.set(key, [print, tabEdge]);
+    }
+    return tabPrints.get(key);
+  }
+
+  function makeTab(action, { width = 43, height = 41, leftSide = false, align } = {}) {
+    const materials = tabMaterials(action, { width, height, leftSide, align });
+    const key = `${action}/${width}/${height}`;
+    if (!tabShapes.has(key)) {
+      const size = Math.min(width, height);
+      tabShapes.set(key, makeBoard(THREE, {
+        width, height, radius: .128 * size, irregularity: .011 * size, fineEdge: true, seed: action,
+      }));
+    }
+    const mesh = new THREE.Mesh(tabShapes.get(key), materials);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData = { action, role: 'tab' };
+    return mesh;
+  }
+
+  async function card(data) {
+    const { id, width = 190, height = 304, level = 0, printScale = 1.5 } = data;
+    const map = await makeCardPrint(THREE, { ...data, level, printScale });
+    if (disposed) {
+      map.dispose();
+      throw new Error('Card materials have been disposed.');
+    }
+    const scale = width / 190;
+    const boardGeometry = makeBoard(THREE, {
+      width, height, radius: 7.7 * scale, seed: id, irregularity: .52 * scale, fineEdge: true,
+    });
+    const print = new THREE.MeshPhysicalMaterial({
+      map, roughnessMap: roughness, roughness: 1, bumpMap: relief, bumpScale: .47 * scale,
+      specularIntensity: .35, clearcoat: .33, clearcoatMap: varnish, clearcoatRoughness: .32,
+    });
+    keepInkColors(THREE, print);
+    const board = new THREE.Mesh(boardGeometry, [print, edge]);
+    board.castShadow = board.receiveShadow = true;
+    board.userData = { id, role: 'card' };
+
+    const art = cardArtBounds;
+    // Each card can move the glint independently while sharing one texture source.
+    const glint = foilMap.clone();
+    const foil = new THREE.Mesh(new THREE.PlaneGeometry(width * (art.width - .016), height * (art.height - .012)),
+      new THREE.MeshBasicMaterial({ map: glint, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+    foil.renderOrder = 3;
+    foil.position.y = height * (.5 - art.y - art.height / 2);
+    foil.position.z = .501;
+
+    let requested = { level, printScale };
+    let applied = requested;
+    let revision = 0;
+    let removed = false;
+
+    async function update(changes) {
+      if (removed) return false;
+      const request = ++revision;
+      requested = { ...requested, ...changes };
+      const next = requested;
+      if (next.level === applied.level && next.printScale === applied.printScale) return false;
+      const nextMap = await makeCardPrint(THREE, { ...data, ...next });
+      if (request !== revision || removed) {
+        nextMap.dispose();
+        return false;
+      }
+      print.map.dispose();
+      print.map = nextMap;
+      applied = next;
+      return true;
+    }
+
+    function dispose() {
+      if (removed) return;
+      removed = true;
+      cards.delete(dispose);
+      board.removeFromParent();
+      foil.removeFromParent();
+      boardGeometry.dispose();
+      print.map.dispose();
+      print.dispose();
+      foil.geometry.dispose();
+      foil.material.dispose();
+      glint.dispose();
+    }
+
+    cards.add(dispose);
+    return { board, foil, print, update, dispose };
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (const remove of cards) remove();
+    for (const [print] of tabPrints.values()) {
+      print.map.dispose();
+      print.bumpMap.dispose();
+      print.dispose();
+    }
+    for (const geometry of tabShapes.values()) geometry.dispose();
+    [side.map, side.bumpMap, edge, tabEdge, relief, roughness, varnish, foilMap].forEach(item => item.dispose());
+    tabPrints.clear();
+    tabShapes.clear();
+  }
+
+  return { card, makeTab, tabMaterials, dispose };
+}

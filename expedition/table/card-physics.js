@@ -1,0 +1,202 @@
+(function () {
+  'use strict';
+
+  const halfWidth = 95;
+  const halfHeight = 152;
+  const frameMs = 1000 / 60;
+  const restSpeed = 0.022;
+
+  function axes(angle = 0) {
+    const radians = angle * Math.PI / 180;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    return [{ x: cos, y: sin }, { x: -sin, y: cos }];
+  }
+
+  function dot(a, b) {
+    return a.x * b.x + a.y * b.y;
+  }
+
+  function footprintOn(axis, cardAxes) {
+    return halfWidth * Math.abs(dot(axis, cardAxes[0])) + halfHeight * Math.abs(dot(axis, cardAxes[1]));
+  }
+
+  function overlapDepth(a, b, aAxes, bAxes) {
+    const offset = { x: b.x - a.x, y: b.y - a.y };
+    if (Math.abs(offset.x) > 360 || Math.abs(offset.y) > 360) return 0;
+
+    let depth = Infinity;
+    for (const axis of [...aAxes, ...bAxes]) {
+      const span = footprintOn(axis, aAxes) + footprintOn(axis, bAxes);
+      depth = Math.min(depth, span - Math.abs(dot(offset, axis)));
+      if (depth <= 0) return 0;
+    }
+    return depth;
+  }
+
+  function create({ cards, onChange = () => {}, onSettled = () => {} }) {
+    const moving = new Set();
+    let held = null;
+    let frame = null;
+    let previousTime = null;
+    let awaitingSettle = false;
+
+    function schedule() {
+      if (frame === null) frame = window.requestAnimationFrame(coast);
+    }
+
+    function finishIfStill() {
+      if (!held && !moving.size && awaitingSettle) {
+        awaitingSettle = false;
+        onSettled();
+      }
+    }
+
+    function coast(now) {
+      frame = null;
+      const ms = previousTime === null ? frameMs : Math.min(34, now - previousTime);
+      previousTime = now;
+      const damping = Math.pow(0.79, ms / frameMs);
+      let changed = false;
+
+      for (const card of moving) {
+        if (!cards.includes(card) || Math.hypot(card.vx, card.vy) < restSpeed) {
+          card.vx = 0;
+          card.vy = 0;
+          moving.delete(card);
+          continue;
+        }
+        card.x += card.vx * ms;
+        card.y += card.vy * ms;
+        card.vx *= damping;
+        card.vy *= damping;
+        changed = true;
+      }
+
+      if (changed) onChange();
+      if (moving.size) schedule();
+      else previousTime = null;
+      finishIfStill();
+    }
+
+    function begin(id) {
+      const card = cards.find(candidate => candidate.id === id);
+      if (!card) return false;
+      if (held) end(held.card.id);
+      const occluders = new Map();
+      const cardAxes = axes(card.angle);
+      for (const neighbor of cards) {
+        if (!(neighbor.z > card.z)) continue;
+        const neighborAxes = axes(neighbor.angle);
+        if (!overlapDepth(card, neighbor, cardAxes, neighborAxes)) continue;
+        moving.delete(neighbor);
+        neighbor.vx = 0;
+        neighbor.vy = 0;
+        occluders.set(neighbor, neighborAxes);
+      }
+      card.vx = 0;
+      card.vy = 0;
+      moving.delete(card);
+      held = { card, occluders, traveled: 0 };
+      awaitingSettle = true;
+      return true;
+    }
+
+    function covering(id) {
+      if (held?.card.id !== id) return [];
+      return Array.from(held.occluders.keys(), card => card.id);
+    }
+
+    function release(card) {
+      if (Math.hypot(card.vx, card.vy) >= restSpeed) moving.add(card);
+      else {
+        card.vx = 0;
+        card.vy = 0;
+      }
+    }
+
+    function drag(id, x, y, elapsedMs = frameMs) {
+      if (held?.card.id !== id || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+      const { card, occluders } = held;
+      const dx = x - card.x;
+      const dy = y - card.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance === 0) return true;
+
+      if (occluders.size) {
+        const ms = Number.isFinite(elapsedMs) ? Math.max(8, elapsedMs) : frameMs;
+        const speed = distance / ms;
+        const cardAxes = axes(card.angle);
+        // With at most 12 units per sample, even a jump across the desk starts with a short tug.
+        const steps = Math.ceil(distance / 12);
+        const travel = distance / steps;
+        const orientationX = dx / distance;
+        const orientationY = dy / distance;
+        for (let step = 1; step <= steps && occluders.size; step++) {
+          const sample = { x: card.x + orientationX * travel * step, y: card.y + orientationY * travel * step };
+          const tug = 0.16 + 0.46 * Math.exp(-(held.traveled + travel / 2) / 25);
+          for (const [neighbor, neighborAxes] of occluders) {
+            const depth = overlapDepth(sample, neighbor, cardAxes, neighborAxes);
+            if (!depth) {
+              // Once an original upper card clears the moving card, a later crossing cannot catch it again.
+              occluders.delete(neighbor);
+              release(neighbor);
+              continue;
+            }
+
+            const friction = Math.min(depth / 24, 1) * (tug + Math.min(speed * 0.04, 0.1));
+            const displacement = travel * friction;
+            neighbor.x += orientationX * displacement;
+            neighbor.y += orientationY * displacement;
+            const drift = Math.min(speed * friction, 0.42);
+            neighbor.vx = neighbor.vx * 0.5 + orientationX * drift * 0.5;
+            neighbor.vy = neighbor.vy * 0.5 + orientationY * drift * 0.5;
+          }
+          held.traveled += travel;
+        }
+      }
+
+      card.x = x;
+      card.y = y;
+      if (moving.size) schedule();
+      onChange();
+      return true;
+    }
+
+    function end(id) {
+      if (held?.card.id !== id) return false;
+      for (const neighbor of held.occluders.keys()) release(neighbor);
+      held = null;
+      if (moving.size) schedule();
+      finishIfStill();
+      return true;
+    }
+
+    function cancel() {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = null;
+      previousTime = null;
+      for (const card of moving) {
+        card.vx = 0;
+        card.vy = 0;
+      }
+      if (held) {
+        for (const card of held.occluders.keys()) {
+          card.vx = 0;
+          card.vy = 0;
+        }
+      }
+      moving.clear();
+      held = null;
+      awaitingSettle = false;
+    }
+
+    return { begin, covering, drag, end, cancel, destroy: cancel };
+  }
+
+  function overlaps(a, b) {
+    return overlapDepth(a, b, axes(a.angle), axes(b.angle)) > 0;
+  }
+
+  window.NomadTablePhysics = { create, overlaps };
+})();

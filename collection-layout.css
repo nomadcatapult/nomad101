@@ -54,3 +54,35 @@
     padding: 0;
   }
 }
+
+.nearby-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+}
+
+.article-request {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.location-availability {
+  margin: 0 auto;
+  width: min(calc(100% - 26px), 1160px);
+  padding: 8px 0;
+  color: var(--muted);
+}
+
+.collection-deck .deck-more {
+  display: block;
+  margin: 18px auto 0;
+}
+
+@media print {
+  .article-request, .location-availability, .collection-deck .deck-more { display: none !important; }
+}

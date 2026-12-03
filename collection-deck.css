@@ -6,7 +6,7 @@
   font-display: swap;
 }
 
-.collection-deck {
+:is(.collection-deck, .deck-skin) {
   --deck-ink: #203832;
   --deck-muted: #55645c;
   --deck-line: #d8cbb4;
@@ -19,12 +19,15 @@
   --deck-paper: #f7e6d0;
   --deck-grain: url("assets/design/paper-grain.webp");
   --deck-display: "Nomad Oswald", Impact, "Arial Narrow", sans-serif;
+}
+
+.collection-deck {
   min-inline-size: 0;
   container-type: inline-size;
   color: var(--deck-ink);
 }
 
-html[data-theme='dark'] .collection-deck {
+html[data-theme='dark'] :is(.collection-deck, .deck-skin) {
   --deck-ink: #f0e8d9;
   --deck-muted: #bfb8a8;
   --deck-line: #5b594c;
@@ -165,18 +168,18 @@ html[data-theme='dark'] .collection-deck {
 }
 
 .deck-item {
-  --card-band: #2b502d;
+  --card-band: var(--nomad-category-plant, #2b502d);
   --card-ink: #283418;
   min-inline-size: 0;
 }
 
 .deck-item[data-kind='bird'] {
-  --card-band: #25426c;
+  --card-band: var(--nomad-category-bird, #25426c);
   --card-ink: #252342;
 }
 
 .deck-item[data-kind='technology'] {
-  --card-band: #9c4322;
+  --card-band: var(--nomad-category-technology, #9c4322);
   --card-ink: #803315;
 }
 
@@ -211,7 +214,9 @@ html[data-theme='dark'] .deck-card {
 }
 
 .deck-card::before,
-.deck-card-band::before {
+.deck-card-band::before,
+.taxon-flag::before,
+.taxon-band::before {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -220,7 +225,8 @@ html[data-theme='dark'] .deck-card {
   background: var(--deck-grain) center / 280px auto;
 }
 
-.deck-card::before {
+.deck-card::before,
+.taxon-flag::before {
   opacity: .62;
   filter: grayscale(1) brightness(.571) contrast(11);
   mix-blend-mode: multiply;
@@ -238,7 +244,8 @@ html[data-theme='dark'] .deck-card {
   color: #f9e5c7;
 }
 
-.deck-card-band::before {
+.deck-card-band::before,
+.taxon-band::before {
   opacity: .72;
   filter: grayscale(1) brightness(.525) contrast(20);
   mix-blend-mode: soft-light;

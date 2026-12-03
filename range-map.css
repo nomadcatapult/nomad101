@@ -4,7 +4,8 @@
 .range-layer{fill-rule:evenodd;stroke-linejoin:round}
 .range-layer[data-layer="native"]{fill:url(#range-native);stroke:#345c49;stroke-width:.14}
 .range-layer[data-layer="introduced"]{fill:url(#range-introduced);stroke:#785432;stroke-width:.12}
-.range-globe.range-local .range-layer{stroke-width:.004}
+.range-layer path{vector-effect:non-scaling-stroke;stroke-width:.3px}
+.range-globe.range-local .range-layer path{stroke-width:.5px}
 .range-equator{fill:none;stroke:#657c70;stroke-opacity:.35;stroke-width:1px;stroke-dasharray:4 4;vector-effect:non-scaling-stroke;pointer-events:none}
 .range-controls{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:7px}
 .range-controls button,.range-print span{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:650}
@@ -16,25 +17,26 @@
 .range-key.native{color:#2b5a45;background:repeating-linear-gradient(45deg,transparent 0 4px,#2b5a45 4px 5px),repeating-linear-gradient(-45deg,#98b59a 0 4px,#2b5a45 4px 5px)}
 .range-key.introduced{color:#825732;background:repeating-linear-gradient(-45deg,#f0d9ab 0 4px,#825732 4px 5px)}
 .range-map figcaption{margin-top:7px;font-size:13px;color:var(--muted)}
+.range-view-place{margin-bottom:4px;color:var(--ink)}
 .range-credit{font-size:11px;margin-top:6px}
-.range-related{font-weight:650}
-.range-related a{display:inline-flex;min-height:44px;align-items:center}
+.range-related a{display:inline-flex;min-height:32px;align-items:center;font-weight:650}
 .range-controls .range-zoom{color:var(--forest);text-decoration:underline;text-underline-offset:3px}
-.range-bali{cursor:pointer;fill:#174d42;fill-opacity:.4;stroke:transparent;stroke-width:1.8}
-.range-bali path{vector-effect:non-scaling-stroke}
-.range-bali:hover,.range-bali:focus-visible{fill-opacity:.9;stroke:#174d42}
+.range-bali{cursor:pointer}
+.range-bali path{fill:none;stroke:#484241;stroke-width:1.2px;stroke-dasharray:3px 2px;vector-effect:non-scaling-stroke;pointer-events:all}
+.range-bali:is(:hover,:focus-visible) path{stroke-width:2px}
 .range-print{display:none}
 #region-bali{scroll-margin-top:18px}
 
 @media screen{
   .range-layer[data-hidden="true"]{display:none}
+  [data-theme='dark'] .range-bali path{stroke:#f0ede4}
 }
 
 @media print{
   .habitat{break-inside:avoid}
   .range-map{margin:3mm 0 0;break-inside:avoid}
   .range-globe{max-width:145mm;border-radius:1mm}
-  .range-controls,.range-related,.range-bali{display:none}
+  .range-controls,.range-related,.range-bali,.range-view-place{display:none}
   .range-print{display:flex;flex-wrap:wrap;gap:2mm 4mm;margin-top:2mm}
   .range-print span{font-size:8pt;gap:1.5mm}
   .range-key{width:3.9mm;height:2.8mm}

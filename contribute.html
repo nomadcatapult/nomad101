@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f4e9">
+  <title>Предложить карточку растения · Nomad101</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="contribute.css">
+  <script src="contribute.js" defer></script>
+</head>
+<body class="contribute-page">
+  <header class="contribute-bar"><a href="index.html#catalog" class="contribute-brand">Nomad<span>101</span></a><a href="index.html#catalog">К энциклопедии</a></header>
+  <main class="contribute-main">
+    <section class="contribute-intro" aria-labelledby="contribute-title">
+      <h1 id="contribute-title">Предложить карточку растения</h1>
+      <p>Подготовьте черновик в ChatGPT или другом ИИ, проверьте источники и отправьте одну карточку редактору.</p>
+      <div class="contribute-actions">
+        <a class="contribute-action contribute-secondary print-hide" href="#prompts">К промптам</a>
+        <a class="contribute-action contribute-primary" href="https://github.com/nomadcatapult/nomad101/issues/new">Создать заявку на GitHub</a>
+        <a class="contribute-action contribute-secondary print-hide" href="plant-card-guide.pdf">Скачать гайд PDF</a>
+      </div>
+      <p class="contribute-note">Для отправки нужен аккаунт GitHub. Заявка и вложения будут публичными.</p>
+      <ol class="contribute-steps">
+        <li>Скопируйте промпт для текста и подставьте название или описание растения.</li>
+        <li>Сверьте признаки и ссылки. Если есть иллюстрация, проверьте, что вправе приложить её.</li>
+        <li>Вставьте четыре блока в описание новой заявки на GitHub.</li>
+      </ol>
+      <aside class="contribute-example" aria-labelledby="example-title">
+        <img src="assets/thumbs/maize.jpg" width="405" height="540" alt="Учебная иллюстрация кукурузы со стеблем и початком">
+        <div>
+          <h2 id="example-title">Пример · кукуруза</h2>
+          <p><strong>Название.</strong> Кукуруза, <i lang="la">Zea mays</i>.</p>
+          <p><strong>Текст, уровень 0.</strong> У кукурузы высокий стебель и длинные листья. Початок с рядами зёрен скрыт под зелёными обёртками.</p>
+          <p><strong>Источник.</strong> Строение и опыление кукурузы. <a href="https://extension.purdue.edu/news/county/whitley/2022/05/understanding-agriculture--growing-corn.html">Purdue University Extension</a>.</p>
+          <p><strong>Изображение.</strong> Учебная иллюстрация Nomad101, созданная в ImageGen.</p>
+          <a href="index.html#maize">Открыть полную карточку</a>
+        </div>
+      </aside>
+    </section>
+
+    <section class="contribute-prompts" id="prompts" aria-labelledby="text-heading">
+      <div class="prompt-heading">
+        <h2 id="text-heading">Промпт для текста</h2>
+        <button type="button" data-copy-prompt="text-prompt" data-prompt-name="промпт для текста" hidden>Скопировать промпт для текста</button>
+      </div>
+      <p id="text-prompt-status" role="status" class="contribute-note copy-status print-hide"></p>
+      <pre id="text-prompt">Подготовь черновик одной растительной карточки для энциклопедии Nomad101.
+Растение или описание: [укажите здесь]. Регион: [необязательно].
+
+Сверь принятое научное имя и таксономию по первичному источнику. При неоднозначном определении назови возможные виды и напиши, какие признаки нужно увидеть. Составь текст на русском, опираясь на проверяемые источники. Используй латинское название; добавь известные английское и индонезийское названия, если они подтверждены.
+
+Уровень 0 — кратко и простыми словами: что это и какие признаки видно сразу.
+Уровень 1 — дополни ботаникой: порядок, семейство, род, вид; строение, местообитание и ареал. Отдели региональные сведения от общего ареала.
+Уровень 2 — сравни с похожим растением, предложи безопасное наблюдение и один короткий вопрос с ответом и объяснением.
+Уровень 3 — если есть измеренные данные, добавь химический состав. Укажи часть растения, состояние образца, единицы, основу расчёта (например, на 100 г свежей массы) и источник. Различай элементы, вещества и группы веществ. Если источник даёт общие пищевые волокна, не приписывай ему отдельные доли целлюлозы и других волокон. Без данных оставь этот уровень пустым.
+
+Верни четыре блока для формы: «Название», «Текст карточки», «Источники и утверждения» и «Иллюстрация и права». Для каждого важного факта укажи прямую ссылку, страницу или номер наблюдения и что именно они подтверждают. Отметь утверждения, которые ещё требуют проверки. Изображение ИИ пометь как учебную иллюстрацию; в описании укажи её происхождение. Не выводи съедобность или медицинское применение по картинке и не раскрывай координаты частного участка.</pre>
+
+      <div class="prompt-heading">
+        <h2>Промпт для иллюстрации</h2>
+        <button type="button" data-copy-prompt="image-prompt" data-prompt-name="промпт для иллюстрации" hidden>Скопировать промпт для иллюстрации</button>
+      </div>
+      <p id="image-prompt-status" role="status" class="contribute-note copy-status print-hide"></p>
+      <pre id="image-prompt">Создай одну оригинальную учебную иллюстрацию растения для Nomad101.
+Вид: [научное имя]. Подтверждённые признаки: [форма листьев, стебель, цветок или плод]. Среда: [местообитание]. Ракурс: [что важно увидеть].
+
+Покажи растение целиком и 1–2 крупные детали, по которым его можно узнать. Держи особенности формы, пропорций и прикрепления листьев согласованными между общим планом и деталями. Стиль — приключенческая ботаническая иллюстрация, чёткие контуры, естественные цвета, тёплый фон. Вертикальная композиция, крупный силуэт, запас по краям под обрезку. Без текста, рамок, логотипов и водяных знаков.
+
+Если даны справочные изображения, используй их для проверки признаков; нарисуй собственную композицию. Не дорисовывай признаки, которых нет в описании и источниках. Это учебный рисунок: его нужно сверить с источниками перед отправкой.</pre>
+      <div class="contribute-more print-hide">
+        <a href="plant-card-prompt.md" download>Скачать промпты в Markdown</a>
+        <a href="https://github.com/nomadcatapult/nomad101/issues?q=is%3Aissue+is%3Aopen+label%3Acard-proposal">Смотреть открытые предложения</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

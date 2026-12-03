@@ -1,0 +1,140 @@
+.salt-plane, .salt-flat { position: absolute; pointer-events: none; }
+.salt-plane { transform-style: preserve-3d; transform: translateZ(1px); }
+.salt-flat { left: 0; width: 730px; height: 356px; }
+.salt-flat svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.has-table-webgl .salt-flat { visibility: hidden; }
+.salt-plane.is-over-map { transform: translateZ(6px); }
+.has-table-webgl .salt-plane.is-over-map .salt-flat { visibility: visible; }
+.salt-flat-shore { fill: #7baaa6; }
+.salt-flat-wave { fill: none; stroke: #b6d3c3; stroke-width: 2; }
+.salt-flat-channel { fill: none; stroke: #679b91; stroke-width: 16; }
+.salt-flat-bank { fill: none; stroke: #805438; stroke-width: 7; }
+.salt-flat-water, .salt-flat-brine, .salt-flat-crystal { stroke: #cf9b67; stroke-width: 6; }
+.salt-flat-water { fill: #65a49e; }
+.salt-flat-brine { fill: #88ac95; }
+.salt-flat-brine.is-pale { fill: #a8b294; }
+.salt-flat-crystal { fill: #c89586; }
+.salt-flat-yard { fill: #d5b587; }
+.salt-flat-salt { fill: #fff5df; stroke: #dec9a4; stroke-width: 2; }
+.salt-flat-mark { fill: none; stroke: #678071; stroke-width: 2; stroke-dasharray: 5 6; }
+.salt-flat-mark .is-selected { stroke: #9e4e35; stroke-width: 3; }
+
+.salt-slot {
+  position: absolute;
+  left: -95px;
+  top: -152px;
+  width: 190px;
+  height: 304px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed #8b7755;
+  border-radius: 7px;
+  color: #5d503a;
+  background: #883e1512;
+  font: 700 19px/1.1 Georgia, serif;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.salt-slot:hover, .salt-slot:focus-visible { background: #c08d4052; }
+
+.salt-hud, .salt-marker-layer { position: absolute; z-index: 3; pointer-events: none; }
+.salt-marker-layer { inset: 0; }
+.salt-hud {
+  top: 73px;
+  right: 128px;
+  display: grid;
+  justify-items: end;
+  align-content: start;
+  gap: 7px;
+  max-width: min(630px, calc(100vw - 184px));
+  color: #383e31;
+}
+.salt-hud button, .salt-hud a, .salt-marker {
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.salt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 4px;
+  padding: 4px 6px 4px 11px;
+  background: #f6ebd0;
+  border: 1px solid #ae9165;
+  box-shadow: 2px 3px #8d6e3b30;
+}
+.salt-actions strong { padding: 5px 6px 5px 0; font: 700 18px/1.1 Georgia, serif; }
+.salt-actions button, .salt-note button {
+  min-height: 36px;
+  padding: 4px 9px;
+  border: 1px solid #b49b75;
+  color: #3e493b;
+  background: #f9f1db;
+  font: 650 13px/1.1 system-ui, sans-serif;
+}
+.salt-actions button:is(:hover, :focus-visible), .salt-note button:is(:hover, :focus-visible) { background: #ead8ae; }
+.salt-note button[aria-pressed='true'] { background: #e6c69d; border-color: #965e3e; color: #582e21; }
+.salt-note {
+  width: min(320px, 100%);
+  padding: 12px 14px 13px;
+  background: #fbf1d7 url('../../assets/design/paper-fiber.webp') center / 450px;
+  background-blend-mode: multiply;
+  border: 1px solid #ad946a;
+  box-shadow: 2px 4px 7px #51382028;
+  font: 14px/1.35 Georgia, serif;
+}
+.salt-note-steps { display: flex; flex-wrap: wrap; gap: 4px; }
+.salt-note h2 { margin: 10px 0 4px; font-size: 20px; line-height: 1.08; }
+.salt-note p { margin: 5px 0; }
+.salt-note a { display: inline-block; margin: 3px 10px 0 0; color: #36554b; }
+.salt-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  padding: 0;
+  isolation: isolate;
+  background: transparent;
+  color: #294e47;
+  font: 750 16px/1 Georgia, serif;
+}
+.salt-marker::before {
+  position: absolute;
+  z-index: -1;
+  inset: 8px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: #f8edcf;
+  box-shadow: 1px 2px 2px #503e263b;
+  content: '';
+}
+.salt-marker[aria-pressed='true'] { color: #853e2a; }
+.salt-marker[aria-pressed='true']::before, .salt-marker:hover::before { background: #faddad; inset: 6px; }
+.salt-hud [hidden], .salt-hud[hidden], .salt-slot[hidden], .salt-marker-layer[hidden], .salt-marker[hidden] { display: none; }
+
+@media (max-width: 660px) {
+  .salt-hud { inset: 62px 11px 136px; max-width: none; justify-items: start; }
+  .salt-actions { justify-content: start; padding-left: 7px; max-width: calc(100vw - 108px); }
+  .salt-actions strong { font-size: 16px; }
+  .salt-actions button, .salt-note button { min-height: 35px; font-size: 12px; padding-inline: 7px; }
+  .salt-note {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    padding: 8px;
+    width: min(100% - 44px, 310px);
+    max-height: min(180px, 26svh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    font-size: 12px;
+  }
+  .salt-note h2 { font-size: 16px; margin-top: 5px; }
+  .salt-note a { margin-top: 0; }
+}

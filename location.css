@@ -1,0 +1,58 @@
+#location-settings {
+  flex: none;
+  min-height: 44px;
+}
+
+#location-dialog .dialog-top h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: clamp(19px, 5.8vw, 25px);
+}
+
+#location-dialog .close {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+#location-dialog label {
+  display: block;
+  margin: 9px 0 4px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+#location-search,
+#location-select {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+#location-select:focus-visible {
+  outline: 3px solid #c37f3c;
+  outline-offset: 3px;
+}
+
+#location-geo {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 14px;
+}
+
+#location-dialog .location-privacy {
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+#location-dialog .location-status:empty {
+  display: none;
+}

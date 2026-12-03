@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Хлорид натрия, кристаллическая решётка NaCl и химические элементы натрий и хлор">
+  <title>Хлорид натрия · Nomad101</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../assets/design/category-tokens.css">
+  <link rel="stylesheet" href="chemistry.css">
+  <script defer src="chemistry.js"></script>
+</head>
+<body>
+  <header class="site-head">
+    <div class="page-width mast">
+      <a class="wordmark" href="../index.html" aria-label="Nomad101, справочник">NOMAD<span>101</span></a>
+      <nav aria-label="Разделы карточки">
+        <a href="#sodium-chloride">Статья</a>
+        <a href="#lesson">Мини-урок</a>
+        <a href="#elements">Таблица</a>
+      </nav>
+    </div>
+  </header>
+  <main class="page-width">
+    <section class="folded-card" id="card" aria-labelledby="card-title" hidden>
+      <span class="category-ribbon compound-ribbon">Химическое соединение</span>
+      <p class="card-formula" aria-hidden="true">Na<span>Cl</span></p>
+      <h2 id="card-title">Хлорид натрия</h2>
+      <button type="button" id="open-sheet" aria-controls="sodium-chloride">Развернуть статью</button>
+    </section>
+    <article class="article" id="sodium-chloride" tabindex="-1" aria-labelledby="hero-title">
+      <header class="sheet-head">
+        <div>
+          <span class="category-ribbon compound-ribbon">Химическое соединение</span>
+          <h1 id="hero-title">Хлорид натрия</h1>
+          <p class="english" lang="en">Sodium chloride</p>
+        </div>
+        <div class="sheet-tools">
+          <label class="levels" hidden>
+            <span>Глубина статьи</span>
+            <select id="depth">
+              <option value="0">Level 0</option>
+              <option value="1">Level 1</option>
+              <option value="2">Level 2</option>
+              <option value="3">Level 3</option>
+              <option value="4">Level 4</option>
+            </select>
+          </label>
+          <button id="close-sheet" type="button" hidden>Свернуть</button>
+        </div>
+      </header>
+      <div class="sheet-columns">
+        <div class="reading-lane">
+          <section class="depth-section block-intro" id="salt-intro" data-level="0">
+    <header><h2>Что в солонке</h2></header>
+    <p>Хлорид натрия (NaCl) — химическое соединение и основная составляющая пищевой морской соли. Схема показывает, как устроен кристалл хлорида натрия.</p>
+<p>В статье о <a href="../index.html#sea-salt">получении морской соли</a> показано, как из морской воды получают пищевую соль.</p>
+
+  </section>
+          <section class="depth-section block-elements" id="salt-elements" data-level="1">
+    <header><h2>Два элемента</h2><span class="level-tag">Level 1</span></header>
+    <p>В состав хлорида натрия входят два химических элемента — <a href="#sodium">натрий</a> (Na) и <a href="#chlorine">хлор</a> (Cl). В кристалле они представлены ионами Na⁺ и Cl⁻.</p>
+
+  </section>
+          <section class="depth-section block-formula" id="salt-formula" data-level="2">
+    <header><h2>Формула и заряды</h2><span class="level-tag">Level 2</span></header>
+    <p>NaCl — формула хлорида натрия. На схеме Na⁺ и Cl⁻ обозначают ионы, из которых построен кристалл.</p>
+    <div class="depth-addition" data-level="3">
+      <span class="level-tag">Level 3</span>
+      <p>В кристалле ион натрия Na⁺ имеет заряд +1, а хлорид-ион Cl⁻ — заряд −1.</p>
+<p>В формуле NaCl количество Na⁺ и Cl⁻ относится как 1 : 1. Это формульная единица, способ записать состав всей решётки. Заряды в таком соотношении в сумме дают ноль.</p>
+    </div>
+  </section>
+          <section class="depth-section block-sources-of-salt" id="salt-sources-of-salt" data-level="1">
+    <header><h2>Одна соль из разных источников</h2><span class="level-tag">Level 1</span></header>
+    <p>Хлорид натрия есть и в морской соли, и в каменной. Морскую соль получают из морской воды, а каменную добывают из подземных залежей.</p>
+
+  </section>
+        </div>
+        <div class="visual-lane">
+          <figure class="specimen" id="lattice">
+        <div class="specimen-head">
+          <p class="formula" aria-label="NaCl">Na<span>Cl</span></p>
+          <div class="view-controls" role="group" aria-label="Вид кристалла" hidden>
+            <button type="button" id="mode-2d" aria-pressed="true" aria-controls="diagram model">Слой</button>
+            <button type="button" id="mode-3d" aria-pressed="false" aria-controls="diagram model">Поднять 3D <span aria-hidden="true">↑</span></button>
+          </div>
+        </div>
+        <div class="specimen-body">
+          <button class="diagram" id="diagram" type="button" disabled aria-controls="model" aria-label="Поднять 3D-решётку над срезом. В срезе чередуются Na⁺ и Cl⁻. Выделенный Na⁺ окружён четырьмя Cl⁻ в этой плоскости.">
+            <span class="ion cl">Cl⁻</span><span class="ion na">Na⁺</span><span class="ion cl neighbour">Cl⁻</span><span class="ion na">Na⁺</span>
+            <span class="ion na">Na⁺</span><span class="ion cl neighbour">Cl⁻</span><span class="ion na centre">Na⁺</span><span class="ion cl neighbour">Cl⁻</span>
+            <span class="ion cl">Cl⁻</span><span class="ion na">Na⁺</span><span class="ion cl neighbour">Cl⁻</span><span class="ion na">Na⁺</span>
+            <span class="ion na">Na⁺</span><span class="ion cl">Cl⁻</span><span class="ion na">Na⁺</span><span class="ion cl">Cl⁻</span>
+          </button>
+          <div id="model" hidden></div>
+        </div>
+        <div class="model-controls" role="group" aria-label="Поворот решётки" hidden>
+          <button id="turn-left" type="button" aria-label="Повернуть влево">←</button>
+          <button id="turn-up" type="button" aria-label="Повернуть вверх">↑</button>
+          <button id="turn-down" type="button" aria-label="Повернуть вниз">↓</button>
+          <button id="turn-right" type="button" aria-label="Повернуть вправо">→</button>
+          <button id="reset-view" type="button">Сбросить</button>
+        </div>
+        <figcaption>
+          <p class="key"><span><i class="na"></i> Na⁺ · ион натрия</span><span><i class="cl"></i> Cl⁻ · хлорид-ион</span></p>
+          <p class="model-note">Учебный фрагмент решётки. Цвета и размеры ионов условны.</p>
+          <p id="model-status" role="status"></p>
+        </figcaption>
+          </figure>
+          <section class="depth-section block-structure" id="salt-structure" data-level="2">
+    <header><h2>Слой и решётка</h2><span class="level-tag">Level 2</span></header>
+    <p>Рассмотри слой на схеме. По горизонтали и вертикали Na⁺ и Cl⁻ чередуются. У выделенного Na⁺ четыре ближайших соседа в плоскости. Внутри кристалла есть ещё по одному на той же оси над и под слоем. В идеальной структуре каждый Na⁺ окружён шестью Cl⁻, а каждый Cl⁻ — шестью Na⁺.</p>
+<p>Слои повторяются в трёх измерениях. Шары показывают позиции ионов, их цвета и размеры условны. У конечного фрагмента часть соседей остаётся за границей модели.</p>
+
+  </section>
+          <section class="depth-section block-product" id="salt-product" data-level="3">
+    <header><h2>Морская соль как продукт</h2><span class="level-tag">Level 3</span></header>
+    <p>Пищевая морская соль состоит преимущественно из NaCl. В ней могут оставаться другие соли, например соединения магния, кальция и калия. Их содержание зависит от источника и способа получения. В готовом продукте также могут быть разрешённые добавки.</p>
+<p>Стандарт Codex CXS 150-1985 требует для пищевой соли в своей области применения минимум 97% NaCl по сухой массе без учёта добавок. Это порог стандарта. Долю NaCl в конкретной партии даёт её анализ.</p>
+<p><a href="https://www.fao.org/fao-who-codexalimentarius/sh-proxy/en/?lnk=1&amp;url=https%3A%2F%2Fworkspace.fao.org%2Fsites%2Fcodex%2FStandards%2FCXS+150-1985%2FCXS_150e.pdf#page=3">FAO/WHO Codex Alimentarius · CXS 150-1985, §§ 1–3</a></p>
+
+  </section>
+          <section class="depth-section block-measurement" id="salt-measurement" data-level="4">
+    <header><h2>Что измеряет кристаллография</h2><span class="level-tag">Level 4</span></header>
+    <p>Галит — минеральная форма NaCl. В записи COD 9003308 для галита при 25 °C сторона кубической ячейки около 5,64 Å, или 0,564 нм. Пространственная группа Fm−3m (№ 225). Структуру можно описать двумя взаимно смещёнными гранецентрированными кубическими подрешётками. На стандартную кубическую ячейку приходится по четыре иона каждого вида.</p>
+<p>В процедурной модели шаг между ближайшими разноимёнными ионами равен половине стороны ячейки. Это около 2,82 Å по данным этой записи. Куб из шаров на стенде — конечный фрагмент решётки. Границы одной элементарной ячейки на нём отдельно не отмечены.</p>
+<p id="sources"><a href="https://qiserver.ugr.es/cod/9003308.html">Crystallography Open Database · галит, запись 9003308</a>. <a href="https://doi.org/10.2138/am-2004-0124">Уокер и соавторы, American Mineralogist, 2004</a>.</p>
+
+  </section>
+        </div>
+      </div>
+    </article>
+
+    <section class="lesson" id="lesson" aria-labelledby="lesson-title">
+      <div class="section-intro">
+        <span class="eyebrow">Мини-урок</span>
+        <h2 id="lesson-title">Соседи в кристалле</h2>
+      </div>
+      <div class="lesson-inner">
+        <div class="quiz" hidden>
+          <p id="step-count" class="eyebrow"></p>
+          <p id="question"></p>
+          <div id="answers" class="answers" role="group" aria-labelledby="question"></div>
+          <p class="feedback" id="feedback" role="status"></p>
+          <div class="lesson-actions">
+            <button type="button" id="back">Назад</button>
+            <button type="button" id="next">Дальше</button>
+          </div>
+        </div>
+        <p class="lesson-foot"><a href="#lattice">Вернуться к модели</a></p>
+        <div class="lesson-summary">
+          <p>В плоском срезе у выделенного Na⁺ четыре ближайших Cl⁻. По одному находим выше и ниже слоя. В объёме всего шесть ближайших соседей.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="elements" aria-labelledby="elements-title">
+      <div class="section-intro">
+        <h2 id="elements-title">Периодическая таблица</h2>
+        <p id="table-caption">Выбери натрий (Na) или хлор (Cl) в третьем периоде.</p>
+      </div>
+      <div id="table-scroll" tabindex="0" role="region" aria-labelledby="elements-title" aria-describedby="table-caption" hidden>
+        <div id="periodic"></div>
+      </div>
+      <p class="mobile-note">На узком экране таблицу можно прокрутить вбок.</p>
+      <div class="element-cards">
+        <article class="element-card sodium" id="sodium" tabindex="-1" aria-labelledby="sodium-title">
+  <header class="category-ribbon element-ribbon">Химический элемент</header>
+  <h3 id="sodium-title"><span>Na</span> Натрий <small lang="en">Sodium</small></h3>
+  <p>Na · № 11 · группа 1, период 3. В ядре натрия 11 протонов.</p>
+<p>В <a href="#sodium-chloride">хлориде натрия</a> натрий присутствует в виде ионов Na⁺. В элементарном состоянии натрий — металл. Na обозначает элемент, а знак «+» у Na⁺ указывает заряд частицы.</p>
+<p><a href="https://iupac.org/what-we-do/periodic-table-of-elements/">IUPAC · таблица элементов</a></p>
+  <a href="#elements">К таблице элементов</a>
+</article>
+<article class="element-card chlorine" id="chlorine" tabindex="-1" aria-labelledby="chlorine-title">
+  <header class="category-ribbon element-ribbon">Химический элемент</header>
+  <h3 id="chlorine-title"><span>Cl</span> Хлор <small lang="en">Chlorine</small></h3>
+  <p>Cl · № 17 · группа 17, период 3. В ядре хлора 17 протонов.</p>
+<p>В <a href="#sodium-chloride">хлориде натрия</a> хлор присутствует в виде хлорид-ионов Cl⁻. Простое вещество хлор состоит из молекул Cl₂. Cl обозначает элемент, а знак «−» у Cl⁻ указывает заряд частицы.</p>
+<p><a href="https://iupac.org/what-we-do/periodic-table-of-elements/">IUPAC · таблица элементов</a></p>
+  <a href="#elements">К таблице элементов</a>
+</article>
+      </div>
+      <p class="source-note">Номера, символы и расположение элементов сверены по <a href="https://iupac.org/what-we-do/periodic-table-of-elements/">таблице IUPAC</a>. О заряде ионов — <a href="https://goldbook.iupac.org/terms/view/I03158">IUPAC Gold Book</a>.</p>
+    </section>
+  </main>
+  <footer><div class="page-width"><a href="../index.html">Справочник Nomad101</a> · <a href="../expedition/card-3d/vendor/LICENSE">Лицензия Three.js</a></div></footer>
+</body>
+</html>

@@ -1,0 +1,114 @@
+.plant-depth-label {
+  color: var(--forest);
+  font-size: .78rem;
+  font-weight: 700;
+  margin: 0 0 3px;
+}
+
+.plant-depth-choice {
+  max-width: 39rem;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.plant-depth-choice legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: .82rem;
+  font-weight: 700;
+}
+
+.plant-depth-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.35rem), 1fr));
+  gap: 6px;
+}
+
+.plant-depth-options label { position: relative; }
+
+.plant-depth-options input {
+  position: absolute;
+  inset: 50% auto auto 5px;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.plant-depth-options label > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  font-size: .83rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.plant-depth-options b {
+  display: grid;
+  place-items: center;
+  flex: 0 0 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--sage);
+  color: var(--forest);
+  font-size: .75rem;
+}
+
+.plant-depth-options input:checked + span {
+  border-color: var(--forest);
+  box-shadow: inset 0 0 0 1px var(--forest);
+  background: var(--sage);
+}
+
+.plant-depth-options input:checked + span b {
+  background: var(--forest);
+  color: var(--white);
+}
+
+.plant-depth-options input:focus-visible + span { outline: 2px solid var(--forest); outline-offset: 2px; }
+.plant-depth-overview { max-width: 34rem; }
+.plant-depth-overview .hero-art img { max-height: 390px; }
+.plant-depth-level { border-top: 1px solid var(--line); padding-top: 15px; }
+.plant-depth-level > h2 .plant-depth-label { display: block; letter-spacing: normal; }
+.plant-depth-level > h3 { margin: 16px 0 6px; }
+.plant-depth-level > p + p { margin-top: 9px; }
+.plant-depth-sources { margin: 10px 0 0; padding-inline-start: 18px; font-size: .84em; }
+.plant-depth-sources li + li { margin-top: 4px; }
+
+.plant-depth-table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-size: .93em;
+}
+
+.plant-depth-table caption {
+  padding-bottom: 5px;
+  color: var(--forest);
+  font-weight: 700;
+  text-align: left;
+}
+
+.plant-depth-table th,
+.plant-depth-table td { padding: 6px; border-bottom: 1px solid var(--line); }
+.plant-depth-table thead { background: var(--paper); }
+.plant-depth-table th:first-child { padding-inline-start: 4px; text-align: left; }
+.plant-depth-table td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plant-depth-table thead th:not(:first-child) { text-align: right; }
+
+@media print {
+  .plant-depth-choice { display: none !important; }
+  .plant-depth-level[hidden] { display: block !important; }
+  .plant-depth-level { padding-top: 3mm; }
+  .plant-depth-overview .hero-art img { max-height: 94mm; }
+  .plant-depth-table { break-inside: avoid; }
+  .plant-depth-table th, .plant-depth-table td { padding-block: 1mm; }
+}
