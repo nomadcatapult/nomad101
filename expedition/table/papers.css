@@ -625,7 +625,7 @@
 .foldout-rail-axis { position: absolute; inset: 25px 0 auto 52%; height: 78px; pointer-events: none; }
 .foldout-rail-axis i { position: absolute; inset: 0 auto auto 0; }
 .foldout-rail-axis i:last-child { top: 100%; }
-.foldout-insert-window { position: absolute; inset: 0 0 auto 6px; height: 166px; overflow: hidden; }
+.foldout-insert-window { position: absolute; inset: 0 0 auto 6px; height: 166px; overflow: hidden; pointer-events: none; }
 .foldout-insert-note {
   position: absolute;
   inset: 114px 1px auto;

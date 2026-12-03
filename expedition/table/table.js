@@ -1539,21 +1539,24 @@
     const dimensions = window.NomadTablePapers.dimensions?.(article, mode);
     if (!dimensions || dimensions.height < 600) return undefined;
     const {width, height} = dimensions;
-    const compactRight = compact() && viewport.clientHeight >= viewport.clientWidth;
+    const preferBelow = compact() && viewport.clientHeight >= viewport.clientWidth;
     const directions = [
-      {x:card.x + 112, y:card.y - 152},
-      {x:card.x - width / 2, y:card.y + 176},
-      {x:card.x - width - 112, y:card.y - 152},
-      {x:card.x - width / 2, y:card.y - height - 176},
+      {x:card.x + 112, y:card.y - 152, axis:'y'},
+      {x:card.x - width / 2, y:card.y + 176, axis:'x'},
+      {x:card.x - width - 112, y:card.y - 152, axis:'y'},
+      {x:card.x - width / 2, y:card.y - height - 176, axis:'x'},
     ];
-    if (compactRight) directions.unshift(directions.splice(1, 1)[0]);
+    if (preferBelow) directions.unshift(directions.splice(1, 1)[0]);
     const papers = tableSurfaces(paperFootprints());
     const occupied = [...papers, ...cards.filter(other => other !== card && !other.bookPull).map(other =>
       ({x:other.x - 100, y:other.y - 158, width:200, height:316}))];
     const overlap = rect => occupied.reduce((area, item) => area
       + Math.max(0, Math.min(rect.x + width, item.x + item.width) - Math.max(rect.x, item.x))
       * Math.max(0, Math.min(rect.y + height, item.y + item.height) - Math.max(rect.y, item.y)), 0);
-    return directions.sort((a, b) => overlap(a) - overlap(b))[0];
+    const candidates = [0, -90, 90, -180, 180, -270, 270].flatMap(shift => directions.map(({x, y, axis}) => ({
+      x:x + (axis === 'x' ? shift : 0), y:y + (axis === 'y' ? shift : 0),
+    })));
+    return candidates.map(point => ({point, area:overlap(point)})).sort((a, b) => a.area - b.area)[0].point;
   }
 
   function paper(mode, article) {
