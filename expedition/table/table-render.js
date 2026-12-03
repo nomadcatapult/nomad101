@@ -15,7 +15,7 @@ const boardHeight = 304;
 const floorSize = 131072;
 const floorStep = floorSize / 4;
 const keyOffset = new THREE.Vector3(338, 356, 690);
-const tabTop = 2.45;
+const tabTop = -.22;
 const tabDepth = 2.41;
 const foilRiseMs = 115;
 const foilFallMs = 320;
@@ -61,7 +61,9 @@ function disposeMesh(root) {
   });
 }
 
-export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, mapRect, onFirstFrame, onCardReady, onCardError, onUnavailable}) {
+export async function makeTableRenderer({
+  viewport, camera, tabs, woodRect, map, mapRect, onFirstFrame, onCardReady, onCardError, onCollectionBookReady, onUnavailable,
+}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'table-webgl';
   canvas.setAttribute('aria-hidden', 'true');
@@ -110,6 +112,11 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
   let activeSalt;
   let activeNacl;
   let nacl;
+  let collectionBook;
+  let renderedBook;
+  let bookLoaded;
+  let bookPending = false;
+  let bookAnnounced = false;
 
   const cards = new Map();
   const paperTabs = tabs ? new THREE.Group() : null;
@@ -188,6 +195,40 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
     invalidate();
   }
 
+  function setCollectionBook(snapshot) {
+    if (collectionBook === snapshot) return;
+    collectionBook = snapshot;
+    invalidate();
+  }
+
+  function updateCollectionBook(width, height) {
+    if (!collectionBook) return;
+    const {x, y, width:wide, height:tall, elevation} = collectionBook.bounds;
+    const points = [[x,y], [x + wide,y], [x,y + tall], [x + wide,y + tall]]
+      .flatMap(([x,y]) => [camera.toScreen({x,y}), camera.toScreen({x,y}, elevation)]);
+    const visible = !(points.every(point => point.x < -22)
+      || points.every(point => point.x > width + 22) || points.every(point => point.y < -22)
+      || points.every(point => point.y > height + 22));
+    const nearby = !camera.flying && presented && points.some(point => point.x > -160 && point.x < width + 160
+      && point.y > -160 && point.y < height + 160);
+    if ((visible || nearby) && !bookLoaded && !bookPending) {
+      bookPending = true;
+      import('./collection-book-3d.js').then(({createCollectionBook3D}) => {
+        if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate);
+      }).then(model => {
+        if (dead) { model?.dispose(); return; }
+        bookLoaded = model;
+        invalidate();
+      }).catch(() => { /* The view keeps its accessible flat book. */ });
+    }
+    if (!bookLoaded) return;
+    if (bookLoaded.root.visible !== visible || visible && renderedBook !== collectionBook) {
+      bookLoaded.set({...collectionBook, visible});
+      renderedBook = visible ? collectionBook : undefined;
+      shadowsDirty = true;
+    }
+  }
+
   function showTabs(visible) {
     if (paperTabs.visible !== visible) shadowsDirty = true;
     paperTabs.visible = visible;
@@ -203,28 +244,20 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
     if (!paperTabs) return;
     const entry = [...cards.values()].find(card => card.snapshot.selected);
     const state = entry?.snapshot;
-    if (tabs.hidden || !entry?.pivot?.visible || state.held || !state.tabActions?.length ||
+    if (tabs.hidden || !entry?.pivot?.visible || !state.tabActions?.length ||
       ['map', 'paper'].includes(viewport.dataset.view)) {
       showTabs(false);
       return;
     }
 
-    const left = tabs.dataset.side === 'left';
-    const buttons = [...tabs.querySelectorAll('button:not([hidden])')];
-    const sizes = buttons.map(button => ({width: button.offsetWidth, height: button.offsetHeight}));
-    const width = tabs.offsetWidth;
-    const x = Number.parseFloat(tabs.style.left);
-    const y = Number.parseFloat(tabs.style.top);
-    if (!width || !Number.isFinite(x + y) || buttons.length !== state.tabActions.length || sizes.some(box => !box.width || !box.height)) {
-      showTabs(false);
-      return;
-    }
-    const shape = state.tabActions.map((action, index) => `${action}:${sizes[index].width}×${sizes[index].height}:${left}`).join('|');
+    const slots = state.tabActions;
+    const shape = slots.map(({action, width, height, side}) => `${action}:${width}×${height}:${side}`).join('|');
     if (shape !== tabStock) {
       tabStock = '';
       paperTabs.clear();
       try {
-        const newTabs = state.tabActions.map((action, index) => boards.makeTab(action, {...sizes[index], leftSide: left, align: 'center'}));
+        const newTabs = slots.map(({action, width, height, side}) => boards.makeTab(action,
+          {width, height, leftSide:side === 'left', align:'center'}));
         paperTabs.add(...newTabs);
       } catch {
         showTabs(false);
@@ -233,26 +266,23 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
       shadowsDirty = true;
       tabStock = shape;
     }
-    const [anchorX, anchorY] = tabs.style.getPropertyValue('--tab-origin').trim().split(/\s+/).map(value => Number.parseFloat(value));
-    const originX = Number.isFinite(anchorX) ? anchorX : left ? width : 4;
-    const originY = Number.isFinite(anchorY) ? anchorY : 83;
-    const angle = -THREE.MathUtils.degToRad(state.angle ?? 0);
-    if (paperTabs.position.x !== x + originX || paperTabs.position.y !== -y - originY || paperTabs.rotation.z !== angle) shadowsDirty = true;
-    paperTabs.position.set(x + originX, -y - originY, 0);
-    paperTabs.rotation.z = angle;
+    const {yaw, tiltX, tiltY} = cardSurfaceAngles(state);
+    if (paperTabs.position.x !== state.x || paperTabs.position.y !== -state.y || paperTabs.position.z !== state.elevation
+      || paperTabs.rotation.z !== -yaw || paperTabs.rotation.x !== -tiltX || paperTabs.rotation.y !== tiltY) shadowsDirty = true;
+    paperTabs.position.set(state.x, -state.y, state.elevation);
+    paperTabs.rotation.set(-tiltX, tiltY, -yaw, 'ZXY');
     if (tabOwner !== state.id) {
       tabOwner = state.id;
       tabStarted = now;
     }
     const fraction = reduceMotion.matches ? 1 : Math.min(1, (now - tabStarted) / 270);
-    const slide = (left ? 1 : -1) * 46 * (1 - fraction) ** 3;
+    const slide = 46 * (1 - fraction) ** 3;
     tabs.style.setProperty('--tab-slide', `${slide.toFixed(3)}px`);
     tabs.classList.toggle('is-sliding', fraction < .79);
-    buttons.forEach((button, index) => {
+    slots.forEach(({x, y, width, height, side}, index) => {
       const tab = paperTabs.children[index];
-      const {width: slotWidth, height: slotHeight} = sizes[index];
-      const localX = button.offsetLeft + slotWidth * .5 - originX + slide;
-      const localY = originY - button.offsetTop - slotHeight * .5;
+      const localX = x + width * .5 + (side === 'left' ? slide : -slide);
+      const localY = -y - height * .5;
       if (tab.position.x !== localX || tab.position.y !== localY) shadowsDirty = true;
       tab.position.set(localX, localY, tabTop - tabDepth * .5);
       tab.scale.z = tabDepth;
@@ -334,7 +364,8 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
   function cardOnScreen({snapshot}, width, height) {
     if (snapshot.dom) return false;
     const points = cardCorners.map(corner => {
-      const point = cardSurfacePoint(snapshot, corner);
+      const scale = snapshot.scale ?? 1;
+      const point = cardSurfacePoint(snapshot, {x:corner.x * scale, y:corner.y * scale});
       return camera.toScreen(point, point.z);
     });
     return points.some(point => point.x > 0) && points.some(point => point.x < width)
@@ -423,11 +454,14 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
 
     const depth = Math.max(.18, data.depth ?? 2.65);
     const elevation = data.elevation ?? (data.bottom ?? .04) + depth;
+    const scale = data.scale ?? 1;
     const {yaw, tiltX, tiltY} = cardSurfaceAngles(data);
     if (pivot.position.x !== data.x || pivot.position.y !== -data.y || pivot.position.z !== elevation ||
-      pivot.rotation.z !== -yaw || surface.rotation.x !== -tiltX || surface.rotation.y !== tiltY || model.board.scale.z !== depth) shadowsDirty = true;
+      pivot.rotation.z !== -yaw || surface.rotation.x !== -tiltX || surface.rotation.y !== tiltY
+      || model.board.scale.z !== depth || pivot.scale.x !== scale) shadowsDirty = true;
     pivot.position.set(data.x, -data.y, elevation);
     pivot.rotation.z = -yaw;
+    pivot.scale.set(scale, scale, 1);
     surface.rotation.set(-tiltX, tiltY, 0, 'XYZ');
     model.board.position.z = -depth / 2;
     model.board.scale.z = depth;
@@ -472,6 +506,7 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
       }
     }
     if (activeNacl) includeRect(activeNacl, activeNacl.elevation);
+    if (bookLoaded?.root.visible) includeRect(collectionBook.bounds, collectionBook.bounds.elevation);
     if (woodRect) includeRect(woodRect, woodRect.elevation);
     if (activePaper?.progress > .005) {
       const elevation = activePaper.elevation ?? paperContactHeight;
@@ -535,6 +570,7 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
     const optics = camera.optics;
     if (!optics || !pose.zoom) return;
     if (context.isContextLost()) { unavailable(); return; }
+    updateCollectionBook(width, height);
     let waiting = false;
     for (const entry of cards.values()) {
       if (!presented && !cardOnScreen(entry, width, height)) continue;
@@ -579,7 +615,8 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
     const mapFlight = viewport.dataset.view === 'map' && camera.flying;
     const mapOverview = compact && (visible && pose.zoom < .31 || mapFlight)
       && ![...cards.values()].some(({snapshot}) => snapshot.held);
-    const shadows = !mapOverview && updateShadows(width, height, pose.zoom);
+    const bookAnimating = compact && (collectionBook?.animating || viewport.dataset.view === 'book' && camera.flying);
+    const shadows = !mapOverview && (bookAnimating ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
     floor.visible = !coversView || !mapPaper.ready;
     floor.material = mapOverview ? overviewStock : paper.material;
     if (map.wantsTiles) map.tiles.update(visible ? bounds : undefined);
@@ -592,6 +629,10 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
       return;
     }
     if (context.isContextLost()) { unavailable(); return; }
+    if (bookLoaded?.root.visible && !bookAnnounced) {
+      bookAnnounced = true;
+      onCollectionBookReady?.();
+    }
 
     for (const [id, entry] of cards) {
       if (!entry.pivot?.visible || entry.announced) continue;
@@ -650,10 +691,11 @@ export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, 
     wood?.dispose();
     worldPaper.dispose();
     nacl?.dispose();
+    bookLoaded?.dispose();
     key.shadow.dispose();
     renderer.dispose();
   }
 
   canvas.addEventListener('webglcontextlost', contextLost);
-  return {update, invalidate, setPaper, setNaclLattice, pickTab, setSalt, pickSalt, destroy};
+  return {update, invalidate, setPaper, setNaclLattice, setCollectionBook, pickTab, setSalt, pickSalt, destroy};
 }

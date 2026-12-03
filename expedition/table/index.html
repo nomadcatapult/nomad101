@@ -24,18 +24,19 @@
   <link rel="icon" href="../../assets/design/app/icon-192.png">
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
-  <link rel="stylesheet" href="table.css?v=table-ui-hotfix1">
-  <link rel="stylesheet" href="materials.css?v=stackload1">
+  <link rel="stylesheet" href="table.css?v=journal-revision1">
+  <link rel="stylesheet" href="materials.css?v=journal-revision1">
   <link rel="stylesheet" href="glass-overlay.css?v=table-ui-hotfix1">
   <link rel="stylesheet" href="camera-controls.css?v=table-ui-hotfix1">
   <link rel="stylesheet" href="board-map.css?v=world-map-v2">
+  <link rel="stylesheet" href="collection-book.css">
   <link rel="stylesheet" href="vegetation.css">
-  <link rel="stylesheet" href="papers.css?v=current1">
+  <link rel="stylesheet" href="papers.css?v=foldout1">
   <link rel="stylesheet" href="nacl-sheet.css?v=current1">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <link rel="stylesheet" href="table-settings.css?v=language-list1">
-  <script defer src="locale-preferences.js?v=language-list1"></script>
+  <script defer src="locale-preferences.js?v=journal-revision1"></script>
   <script defer src="coconut-level0.js"></script>
   <script defer src="../../content.js"></script>
   <script defer src="../../assets/depth/maize.js"></script>
@@ -49,7 +50,7 @@
   <script defer src="board-map.js?v=world-map-v2"></script>
   <script defer src="vegetation.js"></script>
   <script defer src="nacl-sheet.js?v=current1"></script>
-  <script defer src="papers.js?v=locale1"></script>
+  <script defer src="papers.js?v=foldout1"></script>
   <script defer src="../contacts/contact.js?v=world-map-v2"></script>
   <script defer src="card-physics.js?v=stackcontact1"></script>
   <script defer src="drag-pose.js"></script>
@@ -59,7 +60,11 @@
   <script defer src="camera.js?v=world-map-v2"></script>
   <script defer src="salt-table.js?v=polish1"></script>
   <script defer src="navigation.js?v=locale1"></script>
-  <script defer src="table.js?v=floor-overview1"></script>
+  <script defer src="collection-book-layout.js"></script>
+  <script defer src="collection-placements.js"></script>
+  <script defer src="collection-book.js"></script>
+  <script defer src="collection-book-controller.js"></script>
+  <script defer src="table.js?v=journal-revision1"></script>
 </head>
 <body>
   <header class="table-header">
@@ -71,6 +76,12 @@
       </button>
     </div>
   </header>
+  <button class="table-book-shortcut" type="button" data-collection-book data-l10n-aria="book.title"
+    data-l10n-title="book.title" aria-label="Журнал коллекции" aria-expanded="false" aria-controls="collection-book-spread">
+    <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45">
+      <path d="M7 3.5h11a2 2 0 0 1 2 2v14H7a3 3 0 1 1 0-6h13M4 16.5v-10a3 3 0 0 1 3-3v10m3-7h6"/>
+    </svg>
+  </button>
 
   <button type="button" class="table-settings-trigger" data-table-settings-open aria-haspopup="dialog" aria-controls="table-settings" aria-expanded="false" data-l10n-aria="settings.title" aria-label="Настройки">
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
@@ -155,7 +166,18 @@
       <div id="card-layer"></div>
       <div id="paper-layer"></div>
       <div id="table-tabs" class="table-tabs" aria-label="Действия с карточкой" hidden></div>
-      <button type="button" class="journal-slider" data-journal-slider data-l10n="reader.foldArrow" data-l10n-aria="reader.close" data-l10n-title="reader.swipe" title="Проведи вправо или нажми Enter" aria-label="Свернуть журнал" hidden>Свернуть →</button>
+      <button type="button" class="journal-slider" data-journal-slider data-l10n-aria="reader.close" data-l10n-title="reader.swipe" title="Проведи вправо или нажми Enter" aria-label="Свернуть лист" hidden>
+        <span class="journal-slider-copy" aria-hidden="true">
+          <span class="journal-slider-direction" data-l10n="reader.swipeDirection">Проведи вправо, чтобы свернуть</span>
+        </span>
+        <span class="journal-slider-track" aria-hidden="true">
+          <span class="journal-slider-thumb">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+              <path d="M4 12h15m-6-6 6 6-6 6"/>
+            </svg>
+          </span>
+        </span>
+      </button>
     </div>
     <svg class="card-occlusion-outline" aria-hidden="true" focusable="false" hidden><polygon/></svg>
     <noscript>Для интерактивного стола включи JavaScript.</noscript>
@@ -192,7 +214,7 @@
 
   <div id="stack-inspector" class="stack-inspector" aria-hidden="true" hidden></div>
   <section class="toolbox glass-panel" id="table-toolbox" aria-label="Инструменты стола">
-    <button type="button" class="panel-handle dock-handle" data-panel-toggle="dock" aria-controls="salt-context selection-bar map-tools dock-navigation" aria-expanded="true">
+    <button type="button" class="panel-handle dock-handle" data-panel-toggle="dock" aria-controls="book-context salt-context selection-bar map-tools dock-navigation" aria-expanded="true">
       <span class="tool-icon" data-icon="chevron" aria-hidden="true"></span>
     </button>
     <div id="salt-context" class="salt-context" role="group" aria-label="Соляные пруды" hidden></div>
@@ -203,6 +225,7 @@
         <button type="button" data-paper="article" title="Статья"><span class="tool-icon" data-icon="glass-book" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.article">Статья</span></button>
         <button type="button" data-paper="tree" title="Ветка" hidden><span class="tool-icon" data-icon="glass-branch" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.branch">Ветка</span></button>
         <button type="button" data-salt-open title="Соляные пруды" hidden><span class="tool-icon" data-icon="salt" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.ponds">Пруды</span></button>
+        <button type="button" data-align data-l10n-aria="table.align" data-l10n-title="table.align" aria-label="Выровнять карточку" title="Выровнять карточку" hidden><span class="tool-icon" data-icon="align" aria-hidden="true"></span></button>
       </div>
       <div class="range-buttons" id="range-options" data-l10n-aria="map.controls" aria-label="Слои ареала" hidden>
         <button type="button" data-layer="native" aria-pressed="true"><i aria-hidden="true"></i><span data-l10n="map.native">Естественный</span></button>

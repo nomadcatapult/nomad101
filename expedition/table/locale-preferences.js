@@ -10,6 +10,15 @@
 
   // Each UI string uses the same order as codes. Card content is stored separately.
   const messages = {
+    'book.title': ['Журнал коллекции', 'Collection journal', 'Jurnal koleksi'],
+    'book.foldArticle': ['Сначала сверни статью карточки.', 'Fold the card’s article first.', 'Lipat artikel kartu terlebih dahulu.'],
+    'book.detachSalt': ['Сначала сложи соляные пруды.', 'Pack up the salt ponds first.', 'Lipat kolam garam terlebih dahulu.'],
+    'book.waitCard': ['Дождись, пока карточка остановится.', 'Wait for the card to stop.', 'Tunggu hingga kartu berhenti.'],
+    'book.occupied': ['Карман уже занят.', 'This pocket is occupied.', 'Kantong ini sudah terisi.'],
+    'book.stored': ['Карточка в журнале.', 'Card stored in the journal.', 'Kartu disimpan di jurnal.'],
+    'book.noRoom': ['Здесь нет свободного места на столе.', 'There is no room here on the table.', 'Tidak ada ruang di sini.'],
+    'book.returned': ['Карточка вернулась на стол.', 'Card returned to the table.', 'Kartu dikembalikan ke meja.'],
+    'book.returnForScene': ['Верни карточку на стол, чтобы открыть пруды.', 'Return the card to the table to open the salt ponds.', 'Kembalikan kartu ke meja untuk membuka kolam garam.'],
     'settings.languageOrder': ['Первый язык — основной. Следующие два добавляют названия на карточки.', 'The first language is primary. Up to two others add names to cards.', 'Bahasa pertama adalah bahasa utama. Hingga dua bahasa lain menambahkan nama pada kartu.'],
     'settings.selectedLanguages': ['Выбранные языки', 'Selected languages', 'Bahasa terpilih'],
     'settings.availableLanguages': ['Доступные языки', 'Available languages', 'Bahasa yang tersedia'],
@@ -50,6 +59,7 @@
     'reader.fold': ['Свернуть', 'Fold', 'Lipat'],
     'reader.foldArrow': ['Свернуть →', 'Fold →', 'Lipat →'],
     'reader.swipe': ['Проведи вправо или нажми Enter', 'Swipe right or press Enter', 'Geser ke kanan atau tekan Enter'],
+    'reader.swipeDirection': ['Проведи вправо, чтобы свернуть', 'Swipe right to fold', 'Geser ke kanan untuk melipat'],
     'reader.reading': ['Содержимое листа', 'Sheet contents', 'Isi lembar'],
     'reader.sections': ['Разделы листа', 'Sheet sections', 'Bagian lembar'],
     'reader.links': ['Связи', 'Links', 'Tautan'],

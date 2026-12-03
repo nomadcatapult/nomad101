@@ -5,6 +5,8 @@
   const t = locale.t;
   const articleWidth = 560;
   const articleHeight = 350;
+  const foldoutWidth = 570;
+  const foldoutHalf = 304;
   const branchWidth = 680;
   const compactWidth = 360;
   const cardHalfWidth = 95;
@@ -14,6 +16,116 @@
   const labels = { order: 'Порядок', family: 'Семейство', genus: 'Род' };
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
+  const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
+
+  function dimensions(article, mode) {
+    if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutHalf * 2 };
+    return { width: article.id === 'sodium-chloride' ? 404 : articleWidth, height: articleHeight };
+  }
+
+  function assembleFoldout(paper, article, onInsert) {
+    const scene = window.NOMAD_SEA_SALT_SCENE;
+    const shortStages = {
+      intake: 'Морская вода поступает в пруд.',
+      concentration: 'Вода испаряется, рассол крепчает.',
+      crystallization: 'В отдельном пруду растут кристаллы.',
+      harvest: 'Рассол отводят, соль собирают.',
+    };
+    const sample = article.steps?.find(step => step.action?.includes('palungan'));
+    const regionPhoto = sample?.image && new URL(sample.image, new URL('../../', location.href)).href;
+    const region = article.region?.split(' — ')[0];
+    const figure = scene?.overview;
+    const path = figure && `../../cards/sea-salt/${figure.path}`;
+    const print = paper.querySelector('.table-paper-content');
+    print.innerHTML = `<article class="foldout-copy" aria-labelledby="table-paper-heading-${article.id}">
+      <header class="foldout-heading">
+        <p class="reader-category">Технологии${article.indonesian ? ` <span lang="id">${escape(article.indonesian)}</span>` : ''}</p>
+        <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(article.title)}</h2>
+        <p class="reader-summary">${escape(article.summary)}</p>
+      </header>
+      ${path ? `<figure class="foldout-diagram"><img src="${escape(path)}" alt="${escape(figure.alt)}" decoding="async"></figure>` : ''}
+    </article>`;
+
+    const lower = document.createElement('section');
+    lower.className = 'foldout-lower';
+    lower.setAttribute('aria-labelledby', `foldout-process-${article.id}`);
+    lower.innerHTML = `<div class="foldout-lower-ink">
+      <header class="foldout-process-heading">
+        <h3 id="foldout-process-${article.id}">От рассола к кристаллам</h3>
+        <a class="foldout-scene-link" data-foldout-ponds href="?scene=sea-salt">Пруды на столе <span aria-hidden="true">↗</span></a>
+      </header>
+      <ol class="foldout-stages">${(scene?.stages ?? []).map(stage => `<li>
+        <strong>${escape(stage.title)}</strong><span>${escape(shortStages[stage.id] || stage.heading)}</span></li>`).join('')}</ol>
+      <aside class="foldout-region" aria-labelledby="foldout-region-${article.id}">
+        ${regionPhoto ? `<img src="${escape(regionPhoto)}" alt="Рассол переливают в деревянный лоток" loading="lazy" decoding="async">` : ''}
+        <div><h4 id="foldout-region-${article.id}">${escape(region)}</h4>
+        <p>Соли накапливают в грунте. Его промывают морской водой, а крепкий рассол оставляют в деревянных лотках.</p></div>
+      </aside>
+    </div>
+    ${sample ? `<aside class="foldout-insert" aria-label="Карман для вклейки">
+      <div class="foldout-rail-axis" aria-hidden="true"><i></i><i></i></div>
+      <div class="foldout-insert-window">
+        <div class="foldout-insert-note" id="foldout-insert-${article.id}" aria-hidden="true" inert>
+          <strong lang="id">Palungan</strong><p>Выдолбленная половина пальмового ствола.</p>
+        </div>
+      </div>
+      <button type="button" class="foldout-insert-tab" aria-controls="foldout-insert-${article.id}" aria-expanded="false">Лоток <span aria-hidden="true">↑</span></button>
+    </aside>` : ''}`;
+    paper.append(lower);
+    const rail = lower.querySelector('.foldout-insert');
+    if (!rail) return { lower, get insertOpen() { return false; }, setInsertOpen() {} };
+
+    const grip = rail.querySelector('button');
+    const note = rail.querySelector('.foldout-insert-note');
+    const [axisStart, axisEnd] = rail.querySelectorAll('.foldout-rail-axis i');
+    const travel = 78;
+    let insertOpen = false;
+    let drag;
+    function setInsertOpen(value, notify = true) {
+      const opened = Boolean(value);
+      if (opened === insertOpen) return;
+      insertOpen = opened;
+      rail.toggleAttribute('data-extended', opened);
+      note.inert = !opened;
+      note.setAttribute('aria-hidden', String(!opened));
+      grip.setAttribute('aria-expanded', String(opened));
+      grip.querySelector('span').textContent = opened ? '↓' : '↑';
+      if (notify) onInsert?.();
+    }
+    function distance(event) {
+      return ((event.clientX - drag.x) * drag.axisX + (event.clientY - drag.y) * drag.axisY) / drag.scale;
+    }
+    grip.addEventListener('click', event => {
+      if (!event.detail) setInsertOpen(!insertOpen);
+    });
+    grip.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      const start = axisStart.getBoundingClientRect(), end = axisEnd.getBoundingClientRect();
+      const x = end.left - start.left, y = end.top - start.top;
+      const length = Math.hypot(x, y);
+      if (!length) return;
+      drag = { id:event.pointerId, x:event.clientX, y:event.clientY, axisX:x / length, axisY:y / length, scale:length / travel, moved:false };
+      grip.setPointerCapture(event.pointerId);
+    });
+    grip.addEventListener('pointermove', event => {
+      if (drag?.id !== event.pointerId) return;
+      if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+      drag.moved = true;
+      const position = Math.max(-travel, Math.min(0, (insertOpen ? -travel : 0) + distance(event)));
+      rail.setAttribute('data-pulling', '');
+      rail.style.setProperty('--foldout-insert-offset', `${position}px`);
+    });
+    function release(event) {
+      if (drag?.id !== event.pointerId) return;
+      const toggled = event.type === 'pointerup' && (!drag.moved || distance(event) * (insertOpen ? 1 : -1) > travel / 3);
+      drag = undefined;
+      rail.removeAttribute('data-pulling');
+      rail.style.removeProperty('--foldout-insert-offset');
+      if (toggled) setInsertOpen(!insertOpen);
+    }
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(type, release);
+    return { lower, setInsertOpen, get insertOpen() { return insertOpen; } };
+  }
 
   function minimap(id, showMap, translate = false) {
     const data = window.NOMAD_PLANT_RANGES;
@@ -229,8 +341,8 @@
     return { x, y, width: element.offsetWidth, height: element.offsetHeight };
   }
 
-  function open(layer, { article, mode, x, y, compact = false, below = false, articles = window.NOMAD_CONTENT?.articles ?? [],
-    onOpenArticle, onShowMap, onClose, onLayout, onFocus }) {
+  function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, articles = window.NOMAD_CONTENT?.articles ?? [],
+    onOpenArticle, onShowMap, onShowPonds, onInsertChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
 
@@ -240,12 +352,14 @@
     const fallback = !coconut && primary !== 'ru';
     const sodiumChloride = !branch && article.id === 'sodium-chloride';
     const stackBranch = branch && compact;
-    const width = sodiumChloride ? 404 : branch ? (stackBranch ? compactWidth : branchWidth) : articleWidth;
-    const top = below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight;
-    const left = below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13);
+    const foldout = hasFoldout(article, mode);
+    const size = dimensions(article, mode);
+    const width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
+    const top = sheetPosition?.y ?? (below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight);
+    const left = sheetPosition?.x ?? (below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13));
     const anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
     const paper = document.createElement('section');
-    paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}`;
+    paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}${foldout ? ' table-paper--foldout' : ''}`;
     paper.dataset.paperCard = article.id;
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
@@ -268,9 +382,18 @@
       paper.querySelector('.table-paper-toolbar').append(notice);
     }
     let nacl;
+    let spread;
     let lifted = false;
     let latticeAvailable = false;
-    if (coconut && primary !== 'ru') {
+    if (foldout) {
+      paper.style.setProperty('--foldout-half', `${foldoutHalf}px`);
+      spread = assembleFoldout(paper, article, () => onInsertChange?.());
+      if (onShowPonds) paper.querySelector('[data-foldout-ponds]').addEventListener('click', event => {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        onShowPonds();
+      });
+    } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${articleHeight}px`);
       content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));
     } else if (branch) content.innerHTML = plantBranch(article, articles, Boolean(onOpenArticle));
@@ -313,6 +436,14 @@
     const controlNodes = [...paper.querySelectorAll('[data-paper-control]')];
     const sheetBounds = () => ({ x: left, y: top, width, height });
     const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : height });
+    function foldoutFootprints() {
+      const upper = Math.min(1, progress / .55);
+      const lower = Math.max(0, (progress - .35) / .65);
+      const sheets = [];
+      if (upper > .001) sheets.push({x:left, y:top, width:width * upper, height:foldoutHalf, elevation});
+      if (lower > .94) sheets.push({x:left, y:top + foldoutHalf, width, height:foldoutHalf * Math.cos((1 - lower) * Math.PI / 2), elevation});
+      return sheets;
+    }
 
     function layout() {
       if (snapshot) return snapshot;
@@ -322,7 +453,7 @@
         lattice = { ...diagram, x: left + diagram.x, y: top + diagram.y, elevation };
       }
       return snapshot = { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
-        anchor, progress, controls, elevation, lattice };
+        anchor, progress, controls, elevation, lattice, foldout, footprints: foldout ? foldoutFootprints() : undefined };
     }
 
     function refreshLattice() {
@@ -332,7 +463,7 @@
     }
 
     function measure() {
-      height = paper.offsetHeight;
+      height = foldout ? size.height : paper.offsetHeight;
       controls = controlNodes.map(node => ({ key: node.dataset.paperControl, ...localBox(node, paper) }))
         .filter(rect => rect.width && rect.height);
       snapshot = undefined;
@@ -345,11 +476,20 @@
       paper.style.setProperty('--paper-progress', String(progress));
       const reveal = Math.max(0, (progress - .78) / .22);
       paper.style.setProperty('--paper-ink-opacity', String(reveal * reveal * (3 - 2 * reveal)));
+      if (foldout) {
+        const upper = Math.min(1, progress / .55);
+        const lower = Math.max(0, (progress - .35) / .65);
+        paper.style.setProperty('--foldout-width-reveal', String(upper));
+        paper.style.setProperty('--foldout-hinge-angle', `${(1 - lower) * 90}deg`);
+        paper.style.setProperty('--foldout-lower-ink', String(Math.max(0, (lower - .67) / .33)));
+        spread.lower.inert = progress < .999;
+        paper.dataset.hingeOpen = String(progress > .35);
+      }
       paper.dataset.unfolding = String(progress < .999);
     }
 
     function setWebGL(enabled) {
-      paper.classList.toggle('has-webgl-paper', Boolean(enabled));
+      paper.classList.toggle('has-webgl-paper', Boolean(enabled && !foldout));
     }
 
     function setLatticeAvailable(enabled) {
@@ -389,9 +529,11 @@
       },
       get sheetBounds() { return sheetBounds(); },
       get entryBounds() { return entryBounds(); },
+      get insertOpen() { return spread?.insertOpen ?? false; },
+      setInsertOpen(value, notify) { spread?.setInsertOpen(value, notify); },
       measure, layout, setProgress, setWebGL, setLatticeAvailable, dispose,
     };
   }
 
-  window.NomadTablePapers = { open };
+  window.NomadTablePapers = { open, dimensions };
 })();

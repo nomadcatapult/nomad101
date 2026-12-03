@@ -79,7 +79,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .table-compass::before, .table-compass::after { position: absolute; inset: 2px 6px; background: currentColor; content: ''; }
 .table-compass::after { inset: 6px 2px; }
 .table-header h1 { margin: 0; padding: 4px 0 4px 12px; border-left: 1px solid #ac986c; font-size: .81rem; white-space: nowrap; }
-
+.table-book-shortcut {
+  position: fixed;
+  z-index: 5;
+  top: max(69px, calc(env(safe-area-inset-top) + 59px));
+  left: max(77px, calc(env(safe-area-inset-left) + 63px));
+  display: grid;
+  place-items: center;
+  width: 45px;
+  height: 45px;
+  border: 1px solid #ae966c;
+  border-radius: 9px;
+  background: #f2e6c8f5;
+  color: var(--table-ink);
+  box-shadow: 2px 3px 0 #a58b612a;
+  touch-action: manipulation;
+}
+.table-book-shortcut[aria-expanded="true"] { background: #e2dfb7; }
 .gesture-help { width: min(370px, calc(100vw - 28px)); max-height: 78svh; padding: 9px 16px 13px; border: 1px solid #ae966c; border-radius: 12px; color: #28372c; background: #f4e8cc; box-shadow: 2px 6px 16px #4e351c55; }
 .gesture-help::backdrop { background: #30261a45; }
 .gesture-help header { display: flex; align-items: center; justify-content: space-between; }
@@ -117,6 +133,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .board-card[data-kind='substance'] .board-card-title { align-content: center; display: grid; }
 .board-card-formula { display: block; margin-top: 2px; font: 600 15px/1.1 Georgia, serif; }
 .board-card[data-journal='open'] { cursor: pointer; }
+.board-card[data-book-pull] { pointer-events: none; }
 .board-card-face {
   position: relative;
   display: grid;
@@ -140,22 +157,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .board-card-ribbon { display: flex; justify-content: space-between; align-items: center; padding: 0 11px; background: var(--ribbon); color: #fff5d9; font-size: 12px; font-weight: 700; }
 .board-card-ribbon [data-known] { color: #ffda92; }
 .board-card img { width: 100%; height: 100%; object-fit: cover; }
-.board-card-title { display: flex; align-items: center; margin: 0 10px 8px; border-bottom: 3px solid var(--ribbon); font: 580 23px/1.06 Oswald, 'Arial Narrow', sans-serif; overflow-wrap: anywhere; }
+.board-card-title { align-content: center; display: grid; }
 
-.table-tabs { z-index: 120; display: grid; align-items: start; gap: 5px; width: 164px; transform: translateZ(19px); clip-path: inset(-12px -20px -17px 0); pointer-events: none; }
+.table-tabs { z-index: 120; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
 .table-tabs button {
-  display: grid; grid-template-columns: 18px 1fr; align-items: center; gap: 7px;
-  min-height: 36px; padding: 4px 8px 4px 11px;
-  border: 1px solid #b0996f; border-inline-start: 3px solid var(--tab-ink, #56644d); border-radius: 1px 4px 4px 1px;
-  background: #f4e6c8 url('../../assets/design/paper-grain.webp'); color: #353b30;
-  box-shadow: 2px 3px 0 #7c644325, 4px 5px 9px #3e2e1d3b;
-  text-align: left; font-size: .77rem; font-weight: 700; pointer-events: auto; animation: slide-paper .22s ease-out both;
+  position: absolute; display: grid; place-items: center; padding: 0 3px 0 8px;
+  border: 1px solid #ae986f; border-radius: 3px 6px 6px 3px;
+  background: #e8d1aa url('../../assets/design/paper-grain.webp'); color: #353b30;
+  box-shadow: 0 1px 0 #9b805c, 1px 3px 3px #4e381f40, inset 0 0 0 1px #f9edcf80;
+  pointer-events: auto; animation: fixed-tab-slide .26s ease-out both;
 }
-.table-tabs button:nth-child(2) { margin-right: 7px; animation-delay: 27ms; }
-.table-tabs button:nth-child(3) { margin-right: 14px; animation-delay: 53ms; }
+.table-tabs button[data-side='left'] { padding: 0 8px 0 3px; border-radius: 6px 3px 3px 6px; --tab-shift: 38px; }
+.table-tabs button[data-side='right'] { --tab-shift: -38px; }
 .table-tabs button:hover { background-color: #f4dca7; }
 .table-tabs .tool-icon { width: 16px; height: 16px; color: var(--tab-ink, #56644d); }
-@keyframes slide-paper { from { opacity: 0; translate: -36px 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes fixed-tab-slide { from { opacity: 0; translate: var(--tab-shift) 0; } }
 .stack-inspector { position: fixed; z-index: 10; display: grid; gap: 3px; width: 205px; padding: 9px 11px; border: 1px solid #ad8a54; background: #f7ebce; color: #34382a; box-shadow: 2px 5px 11px #43311d42; pointer-events: none; }
 .stack-inspector span { color: #72573b; font-size: .72rem; }
 .stack-inspector strong { font: bold 1.02rem/1.12 Georgia, serif; }
