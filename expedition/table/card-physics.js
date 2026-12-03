@@ -87,7 +87,7 @@
       finishIfStill();
     }
 
-    function begin(id) {
+    function begin(id, overlapRise) {
       const card = cards.find(candidate => candidate.id === id);
       if (!card || fixed(card)) return false;
       if (held) end(held.card.id);
@@ -96,7 +96,8 @@
       for (const neighbor of cards) {
         if (!(neighbor.z > card.z)) continue;
         const neighborAxes = axes(neighbor.angle);
-        if (!overlapDepth(card, neighbor, cardAxes, neighborAxes)) continue;
+        const overlaps = overlapRise ? overlapRise(card, neighbor) !== undefined : overlapDepth(card, neighbor, cardAxes, neighborAxes) > 0;
+        if (!overlaps) continue;
         moving.delete(neighbor);
         neighbor.vx = 0;
         neighbor.vy = 0;
@@ -105,7 +106,7 @@
       card.vx = 0;
       card.vy = 0;
       moving.delete(card);
-      held = { card, occluders, traveled: 0 };
+      held = { card, occluders, traveled: 0, overlapRise };
       awaitingSettle = true;
       return true;
     }
@@ -145,14 +146,16 @@
           const tug = 0.16 + 0.46 * Math.exp(-(held.traveled + travel / 2) / 25);
           for (const [neighbor, neighborAxes] of occluders) {
             const depth = overlapDepth(sample, neighbor, cardAxes, neighborAxes);
-            if (!depth) {
+            const rise = held.overlapRise?.(sample, neighbor);
+            const overlaps = held.overlapRise ? rise !== undefined : depth > 0;
+            if (!overlaps) {
               // Once an original upper card clears the moving card, a later crossing cannot catch it again.
               occluders.delete(neighbor);
               release(neighbor);
               continue;
             }
 
-            if (fixed(neighbor)) continue;
+            if (rise < -.01 || fixed(neighbor)) continue;
 
             const friction = Math.min(depth / 24, 1) * (tug + Math.min(speed * 0.04, 0.1));
             const displacement = travel * friction;

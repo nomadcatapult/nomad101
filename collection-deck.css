@@ -183,6 +183,20 @@ html[data-theme='dark'] :is(.collection-deck, .deck-skin) {
   --card-ink: #803315;
 }
 
+.deck-item[data-kind='substance'] {
+  --card-band: var(--nomad-category-compound, #734a3e);
+  --card-ink: #503327;
+}
+
+.deck-item[data-kind='substance'] .deck-plate img {
+  object-fit: contain;
+}
+
+.deck-formula {
+  font: 550 clamp(10px, 5.5cqi, 23px)/1.15 system-ui, sans-serif;
+  text-align: center;
+}
+
 .deck-card {
   position: relative;
   display: grid;

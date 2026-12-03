@@ -1,6 +1,8 @@
 'use strict';
 
 (() => {
+  const locale = window.NomadLocale;
+  const t = locale.t;
   const articleWidth = 560;
   const articleHeight = 350;
   const branchWidth = 680;
@@ -13,13 +15,14 @@
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
 
-  function minimap(id, showMap) {
+  function minimap(id, showMap, translate = false) {
     const data = window.NOMAD_PLANT_RANGES;
     const layers = data?.species[id]?.layers;
     const land = window.NOMAD_WORLD_LAND;
     if (!layers || !land) return '';
 
-    const layerLabels = { native: 'Естественный ареал', introduced: 'Заносное распространение' };
+    const layerLabels = translate ? { native: t('map.nativeRange'), introduced: t('map.introducedRange') }
+      : { native: 'Естественный ареал', introduced: 'Заносное распространение' };
     const present = Object.entries(layerLabels).filter(([kind]) => layers[kind]?.length);
     if (!present.length) return '';
 
@@ -29,18 +32,21 @@
     }).join('');
     const legend = present.map(([kind, label]) => `<span><i class="table-paper-${kind}" aria-hidden="true"></i>${label}</span>`).join('');
     return `<figure class="table-paper-map">
-      <svg viewBox="-185 -85 370 153" role="img" aria-label="Ареал по ботаническим районам">
+      <svg viewBox="-185 -85 370 153" role="img" aria-label="${translate ? t('map.title') : 'Ареал по ботаническим районам'}">
         <path class="table-paper-land" d="${escape(land)}"/>
         ${areas}
       </svg>
-      <figcaption>${legend}${showMap ? '<button type="button" data-paper-control="map" data-paper-map>На карте <span aria-hidden="true">↗</span></button>' : ''}</figcaption>
+      <figcaption>${legend}${showMap ? `<button type="button" data-paper-control="map" data-paper-map>${translate ? t('reader.onMap') : 'На карте'} <span aria-hidden="true">↗</span></button>` : ''}</figcaption>
     </figure>`;
   }
 
   function relatedArticles(article, articles, canOpen) {
     const ids = new Set(article.relatedIds ?? []);
     if (article.id === 'coconut') ids.add('sea-salt');
-    if (article.id === 'sea-salt') ids.add('coconut');
+    if (article.id === 'sea-salt') {
+      ids.add('coconut');
+      ids.add('sodium-chloride');
+    }
     const entries = articles.filter(entry => ids.has(entry.id));
     const label = 'Связанные статьи';
     return entries.length ? `<section class="reader-section table-paper-relatives"><h3>${label}</h3>
@@ -71,6 +77,24 @@
     return content;
   }
 
+  function coconutIntroduction(article, level, showMap) {
+    const content = document.createElement('article');
+    content.className = 'reader-spread';
+    content.lang = locale.current().primary;
+    content.innerHTML = `<header class="reader-heading">
+      <p class="reader-category">${t('category.plant')} · ${t('reader.level', {number:0})}</p>
+      <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(level.heading)}</h2>
+      <p class="reader-names"><i lang="la">${escape(article.scientific)}</i></p>
+      </header>
+      <div class="sheet-reading-clip"><div class="sheet-reading reader-copy" tabindex="0" aria-label="${t('reader.reading')}">
+        <div class="sheet-overview"><p class="reader-summary">${escape(level.summary)}</p>
+        <img src="../../${escape(article.images[0])}" alt="" decoding="async"></div>
+        <ul>${level.facts.map(fact => `<li>${escape(fact)}</li>`).join('')}</ul>
+        ${minimap(article.id, showMap, true)}
+      </div></div>`;
+    return content;
+  }
+
   function assembleArticle(content, article, toolbar) {
     const heading = content.querySelector('.reader-heading');
     const summary = content.querySelector('.reader-summary');
@@ -78,6 +102,8 @@
     const chooser = content.querySelector('.plant-depth-choice');
     const range = content.querySelector('.table-paper-map');
     const related = [...copy.querySelectorAll(':scope > .table-paper-relatives, :scope > .reader-sources')];
+    const readingClip = document.createElement('div');
+    readingClip.className = 'sheet-reading-clip';
     const reading = document.createElement('div');
     reading.className = 'sheet-reading';
     reading.tabIndex = 0;
@@ -133,6 +159,7 @@
       const select = document.createElement('select');
       select.setAttribute('aria-label', 'Глубина статьи');
       select.dataset.depthSelect = '';
+      select.dataset.boardInteractive = '';
       for (const input of chooser.querySelectorAll('input[type="radio"]')) {
         const number = input.value;
         const name = input.nextElementSibling.textContent.trim().slice(number.length).trim();
@@ -148,7 +175,8 @@
       syncDepth();
     }
     copy.remove();
-    content.append(reading, navigation);
+    readingClip.append(reading);
+    content.append(readingClip, navigation);
     switchTo('overview');
     for (const control of reading.querySelectorAll('[data-paper-control]')) control.removeAttribute('data-paper-control');
   }
@@ -207,32 +235,68 @@
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
 
     const branch = mode === 'tree';
+    const primary = locale.current().primary;
+    const coconut = !branch && article.id === 'coconut' && window.NomadCoconutLevel0[primary];
+    const fallback = !coconut && primary !== 'ru';
+    const sodiumChloride = !branch && article.id === 'sodium-chloride';
     const stackBranch = branch && compact;
-    const width = branch ? (stackBranch ? compactWidth : branchWidth) : articleWidth;
+    const width = sodiumChloride ? 404 : branch ? (stackBranch ? compactWidth : branchWidth) : articleWidth;
     const top = below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight;
     const left = below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13);
     const anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
     const paper = document.createElement('section');
-    paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}`;
+    paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}`;
     paper.dataset.paperCard = article.id;
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
     paper.style.setProperty('--paper-elevation', `${elevation}px`);
     paper.innerHTML = `<div class="table-paper-surface">
       <div class="table-paper-toolbar">
-        <button type="button" data-paper-control="close" data-paper-close aria-label="Свернуть лист"><span aria-hidden="true">←</span> Свернуть</button>
-        ${branch ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">Урок, печать и PNG <span aria-hidden="true">↗</span></a>`}
+        <button type="button" data-paper-control="close" data-paper-close aria-label="${t('reader.close')}"><span aria-hidden="true">←</span> ${t('reader.fold')}</button>
+        ${branch ? '' : sodiumChloride
+          ? '<a data-paper-control="reference" href="../../chemistry/index.html#sodium-chloride">Чтение и печать <span aria-hidden="true">↗</span></a>'
+          : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${t(primary === 'ru' ? 'reader.reference' : 'reader.russianReference')} <span aria-hidden="true">↗</span></a>`}
       </div>
-      <div class="table-paper-content"></div>
+      <div class="table-paper-content"${fallback ? ' lang="ru"' : ''}></div>
     </div>`;
     const content = paper.querySelector('.table-paper-content');
-    if (branch) content.innerHTML = plantBranch(article, articles, Boolean(onOpenArticle));
+    if (fallback) {
+      const notice = document.createElement('p');
+      notice.className = 'sheet-language-fallback';
+      notice.lang = primary;
+      notice.textContent = t('reader.fallback');
+      paper.querySelector('.table-paper-toolbar').append(notice);
+    }
+    let nacl;
+    let lifted = false;
+    let latticeAvailable = false;
+    if (coconut && primary !== 'ru') {
+      paper.style.setProperty('--sheet-height', `${articleHeight}px`);
+      content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));
+    } else if (branch) content.innerHTML = plantBranch(article, articles, Boolean(onOpenArticle));
     else {
       paper.style.setProperty('--sheet-height', `${articleHeight}px`);
-      const reader = read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
+      if (sodiumChloride) {
+        nacl = window.NomadNaclSheet.create({article, onTechnology: () => onOpenArticle?.('sea-salt'), onLayout: refreshLattice,
+          onLift(active) {
+            if ((!latticeAvailable && active) || lifted === active) return;
+            lifted = active;
+            nacl.setLifted(active);
+            refreshLattice();
+          }});
+        nacl.element.querySelector('h2').id = `table-paper-heading-${article.id}`;
+        content.append(nacl.element);
+      } else {
+        const reader = read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
+        if (coconut) {
+        const intro = reader.querySelector('.reader-summary');
+        intro.textContent = coconut.summary;
+        reader.querySelector('.reader-category').append(` · ${t('reader.level', {number:0})}`);
+      }
       assembleArticle(reader, article, paper.querySelector('.table-paper-toolbar'));
-      content.append(reader);
-      window.NomadPlantDepth?.bind(paper, article.id);
+        content.append(reader);
+        window.NomadPlantDepth?.bind(paper, article.id);
+      }
     }
 
     paper.querySelector('[data-paper-close]').addEventListener('click', () => onClose ? onClose() : dispose());
@@ -251,8 +315,20 @@
     const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : height });
 
     function layout() {
-      return snapshot ??= { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
-        anchor, progress, controls, elevation };
+      if (snapshot) return snapshot;
+      let lattice;
+      if (lifted && progress >= .999 && nacl.diagram.offsetWidth) {
+        const diagram = localBox(nacl.diagram, paper);
+        lattice = { ...diagram, x: left + diagram.x, y: top + diagram.y, elevation };
+      }
+      return snapshot = { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
+        anchor, progress, controls, elevation, lattice };
+    }
+
+    function refreshLattice() {
+      if (!paper.isConnected) return;
+      snapshot = undefined;
+      onLayout?.(layout());
     }
 
     function measure() {
@@ -274,6 +350,15 @@
 
     function setWebGL(enabled) {
       paper.classList.toggle('has-webgl-paper', Boolean(enabled));
+    }
+
+    function setLatticeAvailable(enabled) {
+      if (!nacl || latticeAvailable === enabled) return;
+      latticeAvailable = enabled;
+      if (!enabled) lifted = false;
+      nacl.setWebGL(enabled);
+      if (!enabled) nacl.setLifted(false);
+      snapshot = undefined;
     }
 
     const observer = typeof ResizeObserver === 'function' && new ResizeObserver(() => {
@@ -304,7 +389,7 @@
       },
       get sheetBounds() { return sheetBounds(); },
       get entryBounds() { return entryBounds(); },
-      measure, layout, setProgress, setWebGL, dispose,
+      measure, layout, setProgress, setWebGL, setLatticeAvailable, dispose,
     };
   }
 

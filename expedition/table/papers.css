@@ -411,9 +411,21 @@
   background: #7f5732;
 }
 
-.sheet-reading {
+.sheet-reading-clip {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
+  contain: paint;
+}
+
+.sheet-reading {
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
   scrollbar-width: thin;

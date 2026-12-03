@@ -6,12 +6,14 @@
     ['resource', 'Растения'],
     ['bird', 'Птицы'],
     ['technology', 'Технологии'],
+    ['substance', 'Вещества'],
     ['mine', 'Мои'],
   ];
   const kinds = {
     resource: {ru: 'Флора', en: 'FLORA', id: 'Flora'},
     bird: {ru: 'Фауна', en: 'FAUNA', id: 'Fauna'},
     technology: {ru: 'Технологии', en: 'TECHNOLOGY', id: 'Teknologi'},
+    substance: {ru: 'Вещества', en: 'SUBSTANCES', id: 'Zat'},
   };
   const statusLabels = {
     seen: {ru: 'Открыта', en: 'Opened', id: 'Dibuka'},
@@ -60,7 +62,8 @@
       ? `<img src="${escape(art)}" alt="" loading="lazy" decoding="async">`
       : '<span class="deck-no-art">Иллюстрация готовится</span>';
     const code = ['ru', 'en', 'id'].includes(name?.code) ? name.code : 'ru';
-    const title = escape(name?.name ?? article.title);
+    const title = escape(name?.name ?? article.displayTitle ?? article.title);
+    const formula = article.formula ? `<span class="deck-formula">${escape(article.formula)}</span>` : '';
     const anchorId = id == null ? '' : ` id="${escape(id)}"`;
     const selection = current ? ' aria-current="true"' : '';
 
@@ -72,7 +75,7 @@
         <div class="deck-plate">${plate}</div>
         <div class="deck-copy">
           <div class="deck-title-well">
-            <h2 lang="${code}" title="${title}">${title}</h2>
+            <h2 lang="${code}" title="${title}">${title}</h2>${formula}
           </div>
         </div>
       </a>`;
@@ -102,7 +105,8 @@
 
   function create({articles, primary, progress = () => 'new', kindFilter = 'all', query = '', showSample = false, locationNote, visibleLimit = pageSize}) {
     const singleKind = articles.length > 0 && articles.every(article => article.type === articles[0].type);
-    const availableFilters = showSample || singleKind ? filters.filter(([id]) => id === 'all' || id === 'mine') : filters;
+    const availableFilters = showSample || singleKind ? filters.filter(([id]) => id === 'all' || id === 'mine')
+      : filters.filter(([id]) => id !== 'substance' || articles.some(article => article.type === id));
     const filter = availableFilters.some(([id]) => id === kindFilter) ? kindFilter : 'all';
     const terms = normalize(query).split(' ').filter(Boolean);
     const cards = articles.map(article => {
@@ -114,7 +118,8 @@
         kind: Object.hasOwn(kinds, article.type) ? article.type : '',
         status: Object.hasOwn(statusLabels, status) ? status : 'new',
         note: locationNote?.(article),
-        names: normalize([article.title, article.english, article.indonesian, latin, name.name].filter(Boolean).join(' ')),
+        names: normalize([article.title, article.formula, ...(article.aliases ?? []),
+          article.english, article.indonesian, latin, name.name].filter(Boolean).join(' ')),
       };
     });
     const results = cards.filter(card => matches(card, filter, terms));
@@ -142,11 +147,12 @@
   function fitTitle(title) {
     const well = title.parentElement;
     const width = well.clientWidth;
-    const height = well.clientHeight;
+    const wellHeight = well.clientHeight;
+    const height = wellHeight - (well.querySelector('.deck-formula')?.offsetHeight ?? 0);
     if (!width || !height) return;
     const bounds = well.getBoundingClientRect();
     const scaleX = bounds.width / width;
-    const scaleY = bounds.height / height;
+    const scaleY = bounds.height / wellHeight;
     if (!scaleX || !scaleY) return;
     const textRange = document.createRange();
     textRange.selectNodeContents(title);

@@ -12,6 +12,19 @@
   const between = (value, lower, upper) => Math.max(0, Math.min(1, (value - lower) / (upper - lower)));
   const dot = (vector, x, y, z = 0) => vector[0] * x + vector[1] * y + vector[2] * z;
 
+  function classifyTouchGesture(start, current, parallel = true) {
+    if (Math.min(start.distance, current.distance) < 18) return;
+    const pinch = Math.abs(current.distance - start.distance) / 2;
+    const orbit = parallel ? Math.hypot(current.middle.x - start.middle.x, current.middle.y - start.middle.y) : 0;
+    const angle = current.bearing - start.bearing;
+    // Compare all three motions as the equivalent travel of one fingertip, in screen pixels.
+    const roll = (start.distance + current.distance) / 2 * Math.abs(Math.sin(angle / 2));
+    const deadZone = 8;
+    if (pinch >= deadZone && pinch >= Math.max(orbit, roll) * 1.15) return 'pinch';
+    if (orbit >= deadZone && orbit >= Math.max(pinch, roll) * 1.32) return 'orbit';
+    if (roll >= deadZone && roll >= Math.max(pinch, orbit) * 1.32) return 'roll';
+  }
+
   function projection(pose, size) {
     const approach = smooth(between(pose.zoom, .26, pitchStart));
     const near = between(pose.zoom, pitchStart, maxZoom);
@@ -82,7 +95,7 @@
       return { ...next, x: target.x - next.zoom * worldPoint.x, y: target.y - next.zoom * worldPoint.y };
     }
 
-    function fit(rect, frame, cap = maxZoom) {
+    function fit(rect, frame, cap = maxZoom, angles) {
       const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
       const target = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 };
       const points = corners(rect);
@@ -90,7 +103,7 @@
       let upper = limitZoom(cap);
       for (let pass = 0; pass < 14; pass += 1) {
         const zoom = (lower + upper) / 2;
-        const candidate = anchored(center, target, zoom);
+        const candidate = anchored(center, target, zoom, angles);
         const inside = points.every(point => {
           const screen = project(point, candidate, size);
           return screen.x >= frame.x && screen.x <= frame.x + frame.width
@@ -99,7 +112,7 @@
         if (inside) lower = zoom;
         else upper = zoom;
       }
-      return anchored(center, target, lower);
+      return anchored(center, target, lower, angles);
     }
 
     function render() {
@@ -157,11 +170,12 @@
 
     function resize() {
       const next = measure();
-      if (next.width === size.width && next.height === size.height) return;
+      if (next.width === size.width && next.height === size.height) return false;
       const center = unproject({ x: size.width / 2, y: size.height / 2 }, pose, size);
       stop();
       size = next;
       set(anchored(center, { x: size.width / 2, y: size.height / 2 }, pose.zoom));
+      return true;
     }
 
     function fly(next, duration = 620, zoomDip = true) {
@@ -196,6 +210,7 @@
 
     return {
       get pose() { return pose; },
+      get flying() { return Boolean(flight); },
       get optics() { return projection(pose, size); },
       set, stop, fly, fit, anchored, resize,
       toWorld: (point, elevation) => unproject(point, pose, size, elevation),
@@ -203,5 +218,5 @@
     };
   }
 
-  window.NomadTableCamera = { create, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll };
+  window.NomadTableCamera = { create, classifyTouchGesture, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll };
 })();

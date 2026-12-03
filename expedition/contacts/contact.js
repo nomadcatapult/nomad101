@@ -66,7 +66,8 @@
     let enter = -Infinity, leave = Infinity, normal;
     for (const { axis, position, radius } of axes) {
       const change = dot(move, axis);
-      const plane = interval(position, change, -radius, radius);
+      const extent = radius - (solid.walkable ? tolerance : 0);
+      const plane = interval(position, change, -extent, extent);
       if (!plane) return;
       if (plane[0] > enter) {
         enter = plane[0];
@@ -83,6 +84,7 @@
     if (fromAbove && vertical[0] >= enter - 1e-7) return { type: 'touch', time, solid };
     if (!normal || enter < -1e-7 || vertical[0] > enter || body.vx * normal.x + body.vy * normal.y >= -1e-6) return;
     if (body.bottom + move.z * time >= solid.top - tolerance) return;
+    if (solid.walkable && body.bottom + move.z * time >= solid.bottom - tolerance) return {type:'step', time, normal, solid};
     return { type: 'side', time, normal, solid };
   }
 
@@ -203,12 +205,17 @@
           const hit = intersect(body, move, solid);
           if (hit && (!first || hit.time < first.time - 1e-7 || hit.type === 'touch' && Math.abs(hit.time - first.time) < 1e-7)) first = hit;
         }
-        const t = first?.time ?? 1;
+      const t = first?.time ?? 1;
         integrate(move, t);
         body.vz -= gravity * left * t;
         if (!first) break;
-        if (first.type === 'touch') touch(first.solid);
-        else side(first);
+      if (first.type === 'touch') touch(first.solid);
+      else if (first.type === 'step') {
+        // Advance through the footprint tolerance before changing support.
+        body.x -= first.normal.x * clearance;
+        body.y -= first.normal.y * clearance;
+        touch(first.solid);
+      } else side(first);
         left *= 1 - t;
       }
       const damping = Math.exp(-dampingRate[body.surface || 'air'] * dt);

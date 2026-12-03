@@ -1,12 +1,15 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=polish1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=locale1';
 import { makeStudioPaper } from '../card-3d/studio-paper.js';
 import { createVegetation3D } from './vegetation-3d.js';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
+import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
+import { makeWoodBoard } from './wood-board.js';
+import { createMapPaper } from './board-map-3d.js';
 import './surface-orientation.js';
 
-const {cardSurfaceAngles} = globalThis.NomadTableSurface;
+const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
 const boardWidth = 190;
 const boardHeight = 304;
 const floorSize = 131072;
@@ -14,6 +17,12 @@ const floorStep = floorSize / 4;
 const keyOffset = new THREE.Vector3(338, 356, 690);
 const tabTop = 2.45;
 const tabDepth = 2.41;
+const foilRiseMs = 115;
+const foilFallMs = 320;
+const cardCorners = [
+  {x: -boardWidth / 2, y: -boardHeight / 2}, {x: boardWidth / 2, y: -boardHeight / 2},
+  {x: -boardWidth / 2, y: boardHeight / 2}, {x: boardWidth / 2, y: boardHeight / 2},
+];
 
 function setupLighting(renderer, scene, mobile) {
   scene.add(new THREE.HemisphereLight(0xfffaf1, 0xc9c6c3, 1.29));
@@ -38,9 +47,9 @@ function setupLighting(renderer, scene, mobile) {
   return key;
 }
 
-function textureDetail(snapshot, zoom) {
-  if (zoom >= 1.82 || (snapshot.selected && zoom >= 1.38)) return 1.5;
-  if (zoom >= .84 || (snapshot.selected && zoom >= .52)) return 1;
+function textureDetail(zoom) {
+  if (zoom >= 1.55) return 1.5;
+  if (zoom >= .66) return 1;
   return .5;
 }
 
@@ -52,7 +61,7 @@ function disposeMesh(root) {
   });
 }
 
-export async function makeTableRenderer({viewport, camera, tabs, onCardReady, onCardError, onUnavailable}) {
+export async function makeTableRenderer({viewport, camera, tabs, woodRect, map, mapRect, onFirstFrame, onCardReady, onCardError, onUnavailable}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'table-webgl';
   canvas.setAttribute('aria-hidden', 'true');
@@ -75,6 +84,7 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
       makeStudioPaper(THREE, {width: floorSize, height: floorSize, grid: boardHeight / .66, persistent: true}),
       createBoardMaterials(THREE, renderer),
       createWorldPaper(THREE, renderer),
+      viewport.dataset.view === 'map' ? map.print.decode() : undefined,
     ]);
   } catch (error) {
     renderer.dispose();
@@ -86,12 +96,19 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
   const originUV = floorUV.array.slice();
   floor.receiveShadow = true;
   scene.add(floor);
+  const overviewStock = new THREE.MeshBasicMaterial({color:0xf0e4c9, map:paper.material.map, toneMapped:false});
+  const mapPaper = createMapPaper(renderer, mapRect, map, invalidate);
+  scene.add(mapPaper.group);
   const vegetation = createVegetation3D(THREE);
   const salt = createSaltScene();
+  const wood = woodRect && makeWoodBoard(THREE, woodRect);
   scene.add(vegetation.group, worldPaper.group, salt.group);
+  if (wood) scene.add(wood.mesh);
   let plants = [];
   let activePaper;
   let activeSalt;
+  let activeNacl;
+  let nacl;
 
   const cards = new Map();
   const paperTabs = tabs ? new THREE.Group() : null;
@@ -109,6 +126,8 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
   const tabRayPoint = new THREE.Vector2();
   let frame = 0;
   let dead = false;
+  let hasLayout = false;
+  let presented = false;
   let shadowsDirty = true;
   let shadowKey = '';
   let renderWidth = 0;
@@ -152,6 +171,18 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     activePaper = snapshot;
     if (snapshot) worldPaper.layout(snapshot);
     else worldPaper.hide();
+    shadowsDirty = true;
+    invalidate();
+  }
+
+  function setNaclLattice(snapshot) {
+    if (snapshot === activeNacl) return;
+    activeNacl = snapshot;
+    if (snapshot && !nacl) {
+      nacl = createNaclWorld(THREE);
+      scene.add(nacl.group);
+    }
+    nacl?.set(snapshot);
     shadowsDirty = true;
     invalidate();
   }
@@ -261,20 +292,19 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
   function visibleDetail(snapshot, zoom) {
     const width = renderWidth || viewport.clientWidth;
     const height = renderHeight || viewport.clientHeight;
-    const point = camera.toScreen(snapshot, snapshot.elevation);
-    const margin = 200;
-    const nearby = point.x >= -margin && point.x <= width + margin && point.y >= -margin && point.y <= height + margin;
-    return nearby && !snapshot.dom ? textureDetail(snapshot, zoom) : .5;
+    return cardOnScreen({snapshot}, width, height) ? textureDetail(zoom) : .5;
   }
 
   function loadCard(entry, zoom) {
+    if (entry.loading) return;
+    entry.loading = true;
     const data = entry.snapshot;
     entry.scale = visibleDetail(data, zoom);
     entry.level = data.level ?? 0;
     entry.illustration = data.illustration;
     boards.card({
-      id: data.id, title: data.title, latin: data.latin, category: data.category,
-      illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true,
+      id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
+      illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
       width: boardWidth, height: boardHeight,
     }).then(model => {
       if (dead || cards.get(data.id) !== entry) {
@@ -292,7 +322,22 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
       scene.add(entry.pivot);
       shadowsDirty = true;
       invalidate();
-    }).catch(error => onCardError?.(data.id, error));
+    }).catch(error => {
+      if (dead || cards.get(data.id) !== entry) return;
+      entry.failed = true;
+      onCardError?.(data.id, error);
+      invalidate();
+    });
+  }
+
+  function cardOnScreen({snapshot}, width, height) {
+    if (snapshot.dom) return false;
+    const points = cardCorners.map(corner => {
+      const point = cardSurfacePoint(snapshot, corner);
+      return camera.toScreen(point, point.z);
+    });
+    return points.some(point => point.x > 0) && points.some(point => point.x < width)
+      && points.some(point => point.y > 0) && points.some(point => point.y < height);
   }
 
   function removeCard(entry) {
@@ -305,16 +350,14 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
   function update(snapshots, plantLayout = []) {
     plants = plantLayout;
     if (dead) return;
+    hasLayout = true;
     const current = new Set();
-    const zoom = camera.pose.zoom;
     for (const snapshot of snapshots) {
       current.add(snapshot.id);
       let entry = cards.get(snapshot.id);
       if (entry) entry.snapshot = snapshot;
       else {
-        entry = {snapshot, announced: false};
-        cards.set(snapshot.id, entry);
-        loadCard(entry, zoom);
+        cards.set(snapshot.id, {snapshot, announced: false});
       }
     }
     for (const [id, entry] of cards) {
@@ -326,13 +369,56 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     invalidate();
   }
 
-  function updateCard(entry, zoom, optics) {
+  function updateFoil(entry, lit, optics, elevation, now) {
+    const {snapshot: data, model: {foil}} = entry;
+    const target = lit ? 1 : 0;
+    let blend = entry.foilBlend ?? 0;
+    if (reduceMotion.matches) {
+      blend = target;
+      entry.foilTransition = undefined;
+    } else if (target !== (entry.foilTarget ?? 0)) {
+      // Reverse from the last painted value, including a release before the rise completed.
+      entry.foilTransition = blend === target ? undefined : {
+        from: blend, start: now, duration: lit ? foilRiseMs : foilFallMs,
+      };
+    }
+    const transition = entry.foilTransition;
+    if (transition) {
+      const t = Math.max(0, Math.min(1, (now - transition.start) / transition.duration));
+      blend = transition.from + (target - transition.from) * (1 - (1 - t) ** 2);
+      if (t === 1) entry.foilTransition = undefined;
+    }
+    entry.foilBlend = blend;
+    entry.foilTarget = target;
+    if (entry.foilTransition) invalidate();
+
+    if (lit) {
+      const pitch = data.tiltX ?? 0;
+      const roll = data.tiltY ?? 0;
+      const sheen = Math.min(1, Math.hypot(pitch, roll) / 8 + .35 * Math.abs(optics.sin));
+      entry.foilStrength = .28 + .31 * sheen;
+      const screen = camera.toScreen(data, elevation);
+      foil.material.map.offset.set(.014 * roll + .38 * (screen.x / renderWidth - .5),
+        -.012 * pitch - .22 * (screen.y / renderHeight - .5));
+    }
+    foil.material.opacity = blend * (entry.foilStrength ?? 0);
+    foil.visible = foil.material.opacity > .003;
+  }
+
+  function updateCard(entry, zoom, optics, now) {
     const {snapshot: data, model, pivot, surface} = entry;
     if (!model) return;
     const visible = !data.dom;
     if (pivot.visible !== visible) shadowsDirty = true;
     pivot.visible = visible;
-    if (!visible) return;
+    if (!visible) {
+      entry.foilBlend = 0;
+      entry.foilTarget = 0;
+      entry.foilTransition = undefined;
+      model.foil.material.opacity = 0;
+      model.foil.visible = false;
+      return;
+    }
 
     const depth = Math.max(.18, data.depth ?? 2.65);
     const elevation = data.elevation ?? (data.bottom ?? .04) + depth;
@@ -346,16 +432,7 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     model.board.scale.z = depth;
     model.print.color.copy(entry.printColor).multiplyScalar(data.dim ? .71 : 1);
     model.foil.position.z = .04;
-    const pitch = data.tiltX ?? 0;
-    const roll = data.tiltY ?? 0;
-    const sheen = Math.min(1, Math.hypot(pitch, roll) / 8 + .35 * Math.abs(optics.sin));
-    model.foil.material.opacity = data.held && !data.dim ? .28 + .31 * sheen : 0;
-    model.foil.visible = model.foil.material.opacity > .003;
-    if (model.foil.visible) {
-      const screen = camera.toScreen(data, elevation);
-      model.foil.material.map.offset.set(.014 * roll + .38 * (screen.x / renderWidth - .5),
-        -.012 * pitch - .22 * (screen.y / renderHeight - .5));
-    }
+    updateFoil(entry, data.held && !data.dim, optics, elevation, now);
 
     const level = data.level ?? 0;
     const detail = visibleDetail(data, zoom);
@@ -381,10 +458,9 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
       maxX = Math.max(maxX, pivot.position.x);
       maxY = Math.max(maxY, pivot.position.y);
     }
-    if (activePaper?.progress > .005) {
-      const { x, y, width: wide, height: tall } = activePaper.sheetBounds;
+    function includeRect({ x, y, width: wide, height: tall }, elevation) {
       const region = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }]
-        .map(point => camera.toWorld(point, activePaper.elevation ?? paperContactHeight));
+        .map(point => camera.toWorld(point, elevation));
       const left = Math.max(x, Math.min(...region.map(point => point.x)));
       const right = Math.min(x + wide, Math.max(...region.map(point => point.x)));
       const top = Math.max(y, Math.min(...region.map(point => point.y)));
@@ -393,6 +469,12 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
         minX = Math.min(minX, left); maxX = Math.max(maxX, right);
         minY = Math.min(minY, -bottom); maxY = Math.max(maxY, -top);
       }
+    }
+    if (activeNacl) includeRect(activeNacl, activeNacl.elevation);
+    if (woodRect) includeRect(woodRect, woodRect.elevation);
+    if (activePaper?.progress > .005) {
+      const elevation = activePaper.elevation ?? paperContactHeight;
+      includeRect(activePaper.sheetBounds, elevation);
     }
     if (!activeSalt?.dom && activeSalt?.amount > .005) {
       const {x, y, scale} = activeSalt;
@@ -403,7 +485,7 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
         minY = Math.min(minY, -y - scale * 3); maxY = Math.max(maxY, -y + scale * 3);
       }
     }
-    if (minX === Infinity) return;
+    if (minX === Infinity) return false;
     receiver.set((minX + maxX) * .5, (minY + maxY) * .5, 0);
     const span = Math.max(800, Math.hypot(maxX - minX, maxY - minY) + 500);
     const snap = span / key.shadow.mapSize.x;
@@ -423,17 +505,43 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
     }
+    return true;
+  }
+
+  function mapFraming(width, height) {
+    const footprint = [{x:0,y:0}, {x:width,y:0}, {x:0,y:height}, {x:width,y:height}]
+      .map(point => camera.toWorld(point, mapRect.elevation));
+    const left = Math.min(...footprint.map(point => point.x));
+    const right = Math.max(...footprint.map(point => point.x));
+    const top = Math.min(...footprint.map(point => point.y));
+    const bottom = Math.max(...footprint.map(point => point.y));
+    const east = mapRect.x + mapRect.width;
+    const south = mapRect.y + mapRect.height;
+    return {
+      left, right, top, bottom,
+      visible: right > mapRect.x && left < east && bottom > mapRect.y && top < south,
+      coversView: left > mapRect.x + 8 && right < east - 8 && top > mapRect.y + 8 && bottom < south - 8,
+    };
   }
 
   function render(now) {
     frame = 0;
-    if (dead) return;
+    if (dead || !hasLayout) return;
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
     if (!width || !height) return;
     const pose = camera.pose;
     const optics = camera.optics;
     if (!optics || !pose.zoom) return;
+    if (context.isContextLost()) { unavailable(); return; }
+    let waiting = false;
+    for (const entry of cards.values()) {
+      if (!presented && !cardOnScreen(entry, width, height)) continue;
+      if (!presented && entry.failed) { unavailable(); return; }
+      loadCard(entry, pose.zoom);
+      if (!entry.model) waiting = true;
+    }
+    if (!presented && waiting) return;
     const compact = width <= 660;
     const preferred = Math.max(compact ? 1.15 : 1.2, Math.min(devicePixelRatio, compact ? 1.3 : 1.65));
     const ratio = Math.min(preferred, Math.sqrt(2700000 / (width * height)));
@@ -446,7 +554,7 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     }
     updateCamera(width, height, pose, optics);
     paper.setScale(pose.zoom);
-    for (const entry of cards.values()) updateCard(entry, pose.zoom, optics);
+    for (const entry of cards.values()) updateCard(entry, pose.zoom, optics, now);
     let visiblePlants = plants;
     if (activePaper?.progress > .002) {
       const { x, y, width: wide, height: tall } = activePaper.sheetBounds;
@@ -462,23 +570,54 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     }
     if (vegetation.update(visiblePlants, now)) shadowsDirty = true;
     if (vegetation.animating) invalidate();
+    if (nacl?.animate(now, reduceMotion.matches)) shadowsDirty = true;
+    if (nacl?.animating) invalidate();
     layoutTabs(now);
-    updateShadows(width, height, pose.zoom);
-    renderer.render(scene, view);
+    const bounds = mapFraming(width, height);
+    const {visible, coversView} = bounds;
+    const mapFlight = viewport.dataset.view === 'map' && camera.flying;
+    const mapOverview = compact && (visible && pose.zoom < .31 || mapFlight)
+      && ![...cards.values()].some(({snapshot}) => snapshot.held);
+    const shadows = !mapOverview && updateShadows(width, height, pose.zoom);
+    floor.visible = !coversView || !mapPaper.ready;
+    floor.material = mapOverview ? overviewStock : paper.material;
+    if (map.wantsTiles) map.tiles.update(visible ? bounds : undefined);
+    if (mapPaper.update({visible, detailed:map.detailed, overviewRevision:map.overviewRevision,
+      closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale})) invalidate();
+    try {
+      renderer.render(scene, view);
+    } catch {
+      unavailable();
+      return;
+    }
+    if (context.isContextLost()) { unavailable(); return; }
 
     for (const [id, entry] of cards) {
       if (!entry.pivot?.visible || entry.announced) continue;
       entry.announced = true;
       onCardReady?.(id);
     }
+    if (!presented) {
+      viewport.prepend(canvas);
+      viewport.classList.add('has-table-webgl', 'has-webgl-plants');
+      presented = true;
+      onFirstFrame?.();
+      // Start the remaining artwork after the first scene has been presented.
+      if ([...cards.values()].some(entry => !entry.loading)) invalidate();
+    }
   }
 
   const resize = new ResizeObserver(invalidate);
   resize.observe(viewport);
   window.addEventListener('resize', invalidate);
+  reduceMotion.addEventListener('change', invalidate);
 
   function contextLost(event) {
     event.preventDefault();
+    unavailable();
+  }
+
+  function unavailable() {
     destroy();
     onUnavailable?.();
   }
@@ -489,6 +628,7 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     if (frame) cancelAnimationFrame(frame);
     resize.disconnect();
     window.removeEventListener('resize', invalidate);
+    reduceMotion.removeEventListener('change', invalidate);
     canvas.removeEventListener('webglcontextlost', contextLost);
     viewport.classList.remove('has-table-webgl');
     viewport.classList.remove('has-webgl-plants');
@@ -500,18 +640,19 @@ export async function makeTableRenderer({viewport, camera, tabs, onCardReady, on
     boards.dispose();
     paper.material.map.dispose();
     paper.material.bumpMap.dispose();
-    disposeMesh(floor);
+    floor.geometry.dispose();
+    paper.material.dispose();
+    overviewStock.dispose();
+    mapPaper.dispose();
     vegetation.dispose();
     salt.dispose();
+    wood?.dispose();
     worldPaper.dispose();
+    nacl?.dispose();
     key.shadow.dispose();
     renderer.dispose();
   }
 
   canvas.addEventListener('webglcontextlost', contextLost);
-  viewport.prepend(canvas);
-  viewport.classList.add('has-table-webgl');
-  viewport.classList.add('has-webgl-plants');
-  invalidate();
-  return {update, invalidate, setPaper, pickTab, setSalt, pickSalt, destroy};
+  return {update, invalidate, setPaper, setNaclLattice, pickTab, setSalt, pickSalt, destroy};
 }

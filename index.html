@@ -6,28 +6,45 @@
   <meta name="theme-color" content="#f4ead9">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/design/app/apple-touch-180.png">
-  <script src="entry.js"></script>
+  <style>
+    html[data-table-redirect] { background: #e8dbc0; }
+    html[data-table-redirect] body { visibility: hidden; }
+  </style>
+  <script>
+    if (!location.hash) {
+      const page = document.documentElement;
+      page.dataset.tableRedirect = '';
+      const showCatalogue = () => { delete page.dataset.tableRedirect; };
+      window.addEventListener('pageshow', event => { if (event.persisted) showCatalogue(); });
+      window.addEventListener('hashchange', showCatalogue, {once: true});
+      setTimeout(showCatalogue, 2400);
+      const table = new URL(location.protocol === 'file:' ? 'expedition/table/index.html' : 'expedition/table/', location.href);
+      table.search = location.search;
+      location.replace(table.href);
+    }
+  </script>
   <title>Nomad101 — Энциклопедия знаний</title>
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=locale1">
   <link rel="stylesheet" href="assets/design/category-tokens.css">
   <link rel="stylesheet" href="languages.css">
   <link rel="stylesheet" href="taxon-tree.css?v=6">
   <link rel="stylesheet" href="location.css">
   <link rel="stylesheet" href="range-map.css?v=3">
-  <link rel="stylesheet" href="collection-deck.css?v=5">
+  <link rel="stylesheet" href="collection-deck.css?v=salt-card1">
   <link rel="stylesheet" href="collection-layout.css?v=4">
   <link rel="stylesheet" href="plant-depth.css?v=2">
   <link rel="stylesheet" href="theme.css?v=3">
   <style id="print-sheet">@page{size:A4 portrait;margin:12mm}</style>
   <script src="content.js?v=4" defer></script>
-  <script src="languages.js" defer></script>
+  <script src="expedition/table/locale-preferences.js?v=locale1" defer></script>
+  <script src="languages.js?v=locale1" defer></script>
   <script src="range-map.js?v=3" defer></script>
-  <script src="poster-layout.js" defer></script>
-  <script src="collection-deck.js?v=6" defer></script>
+  <script src="poster-layout.js?v=salt-card1" defer></script>
+  <script src="collection-deck.js?v=salt-card1" defer></script>
   <script src="taxon-tree.js?v=5" defer></script>
   <script src="assets/depth/maize.js?v=2" defer></script>
-  <script src="app.js?v=11" defer></script>
+  <script src="app.js?v=locale1" defer></script>
 </head>
 <body>
 <header class="brandbar">
@@ -39,7 +56,7 @@
     <button id="theme-toggle" class="outline theme-toggle" type="button" aria-label="Ночная тема" aria-pressed="false" title="Ночная тема">
       <span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Ночная тема</span>
     </button>
-    <button id="language-settings" class="outline" type="button">Языки</button>
+    <a class="outline" href="./expedition/table/?settings=1">Языки</a>
   </div>
 </header>
 <p id="location-availability" class="location-availability" role="status" hidden></p>

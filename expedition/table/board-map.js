@@ -1,223 +1,247 @@
 'use strict';
 
 (() => {
-  const svgNamespace = 'http://www.w3.org/2000/svg';
-  const layerNames = {native: 'Естественный', introduced: 'Заносный'};
-  const layerKeys = Object.keys(layerNames);
-  let sheetCount = 0;
+  const layout = window.NomadMapLayout;
+  const atlas = window.NOMAD_PLANT_RANGES;
+  const locale = window.NomadLocale;
+  const layerKeys = ['native', 'introduced'];
+  const inks = {
+    native: {fill:'#78a4858c', stroke:'#416b53', hatch:'#31564092'},
+    introduced: {fill:'#d7a26188', stroke:'#875a42', hatch:'#8b573d85'},
+  };
+  const paths = new Map();
+  const printURL = new URL('board-map-print.webp', document.currentScript.src).href;
+  const overviewWidth = 720;
+  const detailWidth = 2048;
 
-  function coastline(land) {
-    // The Natural Earth rings close at the antimeridian and the South Pole.
-    // Fill the closed rings, then ink the coast without those closure edges.
-    return land.replace(/M([^Z]+)Z/g, (ring, coordinates) => {
-      if (!/(?:^| )-?(?:179\.99|180\.00),|,(?:89\.99|90\.00)(?: |$)/.test(coordinates)) return ring;
-      const points = coordinates.split(' ');
-      const positions = points.map(point => point.split(',').map(Number));
-      const result = [];
-      let begin = true;
-      for (const [index, [x, y]] of positions.entries()) {
-        const next = (index + 1) % points.length;
-        const [nextX, nextY] = positions[next];
-        const crossesClosure = (Math.abs(x) >= 179.99 && Math.abs(x - nextX) <= .015) || (y >= 89.99 && nextY >= 89.99);
-        if (crossesClosure) {
-          begin = true;
-        } else {
-          result.push(begin ? `M${points[index]}L${points[next]}` : points[next]);
-          begin = false;
-        }
+  function markHatch(context, {hatch}, mirror) {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 10;
+    const brush = tile.getContext('2d');
+    brush.strokeStyle = hatch;
+    brush.lineWidth = 1.15;
+    brush.beginPath();
+    for (const x of [-10, 0, 10]) {
+      brush.moveTo(x, 10);
+      brush.lineTo(x + 10, 0);
+      if (mirror) {
+        brush.moveTo(x, 0);
+        brush.lineTo(x + 10, 10);
       }
-      return result.join(' ');
-    });
+    }
+    brush.stroke();
+    return context.createPattern(tile, 'repeat');
   }
 
-  function renderChart(prefix, land, bali, interactive) {
-    return `<svg class="board-map-chart" xmlns="${svgNamespace}" viewBox="-200 -112 400 225.185" role="group" aria-label="Карта мира">
-      <defs>
-        <path id="${prefix}-land" d="${land}" fill-rule="evenodd"/>
-        <path id="${prefix}-coast" d="${coastline(land)}"/>
-        <linearGradient id="${prefix}-sea-wash" x1="-175" x2="120" y1="-103" y2="101" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#b7c4b4"/><stop offset=".47" stop-color="#a6bbb0"/>
-          <stop offset=".78" stop-color="#b0c2b1"/><stop offset="1" stop-color="#bdc5ad"/>
-        </linearGradient>
-        <linearGradient id="${prefix}-sea-edge-x" x1="-200" x2="200" y1="0" y2="0" gradientUnits="userSpaceOnUse">
-          <stop stop-color="white" stop-opacity="0"/><stop offset=".011" stop-color="white" stop-opacity=".14"/>
-          <stop offset=".031" stop-color="white" stop-opacity=".78"/><stop offset=".052" stop-color="white"/>
-          <stop offset=".948" stop-color="white"/><stop offset=".969" stop-color="white" stop-opacity=".78"/>
-          <stop offset=".989" stop-color="white" stop-opacity=".14"/><stop offset="1" stop-color="white" stop-opacity="0"/>
-        </linearGradient>
-        <linearGradient id="${prefix}-sea-edge-y" x1="0" x2="0" y1="-112" y2="113.185" gradientUnits="userSpaceOnUse">
-          <stop stop-color="white" stop-opacity="0"/><stop offset=".018" stop-color="white" stop-opacity=".12"/>
-          <stop offset=".053" stop-color="white" stop-opacity=".76"/><stop offset=".092" stop-color="white"/>
-          <stop offset=".91" stop-color="white"/><stop offset=".946" stop-color="white" stop-opacity=".76"/>
-          <stop offset=".982" stop-color="white" stop-opacity=".12"/><stop offset="1" stop-color="white" stop-opacity="0"/>
-        </linearGradient>
-        <mask id="${prefix}-sea-vertical" x="-200" y="-112" width="400" height="225.185" maskUnits="userSpaceOnUse">
-          <rect x="-200" y="-112" width="400" height="225.185" fill="url(#${prefix}-sea-edge-y)"/>
-        </mask>
-        <mask id="${prefix}-sea-field" x="-200" y="-112" width="400" height="225.185" maskUnits="userSpaceOnUse">
-          <rect x="-200" y="-112" width="400" height="225.185" fill="url(#${prefix}-sea-edge-x)" mask="url(#${prefix}-sea-vertical)"/>
-        </mask>
-        <pattern id="${prefix}-sea-lines" width="57" height="24" patternUnits="userSpaceOnUse">
-          ${Array.from({length: 10}, (_, row) => {
-            const y = 1.2 + row * 2.4;
-            const bend = .54 + Math.sin(row * .78) * .34;
-            const shift = Math.sin(row * .51) * 2.5;
-            return `<path d="M0 ${y} C7 ${y - bend},${13 + shift} ${y - bend},19 ${y} C25 ${y + bend},32 ${y + bend},38 ${y} C45 ${y - bend},50 ${y + bend},57 ${y}" fill="none" stroke="#375b54" stroke-width=".14" opacity="${row % 3 === 0 ? .52 : .37}"/>`;
-          }).join('')}
-        </pattern>
-        <pattern id="${prefix}-sea-grain" width="34" height="34" patternUnits="userSpaceOnUse">
-          <image href="../../assets/design/paper-fiber.webp" width="34" height="34"/>
-        </pattern>
-        <linearGradient id="${prefix}-land-wash" x1="0" x2="0" y1="-86" y2="87" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#bc9765"/><stop offset=".28" stop-color="#c8aa78"/>
-          <stop offset=".57" stop-color="#d6c18a"/><stop offset=".88" stop-color="#cdc99f"/><stop offset="1" stop-color="#ded6b6"/>
-        </linearGradient>
-        <linearGradient id="${prefix}-meridian-alpha" x1="-180" x2="180" y1="0" y2="0" gradientUnits="userSpaceOnUse">
-          <stop stop-color="white" stop-opacity="0"/><stop offset=".009" stop-color="white"/>
-          <stop offset=".991" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
-        </linearGradient>
-        <linearGradient id="${prefix}-pole-alpha" x1="0" x2="0" y1="75" y2="90" gradientUnits="userSpaceOnUse">
-          <stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
-        </linearGradient>
-        <mask id="${prefix}-meridian" x="-192" y="-100" width="384" height="205" maskUnits="userSpaceOnUse">
-          <rect x="-192" y="-100" width="384" height="205" fill="url(#${prefix}-meridian-alpha)"/>
-        </mask>
-        <mask id="${prefix}-pole" x="-192" y="-100" width="384" height="205" maskUnits="userSpaceOnUse">
-          <rect x="-192" y="-100" width="384" height="205" fill="url(#${prefix}-pole-alpha)"/>
-        </mask>
-        <pattern id="${prefix}-earth" width="4.4" height="5.2" patternUnits="userSpaceOnUse">
-          <path d="M.4 1l.55-.13 M2.6 2.8l.4-.11 M1.1 4.5l.25-.08 M4 4.1l.23-.08" stroke="#6a5636" stroke-width=".19" opacity=".44"/>
-          <circle cx="3.6" cy="1.2" r=".1" fill="#897145" opacity=".45"/>
-        </pattern>
-        <pattern id="${prefix}-native" width="2.1" height="2.1" patternUnits="userSpaceOnUse">
-          <rect width="2.1" height="2.1" fill="#91a889" opacity=".88"/>
-          <path d="M-1 1 1-1 M0 2.1 2.1 0 M1.1 3.1 3.1 1 M0 0 2.1 2.1 M-1 1.1 1 3.1 M1.1-1 3.1 1" stroke="#375a40" stroke-width=".23"/>
-        </pattern>
-        <pattern id="${prefix}-introduced" width="2.15" height="2.15" patternUnits="userSpaceOnUse">
-          <rect width="2.15" height="2.15" fill="#dab675" opacity=".86"/>
-          <path d="M-1 1 1-1 M0 2.15 2.15 0 M1.15 3.15 3.15 1" stroke="#895234" stroke-width=".25"/>
-        </pattern>
-      </defs>
-      <g class="board-map-ink" aria-hidden="true">
-        <g class="board-map-sea" mask="url(#${prefix}-sea-field)">
-          <rect x="-200" y="-112" width="400" height="225.185" fill="url(#${prefix}-sea-wash)"/>
-          <rect class="board-map-sea-grain" x="-200" y="-112" width="400" height="225.185" fill="url(#${prefix}-sea-grain)"/>
-          <rect x="-200" y="-112" width="400" height="225.185" fill="url(#${prefix}-sea-lines)"/>
-        </g>
-        <g mask="url(#${prefix}-meridian)">
-          <g mask="url(#${prefix}-pole)">
-            <use class="board-map-land" href="#${prefix}-land" fill="url(#${prefix}-land-wash)"/>
-            <use href="#${prefix}-land" fill="url(#${prefix}-earth)"/>
-            ${layerKeys.map(layer => `<g data-board-map-layer="${layer}" fill="url(#${prefix}-${layer})"/>`).join('')}
-          </g>
-          <use class="board-map-coast" href="#${prefix}-coast"/>
-        </g>
-        ${bali ? `<path class="board-map-bali" d="${bali}"/>` : ''}
-      </g>
-      <g class="board-map-oceans" aria-hidden="true">
-        <text x="-144" y="-15">Тихий океан</text>
-        <text x="-45" y="-33">Атлантический</text><text x="-45" y="-28">океан</text>
-        <text x="73" y="29">Индийский океан</text>
-        <text x="24" y="-90">Северный Ледовитый океан</text>
-        <text x="11" y="61">Южный океан</text>
-      </g>
-      <g class="board-map-rose" transform="translate(-147 38)" aria-hidden="true">
-        <circle r="10.5"/><circle r="8.6"/><path d="M-8-8 8 8 M-8 8 8-8 M-13 0H13 M0-13V13"/>
-        <path class="board-map-needle" d="M0-13 2.4-2.4 13 0 2.4 2.4 0 13-2.4 2.4-13 0-2.4-2.4Z"/>
-        <path class="board-map-quadrants" d="M0-13 2.4-2.4 0 0Z M13 0 2.4 2.4 0 0Z M0 13-2.4 2.4 0 0Z M-13 0-2.4-2.4 0 0Z"/>
-        <text y="-15.6">С</text>
-      </g>
-      <a class="board-map-credit" href="../../credits.html" data-board-interactive tabindex="0">
-        <text x="-168" y="98">Natural Earth · WGSRPD 3 · данные и лицензии</text>
-      </a>
-      <g class="board-map-pin" ${interactive ? 'role="button" tabindex="0" data-board-interactive aria-label="Амед, Бали · открыть региональную подборку"' : 'aria-hidden="true"'} transform="translate(115.65 8.34)">
-        <title>Амед, Бали · региональная подборка</title>
-        <circle class="board-map-pin-target" r="6"/>
-        <path d="M0 0 11 8H24"/><circle class="board-map-pin-ring" r="2.45"/><circle class="board-map-pin-center" r="1"/>
-        <text x="13" y="6">Амед</text>
-      </g>
-    </svg>`;
-  }
+  function mount(element, {onAmed, onUpdate} = {}) {
+    const {x, y, width, height, elevation, printWidth, printHeight, originX, originY, xScale, yScale, frame, amed} = layout;
+    const point = {x:originX + amed.x * xScale, y:originY + amed.y * yScale};
+    const worldX = width / printWidth;
+    const worldY = height / printHeight;
+    const amedWorld = {x:x + width * point.x / printWidth, y:y + height * point.y / printHeight};
+    element.dataset.detail = 'false';
+    element.dataset.tiles = '0';
+    Object.assign(element.style, {left:`${x}px`, top:`${y}px`, width:`${width}px`, height:`${height}px`,
+      transform:`translateZ(${elevation}px)`});
 
-  function mount(element, {onAmed, onLayer} = {}) {
-    const atlas = window.NOMAD_PLANT_RANGES;
-    const land = window.NOMAD_WORLD_LAND;
-    const species = atlas?.species ?? {};
-    const prefix = `board-map-${++sheetCount}`;
-    const hasRange = id => layerKeys.some(layer => species[id]?.layers?.[layer]?.length > 0);
+    const print = new Image();
+    print.src = printURL;
+    print.alt = '';
+    print.className = 'board-map-print';
+    const ink = document.createElement('canvas');
+    ink.className = 'board-map-detail';
+    ink.setAttribute('aria-hidden', 'true');
+    ink.width = overviewWidth;
+    ink.height = Math.round(overviewWidth * printHeight / printWidth);
+    const closeInk = document.createElement('canvas');
+    closeInk.className = 'board-map-detail';
+    closeInk.setAttribute('aria-hidden', 'true');
+    closeInk.width = detailWidth;
+    closeInk.height = Math.round(detailWidth * printHeight / printWidth);
+    closeInk.hidden = true;
+    const tiles = window.NomadMapTiles.create(layout, onUpdate);
+    const pin = document.createElement('button');
+    pin.className = 'board-map-pin';
+    pin.type = 'button';
+    pin.hidden = true;
+    pin.dataset.boardInteractive = '';
+    pin.style.left = `${point.x / printWidth * 100}%`;
+    pin.style.top = `${point.y / printHeight * 100}%`;
+    pin.setAttribute('aria-label', locale.t('map.amedAction'));
+    pin.addEventListener('click', onAmed);
+    const note = createAmedMark(worldX, worldY);
+    note.canvas.style.left = pin.style.left;
+    note.canvas.style.top = pin.style.top;
+    note.canvas.hidden = true;
+    element.replaceChildren(print, tiles.element, ink, closeInk, note.canvas, pin);
+    const patterns = Object.fromEntries(layerKeys.map(layer => [layer, markHatch(closeInk.getContext('2d'), inks[layer], layer === 'native')]));
+    const layers = {native:true, introduced:true};
+    let article;
+    let detailed = false;
+    let dirtyOverview = true;
+    let dirtyClose = true;
+    let revision = 0;
+    let overviewRevision = 0;
+    let closeRevision = 0;
+    let blend = 0;
+    let wantsTiles = false;
+    let noteScale = 1;
 
-    element.innerHTML = `<figure class="board-map-sheet" aria-labelledby="${prefix}-title">
-      <header class="board-map-heading"><h2 id="${prefix}-title">Карта ареалов</h2><p class="board-map-species"></p></header>
-      ${land ? renderChart(prefix, land, atlas?.bali, Boolean(onAmed)) : '<p class="board-map-unavailable">Картографические данные не загрузились.</p>'}
-      <div class="board-map-controls" role="group" aria-label="Инструменты карты">
-        ${layerKeys.map(layer => `<button type="button" data-board-map-toggle="${layer}" aria-label="${layerNames[layer]} ареал" aria-pressed="true" data-board-interactive disabled><i aria-hidden="true"></i>${layerNames[layer]}</button>`).join('')}
-        ${onAmed ? '<button type="button" data-board-map-amed data-board-interactive aria-label="Амед, Бали · открыть региональную подборку"><i aria-hidden="true"></i>Амед</button>' : ''}
-      </div>
-    </figure>`;
+    function draw(ink, detailed) {
+      const context = ink.getContext('2d');
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.clearRect(0, 0, ink.width, ink.height);
+      const scale = ink.width / printWidth;
+      context.setTransform(scale, 0, 0, ink.height / printHeight, 0, 0);
+      context.save();
+      context.beginPath();
+      context.rect(frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top);
+      context.clip();
 
-    const chart = element.querySelector('.board-map-chart');
-    const label = element.querySelector('.board-map-species');
-    const shapes = new Map();
-    const groups = new Map(layerKeys.map(layer => [layer, element.querySelector(`[data-board-map-layer="${layer}"]`)]));
-    const tabs = new Map(layerKeys.map(layer => [layer, element.querySelector(`[data-board-map-toggle="${layer}"]`)]));
-    let selection;
-
-    for (const target of element.querySelectorAll('[data-board-interactive]')) {
-      target.addEventListener('pointerdown', event => event.stopPropagation());
-    }
-    element.querySelector('[data-board-map-amed]')?.addEventListener('click', () => onAmed('amed'));
-    if (chart && onAmed) {
-      const pin = chart.querySelector('.board-map-pin');
-      pin.addEventListener('click', () => onAmed('amed'));
-      pin.addEventListener('keydown', event => {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        event.stopPropagation();
-        onAmed('amed');
-      });
-    }
-
-    function setLayer(layer, visible) {
-      groups.get(layer)?.classList.toggle('board-map-layer-hidden', !visible);
-      tabs.get(layer)?.setAttribute('aria-pressed', String(Boolean(visible)));
-    }
-
-    for (const [layer, tab] of tabs) {
-      tab.addEventListener('click', () => {
-        if (onLayer) onLayer(layer);
-        else setLayer(layer, tab.getAttribute('aria-pressed') !== 'true');
-      });
-    }
-
-    function select(article) {
-      const id = typeof article === 'string' ? article : article?.id;
-      if (id === selection) return;
-      selection = id;
-      const plant = species[id];
-      label.textContent = plant?.name || (article?.title ? `${article.title} · нет карты ареала` : '');
-      chart?.setAttribute('aria-label', plant ? `Карта мира. Ареал ${plant.name} по ботаническим районам.` : 'Карта мира');
-
-      for (const [layer, group] of groups) {
-        const codes = plant?.layers?.[layer] ?? [];
-        tabs.get(layer).disabled = !group || codes.length === 0;
-        if (!group) continue;
-        const paths = [];
+      const shown = [];
+      for (const layer of layerKeys) {
+        if (!layers[layer]) continue;
+        const codes = atlas?.species[article?.id]?.layers?.[layer] ?? [];
+        if (!codes.length) continue;
+        shown.push(layer);
+        const region = new Path2D();
+        const matrix = new DOMMatrix([xScale, 0, 0, yScale, originX, originY]);
         for (const code of codes) {
-          const data = atlas?.areas[code];
-          if (!data) continue;
-          const key = `${layer}-${code}`;
-          if (!shapes.has(key)) {
-            const path = document.createElementNS(svgNamespace, 'path');
-            path.setAttribute('d', data);
-            shapes.set(key, path);
-          }
-          paths.push(shapes.get(key));
+          if (!atlas.areas[code]) continue;
+          if (!paths.has(code)) paths.set(code, new Path2D(atlas.areas[code]));
+          region.addPath(paths.get(code), matrix);
         }
-        group.replaceChildren(...paths);
+        context.fillStyle = detailed ? inks[layer].fill : layer === 'native' ? '#407650b2' : '#b06a30b2';
+        context.fill(region, 'evenodd');
+        if (!detailed) continue;
+        // Hatch in print space, so it does not change with the camera.
+        const pattern = patterns[layer];
+        pattern.setTransform(new DOMMatrix([.25, 0, 0, .25, 0, 0]));
+        context.fillStyle = pattern;
+        context.fill(region, 'evenodd');
+        context.strokeStyle = inks[layer].stroke;
+        context.lineWidth = .14;
+        context.stroke(region);
+      }
+
+      if (detailed && atlas?.bali) {
+        const coast = new Path2D();
+        coast.addPath(new Path2D(atlas.bali), new DOMMatrix([xScale, 0, 0, yScale, originX, originY]));
+        context.strokeStyle = '#7a3d3078';
+        context.lineWidth = .12;
+        context.stroke(coast);
+      }
+      context.restore();
+      element.dataset.range = shown.join(' ');
+    }
+
+    function updateInk() {
+      let changed = false;
+      if (blend < 1 && dirtyOverview) {
+        draw(ink, false);
+        overviewRevision += 1;
+        dirtyOverview = false;
+        changed = true;
+      }
+      if (blend > 0 && dirtyClose) {
+        draw(closeInk, true);
+        closeRevision += 1;
+        dirtyClose = false;
+        changed = true;
+      }
+      if (changed) {
+        element.dataset.inkRevision = String(++revision);
+        onUpdate?.();
       }
     }
 
-    return {select, setLayer, hasRange};
+    function setZoom(zoom) {
+      const progress = Math.min(1, Math.max(0, (zoom - .38) / .22));
+      const opacity = progress * progress * (3 - 2 * progress);
+      if (opacity !== blend) {
+        blend = opacity;
+        ink.hidden = blend === 1;
+        closeInk.hidden = blend === 0;
+        ink.style.opacity = String(1 - blend);
+        closeInk.style.opacity = String(blend);
+        element.dataset.rangeBlend = String(blend);
+        updateInk();
+      }
+      const close = zoom >= (wantsTiles ? .94 : 1.02);
+      if (close !== wantsTiles) {
+        wantsTiles = close;
+        if (!close) tiles.update();
+      }
+      const next = zoom >= (detailed ? .39 : .43);
+      if (next) {
+        const scale = Math.min(1, .91 / zoom);
+        if (scale !== noteScale) {
+          noteScale = scale;
+          note.canvas.style.transform = `translate(${note.x}px, ${note.y}px) scale(${scale})`;
+          pin.style.transform = `translate(-44%, -43%) scale(${Math.min(1, .75 / zoom)})`;
+        }
+      }
+      if (next === detailed) return false;
+      detailed = next;
+      element.dataset.detail = String(detailed);
+      pin.hidden = !detailed;
+      note.canvas.hidden = !detailed;
+      return true;
+    }
+
+    const hasRange = id => layerKeys.some(layer => atlas?.species[id]?.layers?.[layer]?.length > 0);
+
+    element.dataset.mapLanguage = locale.current().primary;
+    element.setAttribute('aria-label', locale.t('map.world'));
+    updateInk();
+
+    return {
+      print, ink, closeInk, tiles, note, amedWorld, setZoom, hasRange,
+      get detailed() { return detailed; },
+      get wantsTiles() { return wantsTiles; },
+      get noteScale() { return noteScale; },
+      get overviewRevision() { return overviewRevision; },
+      get closeRevision() { return closeRevision; },
+      get blend() { return blend; },
+      select(next) {
+        if (article?.id === next?.id) return;
+        article = next;
+        const name = locale.name(article)?.name;
+        element.setAttribute('aria-label', name && hasRange(article.id)
+          ? locale.t('map.speciesRange', {name}) : locale.t('map.world'));
+        dirtyOverview = dirtyClose = true;
+        updateInk();
+      },
+      setLayer(layer, visible) {
+        if (layers[layer] === visible) return;
+        layers[layer] = visible;
+        dirtyOverview = dirtyClose = true;
+        updateInk();
+      },
+    };
+  }
+
+  function createAmedMark(worldX, worldY) {
+    const x = -1.2, y = -1.2, width = 2.4, height = 2.4;
+    const pixelsPerUnit = 28;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'board-map-note';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.width = width * pixelsPerUnit;
+    canvas.height = height * pixelsPerUnit;
+    const context = canvas.getContext('2d');
+    context.setTransform(pixelsPerUnit, 0, 0, pixelsPerUnit, -x * pixelsPerUnit, -y * pixelsPerUnit);
+    context.beginPath();
+    context.arc(0, 0, .81, 0, Math.PI * 2);
+    context.fillStyle = '#94422e';
+    context.fill();
+    context.strokeStyle = '#f3e9c7';
+    context.lineWidth = .22;
+    context.stroke();
+    Object.assign(canvas.style, {width:`${width * worldX}px`, height:`${height * worldY}px`,
+      transform:`translate(${x * worldX}px, ${y * worldY}px)`,
+      transformOrigin:`${-x * worldX}px ${-y * worldY}px`});
+    return {canvas, x:x * worldX, y:y * worldY, width:width * worldX, height:height * worldY};
   }
 
   window.NomadTableMap = {mount};

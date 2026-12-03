@@ -66,6 +66,17 @@
   }
 
   function editorial(article) {
+    if (article.type === 'substance') {
+      const structure = article.levels[2].sections;
+      return {
+        accent: '#734a3e',
+        section: 'Устройство кристалла',
+        facts: structure.map(({title, paragraphs}) => ({label:title, body:digest(paragraphs[0],140)})),
+        context: {label:'Поваренная соль', body:article.levels[0].sections[1].paragraphs[0]},
+        caption: 'Учебная схема · срез решётки NaCl',
+        caution: 'Модель показывает конечный фрагмент кристалла. Часть соседей у его границ находится за пределами модели.',
+      };
+    }
     if (article.type !== 'technology') {
       const coconut = article.id === 'coconut';
       return {
@@ -109,7 +120,8 @@
 
     const title = block(input.primary.name, width, 66, 74, { face: serif, weight: 700 });
     const alternateNames = input.secondary.map(entry => `${entry.code.toUpperCase()} ${entry.name}`);
-    if (input.article.scientific) alternateNames.push(input.article.scientific);
+    const identifier = input.article.formula || input.article.scientific;
+    if (identifier) alternateNames.push(identifier);
     const names = block(alternateNames.join('   ·   '), width, 22, 30, { color: muted });
     const titleY = 97;
     const namesY = titleY + title.height + 8;

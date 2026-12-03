@@ -83,7 +83,8 @@
     const ponds = article.id === 'sea-salt' ? section('Солнечные соляные пруды', `
       <p>В прудах рассол постепенно сгущается и соль осаждается. В Амеде используют грунт и деревянные лотки.</p>
       <p class="article-links"><a href="${base}expedition/table/?scene=sea-salt">Пруды на столе</a> ·
-      <a href="${base}chemistry/index.html#sodium-chloride">Хлорид натрия (NaCl)</a></p>`) : '';
+      <a href="${base}${window.NOMAD_CONTENT?.articles.some(entry => entry.id === 'sodium-chloride')
+        ? 'expedition/table/?card=sodium-chloride&amp;article=1' : 'chemistry/index.html#sodium-chloride'}">Соль · NaCl</a></p>`) : '';
     return section('Принцип', paragraph(article.explanation) + facts(article.principle))
       + ponds
       + section(heading, paragraph(article.region) + stages(article, inside), 'reader-region')

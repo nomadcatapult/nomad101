@@ -68,6 +68,7 @@
 
     return {
       start,
+      persist,
       open(panel) {
         if (!panels.has(panel) || route.panel === panel) return;
         move({...route, panel, q: '', kind: '', group: ''}, 'pushState', true);

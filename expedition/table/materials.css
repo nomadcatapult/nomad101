@@ -65,7 +65,7 @@
   mask-image: radial-gradient(ellipse 67% 61% at 46% 43%, #000 12%, #000c 53%, #0000 96%);
   mix-blend-mode: screen;
   opacity: 0;
-  transition: opacity 170ms ease-out;
+  transition: opacity 320ms ease-out;
   content: "";
   pointer-events: none;
 }
@@ -85,7 +85,10 @@
   box-shadow: 0 0 0 1px #5c7049, 2px 4px 0 #99784794, 8px 18px 23px #32241066, 18px 32px 38px #3224103d;
 }
 
-.board-card[data-contact='held']:not(.is-held-under) .card-illustration::after { opacity: .47; }
+.board-card[data-contact='held']:not(.is-held-under) .card-illustration::after {
+  opacity: .47;
+  transition-duration: 115ms;
+}
 .board-card.is-raised .card-illustration::after { opacity: .76; }
 
 .table-webgl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
@@ -129,5 +132,5 @@
 .has-table-webgl .table-tabs.has-webgl-tabs button > .tool-icon { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .board-card .card-illustration::after { transition: none; }
+  .board-card .card-illustration::after { transition-property: none; }
 }

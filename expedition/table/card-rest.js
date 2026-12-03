@@ -1,0 +1,301 @@
+'use strict';
+
+(() => {
+  const { cardSurfacePoint } = globalThis.NomadTableSurface;
+  const radians = Math.PI / 180;
+  const floor = .10;
+  const clearance = .10;
+  const localCorners = [{ x: -95, y: -152 }, { x: 95, y: -152 }, { x: 95, y: 152 }, { x: -95, y: 152 }];
+  const slopeLimit = Math.tan(38 * radians);
+  const allowedSlopes = Array.from({ length: 16 }, (_, i) => {
+    const angle = i * Math.PI / 8;
+    return { x: Math.cos(angle) * slopeLimit, y: Math.sin(angle) * slopeLimit };
+  });
+
+  function clip(polygon, signedDistance) {
+    const result = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+      const da = signedDistance(a), db = signedDistance(b);
+      if (da >= 0) result.push(a);
+      if ((da >= 0) !== (db >= 0)) {
+        const t = da / (da - db);
+        result.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+    return result;
+  }
+
+  function inset(polygon, boundary) {
+    return boundary.reduce((inner, a, i) => {
+      const b = boundary[(i + 1) % boundary.length];
+      return clip(inner, p => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+    }, polygon);
+  }
+
+  function bounds(points) {
+    return {
+      left: Math.min(...points.map(p => p.x)), right: Math.max(...points.map(p => p.x)),
+      top: Math.min(...points.map(p => p.y)), bottom: Math.max(...points.map(p => p.y)),
+    };
+  }
+
+  function makeSurface(points, elevation, x = 0, y = 0, gx = 0, gy = 0) {
+    return { points, bounds: bounds(points), heightAt: p => elevation + gx * (p.x - x) + gy * (p.y - y) };
+  }
+
+  function rectangle({ x, y, width, height, elevation }) {
+    return makeSurface([{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }],
+      elevation + clearance);
+  }
+
+  function cardPlane(card, pose, localZ, spacing) {
+    const transform = { ...card, ...pose };
+    const points = localCorners.map(p => cardSurfacePoint(transform, { ...p, z: localZ }));
+    const center = cardSurfacePoint(transform, { x: 0, y: 0, z: localZ });
+    const gy = Math.tan(pose.tiltX * radians);
+    const gx = -Math.tan(pose.tiltY * radians) / Math.cos(pose.tiltX * radians);
+    const sin = Math.sin(card.angle * radians), cos = Math.cos(card.angle * radians);
+    return makeSurface(points, center.z + spacing, center.x, center.y, cos * gx - sin * gy, sin * gx + cos * gy);
+  }
+
+  function face(card, pose) {
+    return cardPlane(card, pose, 0, clearance);
+  }
+
+  function underside(card, pose, thickness) {
+    return cardPlane(card, pose, -thickness, 0);
+  }
+
+  // The distance between two planes is affine in XY, so its minimum on
+  // their shared footprint is attained at one of the clipped vertices.
+  function overlapRise(above, below) {
+    const a = above.bounds, b = below.bounds;
+    if (a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom) return undefined;
+    const intersection = inset(below.points, above.points);
+    if (intersection.length < 3) return undefined;
+    const area = intersection.reduce((sum, p, i) => sum + cross(intersection[0], p, intersection[(i + 1) % intersection.length]), 0);
+    if (area <= .02) return undefined;
+    return Math.max(...intersection.map(p => below.heightAt(p) - above.heightAt(p)));
+  }
+
+  function underneath(card, supporting, thickness, tiltX, tiltY) {
+    const footprint = localCorners.map(p => cardSurfacePoint({ ...card, elevation: 0, tiltX, tiltY }, { ...p, z: -thickness }));
+    const box = bounds(footprint);
+    const sin = Math.sin(card.angle * radians), cos = Math.cos(card.angle * radians);
+    const inLocal = (p, height, surface) => ({
+      x: cos * (p.x - card.x) + sin * (p.y - card.y), y: cos * (p.y - card.y) - sin * (p.x - card.x),
+      height, surface, world: p,
+    });
+    const samples = footprint.map(p => inLocal(p, floor));
+    for (const surface of supporting) {
+      const b = surface.bounds;
+      if (b.left >= box.right || b.right <= box.left || b.top >= box.bottom || b.bottom <= box.top) continue;
+      const intersection = inset(footprint, surface.points);
+      const area = intersection.reduce((total, a, i) => {
+        const b = intersection[(i + 1) % intersection.length];
+        return total + (a.x - card.x) * (b.y - card.y) - (a.y - card.y) * (b.x - card.x);
+      }, 0);
+      if (area > .02) for (const p of intersection) samples.push(inLocal(p, surface.heightAt(p), surface));
+    }
+    return samples;
+  }
+
+  function feasible(samples, height) {
+    let polygon = allowedSlopes;
+    for (const p of samples) {
+      polygon = clip(polygon, slope => height + slope.x * p.x + slope.y * p.y - p.height);
+      if (!polygon.length) break;
+    }
+    return polygon;
+  }
+
+  function closestToFlat(polygon) {
+    let best = polygon[0];
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+      const x = b.x - a.x, y = b.y - a.y;
+      const t = Math.max(0, Math.min(1, -(a.x * x + a.y * y) / (x * x + y * y || 1)));
+      const p = { x: a.x + x * t, y: a.y + y * t };
+      if (p.x * p.x + p.y * p.y < best.x * best.x + best.y * best.y) best = p;
+    }
+    return best;
+  }
+
+  function solveSlope(samples, centre) {
+    const highest = Math.max(...samples.map(p => p.height));
+    if (highest <= floor + .001) return { x: 0, y: 0 };
+    const balance = centre ?? { x: 0, y: 0 };
+    const supportingTop = hull(samples.filter(p => highest - p.height <= .001));
+    if (supportingTop.length >= 3
+      && supportingTop.every((p, i) => cross(p, supportingTop[(i + 1) % supportingTop.length], balance) >= -1e-6)) {
+      return { x: 0, y: 0 };
+    }
+    // Minimise the height under the combined centre of mass.
+    if (centre) samples = samples.map(p => ({ ...p, x: p.x - centre.x, y: p.y - centre.y }));
+    let low = floor, high = highest;
+    let region;
+    for (let i = 0; i < 17; i++) {
+      const mid = (low + high) / 2;
+      const allowed = feasible(samples, mid);
+      if (!allowed.length) low = mid;
+      else { high = mid; region = allowed; }
+    }
+    // If the highest patch carries the centre, a level pose already wins.
+    return region && highest - high > .001 ? closestToFlat(region) : { x: 0, y: 0 };
+  }
+
+  function elevationFor(samples, thickness, tiltX, tiltY) {
+    const p = tiltX * radians, r = tiltY * radians;
+    const gx = -Math.tan(r) / Math.cos(p), gy = Math.tan(p);
+    const elevation = Math.max(...samples.map(s => s.height - gx * s.x - gy * s.y)) + thickness / (Math.cos(p) * Math.cos(r));
+    return { elevation, tiltX, tiltY };
+  }
+
+  function rest(card, supporting, thickness, load) {
+    let tiltX = 0, tiltY = 0;
+    let centre;
+    if (load) {
+      const x = load.x - card.x, y = load.y - card.y;
+      const sin = Math.sin(card.angle * radians), cos = Math.cos(card.angle * radians);
+      centre = { x: cos * x + sin * y, y: cos * y - sin * x };
+    }
+    let samples = underneath(card, supporting, thickness, tiltX, tiltY);
+    // Rotation shifts both the horizontal projection and the height of the lower face.
+    for (let i = 0; i < 5; i++) {
+      const slope = solveSlope(samples, centre);
+      const pitch = Math.atan(slope.y);
+      const nextX = pitch / radians;
+      const nextY = Math.atan(-slope.x * Math.cos(pitch)) / radians;
+      if (Math.abs(nextX - tiltX) + Math.abs(nextY - tiltY) < .005) break;
+      tiltX = nextX; tiltY = nextY;
+      samples = underneath(card, supporting, thickness, tiltX, tiltY);
+    }
+    return elevationFor(samples, thickness, tiltX, tiltY);
+  }
+
+  function minimum(card, supporting, thickness, tiltX, tiltY) {
+    return elevationFor(underneath(card, supporting, thickness, tiltX, tiltY), thickness, tiltX, tiltY).elevation;
+  }
+
+  const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+
+  function hull(points) {
+    const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+    if (sorted.length < 2) return sorted;
+    function chain(vertices) {
+      const edge = [];
+      for (const p of vertices) {
+        while (edge.length >= 2 && cross(edge.at(-2), edge.at(-1), p) <= 1e-7) edge.pop();
+        edge.push(p);
+      }
+      return edge.slice(0, -1);
+    }
+    return [...chain(sorted), ...chain(sorted.reverse())];
+  }
+
+  function distribute(points, centre) {
+    if (points.length < 2) return points.map(p => [p, 1]);
+    const a = points[0];
+    for (let i = 1; i + 1 < points.length; i++) {
+      const b = points[i], c = points[i + 1];
+      const total = cross(a, b, c);
+      const weights = [cross(b, c, centre), cross(c, a, centre), cross(a, b, centre)].map(area => area / total);
+      if (weights.every(weight => weight >= 0)) return [[a, weights[0]], [b, weights[1]], [c, weights[2]]];
+    }
+    // At a tipping point, put the reaction on the nearest edge of the remaining contacts.
+    let best = Infinity, reaction = [];
+    for (const [i, from] of points.entries()) {
+      const to = points[(i + 1) % points.length];
+      const dx = to.x - from.x, dy = to.y - from.y;
+      const t = Math.max(0, Math.min(1, ((centre.x - from.x) * dx + (centre.y - from.y) * dy) / (dx * dx + dy * dy || 1)));
+      const error = Math.hypot(from.x + t * dx - centre.x, from.y + t * dy - centre.y);
+      if (error < best) { best = error; reaction = [[from, 1 - t], [to, t]]; }
+    }
+    return reaction;
+  }
+
+  function reactions(card, pose, supports, depth, centre) {
+    const p = pose.tiltX * radians, r = pose.tiltY * radians;
+    const base = pose.elevation - depth / (Math.cos(p) * Math.cos(r));
+    const gx = -Math.tan(r) / Math.cos(p), gy = Math.tan(p);
+    const samples = underneath(card, supports, depth, pose.tiltX, pose.tiltY);
+    const active = samples.filter(s => base + gx * s.x + gy * s.y - s.height <= .16);
+    return distribute(hull(active.map(s => ({ ...s.world, card: s.surface?.card }))), centre);
+  }
+
+  function stack(entries, terrain) {
+    function solve(loads) {
+      const poses = new Map();
+      for (const entry of entries) {
+        const { card, depth, below, fixedPose } = entry;
+        const supports = [...terrain, ...below.map(other => poses.get(other).surface)];
+        const pose = fixedPose ?? rest(card, supports, depth, loads.get(card));
+        poses.set(card, { pose, supports, surface: { ...face(card, pose), card } });
+      }
+      return poses;
+    }
+
+    let poses = solve(new Map());
+    if (!entries.some(entry => entry.bearing && entry.below.length)) return poses;
+    const energy = solution => entries.reduce((sum, { card, depth, bearing }) => {
+      if (!bearing) return sum;
+      const p = solution.get(card).pose;
+      return sum + p.elevation - depth * .5 * Math.cos(p.tiltX * radians) * Math.cos(p.tiltY * radians);
+    }, 0);
+    let best = poses, lowestEnergy = energy(poses);
+    for (let pass = 0; pass < 3; pass++) {
+      const loads = new Map();
+      function add(card, mass, x, y) {
+        const previous = loads.get(card) ?? { mass: 1, x: card.x, y: card.y };
+        const sum = previous.mass + mass;
+        loads.set(card, { mass: sum, x: (previous.x * previous.mass + x * mass) / sum,
+          y: (previous.y * previous.mass + y * mass) / sum });
+      }
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const { card, bearing, depth, below } = entries[i];
+        if (!bearing || !below.length) continue;
+        const load = loads.get(card) ?? { mass: 1, x: card.x, y: card.y };
+        const { pose, supports } = poses.get(card);
+        for (const [point, share] of reactions(card, pose, supports, depth, load)) {
+          if (point.card && share > .0001) add(point.card, load.mass * share, point.x, point.y);
+        }
+      }
+      if (!loads.size) break;
+      const next = solve(loads);
+      const nextEnergy = energy(next);
+      if (nextEnergy < lowestEnergy - .015) {
+        lowestEnergy = nextEnergy;
+        best = next;
+      }
+      const stable = entries.every(({ card }) => {
+        const a = poses.get(card).pose, b = next.get(card).pose;
+        return Math.abs(a.elevation - b.elevation) + Math.abs(a.tiltX - b.tiltX) + Math.abs(a.tiltY - b.tiltY) < .04;
+      });
+      poses = next;
+      if (stable) break;
+    }
+    return best;
+  }
+
+  function carried(card, supports, depth, tiltX, tiltY, clearance, anchor, descentLimit) {
+    const floorHeight = minimum(card, [], depth, tiltX, tiltY) + clearance;
+    let elevation = Math.max(descentLimit, floorHeight);
+    // A change in Z also moves the point on the pointer ray. Probe both the lower
+    // placement and the corrected one, retaining the higher safe result at a lip.
+    const atFloor = anchor(floorHeight);
+    elevation = Math.max(elevation, minimum({ ...card, ...atFloor }, supports, depth, tiltX, tiltY) + clearance);
+    for (let i = 0; i < 5; i++) {
+      const position = anchor(elevation);
+      const safe = minimum({ ...card, ...position }, supports, depth, tiltX, tiltY) + clearance;
+      if (safe <= elevation + .005) return { ...position, elevation };
+      elevation = safe;
+    }
+    // Reaching the cap means the ray crossed several successive edges.
+    const highest = Math.max(0, ...supports.flatMap(surface => surface.points.map(surface.heightAt)));
+    elevation = Math.max(elevation, floorHeight + highest);
+    return { ...anchor(elevation), elevation };
+  }
+
+  globalThis.NomadCardRest = { rectangle, face, underside, overlapRise, rest, minimum, stack, carried };
+})();

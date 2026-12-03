@@ -13,6 +13,7 @@ const categories = {
   resource: { label: 'Растения', color: '#4b5c3c' },
   bird: { label: 'Птицы', color: '#416369' },
   technology: { label: 'Технологии', color: '#86513b' },
+  substance: { label: 'Вещества', color: '#5b5277' },
 };
 let paperPromise;
 let grainPromise;
@@ -179,7 +180,7 @@ function titleLines(ctx, text, family) {
   return { lines: [text], size: 62 };
 }
 
-function drawIdentification(ctx, title, latin, family) {
+function drawIdentification(ctx, title, latin, nameLines, family) {
   const { lines, size } = titleLines(ctx, title, family);
   ctx.font = `550 ${size}px ${family}`;
   ctx.textBaseline = 'alphabetic';
@@ -189,10 +190,13 @@ function drawIdentification(ctx, title, latin, family) {
   lines.forEach((line, index) => ctx.fillText(line, art.x + 3, firstBaseline + index * lineHeight, art.width - 13));
 
   if (latin) {
-    ctx.font = 'italic 63px Georgia, serif';
+    ctx.font = `italic ${nameLines.length ? 47 : 63}px Georgia, serif`;
     ctx.fillStyle = '#4b443a';
-    ctx.fillText(latin, art.x + 6, 1383, art.width - 127);
+    ctx.fillText(latin, art.x + 6, nameLines.length ? 1300 : 1383, art.width - 127);
   }
+  ctx.fillStyle = '#544b3d';
+  ctx.font = '43px system-ui, sans-serif';
+  nameLines.forEach((name, index) => ctx.fillText(name, art.x + 6, (latin ? 1351 : 1300) + index * 46, art.width - 35));
   ctx.fillStyle = '#6d63558f';
   ctx.fillRect(art.x, 1429, art.width, 2);
   ctx.fillStyle = '#fffaf098';
@@ -258,8 +262,9 @@ function loadCardGrain() {
   return grainPromise;
 }
 
-export async function makeCardPrint(THREE, { title, latin, category, illustration, level = 0, printScale = 1.5, strongPrint = false }) {
+export async function makeCardPrint(THREE, { title, latin, category, categoryLabel, nameLines = [], illustration, level = 0, printScale = 1.5, strongPrint = false, requireArtwork = false }) {
   const [grain, image, oswald] = await Promise.all([loadCardGrain(), loadImage(illustration), loadHeadingFont()]);
+  if (requireArtwork && illustration && !image) throw new Error('Card artwork could not be loaded');
   const style = typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
     : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())
     ?? { ...categories.resource, label: category || '' };
@@ -267,9 +272,9 @@ export async function makeCardPrint(THREE, { title, latin, category, illustratio
   const { surface, context } = canvas(scale);
   context.imageSmoothingQuality = 'high';
   drawStock(context, grain.stock);
-  drawRibbon(context, style, strongPrint);
+  drawRibbon(context, categoryLabel ? {...style, label:categoryLabel} : style, strongPrint);
   drawCover(context, image);
-  drawIdentification(context, String(title ?? ''), latin, oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif');
+  drawIdentification(context, String(title ?? ''), latin, nameLines, oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif');
   drawLevel(context, level, strongPrint);
 
   const color = new THREE.CanvasTexture(surface);

@@ -20,6 +20,12 @@ function start(data){
    .concat(all.filter(a=>!featuredIds.includes(a.id)));
  const lessons=new Map();
  const names=window.NomadLanguages;
+ const locale=window.NomadLocale;
+ const readerName=a=>({name:a.displayTitle||a.title,code:'ru',label:'Русский'});
+ const readerLanguage=()=>{
+   const {primary}=locale.current();
+   return primary==='ru'?'':'<p class="article-language-note" lang="'+primary+'">'+esc(locale.t('reader.fallback'))+'</p>';
+ };
  const plantDepth=window.NomadPlantDepth;
  const maps=window.NomadRangeMap;
  const deck=window.NomadCollection;
@@ -71,7 +77,8 @@ function start(data){
      return response.json();
    }).then(article=>{
      const summary=byId.get(id);
-     if(article?.id!==id||article.type!==summary.type||!Array.isArray(isSpecies(summary)?article.features:article.steps)){
+     const content=summary.type==='substance'?article?.levels:isSpecies(summary)?article?.features:article?.steps;
+     if(article?.id!==id||article.type!==summary.type||!Array.isArray(content)){
        throw new Error('Unexpected article payload: '+id);
      }
      loadedArticles.set(id,article);
@@ -120,8 +127,8 @@ function start(data){
  }
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const image=(src,alt,cls='')=>'<img class="'+cls+'" src="'+esc(src)+'" alt="'+esc(alt)+'">';
- const category=a=>({resource:'РАСТЕНИЯ',bird:'ПТИЦЫ',technology:'ТЕХНОЛОГИИ'})[a.type];
- const isSpecies=a=>a.type!=='technology';
+ const category=a=>({resource:'РАСТЕНИЯ',bird:'ПТИЦЫ',technology:'ТЕХНОЛОГИИ',substance:'ВЕЩЕСТВА'})[a.type];
+ const isSpecies=a=>a.type==='resource'||a.type==='bird';
  const langTag=entry=>'<span class="language-tag" title="'+esc(entry.label)+'">'+esc(entry.code.toUpperCase())+'</span>';
  const formatTaken=a=>isSpecies(a)?a.images?.[0]:a.images?.at(-1);
  const taxonomyOf=a=>a.taxonomy??(a.id==='coconut'?{
@@ -130,6 +137,7 @@ function start(data){
  const taxonTree=window.NomadTaxonTree?.create(all,taxonomyOf);
  const scientificOf=a=>a.scientific||taxonomyOf(a)?.species;
  const scientificName=a=>{
+   if(a.formula)return '<span class="scientific-name article-formula">'+esc(a.formula)+'</span>';
    const name=scientificOf(a);
    return name?'<a class="scientific-name" href="https://en.wikipedia.org/wiki/'+encodeURIComponent(name.replaceAll(' ','_'))+'" target="_blank" rel="noreferrer noopener" title="Википедия"><i lang="la">'+esc(name)+'</i> <span aria-hidden="true">↗</span></a>':'';
  };
@@ -303,9 +311,8 @@ function start(data){
      '<div class="article-body">'+content+related+'</div></article>';
  }
  function header(a,inTree=false,depth=null){
-   const primary=names.primary(a);
-   const secondary=names.secondary(a).map(entry=>'<span class="translated-name">'+langTag(entry)+'<span lang="'+entry.code+'">'+esc(entry.name)+'</span></span>').join('');
-   const scientific=scientificName(a);
+   const primary=readerName(a);
+   const scientific=a.formula?'':scientificName(a);
    const parent=state.collectionBack;
    const parentRoute=parent?.id==='taxonomy'&&parent.selected?'taxonomy/'+encodeURIComponent(parent.selected):parent?.id;
    const back=parent&&!inTree?backLink('#'+parentRoute,parent.id==='catalog'?'К коллекции':parent.title):'';
@@ -313,11 +320,13 @@ function start(data){
    const lead=depth!==null?'<p class="plant-depth-label">Уровень 0 · Коротко</p><p class="lead">'+esc(plantDepth.summary(a.id))+'</p>'+plantDepth.controls(depth)
      :a.summary?'<p class="lead">'+esc(a.summary)+'</p>':'';
    return '<header class="article-head">'+back+'<div class="eyebrow"><span>'+label+'</span>'+langTag(primary)+'</div><h1 tabindex="-1" lang="'+primary.code+'">'+esc(primary.name)+'</h1>'+
-       (secondary||scientific?'<div class="subnames">'+secondary+scientific+'</div>':'')+lead+'</header>';
+       (a.formula?'<p class="substance-formula">'+scientificName(a)+'</p>':'')+
+       (scientific?'<div class="subnames">'+scientific+'</div>':'')+readerLanguage()+lead+'</header>';
  }
  const useCards=items=>items.map(x=>'<div class="use"><h3>'+esc(x.label)+'</h3><p>'+esc(x.body)+'</p></div>').join('');
  function banner(a,inTree=false){
-   const label=a.id==='coconut'?'Научиться узнавать пальму':isSpecies(a)?'Изучить признаки':'Изучить испарение';
+   const label=a.id==='coconut'?'Научиться узнавать пальму':isSpecies(a)?'Изучить признаки':
+     a.type==='substance'?'Найти соседей в решётке':'Изучить испарение';
    const action=inTree?'<a class="start-lesson" href="#learn/'+encodeURIComponent(a.id)+'">'+label+' →</a>'
      :'<button type="button" class="start-lesson">'+label+' →</button>';
    return '<div class="learn-banner">'+action+'</div>';
@@ -424,9 +433,23 @@ function start(data){
      })+warning+lesson;
    return '<article class="article">'+header(a,inTree,depth)+'<div class="article-body">'+body+'</div></article>';
  }
+ function substance(a){
+   const world='expedition/table/?card='+encodeURIComponent(a.id);
+   const links='<p class="article-links"><a href="'+world+'">Карточка на столе →</a><a href="#sea-salt">Получение морской соли →</a></p>';
+   const scheme='<figure class="hero-art substance-art">'+image(formatTaken(a),a.imageAlt)+
+     '<figcaption>Учебная схема среза кристалла · Nomad101. Цвета и размеры ионов условны.</figcaption></figure>';
+   const [overview,...levels]=a.levels.map(({level,sections})=>'<section class="section"><p class="kicker">Уровень '+level+'</p>'+
+     sections.map(({title,paragraphs})=>'<h2>'+esc(title)+'</h2>'+paragraphs.map(text=>'<p>'+esc(text)+'</p>').join('')).join('')+'</section>');
+   const elements='<section class="section"><h2>Элементы</h2><dl class="resource-uses">'+a.elements.map(element=>
+     '<div><dt lang="ru">'+esc(element.title)+' · '+esc(element.symbol)+'</dt><dd>№ '+element.atomicNumber+
+     ' · группа '+element.group+' · период '+element.period+'. '+esc(element.description)+'</dd></div>').join('')+'</dl></section>';
+   return '<article class="article substance-article">'+header(a)+'<div class="article-body">'+links+
+     '<div class="substance-overview">'+scheme+overview+'</div>'+levels.join('')+elements+banner(a)+readSources(a)+'</div></article>';
+ }
  function salt(a){
    const steps=a.steps.map((x,i)=>'<section class="step-card"><div class="step-photo">'+image(x.image,x.title)+'</div><div class="step-copy"><p class="step-number">ШАГ '+String(i+1).padStart(2,'0')+'</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.action)+'</p><p class="why"><b>Зачем:</b> '+esc(x.why)+'</p></div></section>').join('');
-   const ponds='<section class="section"><h2>Солнечные соляные пруды</h2><p class="intro">В прудах рассол последовательно сгущается, затем соль кристаллизуется. Ниже разобран отдельный способ из Амеда, где рассол получают с помощью грунта и выпаривают в деревянных лотках.</p><p class="article-links"><a href="expedition/table/?scene=sea-salt">Открыть пруды на столе →</a><a href="chemistry/index.html#sodium-chloride">Хлорид натрия (NaCl) →</a></p></section>';
+   const compoundHref=byId.has('sodium-chloride')?'expedition/table/?card=sodium-chloride':'chemistry/index.html#sodium-chloride';
+   const ponds='<section class="section"><h2>Солнечные соляные пруды</h2><p class="intro">В прудах рассол последовательно сгущается, затем соль кристаллизуется. Ниже разобран отдельный способ из Амеда, где рассол получают с помощью грунта и выпаривают в деревянных лотках.</p><p class="article-links"><a href="expedition/table/?scene=sea-salt">Открыть пруды на столе →</a><a href="'+compoundHref+'">Хлорид натрия (NaCl) →</a></p></section>';
    return '<article class="article">'+header(a)+'<div class="article-body"><h2>Принцип</h2><div class="principle">'+useCards(a.principle)+'</div><p class="intro">'+esc(a.explanation)+'</p>'+banner(a)+ponds+'<section class="section"><p class="kicker">Один из региональных способов</p><h2>Амед, Бали</h2><p class="intro">'+esc(a.region)+'</p><div class="steps">'+steps+'</div></section><section class="section"><h2>Материалы и инструменты</h2><div class="use-grid">'+useCards(a.materials)+'</div><p class="article-links"><a href="#coconut">Кокосовая пальма →</a><a href="#amed">Растения Амеда →</a></p></section>'+warnings(a)+readSources(a)+'</div></article>';
  }
  async function taxonDetails(host,id){
@@ -475,7 +498,7 @@ function start(data){
    }
     if(!a){
       const summary=byId.get(state.id);
-      document.title=names.primary(summary).name+' · Nomad101';
+      document.title=readerName(summary).name+' · Nomad101';
       const status=state.articleError
         ?'<p role="alert">Не удалось загрузить статью.'+(location.protocol==='file:'?' Для веб-сборки открой гид через локальный сервер.':'')+'</p><button type="button" class="outline" data-retry-article>Повторить</button>'
         :'<p role="status">Загружаем статью…</p>';
@@ -485,8 +508,8 @@ function start(data){
       $('#lesson').hidden=true;
       return;
     }
-   document.title=names.primary(a).name+' · Nomad101';
-    reading.innerHTML=isSpecies(a)?resource(a):salt(a);
+   document.title=readerName(a).name+' · Nomad101';
+    reading.innerHTML=a.type==='substance'?substance(a):isSpecies(a)?resource(a):salt(a);
     bindRange(a);
     plantDepth?.bind(reading,a.id);
     reading.querySelector('.start-lesson').addEventListener('click',()=>mode('learn',true));
@@ -558,7 +581,10 @@ function start(data){
    range.addEventListener('input',updateModel);
    if(lesson.water!==100)updateModel();
  }
- function lessonCount(a){return isSpecies(a)?a.features.length+1:a.steps.length+2}
+ function lessonCount(a){
+   if(a.type==='substance')return a.questions.length;
+   return isSpecies(a)?a.features.length+1:a.steps.length+2;
+ }
  function trackStudy(){
    const a=current(),lesson=progress(),size=lessonCount(a);
    if(lesson.visited.size!==size)return false;
@@ -568,6 +594,7 @@ function start(data){
    return allAnswered&&advanceCard(a.id,'verified');
  }
  function lessonQuiz(a,i){
+   if(a.type==='substance')return {...a.questions[i],answerFirst:lessons.get(a.id).answerFirst};
    if(a.id==='coconut'&&i===0)return leafQuiz;
    if(i!==lessonCount(a)-1)return null;
    if(a.id==='coconut')return {...a.quiz,answerFirst:true,hint:'Перистые листья и рубцы на стволе встречаются у разных пальм. Поищи дополнительный признак.'};
@@ -576,6 +603,7 @@ function start(data){
    return {...a.quiz,answerFirst:lessons.get(a.id).answerFirst,hint};
  }
  function lessonScene(a,i,q){
+   if(a.type==='substance')return '<figure class="hero-art substance-art">'+image(formatTaken(a),a.imageAlt)+'</figure>'+quizBlock(q);
    if(isSpecies(a)){
      if(i===a.features.length)return quizBlock(q);
      const x=a.features[i];
@@ -591,11 +619,11 @@ function start(data){
  }
  function renderLesson(focusStep=false){
    const a=current(),n=lessonCount(a),lesson=progress(),i=lesson.step;
-   const q=lessonQuiz(a,i), primary=names.primary(a);
+   const q=lessonQuiz(a,i), primary=readerName(a);
    lesson.visited.add(i);
    trackStudy();
    const bar=Array.from({length:n},(_,j)=>'<button type="button" aria-label="Шаг '+(j+1)+(lesson.visited.has(j)&&j!==i?', просмотрен':'')+'" data-step="'+j+'" class="'+(lesson.visited.has(j)?'passed':'')+'" aria-current="'+(j===i?'step':'false')+'"></button>').join('');
-   $('#lesson').innerHTML='<div class="lesson"><div class="lesson-head"><div class="eyebrow"><span>Мини-урок</span><span>Шаг '+(i+1)+' из '+n+'</span></div><div class="lesson-identity"><h1 tabindex="-1" lang="'+primary.code+'">'+esc(primary.name)+'</h1>'+scientificName(a)+'</div><div class="progress-bar" role="group" aria-label="Шаги урока">'+bar+'</div></div><div class="lesson-body">'+lessonScene(a,i,q)+'</div><div class="lesson-nav"><button type="button" id="prev-step" class="outline" '+(i===0?'disabled':'')+'>← Назад</button><button type="button" id="next-step" class="primary">'+(i===n-1?'К статье':'Далее →')+'</button></div></div>';
+   $('#lesson').innerHTML='<div class="lesson"><div class="lesson-head"><div class="eyebrow"><span>Мини-урок</span><span>Шаг '+(i+1)+' из '+n+'</span></div><div class="lesson-identity"><h1 tabindex="-1" lang="'+primary.code+'">'+esc(primary.name)+'</h1>'+scientificName(a)+'</div>'+readerLanguage()+'<div class="progress-bar" role="group" aria-label="Шаги урока">'+bar+'</div></div><div class="lesson-body">'+lessonScene(a,i,q)+'</div><div class="lesson-nav"><button type="button" id="prev-step" class="outline" '+(i===0?'disabled':'')+'>← Назад</button><button type="button" id="next-step" class="primary">'+(i===n-1?'К статье':'Далее →')+'</button></div></div>';
    function goToStep(step){lesson.step=step;renderLesson(true);}
    $('#lesson').querySelectorAll('[data-step]').forEach(b=>b.addEventListener('click',()=>goToStep(Number(b.dataset.step))));
    $('#prev-step').addEventListener('click',()=>goToStep(i-1));
