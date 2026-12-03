@@ -102,6 +102,8 @@
 .board-card { transform: translate3d(-50%, -50%, var(--card-elevation, 8px)) rotate(var(--card-angle, 0deg))
   rotateX(var(--card-pitch, 0deg)) rotateY(var(--card-roll, 0deg)); }
 .board-card.has-mesh > .board-card-face { opacity: 0; }
+/* The HTML print covers the journal's live text. The mesh supplies this card's edge and shadow. */
+.board-card.has-mesh.is-on-paper > .board-card-face { opacity: 1; box-shadow: none; }
 #table-viewport[data-focus-input='pointer'] .board-card.has-mesh:focus-visible { outline: none; }
 
 .has-table-webgl .table-tabs {

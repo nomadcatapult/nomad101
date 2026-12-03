@@ -39,8 +39,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 #map-sheet, #card-layer, #paper-layer, .table-tabs { position: absolute; }
 #map-sheet { z-index: 2; touch-action: none; transform: translateZ(4px); }
 #vegetation-layer { transform: translateZ(5px); }
-#card-layer { transform-style: preserve-3d; }
-#paper-layer { z-index: 105; transform: translateZ(25px); }
+#card-layer, #paper-layer { transform-style: preserve-3d; }
 #table-viewport[data-view='paper'] #map-sheet { filter: brightness(.84) saturate(.68); }
 #paper-layer .table-paper { cursor: default; }
 
@@ -85,6 +84,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .board-card[data-kind='bird'] { --ribbon: #365d6b; }
 .board-card[data-kind='technology'] { --ribbon: #8b4b32; }
+.board-card[data-journal='open'] { cursor: pointer; }
 .board-card-face {
   position: relative;
   display: grid;

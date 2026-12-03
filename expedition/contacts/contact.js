@@ -34,17 +34,24 @@
     return Math.abs(dot(s.x, normal)) * s.halfX + Math.abs(dot(s.y, normal)) * s.halfY;
   }
 
-  function footprint(a, b) {
+  function outsideSweep(position, change, radius) {
+    const end = position + change;
+    return Math.min(position, end) > radius || Math.max(position, end) < -radius;
+  }
+
+  function footprint(a, b, move) {
     const first = shape(a), second = shape(b);
     const offset = { x: a.x - b.x, y: a.y - b.y };
+    const worldX = { x: 1, y: 0 }, worldY = { x: 0, y: 1 };
+    if (outsideSweep(offset.x, move?.x ?? 0, reach(first, worldX) + reach(second, worldX)) ||
+      outsideSweep(offset.y, move?.y ?? 0, reach(first, worldY) + reach(second, worldY))) return;
     return [first.x, first.y, second.x, second.y].map(axis => ({
       axis, position: dot(offset, axis), radius: reach(first, axis) + reach(second, axis),
     }));
   }
 
   function overlaps(a, b) {
-    if (Math.abs(a.x - b.x) >= 366 || Math.abs(a.y - b.y) >= 366) return false;
-    return footprint(a, b).every(({ position, radius }) => Math.abs(position) < radius - tolerance);
+    return footprint(a, b)?.every(({ position, radius }) => Math.abs(position) < radius - tolerance) ?? false;
   }
 
   function interval(position, change, min, max) {
@@ -54,9 +61,10 @@
   }
 
   function intersect(body, move, solid) {
-    if (Math.abs(body.x - solid.x) > 372 || Math.abs(body.y - solid.y) > 372) return;
+    const axes = footprint(body, solid, move);
+    if (!axes) return;
     let enter = -Infinity, leave = Infinity, normal;
-    for (const { axis, position, radius } of footprint(body, solid)) {
+    for (const { axis, position, radius } of axes) {
       const change = dot(move, axis);
       const plane = interval(position, change, -radius, radius);
       if (!plane) return;
@@ -87,7 +95,7 @@
       solids.push({ ...card, kind: 'paper', bottom, top: bottom + depth, under, movable: false });
     }
     for (const solid of solids) {
-      solid.movable = solid.kind === 'paper' && !solid.locked && solid.under.some(s => s.kind === 'paper')
+      solid.movable = solid.kind === 'paper' && !solid.locked && Boolean(solid.under?.some(s => s.kind === 'paper'))
         && !solids.some(other => other.under?.includes(solid));
     }
     return solids;

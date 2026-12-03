@@ -217,6 +217,7 @@
     paper.dataset.paperCard = article.id;
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
+    paper.style.setProperty('--paper-elevation', `${elevation}px`);
     paper.innerHTML = `<div class="table-paper-surface">
       <div class="table-paper-toolbar">
         <button type="button" data-paper-control="close" data-paper-close aria-label="Свернуть лист"><span aria-hidden="true">←</span> Свернуть</button>
@@ -244,12 +245,13 @@
     let height = 0;
     let controls = [];
     let progress = 1;
+    let snapshot;
     const controlNodes = [...paper.querySelectorAll('[data-paper-control]')];
     const sheetBounds = () => ({ x: left, y: top, width, height });
     const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : height });
 
     function layout() {
-      return { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
+      return snapshot ??= { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
         anchor, progress, controls, elevation };
     }
 
@@ -257,11 +259,13 @@
       height = paper.offsetHeight;
       controls = controlNodes.map(node => ({ key: node.dataset.paperControl, ...localBox(node, paper) }))
         .filter(rect => rect.width && rect.height);
+      snapshot = undefined;
       return layout();
     }
 
     function setProgress(value) {
       progress = Math.max(0, Math.min(1, value));
+      snapshot = undefined;
       paper.style.setProperty('--paper-progress', String(progress));
       const reveal = Math.max(0, (progress - .78) / .22);
       paper.style.setProperty('--paper-ink-opacity', String(reveal * reveal * (3 - 2 * reveal)));

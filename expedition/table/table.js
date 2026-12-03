@@ -103,6 +103,7 @@
   let pendingArticle;
   let returnToSalt = false;
   let bodyFrame = 0;
+  let throwFlight;
   let artworkTimer;
   let tabContent = '';
   let flatView = false;
@@ -134,7 +135,8 @@
   const mapSheet = $('#map-sheet');
   Object.assign(mapSheet.style, { left: `${mapRect.x}px`, top: `${mapRect.y}px`, width: `${mapRect.width}px`, height: `${mapRect.height}px` });
   const map = window.NomadTableMap.mount(mapSheet, { onAmed: () => navigation.open('amed'), onLayer: toggleRange });
-  const physics = window.NomadTablePhysics.create({ cards, onChange: drawCards, onSettled: savePositions });
+  const physics = window.NomadTablePhysics.create({ cards, fixed: card => hasOpenJournal(card.id),
+    onChange: drawCards, onSettled: savePositions });
   const vegetation = window.NomadTableVegetation.mount(plantLayer);
   salt = window.NomadSaltTable?.mount({
     world, viewport, context: $('#salt-context'), camera, motion, mapRect,
@@ -445,19 +447,35 @@
     return card.depth;
   }
 
+  function paperFootprints() {
+    const panels = [...journals.values(), openPaper?.mode === 'tree' ? openPaper : undefined, foldingPaper];
+    return panels.filter(panel => panel && !panel.element.hidden).flatMap(panel => {
+      const { sheetBounds, progress, compact, elevation } = panel.layout();
+      if (progress <= .001 || !sheetBounds.height) return [];
+      return [{ ...sheetBounds, width: sheetBounds.width * (compact ? 1 : progress),
+        height: sheetBounds.height * (compact ? progress : 1), elevation }];
+    });
+  }
+
   function arrangeBoards(order, now) {
     const beneath = new Map();
     const covered = new Set();
+    const sheets = paperFootprints();
     const airborne = gesture?.mode === 'card' && gesture.raised ? gesture.card : undefined;
     for (const [index, card] of order.entries()) {
-      const supporters = order.slice(0, index).filter(other => other !== airborne && !other.landing && window.NomadTablePhysics.overlaps(card, other));
+      const supporters = order.slice(0, index).filter(other => other !== airborne && other !== throwFlight?.card
+        && !other.landing && window.NomadTablePhysics.overlaps(card, other));
       beneath.set(card, supporters);
-      if (card !== airborne && !card.landing) for (const other of supporters) covered.add(other);
+      if (card !== airborne && card !== throwFlight?.card && !card.landing) for (const other of supporters) covered.add(other);
     }
     const arrangement = new Map();
     for (const card of order) {
       const held = gesture?.mode === 'card' && gesture.card === card;
-      const rest = Math.max(.10, ...beneath.get(card).map(other => arrangement.get(other).top + .10));
+      const tossing = throwFlight?.card === card;
+      const papers = sheets.filter(sheet => window.NomadTablePhysics.overlapsRect(card, sheet));
+      const paperTop = Math.max(0, ...papers.map(sheet => sheet.elevation));
+      const floor = Math.max(overMap(card) ? 4.1 : .10, paperTop ? paperTop + .10 : 0);
+      const rest = Math.max(floor, ...beneath.get(card).map(other => arrangement.get(other).top + .10));
       let bottom = rest;
       let tiltGain = 1;
       if (card.landing && !held) {
@@ -467,11 +485,16 @@
         if (t < 1) animateBodies();
         else card.landing = undefined;
       }
-      const gainsDepth = card === selected && !held && !covered.has(card) && !card.landing;
+      if (tossing) {
+        bottom = throwFlight.simulation.body.bottom;
+        tiltGain = clamp((bottom - rest) / 21, 0, 1);
+      }
+      const gainsDepth = card === selected && !held && !tossing && !covered.has(card) && !card.landing;
       const depth = thickness(card, gainsDepth ? selectedDepth : thinDepth, now);
       const restingTop = rest + depth;
-      const top = held ? gesture.elevation : bottom + depth;
-      arrangement.set(card, { depth, restingTop, top, tiltGain, covered: covered.has(card), landing: Boolean(card.landing) });
+      const top = held ? Math.max(gesture.elevation, floor + depth) : bottom + depth;
+      arrangement.set(card, { depth, restingTop, top, tiltGain, onPaper: Boolean(papers.length),
+        covered: covered.has(card), landing: Boolean(card.landing) });
     }
     const peek = order.find(card => card.id === stack?.current);
     if (peek && gesture?.mode !== 'card') {
@@ -487,6 +510,73 @@
       && card.y + 152 > mapRect.y && card.y - 152 < mapRect.y + mapRect.height;
   }
 
+  function contactSurface(rect, id, kind = 'paper') {
+    return { id, kind, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, halfX: rect.width / 2,
+      halfY: rect.height / 2, bottom: .10, top: rect.elevation + .10 };
+  }
+
+  function contactSolids(movingCard, now) {
+    const order = cards.filter(card => card !== movingCard && !(gesture?.mode === 'card' && gesture.card === card))
+      .sort((a, b) => a.z - b.z);
+    const arrangement = arrangeBoards(order, now);
+    const solids = paperFootprints().map((sheet, i) => contactSurface(sheet, `paper-${i}`));
+    solids.push(contactSurface({ ...mapRect, elevation: 4 }, 'map'));
+    const cardSolids = [];
+    for (const card of order) {
+      const { depth, top } = arrangement.get(card);
+      const solid = { id: card.id, x: card.x, y: card.y, angle: card.angle, bottom: top - depth, top: top + .10, kind: 'paper' };
+      solid.under = solids.filter(support => Math.abs(solid.bottom - support.top) <= .12
+        && window.NomadTableContact.overlaps(solid, support));
+      solids.push(solid);
+      cardSolids.push({card, solid});
+    }
+    for (const {card, solid} of cardSolids) {
+      solid.movable = Boolean(!hasOpenJournal(card.id) && !(card.id === salt?.id && salt.state?.mode === 'pinned')
+        && solid.under.length && !solids.some(other => other.under?.includes(solid)));
+    }
+    return solids;
+  }
+
+  function stopThrow(now = performance.now(), land = true) {
+    if (!throwFlight) return;
+    const { card, simulation, turn } = throwFlight;
+    throwFlight = undefined;
+    if (land) card.landing = { from: simulation.body.bottom, start: now };
+    card.turn = turn && { ...turn, start: now };
+    savePositions();
+  }
+
+  function startThrow(card, velocity, bottom, turn, now) {
+    stopThrow(now);
+    card.landing = undefined;
+    const flight = { card, turn, time: now, solids: contactSolids(card, now) };
+    flight.simulation = window.NomadTableContact.create({ x: card.x, y: card.y, angle: card.angle, bottom,
+      vx: velocity.x * 1000, vy: velocity.y * 1000, getSolids: () => flight.solids,
+      moveCard(id, next) {
+        const neighbor = cards.find(item => item.id === id);
+        if (!neighbor) return;
+        neighbor.x = next.x;
+        neighbor.y = next.y;
+        const solid = flight.solids.find(item => item.id === id);
+        Object.assign(solid, {x: next.x, y: next.y});
+      } });
+    throwFlight = flight;
+    animateBodies();
+  }
+
+  function advanceThrow(now) {
+    if (!throwFlight || now === throwFlight.time) return;
+    if (motion.matches) { stopThrow(now, false); return; }
+    const { card, simulation } = throwFlight;
+    throwFlight.solids = contactSolids(card, now);
+    simulation.advance(Math.min(.075, (now - throwFlight.time) / 1000));
+    throwFlight.time = now;
+    card.x = simulation.body.x;
+    card.y = simulation.body.y;
+    if (simulation.moving) animateBodies();
+    else stopThrow(now, false);
+  }
+
   function drawCards() {
     const now = performance.now();
     const pinned = salt?.state?.mode === 'pinned' && cards.find(card => card.id === salt.id);
@@ -496,8 +586,9 @@
       pinned.vx = pinned.vy = 0;
     }
     settleAngles(now);
+    advanceThrow(now);
     const order = [...cards].sort((a, b) => a.z - b.z);
-    const physical = tableRenderer && arrangeBoards(order, now);
+    const physical = arrangeBoards(order, now);
     const models = [];
     const actions = refreshTabs();
     const selectedSheet = selected && paperFor(selected.id);
@@ -513,22 +604,23 @@
       node.style.zIndex = isPeek ? 150 : active && paperFocusActive ? 130 : 10 + index;
       node.dataset.x = String(card.x);
       node.dataset.y = String(card.y);
+      if (hasOpenJournal(card.id)) node.dataset.journal = 'open';
+      else delete node.dataset.journal;
       node.classList.toggle('is-selected', active);
       node.classList.toggle('is-peek', isPeek);
       node.classList.toggle('in-stack', Boolean(stack?.ids.includes(card.id)));
       const held = gesture?.mode === 'card' && gesture.card === card;
-      const slot = physical?.get(card);
-      const resting = slot?.restingTop ?? (8 + index * .08);
-      const elevation = slot?.top ?? (held ? gesture.elevation : isPeek ? 31 : active && paperFocusActive ? 28 : resting);
-      const tiltX = card.tiltX * (slot?.tiltGain ?? 1);
-      const tiltY = card.tiltY * (slot?.tiltGain ?? 1);
+      const slot = physical.get(card);
+      const { restingTop: resting, top: elevation, depth, tiltGain } = slot;
+      const tiltX = card.tiltX * tiltGain;
+      const tiltY = card.tiltY * tiltGain;
       node.style.setProperty('--card-elevation', `${elevation}px`);
       node.style.setProperty('--card-pitch', `${tiltX}deg`);
       node.style.setProperty('--card-roll', `${tiltY}deg`);
       node.dataset.elevation = String(elevation);
       node.dataset.restElevation = String(resting);
-      node.dataset.depth = String(slot?.depth ?? thinDepth);
-      node.dataset.contact = slot?.landing ? 'landing' : held ? 'held' : slot?.covered ? 'covered' : 'resting';
+      node.dataset.depth = String(depth);
+      node.dataset.contact = slot.landing ? 'landing' : held ? 'held' : slot.covered ? 'covered' : 'resting';
       node.classList.toggle('is-lifted', held && gesture.liftStarted !== undefined);
       node.classList.toggle('is-raised', held && elevation > gesture.floor + liftHeight * .5);
       node.classList.toggle('is-held-under', held && !gesture.raised && physics.covering(card.id).length > 0);
@@ -536,7 +628,8 @@
       node.setAttribute('aria-pressed', String(active));
       const dom = overMap(card);
       node.classList.toggle('has-mesh', Boolean(tableRenderer && readyMeshes.has(card.id) && !dom));
-      if (slot) {
+      node.classList.toggle('is-on-paper', slot.onPaper);
+      if (tableRenderer) {
         const article = byId.get(card.id);
         models.push({
           id: card.id, x: card.x, y: card.y, angle: card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
@@ -558,6 +651,11 @@
   function paperFor(id) {
     const panel = journals.get(id) || (openPaper?.id === id ? openPaper : undefined);
     return panel?.element.hidden ? undefined : panel;
+  }
+
+  function hasOpenJournal(id) {
+    const journal = journals.get(id);
+    return Boolean(journal && !journal.element.hidden);
   }
 
   function placeJournalSlider() {
@@ -782,6 +880,7 @@
   function carrySalt(point) {
     const card = getCard(salt.id);
     const state = salt.state;
+    if (hasOpenJournal(card.id)) { notice('Сначала сверни журнал карточки.'); return; }
     if (state?.mode !== 'pinned') return;
     moveSaltCard(card, point ?? {x: state.anchor.x + 230, y: state.anchor.y + 55});
     salt.save('away', state.anchor, state.selected);
@@ -794,6 +893,7 @@
   function attachSalt() {
     const card = getCard(salt.id);
     const state = salt.state;
+    if (hasOpenJournal(card.id)) { notice('Сначала сверни журнал карточки.'); return; }
     if (state?.mode !== 'away') return;
     moveSaltCard(card, state.anchor);
     salt.save('pinned', state.anchor, state.selected);
@@ -843,20 +943,8 @@
     const panel = (openPaper?.element.hidden ? undefined : openPaper) || foldingPaper;
     if (!panel) { tableRenderer?.setPaper(); return; }
     const layout = panel.layout();
-    const { x, y, width, height } = layout.sheetBounds;
-    const supports = cards.filter(card => {
-      if (card.id === panel.id) return false;
-      const heading = card.angle * Math.PI / 180;
-      const sine = Math.abs(Math.sin(heading)), cosine = Math.abs(Math.cos(heading));
-      const halfWidth = 97 * cosine + 154 * sine, halfHeight = 97 * sine + 154 * cosine;
-      return card.x + halfWidth > x && card.x - halfWidth < x + width
-        && card.y + halfHeight > y && card.y - halfHeight < y + height;
-    });
-    const elevation = Math.max(layout.elevation, ...supports.map(card => Number(nodes.get(card.id).dataset.elevation) + 1.74));
-    paperLayer.style.setProperty('--paper-elevation', `${elevation}px`);
-    panel.elevation = elevation;
     panel.setWebGL(Boolean(tableRenderer));
-    tableRenderer?.setPaper({ ...layout, elevation });
+    tableRenderer?.setPaper(layout);
   }
 
   function discardPaper(panel) {
@@ -883,7 +971,7 @@
 
   function paperFocus(rect) {
     const frame = visibleFrame();
-    const z = openPaper?.elevation ?? 2.4;
+    const z = openPaper?.layout().elevation ?? 2.4;
     const corners = [[rect.x, rect.y], [rect.x + rect.width, rect.y], [rect.x, rect.y + rect.height],
       [rect.x + rect.width, rect.y + rect.height]].map(([x, y]) => camera.toScreen({ x, y }, z));
     function shift(axis, start, extent) {
@@ -947,6 +1035,10 @@
   function paper(mode, article) {
     if (!selected || (mode === 'tree' && !byId.get(selected.id).taxonomy?.family)) return;
     const existing = mode === 'article' && journals.get(article.id);
+    if (mode === 'article') {
+      physics.stop(selected);
+      if (throwFlight?.card === selected) stopThrow();
+    }
     if (openPaper?.mode === 'article') {
       openPaper.setProgress(1);
       openPaper.setWebGL(false);
@@ -1179,8 +1271,10 @@
     }
     const cardId = event.button === 0 && !event.altKey ? (event.shiftKey && stack?.current) || node?.dataset.card : undefined;
     const card = cards.find(candidate => candidate.id === cardId);
+    if (card) physics.stop(card);
+    if (card && throwFlight?.card === card) stopThrow();
     const cardNode = card && nodes.get(card.id);
-    const floor = cardNode ? Number(cardNode.dataset[tableRenderer ? 'elevation' : 'restElevation']) : 0;
+    const floor = cardNode ? Number(cardNode.dataset.elevation) : 0;
     const origin = camera.toWorld(point, floor);
     const hitPose = card && {
       ...card,
@@ -1191,7 +1285,7 @@
       ? tableRenderer?.pickSalt(point) || salt?.pickFlat(point, Boolean(tableRenderer)) : undefined;
     gesture = { id: event.pointerId, mode: 'pending', card, point, start: point, pose: { ...camera.pose }, sceneStage,
       origin, floor, elevation: floor, inPaper: Boolean(event.target.closest('.table-paper')),
-      grip: hitPose && findGrip(hitPose, point, floor), time: performance.now() };
+      grip: hitPose && findGrip(hitPose, point, floor), time: performance.now(), inputTime: event.timeStamp };
   });
 
   function advanceLift(time) {
@@ -1268,9 +1362,10 @@
     card.tiltY = Number.parseFloat(cardNode.style.getPropertyValue('--card-roll')) || 0;
     current.mode = 'card';
     current.dragStarted = performance.now();
+    current.trail = [{ ...point, time: current.inputTime }];
     current.cardStart = { x: card.x, y: card.y };
     physics.begin(card.id);
-    if (tableRenderer && physics.covering(card.id).length) {
+    if (physics.covering(card.id).length) {
       current.floor = current.elevation = Number(cardNode.dataset.restElevation);
       card.tiltX = card.tiltY = 0;
       current.grip = findGrip(card, point, current.floor);
@@ -1280,7 +1375,7 @@
     keepEdgeOpen();
   }
 
-  function handOffJournal(current, point) {
+  function handOffJournal(current, point, inputTime) {
     const card = getCard(current.sheet.id);
     const floor = Number(nodes.get(card.id).dataset.elevation);
     current.sheet.element.hidden = true;
@@ -1288,8 +1383,22 @@
     current.sheet.element.inert = true;
     current.journalStart = {x: card.x, y: card.y, z: card.z, angle: card.angle, tiltX: card.tiltX, tiltY: card.tiltY};
     Object.assign(current, { card, start: point, point, floor, elevation: floor,
-      grip: findGrip(card, point, floor), time: performance.now(), journalCarry: current.sheet });
+      grip: findGrip(card, point, floor), time: performance.now(), inputTime, journalCarry: current.sheet });
     beginCardDrag(current, point);
+  }
+
+  function releaseVelocity(drag, now) {
+    if (motion.matches || (drag.card.id === salt?.id && salt.state && salt.state.mode !== 'free')) return;
+    const last = drag.trail.at(-1);
+    if (now - last.time > 100) return;
+    const first = drag.trail[0];
+    const elapsed = Math.max(16, last.time - first.time);
+    if (Math.hypot(last.x - first.x, last.y - first.y) / elapsed < .42) return;
+    const a = camera.toWorld(first, drag.elevation);
+    const b = camera.toWorld(last, drag.elevation);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const gain = Math.min(.62 / elapsed, 1.8 / Math.max(1, Math.hypot(dx, dy)));
+    return { x: dx * gain, y: dy * gain };
   }
 
   viewport.addEventListener('pointermove', event => {
@@ -1321,7 +1430,7 @@
     if (gesture.mode === 'journal-slide') {
       const progress = dx > 0 && dx > Math.abs(dy) * 1.15 ? clamp(dx / gesture.distance, 0, 1) : 0;
       journalSlider.style.setProperty('--journal-progress', String(progress));
-      if (progress === 1) handOffJournal(gesture, pointer);
+      if (progress === 1) handOffJournal(gesture, pointer, event.timeStamp);
       return;
     }
     if (gesture.mode === 'tab') {
@@ -1345,6 +1454,7 @@
       if (Math.hypot(dx, dy) < (event.pointerType === 'touch' ? 9 : 5)) return;
       clearStack();
       if (gesture.card) {
+        if (hasOpenJournal(gesture.card.id)) return;
         if (openPaper?.mode === 'tree') foldPaper(false);
         beginCardDrag(gesture, gesture.start);
       } else {
@@ -1356,28 +1466,28 @@
     }
     if (gesture.mode === 'card') {
       if (gesture.journalCarry && Math.hypot(dx, dy) > 4) gesture.journalMoved = true;
+      for (const sample of event.getCoalescedEvents?.() ?? []) {
+        gesture.trail.push({ ...scenePoint(sample), time: sample.timeStamp });
+      }
+      gesture.trail.push({ ...pointer, time: event.timeStamp });
+      gesture.trail = gesture.trail.filter(sample => event.timeStamp - sample.time <= 140);
       moveHeld(pointer, performance.now());
     }
     else if (gesture.mode === 'pan') camera.set(camera.anchored(gesture.origin, pointer, gesture.pose.zoom));
   });
 
-  function endMove(released = false) {
+  function endMove(releaseTime) {
+    const released = releaseTime !== undefined;
     journalSlider.style.removeProperty('--journal-progress');
     if (gesture?.mode === 'card') {
       const { card } = gesture;
+      const now = performance.now();
       const releasedClear = !physics.covering(card.id).length;
+      const coast = released && releasedClear && (!gesture.journalCarry || gesture.journalMoved) && releaseVelocity(gesture, releaseTime);
       if (!gesture.raised && releasedClear) card.z = ++highest;
-      if ((releasedClear || gesture.raised) && !motion.matches) {
-        card.turn = { ...gesture.swing.release(), start: performance.now() };
-      }
-      if (gesture.raised) {
-        if (tableRenderer) {
-          card.landing = { from: gesture.elevation - card.depth, start: performance.now() };
-        } else {
-          gesture.elevation = 8 + (cards.length - 1) * .08;
-          moveHeld(gesture.point, performance.now());
-        }
-      }
+      const turn = (releasedClear || gesture.raised) && !motion.matches ? gesture.swing.release() : undefined;
+      card.turn = !coast && turn ? { ...turn, start: now } : undefined;
+      if (gesture.raised) card.landing = { from: gesture.elevation - card.depth, start: now };
       physics.end(card.id);
       if (released && (!gesture.journalCarry || gesture.journalMoved)) dropSalt(card, gesture.cardStart);
       else if (card.id === salt?.id && salt.state?.mode === 'pinned') moveSaltCard(card, salt.state.anchor);
@@ -1394,6 +1504,7 @@
           panel.element.inert = false;
         }
       }
+      if (coast) startThrow(card, coast, Number(nodes.get(card.id).dataset.elevation) - card.depth, turn, now);
       savePositions();
     }
     if (edgeFrame) cancelAnimationFrame(edgeFrame);
@@ -1410,7 +1521,7 @@
         ? beginOrbit(id, point, true) : { mode: 'wait-release' };
       return;
     }
-    endMove(event.type === 'pointerup');
+    endMove(event.type === 'pointerup' ? event.timeStamp : undefined);
     gesture = undefined;
     if (pointers.size === 1) {
       const [[id, point]] = pointers;
@@ -1552,7 +1663,8 @@
       event.preventDefault();
       const card = cards.find(item => item.id === event.target.dataset.card);
       if (card && openPaper?.mode !== 'tree') {
-        if (card.id === salt?.id && salt.state?.mode === 'pinned') return;
+        if (hasOpenJournal(card.id) || (card.id === salt?.id && salt.state?.mode === 'pinned')) return;
+        if (throwFlight?.card === card) stopThrow();
         physics.begin(card.id);
         physics.drag(card.id, card.x - step[0] / 4, card.y - step[1] / 4);
         if (!physics.covering(card.id).length) card.z = ++highest;

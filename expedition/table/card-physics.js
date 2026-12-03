@@ -34,7 +34,15 @@
     return depth;
   }
 
-  function create({ cards, onChange = () => {}, onSettled = () => {} }) {
+  function overlapsRect(card, rect) {
+    const offset = { x: rect.x + rect.width / 2 - card.x, y: rect.y + rect.height / 2 - card.y };
+    const cardAxes = axes(card.angle);
+    return [{ x: 1, y: 0 }, { x: 0, y: 1 }, ...cardAxes].every(axis =>
+      Math.abs(dot(offset, axis)) < footprintOn(axis, cardAxes)
+        + (rect.width * Math.abs(axis.x) + rect.height * Math.abs(axis.y)) / 2);
+  }
+
+  function create({ cards, fixed = () => false, onChange = () => {}, onSettled = () => {} }) {
     const moving = new Set();
     let held = null;
     let frame = null;
@@ -60,7 +68,7 @@
       let changed = false;
 
       for (const card of moving) {
-        if (!cards.includes(card) || Math.hypot(card.vx, card.vy) < restSpeed) {
+        if (!cards.includes(card) || fixed(card) || Math.hypot(card.vx, card.vy) < restSpeed) {
           card.vx = 0;
           card.vy = 0;
           moving.delete(card);
@@ -81,7 +89,7 @@
 
     function begin(id) {
       const card = cards.find(candidate => candidate.id === id);
-      if (!card) return false;
+      if (!card || fixed(card)) return false;
       if (held) end(held.card.id);
       const occluders = new Map();
       const cardAxes = axes(card.angle);
@@ -144,6 +152,8 @@
               continue;
             }
 
+            if (fixed(neighbor)) continue;
+
             const friction = Math.min(depth / 24, 1) * (tug + Math.min(speed * 0.04, 0.1));
             const displacement = travel * friction;
             neighbor.x += orientationX * displacement;
@@ -172,6 +182,12 @@
       return true;
     }
 
+    function stop(card) {
+      if (!moving.delete(card)) return;
+      card.vx = card.vy = 0;
+      finishIfStill();
+    }
+
     function cancel() {
       if (frame !== null) window.cancelAnimationFrame(frame);
       frame = null;
@@ -191,12 +207,12 @@
       awaitingSettle = false;
     }
 
-    return { begin, covering, drag, end, cancel, destroy: cancel };
+    return { begin, covering, drag, end, stop, cancel, destroy: cancel };
   }
 
   function overlaps(a, b) {
     return overlapDepth(a, b, axes(a.angle), axes(b.angle)) > 0;
   }
 
-  window.NomadTablePhysics = { create, overlaps };
+  window.NomadTablePhysics = { create, overlaps, overlapsRect };
 })();

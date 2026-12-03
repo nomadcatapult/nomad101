@@ -1,7 +1,6 @@
 #paper-layer {
   left: 0;
   top: 0;
-  transform: translateZ(var(--paper-elevation, 2.4px));
 }
 
 .table-paper {
@@ -13,6 +12,7 @@
   --paper-bg: #f5e9d5;
   position: absolute;
   z-index: 5;
+  transform: translateZ(var(--paper-elevation));
   box-sizing: border-box;
   color: var(--paper-ink);
   pointer-events: auto;
