@@ -51,8 +51,9 @@
     const template = document.createElement('template');
     template.innerHTML = window.NomadExpeditionReader(article, { base: '../../' });
     const content = template.content.querySelector('article');
-    content.setAttribute('aria-labelledby', 'table-paper-heading');
-    content.querySelector('h2').id = 'table-paper-heading';
+    content.setAttribute('aria-labelledby', `table-paper-heading-${article.id}`);
+    content.querySelector('h2').id = `table-paper-heading-${article.id}`;
+    content.querySelector('h2').dataset.paperHeading = '';
     for (const image of content.querySelectorAll('img[src^="../assets/"]')) {
       image.setAttribute('src', `../${image.getAttribute('src')}`);
       image.width = image.height = 508;
@@ -170,7 +171,7 @@
       <ul>${entries.map((entry) => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
 
     return `<header class="table-paper-branch-heading">
-      <h2 id="table-paper-heading" tabindex="-1">Ветвь растений</h2>
+      <h2 id="table-branch-heading-${escape(article.id)}" data-paper-heading tabindex="-1">Ветвь растений</h2>
       <p>${escape(article.title)}</p>
     </header>
     <ol class="table-paper-branch" aria-label="От порядка к виду">
@@ -200,7 +201,7 @@
     return { x, y, width: element.offsetWidth, height: element.offsetHeight };
   }
 
-  function open(layer, { article, mode, x, y, compact = false, articles = window.NOMAD_CONTENT?.articles ?? [],
+  function open(layer, { article, mode, x, y, compact = false, below = false, articles = window.NOMAD_CONTENT?.articles ?? [],
     onOpenArticle, onShowMap, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
@@ -208,12 +209,13 @@
     const branch = mode === 'tree';
     const stackBranch = branch && compact;
     const width = branch ? (stackBranch ? compactWidth : branchWidth) : articleWidth;
-    const top = stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight;
-    const left = stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13);
+    const top = below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight;
+    const left = below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13);
     const anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
     const paper = document.createElement('section');
     paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}`;
-    paper.setAttribute('aria-labelledby', 'table-paper-heading');
+    paper.dataset.paperCard = article.id;
+    paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
     paper.innerHTML = `<div class="table-paper-surface">
       <div class="table-paper-toolbar">

@@ -373,7 +373,43 @@
 .table-paper--article .reader-heading { padding: 2px 8px 6px; }
 .table-paper--article .reader-category { margin: 0 0 3px; font-size: 14px; }
 .table-paper--article .reader-names { margin: 2px 0 0; line-height: 1.1; }
-.table-paper--article #table-paper-heading { font-size: 35px; letter-spacing: -.035em; }
+.table-paper--article [data-paper-heading] { font-size: 35px; letter-spacing: -.035em; }
+
+.journal-slider {
+  position: absolute;
+  z-index: 151;
+  width: 150px;
+  height: 68px;
+  padding: 0 10px;
+  border: 1px solid #766240;
+  border-radius: 15px;
+  background: #f2e5c9 url('../../assets/design/card-3d/studio-stock.webp') center / 380px;
+  background-blend-mode: multiply;
+  box-shadow: inset 0 1px 1px #fff8e3, 1px 3px #a08760, 3px 6px 9px #362a2752;
+  color: #4c3b25;
+  font: 700 19px/1 Georgia, serif;
+  touch-action: none;
+  user-select: none;
+}
+.journal-slider::before {
+  position: absolute;
+  content: '';
+  bottom: 8px;
+  left: 10px;
+  right: 10px;
+  height: 3px;
+  background: #72582f7a;
+}
+.journal-slider::after {
+  position: absolute;
+  content: '';
+  bottom: 5px;
+  left: calc(10px + var(--journal-progress, 0) * 111px);
+  width: 19px;
+  height: 9px;
+  border-radius: 6px;
+  background: #7f5732;
+}
 
 .sheet-reading {
   min-height: 0;

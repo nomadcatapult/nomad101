@@ -5,14 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#25382e">
   <title>Стол коллекционера · Nomad101</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="table.css?v=polish1">
+  <link rel="icon" href="../../assets/design/app/icon-192.png">
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
+  <link rel="stylesheet" href="table.css?v=journal1">
   <link rel="stylesheet" href="materials.css?v=polish1">
   <link rel="stylesheet" href="glass-overlay.css?v=polish1">
   <link rel="stylesheet" href="camera-controls.css?v=polish1">
   <link rel="stylesheet" href="board-map.css">
   <link rel="stylesheet" href="vegetation.css">
-  <link rel="stylesheet" href="papers.css?v=mobile1">
+  <link rel="stylesheet" href="papers.css?v=journal1">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <script defer src="../../content.js"></script>
@@ -24,13 +26,13 @@
   <script defer src="../article-source.js"></script>
   <script defer src="board-map.js"></script>
   <script defer src="vegetation.js"></script>
-  <script defer src="papers.js?v=mobile1"></script>
+  <script defer src="papers.js?v=journal1"></script>
   <script defer src="card-physics.js"></script>
   <script defer src="drag-pose.js"></script>
   <script defer src="surface-orientation.js"></script>
   <script defer src="camera.js?v=polish1"></script>
   <script defer src="salt-table.js?v=polish1"></script>
-  <script defer src="table.js?v=polish1"></script>
+  <script defer src="table.js?v=journal1"></script>
 </head>
 <body>
   <header class="table-header">
@@ -56,7 +58,14 @@
         <div><dt>Вид сверху</dt><dd>Сбросить поворот и крен</dd></div>
         <div><dt>Потянуть пустое место</dt><dd>Передвинуть камеру</dd></div>
         <div><dt>Коснуться карточки</dt><dd>Показать действия</dd></div>
+        <div><dt>Журнал</dt><dd>Коснись исходной карточки. Проведи ползунок вправо для закрытия, дальше можно сразу тянуть карточку.</dd></div>
       </dl>
+    <section class="install-help" aria-labelledby="install-title">
+      <h3 id="install-title">На экран устройства</h3>
+      <p>Safari на iPhone: «Поделиться» → «На экран “Домой”» → «Открывать как веб‑приложение».</p>
+      <p>Chrome на Android: меню ⋮ → «Установить» или «Добавить на главный экран».</p>
+    </section>
+    <a href="../contacts/">Стенд «Контакты карточек» →</a>
   </dialog>
 
   <main id="table-viewport" tabindex="0" aria-label="Бесконечный стол с карточками и картой мира">
@@ -67,6 +76,7 @@
       <div id="card-layer"></div>
       <div id="paper-layer"></div>
       <div id="table-tabs" class="table-tabs" aria-label="Действия с карточкой" hidden></div>
+      <button type="button" class="journal-slider" data-journal-slider title="Проведи вправо или нажми Enter" aria-label="Свернуть журнал" hidden>Свернуть →</button>
     </div>
     <noscript>Для интерактивного стола включи JavaScript.</noscript>
   </main>

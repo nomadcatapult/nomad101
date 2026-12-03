@@ -63,6 +63,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gesture-help dd { color: #5a4c37; font-size: .75rem; margin-top: 2px; }
 .gesture-help a { display: inline-block; margin-top: 10px; color: #59442e; font-size: .8rem; text-underline-offset: 3px; }
 .gesture-help .touch-help { display: none; }
+.install-help { padding-block: 8px 0; }
+.install-help h3 { margin: 0; font-size: .82rem; }
+.install-help p { margin: 4px 0 0; font-size: .75rem; }
 
 .board-card {
   --ribbon: #3d5840;

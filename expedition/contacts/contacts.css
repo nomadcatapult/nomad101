@@ -1,0 +1,22 @@
+body { display: grid; grid-template-rows: auto minmax(170px, 1fr) auto; min-height: 100svh; height: 100dvh; background: #f3e7cc; }
+body > header { display: flex; align-items: center; gap: 16px; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 5px max(10px, env(safe-area-inset-left)); }
+header a { color: #345344; font-weight: 700; white-space: nowrap; }
+h1 { margin: 0; font: 700 clamp(1.12rem, 4vw, 1.55rem)/1.2 Georgia, serif; }
+#table-viewport { position: relative; inset: auto; background: #e2cea9; }
+.board-ground { box-shadow: inset 0 0 10px #8b6c38; }
+.pilot-card { cursor: grab; }
+.pilot-card[data-contact='held'] { cursor: grabbing; }
+.pilot-card[data-contact='air'] .board-card-face, .pilot-card[data-contact='held'] .board-card-face { box-shadow: 3px 26px 22px #382c1b75, 0 2.8px #866b40; }
+.pilot-stop { position: absolute; z-index: 4; box-sizing: border-box; border: 1px solid #816339; border-radius: 4px; background: repeating-linear-gradient(-5deg,#b59158 0 5px,#b4915b 5px 12px); box-shadow: 0 17px 0 #846336, 4px 20px 11px #422c1c66; pointer-events: none; }
+.pilot-tools { padding: 4px max(9px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(9px, env(safe-area-inset-left)); text-align: center; }
+.pilot-tools p { margin: 2px 0 5px; font-size: .8rem; }
+.pilot-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
+.pilot-buttons button { min-height: 42px; padding-inline: 8px; border: 1px solid #ae966c; border-radius: 4px; background: #fcf3dd; color: #293a2d; font-size: .78rem; font-weight: 650; }
+.pilot-buttons button[aria-pressed='true'] { background: #d9e1c1; border-color: #6c805e; }
+.pilot-friction { display: flex; justify-content: center; flex-wrap: wrap; gap: 5px 12px; }
+.pilot-friction label { display: flex; align-items: center; gap: 5px; }
+.pilot-friction input { max-width: 90px; }
+.pilot-tools summary, #contact-result { font-size: .78rem; }
+.pilot-tools summary { min-height: 28px; align-content: center; }
+#contact-result { display: block; min-height: 1.2em; }
+@media (max-height: 420px) { .pilot-tools p { display: none; } }
