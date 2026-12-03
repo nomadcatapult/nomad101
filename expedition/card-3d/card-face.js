@@ -4,6 +4,11 @@ const art = { x: 44, y: 120, width: 862, height: 953 };
 export const levelBounds = { x: .862, y: .031, width: .092, height: .039 };
 const ribbon = { x: art.x, y: 47, width: levelBounds.x * width - art.x - 10, height: 59 };
 const artCorners = [27, 27, 3, 3];
+const identificationTop = art.y + art.height + 36;
+const identificationBottom = 1411;
+const identificationRule = 1429;
+const identificationLeft = art.x + 6;
+const identificationWidth = art.width - 22;
 const normalise = (box) => ({ x: box.x / width, y: box.y / height, width: box.width / width, height: box.height / height });
 export const cardArtBounds = normalise(art);
 export const cardRibbonBounds = normalise(ribbon);
@@ -163,44 +168,124 @@ function drawRibbon(ctx, category, strongPrint) {
   ctx.fillText(category.label.toLocaleUpperCase('ru'), ribbon.x + 18, ribbon.y + ribbon.height / 2 + .5, ribbon.width - 36);
 }
 
-function titleLines(ctx, text, family) {
-  const words = text.trim().split(/\s+/u);
-  const available = art.width - 13;
-  for (let size = 106; size >= 62; size -= 2) {
-    ctx.font = `550 ${size}px ${family}`;
-    if (ctx.measureText(text).width <= available) return { lines: [text], size };
-    for (let index = 1; index < words.length; index += 1) {
-      const first = words.slice(0, index).join(' ');
-      const second = words.slice(index).join(' ');
-      if (Math.max(ctx.measureText(first).width, ctx.measureText(second).width) <= available) {
-        return { lines: [first, second], size };
-      }
-    }
-  }
-  return { lines: [text], size: 62 };
+function inkMetrics(ctx, text, size) {
+  const metrics = ctx.measureText(text);
+  const offset = Math.max(0, metrics.actualBoundingBoxLeft || 0);
+  return {
+    offset, width: offset + Math.max(metrics.width, metrics.actualBoundingBoxRight || 0),
+    ascent: Number.isFinite(metrics.actualBoundingBoxAscent) ? Math.max(0, metrics.actualBoundingBoxAscent) : size * .8,
+    descent: Number.isFinite(metrics.actualBoundingBoxDescent) ? Math.max(0, metrics.actualBoundingBoxDescent) : size * .2,
+  };
 }
 
-function drawIdentification(ctx, title, latin, nameLines, family) {
-  const { lines, size } = titleLines(ctx, title, family);
-  ctx.font = `550 ${size}px ${family}`;
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#302b25';
-  const lineHeight = size * .94;
-  const firstBaseline = lines.length > 1 ? 1191 : 1237;
-  lines.forEach((line, index) => ctx.fillText(line, art.x + 3, firstBaseline + index * lineHeight, art.width - 13));
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 
-  if (latin) {
-    ctx.font = `italic ${nameLines.length ? 47 : 63}px Georgia, serif`;
-    ctx.fillStyle = '#4b443a';
-    ctx.fillText(latin, art.x + 6, nameLines.length ? 1300 : 1383, art.width - 127);
+function ellipsised(ctx, text, size) {
+  if (inkMetrics(ctx, text, size).width <= identificationWidth) return text;
+  const characters = graphemes ? [...graphemes.segment(text)].map(item => item.segment) : [...text];
+  let low = 0;
+  let high = characters.length;
+  while (low + 1 < high) {
+    const length = (low + high) >> 1;
+    const next = characters.slice(0, length).join('').trimEnd() + '…';
+    if (inkMetrics(ctx, next, size).width <= identificationWidth) low = length;
+    else high = length;
   }
-  ctx.fillStyle = '#544b3d';
-  ctx.font = '43px system-ui, sans-serif';
-  nameLines.forEach((name, index) => ctx.fillText(name, art.x + 6, (latin ? 1351 : 1300) + index * 46, art.width - 35));
+  return characters.slice(0, low).join('').trimEnd() + '…';
+}
+
+function textRun(ctx, text, kind, font, size) {
+  ctx.font = font;
+  return {text, kind, font, ...inkMetrics(ctx, text, size)};
+}
+
+function titleRuns(ctx, words, family, size, allowTruncation = false) {
+  if (!words.length) return [];
+  const font = `550 ${size}px ${family}`;
+  const run = text => textRun(ctx, text, 'title', font, size);
+  const single = run(words.join(' '));
+  if (single.width <= identificationWidth) return [single];
+
+  let split;
+  let maxWidth = Infinity;
+  for (let index = 1; index < words.length; index++) {
+    const first = run(words.slice(0, index).join(' '));
+    const second = run(words.slice(index).join(' '));
+    const candidateWidth = Math.max(first.width, second.width);
+    if (candidateWidth <= identificationWidth && candidateWidth < maxWidth) {
+      maxWidth = candidateWidth;
+      split = [first, second];
+    }
+  }
+  if (split || !allowTruncation) return split;
+  if (words.length === 1) return [run(ellipsised(ctx, single.text, size))];
+
+  let separator = 1;
+  while (separator < words.length - 1 && run(words.slice(0, separator + 1).join(' ')).width <= identificationWidth) separator++;
+  return [run(ellipsised(ctx, words.slice(0, separator).join(' '), size)), run(ellipsised(ctx, words.slice(separator).join(' '), size))];
+}
+
+export function layoutIdentification(ctx, { title, latin, nameLines = [], upright = false }, family) {
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const words = String(title ?? '').trim().split(/\s+/u).filter(Boolean);
+  const labels = nameLines.map(label => String(label ?? '').trim()).filter(Boolean).slice(0, 2);
+  const descriptors = [];
+  function addDescriptor(text, kind, initial, minimum, fontFor) {
+    if (!text) return;
+    let size = initial;
+    let run = textRun(ctx, text, kind, fontFor(size), size);
+    while (run.width > identificationWidth && size > minimum) {
+      size -= 1;
+      run = textRun(ctx, text, kind, fontFor(size), size);
+    }
+    if (run.width > identificationWidth) run = textRun(ctx, ellipsised(ctx, text, size), kind, fontFor(size), size);
+    descriptors.push(run);
+  }
+  const scientific = String(latin ?? '').trim();
+  addDescriptor(scientific, 'scientific', labels.length ? 47 : 63, 37,
+    size => `${upright ? '' : 'italic '}${size}px Georgia, serif`);
+  for (const label of labels) addDescriptor(label, 'language', 43, 35, size => `${size}px system-ui, sans-serif`);
+
+  const gap = (run, previous) => previous ? (previous.kind === 'title' && run.kind !== 'title' ? 16 : 10) : 0;
+  const occupied = runs => runs.reduce((total, run, i) => total + gap(run, runs[i - 1]) + run.ascent + run.descent, 0);
+  const budget = identificationBottom - identificationTop;
+  let runs;
+  for (let size = 106; size >= 62; size -= 2) {
+    const heading = titleRuns(ctx, words, family, size);
+    if (!heading) continue;
+    const candidate = [...heading, ...descriptors];
+    if (occupied(candidate) <= budget) { runs = candidate; break; }
+  }
+  // If a literal token still exceeds the physical print area, keep the title
+  // readable with an ellipsis instead of narrowing the letters horizontally.
+  for (let size = 62; !runs && size >= 36; size -= 2) {
+    const candidate = [...titleRuns(ctx, words, family, size, true), ...descriptors];
+    if (occupied(candidate) <= budget) runs = candidate;
+  }
+  if (!runs) runs = descriptors;
+
+  let top = identificationTop + Math.max(0, budget - occupied(runs)) * .22;
+  return runs.map((run, index) => {
+    top += gap(run, runs[index - 1]);
+    const bottom = top + run.ascent + run.descent;
+    const position = {...run, x:identificationLeft + run.offset, y:top + run.ascent, top, bottom};
+    top = bottom;
+    return position;
+  });
+}
+
+function drawIdentification(ctx, labels, family) {
+  const colors = {title:'#302b25', scientific:'#4b443a', language:'#544b3d'};
+  for (const run of layoutIdentification(ctx, labels, family)) {
+    ctx.font = run.font;
+    ctx.fillStyle = colors[run.kind];
+    ctx.fillText(run.text, run.x, run.y);
+  }
   ctx.fillStyle = '#6d63558f';
-  ctx.fillRect(art.x, 1429, art.width, 2);
+  ctx.fillRect(art.x, identificationRule, art.width, 2);
   ctx.fillStyle = '#fffaf098';
-  ctx.fillRect(art.x, 1431, art.width, 2);
+  ctx.fillRect(art.x, identificationRule + 2, art.width, 2);
 }
 
 function drawLevel(ctx, level, strongPrint) {
@@ -274,7 +359,8 @@ export async function makeCardPrint(THREE, { title, latin, category, categoryLab
   drawStock(context, grain.stock);
   drawRibbon(context, categoryLabel ? {...style, label:categoryLabel} : style, strongPrint);
   drawCover(context, image);
-  drawIdentification(context, String(title ?? ''), latin, nameLines, oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif');
+  drawIdentification(context, {title, latin, nameLines, upright:category === 'substance'},
+    oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif');
   drawLevel(context, level, strongPrint);
 
   const color = new THREE.CanvasTexture(surface);

@@ -497,8 +497,13 @@
     button.dataset.card = id;
     button.dataset.kind = article.type;
     button.setAttribute('aria-pressed', 'false');
+    const title = displayTitle(article);
+    const scientific = secondaryName(article);
+    button.setAttribute('aria-label', [title, scientific].filter(Boolean).join(', '));
     button.innerHTML = `<span class="board-card-face"><span class="board-card-ribbon">${labelFor(article.type)}<span data-known aria-label="${escape(t('table.saved'))}"${mine(id) ? '' : ' hidden'}>◆</span></span>
-      <span class="card-illustration"><img src="${thumb(id)}" alt="" draggable="false"></span><span class="board-card-identity"><span class="board-card-title">${escape(displayTitle(article))}${article.formula ? `<small class="board-card-formula">${escape(article.formula)}</small>` : ''}</span></span></span>`;
+      <span class="card-illustration"><img src="${thumb(id)}" alt="" draggable="false"></span><span class="board-card-identity">
+      <span class="board-card-title" title="${escape(title)}">${escape(title)}</span>
+      ${scientific ? `<small class="board-card-scientific" title="${escape(scientific)}">${escape(scientific)}</small>` : ''}</span></span>`;
     const identity = $('.board-card-title', button).parentElement;
     for (const {code, name} of printedNames.get(id)) {
       const line = document.createElement('small');
@@ -507,7 +512,7 @@
       line.textContent = name;
       identity.append(line);
     }
-    if (printedNames.get(id).length) identity.classList.add('has-card-translation');
+    button.style.setProperty('--card-ident-lines', printedNames.get(id).length + Number(Boolean(scientific)));
     cardLayer.append(button);
     nodes.set(id, button);
     return card;
@@ -876,7 +881,8 @@
         models.push({
           id: card.id, x: card.x, y: card.y, angle: card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
           scale:visualScale,
-          selected: active, held, dim: paperFocusActive && !active, category: article.type,
+          selected: active, held, dynamic:held || Boolean(card.landing) || throwFlight?.card === card,
+          dim: paperFocusActive && !active, category: article.type,
           level: ['learned', 'verified'].includes(seen[card.id]) ? 1 : 0,
           title: displayTitle(article), latin: secondaryName(article), categoryLabel: labelFor(article.type),
           nameLines: printedNames.get(card.id).map(({name}) => name),

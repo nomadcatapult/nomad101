@@ -1,5 +1,5 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=locale1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=ink-budget1';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
@@ -141,9 +141,31 @@ export async function makeTableRenderer({
   let renderWidth = 0;
   let renderHeight = 0;
   let renderRatio = 0;
+  let previousPose;
+  let detailAfter = 0;
+  let detailTimer;
 
   function invalidate() {
     if (!frame && !dead) frame = requestAnimationFrame(render);
+  }
+
+  function frameRatio(width, height, pose, now) {
+    const compact = width <= 660;
+    const zoomShowsPrint = pose.zoom >= .6 && pose.zoom <= 1.55;
+    const usable = compact && devicePixelRatio > 1.3 && zoomShowsPrint;
+    const moving = pose !== previousPose || camera.flying || collectionBook?.animating
+      || activePaper?.progress > .001 && activePaper.progress < .999
+      || [...cards.values()].some(entry => entry.snapshot.dynamic);
+    previousPose = pose;
+    if (moving) detailAfter = now + 220;
+    const pending = usable && now < detailAfter;
+    if (pending && !detailTimer) {
+      detailTimer = setTimeout(() => { detailTimer = undefined; invalidate(); }, Math.ceil(detailAfter - now + 5));
+    }
+    const sharpen = usable && !pending && [...cards.values()].some(entry => cardOnScreen(entry, width, height));
+    const limit = compact ? sharpen ? 1.72 : 1.3 : 1.65;
+    const pixels = sharpen ? 980000 : 2700000;
+    return Math.min(limit, Math.max(compact ? 1.15 : 1.2, devicePixelRatio), Math.sqrt(pixels / (width * height)));
   }
 
   function anchorFloor() {
@@ -580,8 +602,7 @@ export async function makeTableRenderer({
     }
     if (!presented && waiting) return;
     const compact = width <= 660;
-    const preferred = Math.max(compact ? 1.15 : 1.2, Math.min(devicePixelRatio, compact ? 1.3 : 1.65));
-    const ratio = Math.min(preferred, Math.sqrt(2700000 / (width * height)));
+    const ratio = frameRatio(width, height, pose, now);
     if (width !== renderWidth || height !== renderHeight || ratio !== renderRatio) {
       renderWidth = width;
       renderHeight = height;
@@ -668,6 +689,7 @@ export async function makeTableRenderer({
     if (dead) return;
     dead = true;
     if (frame) cancelAnimationFrame(frame);
+    clearTimeout(detailTimer);
     resize.disconnect();
     window.removeEventListener('resize', invalidate);
     reduceMotion.removeEventListener('change', invalidate);
