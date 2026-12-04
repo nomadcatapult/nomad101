@@ -34,7 +34,7 @@
   }
 
   function mount(element, {onAmed, onUpdate} = {}) {
-    const {x, y, width, height, elevation, printWidth, printHeight, originX, originY, xScale, yScale, frame, amed} = layout;
+    const {x, y, width, height, bottom, elevation, stockInset, printWidth, printHeight, originX, originY, xScale, yScale, frame, amed} = layout;
     const point = {x:originX + amed.x * xScale, y:originY + amed.y * yScale};
     const worldX = width / printWidth;
     const worldY = height / printHeight;
@@ -43,6 +43,17 @@
     element.dataset.tiles = '0';
     Object.assign(element.style, {left:`${x}px`, top:`${y}px`, width:`${width}px`, height:`${height}px`,
       transform:`translateZ(${elevation}px)`});
+    element.style.setProperty('--map-stock-depth', `${elevation - bottom}px`);
+    element.style.setProperty('--map-stock-inset', `${stockInset}px`);
+
+    const edges = document.createElement('div');
+    edges.className = 'board-map-edges';
+    edges.setAttribute('aria-hidden', 'true');
+    for (const side of ['top','right','bottom','left']) {
+      const edge = document.createElement('span');
+      edge.className = `board-map-edge-${side}`;
+      edges.append(edge);
+    }
 
     const print = new Image();
     print.src = printURL;
@@ -74,7 +85,7 @@
     note.canvas.style.left = pin.style.left;
     note.canvas.style.top = pin.style.top;
     note.canvas.hidden = true;
-    element.replaceChildren(print, tiles.element, ink, closeInk, lettering.canvas, note.canvas, pin);
+    element.replaceChildren(edges, print, tiles.element, ink, closeInk, lettering.canvas, note.canvas, pin);
     const patterns = Object.fromEntries(layerKeys.map(layer => [layer, markHatch(closeInk.getContext('2d'), inks[layer], layer === 'native')]));
     const layers = {native:true, introduced:true};
     let article;
@@ -232,18 +243,18 @@
     const context = canvas.getContext('2d');
     context.scale(canvas.width / printWidth, canvas.height / printHeight);
 
-    context.fillStyle = '#504b3c';
-    context.strokeStyle = '#5a54447a';
-    context.lineWidth = .26;
-    context.font = '600 6.1px Arial, sans-serif';
+    context.fillStyle = 'rgba(80, 75, 60, .68)';
+    context.strokeStyle = 'rgba(90, 84, 68, .44)';
+    context.lineWidth = .22;
+    context.font = '400 4.75px Arial, sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'bottom';
     context.beginPath();
     for (let longitude = -150; longitude <= 150; longitude += 30) {
       const x = originX + longitude * xScale;
       const sign = longitude < 0 ? '−' : longitude > 0 ? '+' : '';
-      context.fillText(`${sign}${Math.abs(longitude)}°`, x, frame.top - .85);
-      patches.push([x-10, 0, x+10, frame.top+.55]);
+      context.fillText(`${sign}${Math.abs(longitude)}°`, x, frame.top - 1.2);
+      patches.push([x-8, 1.25, x+8, frame.top+.72]);
       context.moveTo(x, frame.top - .74);
       context.lineTo(x, frame.top + .55);
     }
@@ -252,8 +263,8 @@
     for (let latitude = -60; latitude <= 60; latitude += 30) {
       const y = originY - latitude * yScale;
       const sign = latitude < 0 ? '−' : latitude > 0 ? '+' : '';
-      context.fillText(`${sign}${Math.abs(latitude)}°`, frame.left - 1.25, y, frame.left - 2.25);
-      patches.push([0, y-4, frame.left+1, y+4]);
+      context.fillText(`${sign}${Math.abs(latitude)}°`, frame.left - 1.4, y, frame.left - 3.3);
+      patches.push([1.5, y-3.5, frame.left+1, y+3.5]);
       context.moveTo(frame.left - .93, y);
       context.lineTo(frame.left + .55, y);
     }

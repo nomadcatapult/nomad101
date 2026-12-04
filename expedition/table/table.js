@@ -35,7 +35,7 @@
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const mapRect = window.NomadMapLayout;
   const mapStation = { ...mapRect, y:mapRect.y - 145, height:mapRect.height + 360 };
-  const periodicRect = {x:1440, y:1290, width:1620, height:920, elevation:1.45, angle:-3};
+  const periodicRect = {x:1440, y:1290, width:1620, height:920, bottom:.10, elevation:7.10, angle:-3};
   const periodicStation = {x:1384, y:periodicRect.y - 60, width:1996, height:1040};
   const originalDesk = { x: -535, y: -278, width: 1077, height: 544 };
   const phoneDesk = { x: -301, y: -212, width: 545, height: 440 };
@@ -199,7 +199,9 @@
   });
   const mapSupport = { ...contactSurface(mapRect, 'map'), walkable: true };
   const periodicSupport = { ...contactSurface(periodicRect, 'periodic'), walkable:true };
+  let activeSpecimen;
   const periodic = window.NomadPeriodicBoard.create({world, rect:periodicRect, t,
+    specimens:window.NomadElementSpecimens.catalog(t), onSpecimen:showElementSpecimen,
     onBack:() => navigation.go({card:sodiumChloride})});
   let periodicVisible = false;
   let periodicData;
@@ -1376,6 +1378,20 @@
     periodicData ??= window.NomadExpeditionArticle.load(sodiumChloride).then(article => {
       periodic.setElements(article.elements);
     }).catch(() => { periodicData = undefined; });
+  }
+
+  function showElementSpecimen(sample, anchor) {
+    activeSpecimen = sample && anchor ? {model:sample.model, ...anchor} : undefined;
+    tableRenderer?.setElementSpecimen(activeSpecimen);
+    if (!activeSpecimen) return;
+    const frame = visibleFrame();
+    const point = camera.toScreen(anchor, anchor.z);
+    const margin = Math.min(85, Math.ceil(103 * camera.pose.zoom), frame.width / 3, frame.height / 3);
+    const x = clamp(point.x, frame.x + margin, frame.x + frame.width - margin);
+    const y = clamp(point.y, frame.y + margin, frame.y + frame.height - margin);
+    if (Math.hypot(x - point.x, y - point.y) > 2) {
+      camera.fly(camera.anchored(camera.toWorld(point), {x,y}, camera.pose.zoom), 220, false);
+    }
   }
 
   function select(card, focus = false) {
@@ -2593,7 +2609,7 @@
   if (awaitingWebGL()) {
     collectionBook.expectRenderer(true);
     window.addEventListener('nomad-table-startup-timeout', restoreFlatTable, {once: true});
-    import('./table-render.js?v=table-stations1').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=paper-specimens1').then(async ({ makeTableRenderer }) => {
       if (!awaitingWebGL()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, map, mapRect, periodicRect, onUnavailable: restoreFlatTable,
@@ -2612,6 +2628,7 @@
       });
       if (!awaitingWebGL()) { renderer.destroy(); return; }
       tableRenderer = renderer;
+      renderer.setElementSpecimen(activeSpecimen);
       salt?.render();
       drawCards();
       updateDock();

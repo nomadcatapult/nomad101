@@ -15,12 +15,21 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     invalidate();
   }
   print.decode().then(prepareTexture).catch(() => {});
-  const side = new THREE.MeshBasicMaterial({color:0xbbaa81});
+  const side = new THREE.MeshBasicMaterial({color:0xc4ad83, toneMapped:false});
   const face = new THREE.MeshBasicMaterial({map:texture, alphaTest:.42, toneMapped:false});
-  const paper = new THREE.Mesh(new THREE.BoxGeometry(rect.width, rect.height, rect.elevation),
-    [side, side, side, side, face, side]);
-  paper.position.z = rect.elevation / 2;
-  group.add(paper);
+  const thickness = rect.elevation - rect.bottom;
+  const mapGeometry = new THREE.PlaneGeometry(rect.width, rect.height);
+  const top = new THREE.Mesh(mapGeometry, face);
+  top.position.z = rect.elevation;
+  // Set the stock inside the few transparent pixels around the scanned cut.
+  const stockGeometry = new THREE.BoxGeometry(rect.width - rect.stockInset * 2, rect.height - rect.stockInset * 2, thickness);
+  const topSide = stockGeometry.groups[4];
+  const indices = stockGeometry.index.array;
+  stockGeometry.setIndex([...indices.slice(0, topSide.start), ...indices.slice(topSide.start + topSide.count)]);
+  stockGeometry.clearGroups();
+  const stock = new THREE.Mesh(stockGeometry, side);
+  stock.position.z = rect.bottom + thickness / 2;
+  group.add(top, stock);
 
   // The paper's contact shadow is a static decal. It needs no shadow-map pass.
   const contactShade = makeContactShade(rect);
@@ -41,7 +50,6 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     return map;
   }
 
-  const mapGeometry = new THREE.PlaneGeometry(rect.width, rect.height);
   function inkPlane(canvas, offset, order) {
     const mesh = new THREE.Mesh(mapGeometry,
       new THREE.MeshBasicMaterial({map:createInkTexture(canvas), transparent:true, depthWrite:false, toneMapped:false}));
@@ -148,7 +156,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     },
     dispose() {
       disposed = true;
-      paper.geometry.dispose();
+      stockGeometry.dispose();
       mapGeometry.dispose();
       tileGeometry.dispose();
       label.geometry.dispose();

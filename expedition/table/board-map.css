@@ -1,7 +1,44 @@
 #map-sheet {
   background: transparent;
   box-shadow: -4px 7px 15px #4a321e55;
+  transform-style: preserve-3d;
 }
+
+.board-map-edges {
+  position: absolute;
+  inset: var(--map-stock-inset);
+  pointer-events: none;
+  transform-style: preserve-3d;
+}
+
+.board-map-edges span {
+  position: absolute;
+  transform-origin: top left;
+}
+
+.board-map-edge-top,
+.board-map-edge-bottom {
+  left: 0;
+  width: 100%;
+  height: var(--map-stock-depth);
+  background: linear-gradient(#d1bb91, #b49a70);
+  transform: rotateX(-90deg);
+}
+
+.board-map-edge-top { top: 0; }
+.board-map-edge-bottom { top: 100%; }
+
+.board-map-edge-left,
+.board-map-edge-right {
+  top: 0;
+  width: var(--map-stock-depth);
+  height: 100%;
+  background: linear-gradient(90deg, #d1bb91, #b49a70);
+  transform: rotateY(90deg);
+}
+
+.board-map-edge-left { left: 0; }
+.board-map-edge-right { left: 100%; }
 
 .board-map-print,
 .board-map-detail,
@@ -24,6 +61,7 @@
 .board-map-note { pointer-events: none; }
 
 .has-table-webgl #map-sheet { background: transparent; box-shadow: none; }
+.has-table-webgl .board-map-edges { display: none; }
 .has-table-webgl :is(.board-map-print, .board-map-detail, .board-map-lettering, .board-map-tiles, .board-map-note) { visibility: hidden; }
 
 .board-map-pin {

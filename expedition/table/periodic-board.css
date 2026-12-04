@@ -4,6 +4,7 @@
   --periodic-rule: #8e7d5c;
   position: absolute;
   transform-origin: center;
+  transform-style: preserve-3d;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 13px;
@@ -12,13 +13,52 @@
   border-radius: 10px 15px 11px 13px;
   background: linear-gradient(158deg, #fff7df80, #d6bc8854), url('../../assets/design/paper-fiber.webp') 30% 46% / 720px 720px repeat #f3e6c6;
   background-blend-mode: normal, multiply;
-  box-shadow: inset 0 0 0 3px #fff3d481, inset 0 0 0 7px #9a805735,
-    0 4px 0 #a88b60, 3px 6px 0 #96794e98, 5px 12px 14px #50381850, 9px 24px 37px #50381839;
+  box-shadow: inset 0 0 0 3px #fff3d481, inset 0 0 0 7px #9a805735;
   color: var(--periodic-ink);
   font-family: Georgia, serif;
   pointer-events: none;
   user-select: none;
 }
+
+.periodic-board::before {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: #59402238;
+  box-shadow: 1px 4px 5px #48301c5e, 6px 13px 23px #57401f48, 11px 21px 34px #573a2a27;
+  transform: translateZ(calc(-1 * var(--periodic-depth)));
+  pointer-events: none;
+  content: '';
+}
+
+.periodic-board-edge {
+  position: absolute;
+  transform-origin: top left;
+  background-image: repeating-linear-gradient(var(--periodic-grain-axis), #60442b41 0 1px, #e4c99521 1px 3px);
+  pointer-events: none;
+}
+
+.periodic-board-edge:is([data-side='top'], [data-side='bottom']) {
+  --periodic-grain-axis: to bottom;
+  left: -2px;
+  width: calc(100% + 4px);
+  height: var(--periodic-depth);
+  transform: rotateX(-90deg);
+}
+
+.periodic-board-edge[data-side='top'] { top: -2px; background-color: #cbb38c; }
+.periodic-board-edge[data-side='bottom'] { top: calc(100% + 2px); background-color: #aa8c5f; }
+
+.periodic-board-edge:is([data-side='left'], [data-side='right']) {
+  --periodic-grain-axis: to right;
+  top: -2px;
+  width: var(--periodic-depth);
+  height: calc(100% + 4px);
+  transform: rotateY(90deg);
+}
+
+.periodic-board-edge[data-side='left'] { left: -2px; background-color: #c1a476; }
+.periodic-board-edge[data-side='right'] { left: calc(100% + 2px); background-color: #947952; }
 
 .periodic-board-header {
   display: flex;
@@ -110,6 +150,7 @@
 }
 
 .periodic-board-cell[data-periodic-element='Cl'] { border-color: #6a607a; background: #e5dbea; color: #39304c; }
+.periodic-board-cell[data-periodic-element='Hg'] { border-color: #667686; background: #dce4e7; color: #263d50; }
 .periodic-board-cell[data-periodic-element] .periodic-board-symbol { font-size: 42px; }
 .periodic-board-cell[aria-pressed='true'] { outline: 3px solid currentColor; outline-offset: -4px; }
 .periodic-board button:focus-visible { outline: 4px solid #934727; outline-offset: 2px; }
@@ -124,5 +165,46 @@
 
 .periodic-board-fact[data-element='Na'] { border-color: #649075; background: #c1ce9d2b; }
 .periodic-board-fact[data-element='Cl'] { border-color: #8a7396; background: #bcafd82e; }
+.periodic-board-fact[data-element='Hg'] { border-color: #788e9d; background: #afc4d039; }
 .periodic-board-fact h3 { margin: 0 0 4px; font-size: 33px; line-height: 1.02; }
 .periodic-board-fact p { margin: 0; font: 500 21px/1.19 'Segoe UI', sans-serif; }
+.periodic-board-fact .periodic-board-fact-hint { margin-block-start: 5px; color: #635c47; font-size: 19px; }
+
+.periodic-board-specimen {
+  position: absolute;
+  top: calc(100% + 40px);
+  left: 32px;
+  display: flex;
+  align-items: center;
+  gap: 31px;
+  width: 747px;
+  min-height: 238px;
+  margin: 0;
+  padding: 18px;
+  border: 2px solid #9f8965;
+  border-radius: 8px 10px 9px 8px;
+  background: url('../../assets/design/paper-fiber.webp') 30% 46% / 720px 720px repeat #f6ead0;
+  background-blend-mode: multiply;
+  box-shadow: inset 0 0 0 3px #fff5df82, 0 3px 0 #a48b61, 3px 8px 10px #50381845;
+  pointer-events: none;
+}
+
+.periodic-board-specimen-image {
+  flex: 0 0 270px;
+  width: 270px;
+  height: 198px;
+  border: 1px solid #9f8965;
+  border-radius: 4px;
+  background: #eae2c9;
+  object-fit: contain;
+}
+
+.periodic-board-specimen-caption {
+  display: grid;
+  gap: 8px;
+  color: var(--periodic-muted);
+  font: 500 27px/1.16 'Segoe UI', sans-serif;
+}
+
+.periodic-board-specimen-caption strong { color: var(--periodic-ink); font: 700 43px/1.07 Georgia, serif; }
+.periodic-board-specimen-phase { color: var(--periodic-ink); }

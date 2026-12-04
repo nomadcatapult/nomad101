@@ -6,8 +6,9 @@ import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
-import { createMapPaper } from './board-map-3d.js?v=world-map-journal';
+import { createMapPaper } from './board-map-3d.js?v=paper-specimens1';
 import { createStationProps } from './station-props.js';
+import { createElementSpecimen } from './element-specimen-3d.js';
 import './surface-orientation.js';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
@@ -106,6 +107,8 @@ export async function makeTableRenderer({
   scene.add(mapPaper.group);
   const props = createStationProps(THREE, {mapRect, periodicRect});
   scene.add(props.group);
+  const specimen = createElementSpecimen(THREE);
+  scene.add(specimen.group);
   const vegetation = createVegetation3D(THREE);
   const salt = createSaltScene();
   const wood = woodRect && makeWoodBoard(THREE, woodRect);
@@ -115,6 +118,7 @@ export async function makeTableRenderer({
   let activePaper;
   let activeSalt;
   let activeNacl;
+  let activeSpecimen;
   let nacl;
   let collectionBook;
   let renderedBook;
@@ -221,6 +225,14 @@ export async function makeTableRenderer({
       scene.add(nacl.group);
     }
     nacl?.set(snapshot);
+    shadowsDirty = true;
+    invalidate();
+  }
+
+  function setElementSpecimen(snapshot) {
+    if (snapshot === activeSpecimen) return;
+    activeSpecimen = snapshot;
+    specimen.set(snapshot);
     shadowsDirty = true;
     invalidate();
   }
@@ -550,6 +562,7 @@ export async function makeTableRenderer({
       }
     }
     if (activeNacl) includeRect(activeNacl, activeNacl.elevation);
+    if (activeSpecimen) includeRect({x:activeSpecimen.x - 92,y:activeSpecimen.y - 70,width:184,height:140}, 60);
     for (const object of props.group.children) {
       if (object.visible) includeRect(object.userData.worldBounds, object.userData.worldBounds.elevation);
     }
@@ -741,6 +754,7 @@ export async function makeTableRenderer({
     overviewStock.dispose();
     mapPaper.dispose();
     props.dispose();
+    specimen.dispose();
     vegetation.dispose();
     salt.dispose();
     wood?.dispose();
@@ -752,5 +766,5 @@ export async function makeTableRenderer({
   }
 
   canvas.addEventListener('webglcontextlost', contextLost);
-  return {update, invalidate, setPaper, setNaclLattice, setCollectionBook, pickTab, setSalt, pickSalt, destroy};
+  return {update, invalidate, setPaper, setNaclLattice, setElementSpecimen, setCollectionBook, pickTab, setSalt, pickSalt, destroy};
 }
