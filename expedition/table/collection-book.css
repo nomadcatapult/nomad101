@@ -4,6 +4,7 @@
   transform: translateZ(var(--book-elevation, 20px));
   transform-style: preserve-3d;
   color: #332d1e;
+  --book-cover-shadow: calc(53px * var(--table-light-shadow-x, -.49)) calc(53px * var(--table-light-shadow-y, .52)) 24px #261e1b42;
   pointer-events: none;
 }
 .collection-book button, .collection-book-pocket { pointer-events: auto; }
@@ -18,10 +19,10 @@
   border: 3px solid #272c21;
   border-radius: 18px;
   background: #444733 url('collection-book-assets/cover.webp') center / 100% 100% no-repeat;
-  box-shadow: inset 0 0 0 3px #a5967270, 0 14px 0 #a79168, 0 20px 1px #343425, 7px 31px 24px #261e1b5c;
+  box-shadow: inset 0 0 0 3px #a5967270, 0 14px 0 #a79168, 0 20px 1px #343425, var(--book-cover-shadow);
   transform: translateZ(var(--book-cover-rise, 0px));
 }
-.collection-book-cover:hover { box-shadow: inset 0 0 0 4px #cfab6d, 0 14px 0 #a79168, 0 20px 1px #343425, 7px 31px 24px #261e1b5c; }
+.collection-book-cover:hover { box-shadow: inset 0 0 0 4px #cfab6d, 0 14px 0 #a79168, 0 20px 1px #343425, var(--book-cover-shadow); }
 .collection-book-spread, .collection-book-stock {
   position: absolute;
   inset: 0;
@@ -35,7 +36,7 @@
     url('../../assets/design/paper-fiber.webp') repeat,
     #eee0be;
   background-blend-mode: normal, multiply, normal;
-  box-shadow: inset 0 0 0 4px #d6b27d, 0 9px 0 #b8a177, 0 17px 0 #524033, 6px 24px 21px #35251c59;
+  box-shadow: inset 0 0 0 4px #d6b27d, 0 9px 0 #b8a177, 0 17px 0 #524033, var(--book-cover-shadow);
 }
 .collection-book[data-webgl="true"] .collection-book-cover {
   border-color: transparent;
@@ -57,7 +58,7 @@
   inset: -3px;
   border: 3px solid #494332;
   border-radius: 18px;
-  box-shadow: 0 6px 0 #a89470, 0 10px 8px #46392b70;
+  box-shadow: 0 6px 0 #a89470, 0 0 8px #46392b55;
   backface-visibility: hidden;
   content: '';
 }
@@ -103,6 +104,7 @@
 }
 .collection-book[data-webgl="true"] .collection-book-pocket { border-color: transparent; background: transparent; box-shadow:none; }
 .collection-book[data-webgl="true"] .collection-book-pocket::after { display:none; }
+.collection-book .collection-book-pocket:disabled { pointer-events: none; }
 .collection-book .collection-book-pocket[data-placeable] {
   border-color: #526a46;
   background: #b9d19630;
@@ -135,6 +137,26 @@
   min-height: 0;
   border-radius: 2px;
   object-fit: cover;
+}
+.collection-book-pocket[data-card-on-desk] .collection-book-print {
+  background: #cfc7b6;
+  box-shadow: inset 0 0 0 1px #a59d8c;
+  color: #534e41;
+  transform: none;
+}
+.collection-book-silhouette {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  border-radius: 2px;
+  background: #d9d1c0;
+}
+.collection-book-silhouette::before {
+  width: 40%;
+  aspect-ratio: 5 / 7;
+  border: 1px solid #9b9382;
+  border-radius: 3px;
+  content: '';
 }
 .collection-book-caption {
   display: -webkit-box;
@@ -212,7 +234,15 @@
   object-fit: cover;
   border-radius: 4px;
 }
-.toolbox .collection-book-controls .collection-book-return { padding-inline: 9px; }
+.collection-book-details[data-card-on-desk] .collection-book-details-image { filter: grayscale(1); }
+.toolbox .collection-book-controls .collection-book-return,
+.toolbox .collection-book-controls .collection-book-store { padding-inline: 9px; }
+.toolbox .collection-book-controls :is(.collection-book-return, .collection-book-store) {
+  white-space: normal;
+  font-size: .78rem;
+  line-height: 1.12;
+}
+.toolbox .collection-book-controls .collection-book-store { border: 1px solid var(--glass-line, #ac895f78); }
 .collection-book-hint {
   display: block;
   padding: 4px 6px;
@@ -248,6 +278,7 @@
   white-space: normal;
 }
 .toolbox .collection-book-list-item:disabled { opacity: .55; background: none; }
+.toolbox .collection-book-list-item[data-card-on-desk] { color: #5c574a; background: #a59c8329; }
 .collection-book-list-number { min-width: 1.8em; text-align: center; font-variant-numeric: tabular-nums; }
 .collection-book-list-title { overflow-wrap: anywhere; }
 .toolbox .collection-book-controls button:focus-visible { outline: 2px solid #764623; outline-offset: -2px; }

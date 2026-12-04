@@ -37,6 +37,7 @@
     'book.clearCover': ['Освободи место у обложки журнала.', 'Clear some space beside the journal cover.', 'Kosongkan ruang di dekat sampul jurnal.'],
     'book.occupied': ['Карман уже занят.', 'This pocket is occupied.', 'Kantong ini sudah terisi.'],
     'book.stored': ['Карточка в журнале.', 'Card stored in the journal.', 'Kartu disimpan di jurnal.'],
+    'book.ownSlot': ['У каждой карточки свой карман.', 'Each card has its own pocket.', 'Setiap kartu memiliki kantong sendiri.'],
     'book.noRoom': ['Здесь нет свободного места на столе.', 'There is no room here on the table.', 'Tidak ada ruang di sini.'],
     'book.returned': ['Карточка вернулась на стол.', 'Card returned to the table.', 'Kartu dikembalikan ke meja.'],
     'book.returnForScene': ['Верни карточку на стол, чтобы открыть пруды.', 'Return the card to the table to open the salt ponds.', 'Kembalikan kartu ke meja untuk membuka kolam garam.'],

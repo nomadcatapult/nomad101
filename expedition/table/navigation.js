@@ -4,11 +4,12 @@
   const scenes = ['view', 'scene', 'card'];
   const overlay = ['panel', 'q', 'kind', 'group'];
   const fields = [...scenes, ...overlay];
-  const panels = new Set(['collection', 'search', 'mine', 'amed']);
+  const panels = new Set(['search', 'mine', 'amed']);
 
   function read() {
     const params = new URLSearchParams(location.search);
     const result = Object.fromEntries(fields.map(field => [field, params.get(field) || '']));
+    if (result.panel === 'collection') result.view = 'book';
     if (!panels.has(result.panel)) for (const field of overlay) result[field] = '';
     return result;
   }
@@ -83,7 +84,19 @@
         route = {...route, ...filters};
         persist();
       },
-      go(destination) { move(withScene(destination), 'pushState', false, true); },
+      go(destination) {
+        if (destination.view === 'book' && route.view === 'book' && !route.panel) {
+          showScene(route);
+          return;
+        }
+        move(withScene(destination), 'pushState', destination.view === 'book', true);
+      },
+      closeBook() {
+        if (route.view !== 'book' || route.panel) return false;
+        if (state()?.parent) history.back();
+        else move(withScene({view:'desk'}), 'replaceState', false, true);
+        return true;
+      },
     };
   }
 

@@ -4,7 +4,8 @@
   isolation: isolate;
   border-color: #bda273;
   background: var(--card-stock);
-  box-shadow: 1px 2px 0 #b89a65, 2px 4px 0 #8062419c, 4px 7px 10px #35251270;
+  box-shadow: 0 2px 0 #b89a65, 0 4px 1px #8062419c, 0 0 5px #35251237,
+    calc(11px * var(--table-light-shadow-x)) calc(11px * var(--table-light-shadow-y)) 8px #35251252;
 }
 
 .board-card > .board-card-face::before {
@@ -78,11 +79,13 @@
 
 .board-card:is(.is-lifted, .is-raised) > .board-card-face {
   filter: none;
-  box-shadow: 0 0 0 1px #5c7049, 2px 4px 0 #997847a0, 7px 14px 17px #32241069;
+  box-shadow: 0 0 0 1px #5c7049, 0 4px 0 #997847a0,
+    calc(23px * var(--table-light-shadow-x)) calc(23px * var(--table-light-shadow-y)) 17px #32241069;
 }
 
 .board-card.is-raised > .board-card-face {
-  box-shadow: 0 0 0 1px #5c7049, 2px 4px 0 #99784794, 8px 18px 23px #32241066, 18px 32px 38px #3224103d;
+  box-shadow: 0 0 0 1px #5c7049, 0 4px 0 #99784794,
+    calc(49px * var(--table-light-shadow-x)) calc(49px * var(--table-light-shadow-y)) 24px #32241056;
 }
 
 .board-card[data-contact='held']:not(.is-held-under) .card-illustration::after {
@@ -107,6 +110,10 @@
 .board-card.has-mesh > .board-card-face { opacity: 0; }
 /* The HTML print covers the journal's live text. The mesh supplies this card's edge and shadow. */
 .board-card.has-mesh.is-on-paper > .board-card-face { opacity: 1; box-shadow: none; }
+.board-card.has-mesh.is-on-periodic > .board-card-face {
+  box-shadow: 0 0 4px #3525123b,
+    calc(5px * var(--table-light-shadow-x)) calc(5px * var(--table-light-shadow-y)) 5px #35251242;
+}
 #table-viewport[data-focus-input='pointer'] .board-card.has-mesh:focus-visible { outline: none; }
 
 .has-table-webgl .table-tabs.has-webgl-tabs button {

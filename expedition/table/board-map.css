@@ -1,7 +1,17 @@
 #map-sheet {
   background: transparent;
-  box-shadow: -4px 7px 15px #4a321e55;
   transform-style: preserve-3d;
+}
+
+#map-sheet::before {
+  position: absolute;
+  inset: var(--map-stock-inset);
+  transform: translateZ(calc(-1 * var(--map-stock-depth)));
+  box-shadow: 0 0 10px #4a321e48,
+    calc(var(--map-stock-depth) * var(--table-light-shadow-x))
+    calc(var(--map-stock-depth) * var(--table-light-shadow-y)) 12px #4a321e43;
+  pointer-events: none;
+  content: '';
 }
 
 .board-map-edges {
@@ -60,7 +70,7 @@
 .board-map-tiles img, .board-map-note { position: absolute; }
 .board-map-note { pointer-events: none; }
 
-.has-table-webgl #map-sheet { background: transparent; box-shadow: none; }
+.has-table-webgl #map-sheet::before { display: none; }
 .has-table-webgl .board-map-edges { display: none; }
 .has-table-webgl :is(.board-map-print, .board-map-detail, .board-map-lettering, .board-map-tiles, .board-map-note) { visibility: hidden; }
 

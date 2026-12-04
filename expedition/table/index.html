@@ -24,20 +24,21 @@
   <link rel="icon" href="../../assets/design/app/icon-192.png">
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
-  <link rel="stylesheet" href="table.css?v=leather-tabs1">
-  <link rel="stylesheet" href="materials.css?v=journal-controls1">
+  <link rel="stylesheet" href="../../assets/design/category-tokens.css">
+  <link rel="stylesheet" href="table.css?v=collection-light1">
+  <link rel="stylesheet" href="materials.css?v=collection-light1">
   <link rel="stylesheet" href="glass-overlay.css?v=table-ui-hotfix1">
   <link rel="stylesheet" href="camera-controls.css?v=table-ui-hotfix1">
-  <link rel="stylesheet" href="board-map.css?v=paper-specimens1">
-  <link rel="stylesheet" href="collection-book.css?v=journal-controls1">
+  <link rel="stylesheet" href="board-map.css?v=collection-light1">
+  <link rel="stylesheet" href="collection-book.css?v=collection-light1">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=table-stations1">
   <link rel="stylesheet" href="nacl-sheet.css?v=table-stations1">
-  <link rel="stylesheet" href="periodic-board.css?v=paper-specimens1">
+  <link rel="stylesheet" href="periodic-board.css?v=collection-light1">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <link rel="stylesheet" href="table-settings.css?v=language-list1">
-  <script defer src="locale-preferences.js?v=paper-specimens1"></script>
+  <script defer src="locale-preferences.js?v=collection-light1"></script>
   <script defer src="coconut-level0.js"></script>
   <script defer src="../../content.js"></script>
   <script defer src="../../assets/depth/maize.js"></script>
@@ -62,12 +63,13 @@
   <script defer src="card-rest.js?v=table-stations1"></script>
   <script defer src="camera.js?v=world-map-v2"></script>
   <script defer src="salt-table.js?v=polish1"></script>
-  <script defer src="navigation.js?v=locale1"></script>
+  <script defer src="navigation.js?v=collection-light1"></script>
+  <script defer src="table-light.js?v=collection-light1"></script>
   <script defer src="collection-book-layout.js?v=book-motion1"></script>
-  <script defer src="collection-placements.js"></script>
-  <script defer src="collection-book.js?v=journal-controls1"></script>
-  <script defer src="collection-book-controller.js?v=journal-controls1"></script>
-  <script defer src="table.js?v=paper-specimens1"></script>
+  <script defer src="collection-placements.js?v=collection-light1"></script>
+  <script defer src="collection-book.js?v=collection-light1"></script>
+  <script defer src="collection-book-controller.js?v=collection-light1"></script>
+  <script defer src="table.js?v=collection-light1"></script>
 </head>
 <body>
   <header class="table-header">
@@ -242,7 +244,7 @@
     <nav class="toolbox-row" id="dock-navigation" data-l10n-aria="table.navigation" aria-label="Навигация по столу">
       <button type="button" data-flight="desk" aria-pressed="true" title="Стол"><span class="tool-icon" data-icon="desk" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.desk">Стол</span></button>
       <button type="button" data-flight="map" aria-pressed="false" title="Карта мира"><span class="tool-icon" data-icon="map" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.map">Карта мира</span></button>
-      <button type="button" data-catalog="collection" title="Коллекция"><span class="tool-icon" data-icon="desk" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.collection">Коллекция</span></button>
+      <button type="button" data-flight="book" aria-expanded="false" aria-controls="collection-book-spread" title="Коллекция"><span class="tool-icon" data-icon="glass-book" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.collection">Коллекция</span></button>
       <button type="button" data-catalog="search" title="Поиск"><span class="tool-icon" data-icon="search" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.search">Поиск</span></button>
       <button type="button" data-catalog="mine" title="Моя коллекция"><span class="tool-icon" data-icon="mine" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.mine">Мои</span><strong id="my-count">0</strong></button>
       <button type="button" data-gesture-help aria-haspopup="dialog" aria-controls="gesture-details" title="Жесты"><span class="tool-icon" data-icon="help" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.gestures">Жесты</span></button>

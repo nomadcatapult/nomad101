@@ -4,23 +4,23 @@
   const copy = { ru: {
     title: 'Журнал коллекции', open: 'Открыть журнал коллекции', close: 'Закрыть журнал',
     previous: 'Предыдущий разворот', next: 'Следующий разворот', of: 'из',
-    empty: 'Свободный карман', full: 'Карман', put: 'Убрать выбранную карточку',
+    empty: 'Свободный карман', full: 'Карман', put: 'В журнал', desk: 'На столе', locate: 'К карточке на столе',
     return: 'На стол', fold: 'Сверни статью, чтобы убрать карточку в журнал.',
-    drop: 'Отпусти карточку над свободным карманом.',
+    drop: 'Отпусти карточку над её местом в журнале.',
     browse: 'Список карманов', number: 'Разворот', short: 'Журнал',
   }, en: {
     title: 'Collection journal', open: 'Open the collection journal', close: 'Close journal',
     previous: 'Previous spread', next: 'Next spread', of: 'of',
-    empty: 'Empty pocket', full: 'Pocket', put: 'Store the selected card',
+    empty: 'Empty pocket', full: 'Pocket', put: 'Store in journal', desk: 'On the table', locate: 'Find card on the table',
     return: 'To the table', fold: 'Fold the article before storing its card.',
-    drop: 'Release the card over an empty pocket.',
+    drop: 'Release the card over its place in the journal.',
     browse: 'Browse pockets', number: 'Spread', short: 'Journal',
   }, id: {
     title: 'Jurnal koleksi', open: 'Buka jurnal koleksi', close: 'Tutup jurnal',
     previous: 'Bentangan sebelumnya', next: 'Bentangan berikutnya', of: 'dari',
-    empty: 'Kantong kosong', full: 'Kantong', put: 'Simpan kartu yang dipilih',
+    empty: 'Kantong kosong', full: 'Kantong', put: 'Simpan ke jurnal', desk: 'Di meja', locate: 'Lihat kartu di meja',
     return: 'Ke meja', fold: 'Lipat artikel sebelum menyimpan kartunya.',
-    drop: 'Lepaskan kartu di atas kantong kosong.',
+    drop: 'Lepaskan kartu di atas tempatnya dalam jurnal.',
     browse: 'Daftar kantong', number: 'Bentangan', short: 'Jurnal',
   }};
 
@@ -66,7 +66,7 @@
   }
 
   function mount({world, dock, rect, closedRect, slots, articleFor, thumb, titleFor,
-    onToggle, onWithdraw, onPocketPointerDown, onPlace, onPocketSelect, onPage}) {
+    onToggle, onWithdraw, onPocketPointerDown, onPlace, onLocate, onPocketSelect, onPage}) {
     const language = window.NomadLocale?.current().primary;
     const labels = copy[language] || copy.ru;
     const status = document.querySelector('#table-status');
@@ -114,6 +114,8 @@
     browse.setAttribute('aria-expanded', 'false');
     const withdraw = button('collection-book-return', labels.return, labels.return);
     withdraw.dataset.collectionWithdraw = '';
+    const store = button('collection-book-store', labels.put, labels.put);
+    store.dataset.collectionStore = '';
     const details = element('div', 'collection-book-details');
     const preview = element('img', 'collection-book-details-image');
     preview.alt = '';
@@ -137,34 +139,34 @@
     });
     close.addEventListener('click', () => onToggle?.());
     row.append(heading, browse, back, count, next, close);
-    details.append(preview, detailTitle, withdraw);
+    details.append(preview, detailTitle, withdraw, store);
     controls.append(row, details, hint, list);
 
-    let state = { open:false, ids:[], page:0, pageCount:1, selected:null };
+    let state = { open:false, ids:[], homes:[], page:0, pageCount:1, selected:null };
     let progress = 0;
     let moving = false;
     let focused = 0;
     const perPage = slots.length / 2;
     const columns = Math.sqrt(perPage);
     const entries = new Map();
-    const slotData = (index, id, placeable) => {
+    const slotData = (index, id, away = false) => {
       let item = entries.get(id);
       if (id && !item) {
         const article = articleFor(id);
         item = {title:article && (titleFor?.(article) || article.displayTitle || article.title), image:thumb(id)};
         entries.set(id, item);
       }
-      return {...item, label:id ? `${labels.full} ${index + 1} · ${item.title || id}`
-        : `${labels.empty} ${index + 1}${placeable ? ` · ${labels.put}` : ''}`};
+      return {...item, label:id ? `${labels.full} ${index + 1} · ${item.title || id}${away ? ` · ${labels.desk}` : ''}`
+        : `${labels.empty} ${index + 1}`};
     };
     const address = index => state.page * slots.length + index;
     function activate(index, fromKeyboard) {
       const absolute = address(index);
-      const id = state.ids[absolute];
+      const id = state.homes[absolute];
       if (id && absolute !== state.extracting) {
         onPocketSelect?.(absolute, id);
         if (fromKeyboard && !details.hidden) withdraw.focus({preventScroll:true});
-      } else if (!id && state.canPlace && !state.articleOpen) onPlace?.(absolute);
+      }
     }
     const liveSlots = slots.map((rect, index) => {
       const slot = button('collection-book-pocket', '');
@@ -177,8 +179,10 @@
       image.loading = 'lazy';
       image.decoding = 'async';
       image.draggable = false;
+      const silhouette = element('span', 'collection-book-silhouette');
+      silhouette.setAttribute('aria-hidden', 'true');
       const caption = element('span', 'collection-book-caption');
-      art.append(image, caption);
+      art.append(image, silhouette, caption);
       slot.append(art);
       const markers = corners(slot);
       spread.append(slot);
@@ -201,14 +205,14 @@
           ArrowUp: row > 0 ? -columns : 0,
           ArrowDown: row < columns - 1 ? columns : 0,
           Home: -index,
-          End: slots.length - 1 - index,
+          End: liveSlots.findLastIndex(({slot}) => !slot.disabled) - index,
         };
         if (!(event.key in offsets)) return;
         event.preventDefault();
         event.stopPropagation();
         liveSlots[index + offsets[event.key]]?.slot.focus({preventScroll:true});
       });
-      return {slot, art, image, caption, markers, id:undefined};
+      return {slot, art, image, silhouette, caption, markers, key:undefined};
     });
     root.append(cover, spread);
     world.append(root);
@@ -230,16 +234,17 @@
 
     function renderList() {
       if (list.hidden) return;
-      const placeable = state.canPlace && !state.articleOpen;
       for (const [index, {item, number, caption}] of listSlots.entries()) {
         const absolute = address(index);
-        const id = state.ids[absolute];
-        const {label, title} = slotData(absolute, id, placeable);
+        const id = state.homes[absolute];
+        const away = Boolean(id && !state.ids[absolute]);
+        const {label, title} = slotData(absolute, id, away);
         number.textContent = absolute + 1;
-        caption.textContent = title || labels.empty;
+        caption.textContent = away ? `${title || id} · ${labels.desk}` : title || labels.empty;
         item.setAttribute('aria-label', label);
         item.setAttribute('aria-pressed', String(state.selected === absolute));
-        item.disabled = id ? state.extracting === absolute : !placeable;
+        item.toggleAttribute('data-card-on-desk', away);
+        item.disabled = !id || state.extracting === absolute;
       }
     }
 
@@ -275,8 +280,13 @@
     }
 
     withdraw.addEventListener('click', () => {
-      const id = state.ids[state.selected];
-      if (id) onWithdraw?.(id, state.selected);
+      const id = state.homes[state.selected];
+      if (!id) return;
+      if (state.ids[state.selected]) onWithdraw?.(id, state.selected);
+      else onLocate?.(id);
+    });
+    store.addEventListener('click', () => {
+      if (!store.hidden) onPlace?.(state.eligibleSlot);
     });
 
     function presentPose() {
@@ -303,7 +313,8 @@
     function render(nextState) {
       const wasOpen = state.open;
       state = {...state, ...nextState};
-      const {open, ids, page, pageCount, hovered, selected, webgl, canPlace, articleOpen, carrying, extracting} = state;
+      const {open, ids, homes, page, pageCount, hovered, selected, webgl, canPlace, articleOpen, carrying, carrySlot,
+        eligibleSlot, extracting} = state;
       root.dataset.webgl = String(Boolean(webgl));
       root.toggleAttribute('data-open', open);
       cover.setAttribute('aria-expanded', String(open));
@@ -322,37 +333,58 @@
       back.disabled = page <= 0;
       next.disabled = page >= pageCount - 1;
       count.textContent = `${page + 1} ${labels.of} ${pageCount}`;
-      const inspected = ids[selected];
-      details.hidden = !inspected;
+      const inspected = homes[selected];
+      const away = Boolean(inspected && !ids[selected]);
+      const canStore = canPlace && !articleOpen && Number.isInteger(eligibleSlot) && homes[eligibleSlot] && !ids[eligibleSlot];
+      store.hidden = !canStore || Boolean(inspected && selected !== eligibleSlot);
+      details.hidden = !inspected && store.hidden;
+      preview.hidden = detailTitle.hidden = withdraw.hidden = !inspected;
       withdraw.disabled = selected === extracting;
-      if (!details.hidden) {
-        const {title, image} = slotData(selected, inspected);
+      withdraw.toggleAttribute('data-collection-withdraw', !away);
+      withdraw.toggleAttribute('data-collection-locate', away);
+      const action = away ? labels.locate : labels.return;
+      if (withdraw.textContent !== action) {
+        withdraw.textContent = action;
+        withdraw.setAttribute('aria-label', action);
+      }
+      details.toggleAttribute('data-card-on-desk', away);
+      if (inspected) {
+        const {title, image} = slotData(selected, inspected, away);
         if (preview.getAttribute('src') !== image) preview.src = image;
         if (detailTitle.textContent !== title) detailTitle.textContent = title;
       }
-      const note = articleOpen ? labels.fold : carrying ? labels.drop : '';
+      const note = articleOpen ? labels.fold : carrying && carrySlot !== null ? labels.drop : '';
       if (hint.textContent !== note) hint.textContent = note;
       hint.hidden = !note;
 
+      if (!homes[address(focused)]) focused = 0;
       for (const [index, entry] of liveSlots.entries()) {
-        const absolute = page * slots.length + index;
-        const {slot, art, image, caption} = entry;
-        const id = ids[absolute];
-        const {label, title, image:imageURL} = slotData(absolute, id, canPlace && !articleOpen);
-        if (entry.id !== id) {
-          entry.id = id;
+        const absolute = address(index);
+        const {slot, art, image, silhouette, caption} = entry;
+        const id = homes[absolute];
+        const away = Boolean(id && !ids[absolute]);
+        const key = `${id ?? ''}/${away}`;
+        const {label, title, image:imageURL} = slotData(absolute, id, away);
+        if (entry.key !== key) {
+          entry.key = key;
           caption.textContent = title || '';
-          if (id) image.src = imageURL;
+          if (id && !away) image.src = imageURL;
           else image.removeAttribute('src');
         }
         art.hidden = !id || webgl || extracting === absolute;
-        slot.tabIndex = focused === index ? 0 : -1;
+        image.hidden = away;
+        silhouette.hidden = !away;
+        slot.disabled = !id;
+        slot.tabIndex = id && focused === index ? 0 : -1;
         slot.dataset.collectionSlot = String(absolute);
+        if (id) slot.dataset.collectionId = id;
+        else delete slot.dataset.collectionId;
         slot.setAttribute('aria-label', label);
         slot.setAttribute('aria-pressed', String(absolute === selected));
-        slot.toggleAttribute('data-card-present', Boolean(id));
-        slot.toggleAttribute('data-placeable', !id && !articleOpen && Boolean(canPlace || carrying));
-        slot.toggleAttribute('data-drop-target', !id && hovered === absolute);
+        slot.toggleAttribute('data-card-present', Boolean(ids[absolute]));
+        slot.toggleAttribute('data-card-on-desk', away);
+        slot.toggleAttribute('data-placeable', away && (carrying ? carrySlot === absolute : canStore && eligibleSlot === absolute));
+        slot.toggleAttribute('data-drop-target', away && hovered === absolute);
       }
       renderList();
     }

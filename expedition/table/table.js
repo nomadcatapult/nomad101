@@ -18,6 +18,8 @@
   const byId = new Map(articles.map(article => [article.id, article]));
   const viewport = $('#table-viewport');
   const world = $('#table-world');
+  const light = window.NomadTableLight;
+  light.applyPaperDirection(world);
   const ground = $('.board-ground');
   const cardLayer = $('#card-layer');
   const paperLayer = $('#paper-layer');
@@ -203,6 +205,7 @@
   const periodic = window.NomadPeriodicBoard.create({world, rect:periodicRect, t,
     specimens:window.NomadElementSpecimens.catalog(t), onSpecimen:showElementSpecimen,
     onBack:() => navigation.go({card:sodiumChloride})});
+  light.applyPaperDirection(periodic.element, periodicRect.angle);
   let periodicVisible = false;
   let periodicData;
   periodic.element.inert = true;
@@ -242,6 +245,7 @@
     onPocketPointerDown:beginBookExtract,
     place:slot => selected && parkCard(selected, slot, 'accessible-action'),
     withdraw:id => returnFromBook(id),
+    locate:id => navigation.go({card:id}),
     paint(snapshot) {
       tableRenderer?.setCollectionBook(snapshot);
       if (snapshot.open === lastBookProgress) return;
@@ -495,7 +499,7 @@
   }
 
   function mine(id) {
-    return Boolean(discovery[id] || ['seen', 'learned', 'verified'].includes(seen[id]) || placements.location(id)?.kind === 'pocket');
+    return Boolean(discovery[id] || ['seen', 'learned', 'verified'].includes(seen[id]) || placements.location(id)?.userStored);
   }
   function announceStatus() { $('#my-count').textContent = articles.filter(article => mine(article.id)).length; }
 
@@ -556,6 +560,7 @@
       if (!loaded.has(seed[0]) && placements.location(seed[0])?.kind !== 'pocket') addCard(...seed);
     }
     savePositions();
+    placements.completeCatalog();
     drawCards();
   }
 
@@ -705,7 +710,8 @@
     for (const { card, depth, held, tossing, below, fixedPose } of entries) {
       const supports = [...surfaces, ...below.map(other => arrangement.get(other).surface)];
       const rest = targets.get(card)?.pose ?? cardRest.rest(card, supports, depth);
-      const papers = sheets.some(sheet => window.NomadTablePhysics.overlapsRect(card, sheet));
+      const periodicPaper = window.NomadTableContact.overlaps(card, periodicSupport);
+      const papers = periodicPaper || sheets.some(sheet => window.NomadTablePhysics.overlapsRect(card, sheet));
       let pose = rest;
       if (card.landing && !held) {
         const caught = gesture?.mode === 'pending' && gesture.card === card && gesture.caughtThrow;
@@ -732,7 +738,7 @@
       const surface = cardRest.face(card, pose);
       if (fixedPose && pose.elevation > fixedPose.elevation) raisedCovers.push(surface);
       arrangement.set(card, { ...pose, depth, restingTop: rest.elevation, top: pose.elevation,
-        surface, onPaper: papers,
+        surface, onPaper: papers, periodicPaper,
         covered: covered.has(card), landing: Boolean(card.landing) });
     }
     const peek = order.find(card => card.id === stack?.current);
@@ -896,6 +902,7 @@
       node.toggleAttribute('data-book-pull', Boolean(pulled));
       node.style.setProperty('--book-card-scale', visualScale);
       const { restingTop: resting, top: elevation, depth, tiltX, tiltY } = slot;
+      if (!tableRenderer || !readyMeshes.has(card.id) || slot.periodicPaper) light.applyPaperDirection(node, card.angle);
       node.style.setProperty('--card-elevation', `${elevation}px`);
       node.style.setProperty('--card-pitch', `${tiltX}deg`);
       node.style.setProperty('--card-roll', `${tiltY}deg`);
@@ -910,6 +917,7 @@
       node.setAttribute('aria-pressed', String(active));
       node.classList.toggle('has-mesh', Boolean(tableRenderer && readyMeshes.has(card.id)));
       node.classList.toggle('is-on-paper', slot.onPaper);
+      node.classList.toggle('is-on-periodic', Boolean(slot.periodicPaper));
       if (tableRenderer) {
         const article = byId.get(card.id);
         models.push({
@@ -1061,13 +1069,13 @@
       hideZoomForBook = compact();
       syncZoomPanel();
       collectionBook.setOpen(true);
-      $('[data-collection-book]').setAttribute('aria-expanded', 'true');
-      const spread = collectionBook.frame;
-      const transferRoom = compact() ? 0 : 345;
-      const frame = {...spread, y:spread.y - transferRoom, height:spread.height + transferRoom};
-      camera.fly(camera.fit(frame, visibleFrame(), 1.05,
-        {side:0, manualPitch:12, zoomTilt:0, roll:0}), 480);
+      reflectBookOpen(true);
     }
+    const spread = collectionBook.frame;
+    const transferRoom = compact() ? 0 : 345;
+    const frame = {...spread, y:spread.y - transferRoom, height:spread.height + transferRoom};
+    camera.fly(camera.fit(frame, visibleFrame(), 1.05,
+      {side:0, manualPitch:12, zoomTilt:0, roll:0}), 480);
     if (Number.isInteger(slot)) {
       collectionBook.select(slot);
       collectionBook.focusSlot(slot);
@@ -1092,7 +1100,7 @@
     const previous = bookCamera;
     if (!restore) bookCamera = undefined;
     hideZoomForBook = false;
-    $('[data-collection-book]').setAttribute('aria-expanded', 'false');
+    reflectBookOpen(false);
     function returnToPreviousView() {
       if (!restore || !previous || bookCamera !== previous) return;
       bookCamera = undefined;
@@ -1112,8 +1120,12 @@
   }
 
   function toggleCollectionBook() {
-    if (collectionBook.open) closeCollectionBook();
-    else openCollectionBook();
+    if (!collectionBook.open) navigation.go({view:'book'});
+    else if (!navigation.closeBook()) closeCollectionBook();
+  }
+
+  function reflectBookOpen(open) {
+    for (const button of all('[data-collection-book], [data-flight="book"]')) button.setAttribute('aria-expanded', String(open));
   }
 
   function bookBlock(card) {
@@ -1126,7 +1138,8 @@
 
   function refreshBookEligibility() {
     const block = bookBlock(selected);
-    collectionBook.refresh({canPlace:Boolean(selected && !block), articleOpen:block === 'book.foldArticle'});
+    collectionBook.refresh({canPlace:Boolean(selected && !block), articleOpen:block === 'book.foldArticle',
+      eligibleSlot:selected && !block ? placements.slotFor(selected.id) : null});
   }
 
   function parkCard(card, slot, source, lastPoint) {
@@ -1136,7 +1149,7 @@
     const result = placements.park(card.id, slot, {source, lastPoint});
     if (!result.ok) {
       collectionBook.refresh();
-      if (result.reason === 'occupied-slot') notice(t('book.occupied'));
+      if (result.reason === 'wrong-slot') notice(t('book.ownSlot'));
       return false;
     }
     cards.splice(cards.indexOf(card), 1);
@@ -1763,12 +1776,16 @@
   function captureScene() {
     return {pose: {...(bookCamera?.pose || camera.pose)}, view:bookCamera?.view ?? view, flatView,
       hideZoomForMap:bookCamera?.hideZoomForMap ?? hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id,
+      bookPage:collectionBook.page,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
         .map(panel => ({id: panel.id, origin: panel.origin, backToSalt: panel.backToSalt,
           insertOpen:panel.insertOpen, lowerOpen:panel.lowerOpen}))};
   }
 
   function showRouteScene(route, saved, initial = false) {
+    const openingBook = route.view === 'book';
+    const bookSlot = openingBook && route.card ? placements.slotFor(route.card) : null;
+    if (!openingBook && collectionBook.open) closeCollectionBook(false);
     if (saved && ['desk', 'free', 'map', 'salt', 'paper', 'periodic'].includes(saved.view)
       && ['x','y','zoom','zoomTilt','side','manualPitch','roll'].every(key => Number.isFinite(saved.pose?.[key]))
       && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
@@ -1783,6 +1800,10 @@
       hideZoomForMap = Boolean(saved.hideZoomForMap);
       syncZoomPanel();
       setView(saved.view);
+      if (openingBook) {
+        if (bookSlot === null && Number.isInteger(saved.bookPage)) collectionBook.setPage(saved.bookPage);
+        openCollectionBook(bookSlot);
+      }
       if (initial && Array.isArray(saved.journals)) {
         Promise.all(saved.journals.filter(item => byId.has(item.id) && [item.origin?.x, item.origin?.y].every(Number.isFinite))
           .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null)))
@@ -1803,7 +1824,10 @@
       }
       return;
     }
-    if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial);
+    if (openingBook) {
+      if (initial) flight('desk', 0);
+      openCollectionBook(bookSlot);
+    } else if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial);
     else if (route.view === 'periodic') flight('periodic', initial ? 0 : undefined);
     else if (route.view === 'map') {
       if (byId.has(route.card)) {
@@ -2279,7 +2303,7 @@
         const slot = collectionBook.hit(pointer);
         const eligible = !gesture.journalCarry && !bookBlock(gesture.card) && !coveringPull(gesture);
         collectionBook.showCarry(eligible && slot !== null && placements.canPark(gesture.card.id, slot).ok ? slot : null,
-          eligible && collectionBook.contains(pointer));
+          eligible && collectionBook.contains(pointer), eligible ? placements.slotFor(gesture.card.id) : null);
       }
     }
     else if (gesture.mode === 'pan') camera.set(camera.anchored(gesture.origin, pointer, gesture.pose.zoom));
@@ -2503,7 +2527,7 @@
         gesture = undefined;
         pointers.clear();
         drawCards();
-      } else if (collectionBook.open) closeCollectionBook();
+      } else if (collectionBook.open) toggleCollectionBook();
       else if (pendingArticle) {
         pendingArticle = undefined;
         returnToSalt = false;
@@ -2609,7 +2633,7 @@
   if (awaitingWebGL()) {
     collectionBook.expectRenderer(true);
     window.addEventListener('nomad-table-startup-timeout', restoreFlatTable, {once: true});
-    import('./table-render.js?v=paper-specimens1').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=collection-light1').then(async ({ makeTableRenderer }) => {
       if (!awaitingWebGL()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, map, mapRect, periodicRect, onUnavailable: restoreFlatTable,

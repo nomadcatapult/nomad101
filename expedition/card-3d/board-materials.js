@@ -10,6 +10,26 @@ const tabStamps = {
 };
 
 const tabLeatherURL = new URL('../../assets/design/card-3d/tab-leather.webp', import.meta.url);
+const tabCategory = {
+  resource: 'plant', plant: 'plant', bird: 'bird', substance: 'element', element: 'element',
+};
+const plainLeather = { face: '#b0835b', dark: '#573820', light: '#e9b986ab', edge: '#805532' };
+
+function loadLeatherColors(THREE) {
+  const style = getComputedStyle(document.documentElement);
+  const blend = (first, second, amount) => new THREE.Color(first)
+    .lerp(new THREE.Color(second), amount).getStyle(THREE.SRGBColorSpace);
+  const colors = new Map([['leather', plainLeather]]);
+  for (const category of new Set(Object.values(tabCategory))) {
+    const token = style.getPropertyValue(`--nomad-category-${category}`).trim();
+    if (!token) continue;
+    colors.set(category, {
+      face: blend(token, '#a49b8c', .26), dark: blend(token, '#161515', .69),
+      light: blend(token, '#f6e9d4', .69), edge: blend(token, '#201d19', .36), tint: true,
+    });
+  }
+  return colors;
+}
 
 function loadTabLeather() {
   return new Promise(resolve => {
@@ -77,15 +97,15 @@ function edgeStock(THREE, stock, anisotropy) {
   };
 }
 
-function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align }, anisotropy) {
+function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align, tone }, anisotropy) {
   const face = surface(Math.ceil(width * 8), Math.ceil(height * 8));
   const relief = surface(face.canvas.width, face.canvas.height);
   const iconScale = Math.min(21, height * .67, width * .5) / 24;
   const center = width / 2 + (leftSide ? -1 : 1) * (align === 'center' ? 3 : width * .16);
 
-  function prepare(context, tone, opacity) {
+  function prepare(context, color, opacity, tint = false) {
     context.scale(context.canvas.width / width, context.canvas.height / height);
-    context.fillStyle = tone;
+    context.fillStyle = color;
     context.fillRect(0, 0, width, height);
     if (stock) {
       const scale = Math.min(stock.width / width, stock.height / height);
@@ -93,21 +113,28 @@ function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align }, a
       context.drawImage(stock, 0, 0, width * scale, height * scale, 0, 0, width, height);
       context.globalAlpha = 1;
     }
+    if (tint) {
+      // Replace the stock hue while retaining the luminosity and grain of its surface.
+      context.globalCompositeOperation = 'color';
+      context.fillRect(0, 0, width, height);
+      context.globalCompositeOperation = 'source-over';
+    }
     context.translate(center - 12 * iconScale, height / 2 - 12 * iconScale);
     context.scale(iconScale, iconScale);
     context.lineCap = 'round';
     context.lineJoin = 'round';
   }
 
-  prepare(face, '#b0835b', 1);
+  prepare(face, tone.face, 1, tone.tint);
   face.lineWidth = 2.05;
   face.save();
   face.translate(.3, .46);
-  face.strokeStyle = '#e9b986ab';
+  face.globalAlpha = tone.tint ? .66 : 1;
+  face.strokeStyle = tone.light;
   face.stroke(stamp);
   face.restore();
   face.lineWidth = 1.8;
-  face.strokeStyle = '#573820';
+  face.strokeStyle = tone.dark;
   face.stroke(stamp);
 
   prepare(relief, '#999', .62);
@@ -184,7 +211,8 @@ export async function createBoardMaterials(THREE, renderer) {
   const edge = new THREE.MeshStandardMaterial({
     ...side, color: 0xf5efe7, bumpScale: .34, roughness: .96, emissive: 0x665b51, emissiveIntensity: .25,
   });
-  const tabEdge = new THREE.MeshStandardMaterial({ color: 0x805532, roughness: .94 });
+  const leatherColors = loadLeatherColors(THREE);
+  const tabEdges = new Map();
   const varnish = varnishMask(THREE, roughness);
   const foilMap = foilTexture(THREE);
   const tabPrints = new Map();
@@ -192,20 +220,23 @@ export async function createBoardMaterials(THREE, renderer) {
   const cards = new Set();
   let disposed = false;
 
-  function tabMaterials(action, { width = 43, height = 41, leftSide = false, align } = {}) {
+  function tabMaterials(action, { width = 43, height = 41, leftSide = false, align, kind } = {}) {
     const stamp = tabStamps[action];
     if (!stamp) throw new RangeError(`Unknown card tab: ${action}`);
-    const key = `${action}/${width}/${height}/${leftSide}/${align}`;
+    const category = leatherColors.has(tabCategory[kind]) ? tabCategory[kind] : 'leather';
+    const tone = leatherColors.get(category);
+    const key = `${action}/${width}/${height}/${leftSide}/${align}/${category}`;
     if (!tabPrints.has(key)) {
-      const leatherFace = leatherPrint(THREE, leather, new Path2D(stamp), { width, height, leftSide, align }, anisotropy);
+      if (!tabEdges.has(category)) tabEdges.set(category, new THREE.MeshStandardMaterial({ color: tone.edge, roughness: .94 }));
+      const leatherFace = leatherPrint(THREE, leather, new Path2D(stamp), { width, height, leftSide, align, tone }, anisotropy);
       const print = new THREE.MeshStandardMaterial({ ...leatherFace, bumpScale: .24, roughness: .87 });
-      tabPrints.set(key, [print, tabEdge]);
+      tabPrints.set(key, [print, tabEdges.get(category)]);
     }
     return tabPrints.get(key);
   }
 
-  function makeTab(action, { width = 43, height = 41, leftSide = false, align } = {}) {
-    const materials = tabMaterials(action, { width, height, leftSide, align });
+  function makeTab(action, { width = 43, height = 41, leftSide = false, align, kind } = {}) {
+    const materials = tabMaterials(action, { width, height, leftSide, align, kind });
     const key = `${action}/${width}/${height}`;
     if (!tabShapes.has(key)) {
       const size = Math.min(width, height);
@@ -298,9 +329,11 @@ export async function createBoardMaterials(THREE, renderer) {
       print.dispose();
     }
     for (const geometry of tabShapes.values()) geometry.dispose();
-    [side.map, side.bumpMap, edge, tabEdge, relief, roughness, varnish, foilMap].forEach(item => item.dispose());
+    for (const material of tabEdges.values()) material.dispose();
+    [side.map, side.bumpMap, edge, relief, roughness, varnish, foilMap].forEach(item => item.dispose());
     tabPrints.clear();
     tabShapes.clear();
+    tabEdges.clear();
   }
 
   return { card, makeTab, tabMaterials, dispose };

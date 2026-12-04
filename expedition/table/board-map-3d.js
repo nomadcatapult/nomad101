@@ -208,7 +208,7 @@ function createMapLettering(rect, {canvas, patches}) {
   return mesh;
 }
 
-function makeContactShade({width, height}) {
+function makeContactShade({width, height, elevation, bottom}) {
   const margin = 24;
   const fullWidth = width + margin * 2;
   const fullHeight = height + margin * 2;
@@ -218,12 +218,15 @@ function makeContactShade({width, height}) {
   const context = canvas.getContext('2d');
   context.scale(canvas.width / fullWidth, canvas.height / fullHeight);
   context.filter = 'blur(1.6px)';
-  context.fillStyle = '#4a321e69';
-  context.fillRect(margin - 4, margin + 6, width, height);
+  const offset = globalThis.NomadTableLight.shadowOffset(elevation - bottom);
+  context.fillStyle = '#4a321e36';
+  context.fillRect(margin, margin, width, height);
+  context.fillStyle = '#4a321e30';
+  context.fillRect(margin + offset.x, margin + offset.y, width, height);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(fullWidth, fullHeight),
     new THREE.MeshBasicMaterial({map, transparent:true, depthWrite:false, toneMapped:false}));
-  mesh.position.z = .06;
+  mesh.position.z = bottom - .04;
   return mesh;
 }

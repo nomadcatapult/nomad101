@@ -3,17 +3,15 @@
   --periodic-muted: #635c47;
   --periodic-rule: #8e7d5c;
   position: absolute;
+  box-sizing: border-box;
   transform-origin: center;
   transform-style: preserve-3d;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 13px;
-  padding: 36px 45px 38px 35px;
-  border: 2px solid #a48c66;
-  border-radius: 10px 15px 11px 13px;
+  padding: 38px 47px 40px 37px;
   background: linear-gradient(158deg, #fff7df80, #d6bc8854), url('../../assets/design/paper-fiber.webp') 30% 46% / 720px 720px repeat #f3e6c6;
   background-blend-mode: normal, multiply;
-  box-shadow: inset 0 0 0 3px #fff3d481, inset 0 0 0 7px #9a805735;
   color: var(--periodic-ink);
   font-family: Georgia, serif;
   pointer-events: none;
@@ -22,10 +20,10 @@
 
 .periodic-board::before {
   position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  background: #59402238;
-  box-shadow: 1px 4px 5px #48301c5e, 6px 13px 23px #57401f48, 11px 21px 34px #573a2a27;
+  inset: 0;
+  box-shadow: 0 0 9px 2px #50371c55,
+    calc(var(--periodic-depth) * var(--table-light-shadow-x, -.49))
+    calc(var(--periodic-depth) * var(--table-light-shadow-y, .52)) 11px #50371c28;
   transform: translateZ(calc(-1 * var(--periodic-depth)));
   pointer-events: none;
   content: '';
@@ -34,31 +32,31 @@
 .periodic-board-edge {
   position: absolute;
   transform-origin: top left;
-  background-image: repeating-linear-gradient(var(--periodic-grain-axis), #60442b41 0 1px, #e4c99521 1px 3px);
+  background-image: linear-gradient(var(--periodic-depth-axis), #fff3d129, #67482629);
   pointer-events: none;
 }
 
 .periodic-board-edge:is([data-side='top'], [data-side='bottom']) {
-  --periodic-grain-axis: to bottom;
-  left: -2px;
-  width: calc(100% + 4px);
+  --periodic-depth-axis: to bottom;
+  left: 0;
+  width: 100%;
   height: var(--periodic-depth);
   transform: rotateX(-90deg);
 }
 
-.periodic-board-edge[data-side='top'] { top: -2px; background-color: #cbb38c; }
-.periodic-board-edge[data-side='bottom'] { top: calc(100% + 2px); background-color: #aa8c5f; }
+.periodic-board-edge[data-side='top'] { top: 0; background-color: #cbb38c; }
+.periodic-board-edge[data-side='bottom'] { top: 100%; background-color: #aa8c5f; }
 
 .periodic-board-edge:is([data-side='left'], [data-side='right']) {
-  --periodic-grain-axis: to right;
-  top: -2px;
+  --periodic-depth-axis: to right;
+  top: 0;
   width: var(--periodic-depth);
-  height: calc(100% + 4px);
+  height: 100%;
   transform: rotateY(90deg);
 }
 
-.periodic-board-edge[data-side='left'] { left: -2px; background-color: #c1a476; }
-.periodic-board-edge[data-side='right'] { left: calc(100% + 2px); background-color: #947952; }
+.periodic-board-edge[data-side='left'] { left: 0; background-color: #c1a476; }
+.periodic-board-edge[data-side='right'] { left: 100%; background-color: #947952; }
 
 .periodic-board-header {
   display: flex;

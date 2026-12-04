@@ -19,16 +19,25 @@ function cardArt(ctx, picture) {
   ctx.strokeRect(x + .5, y + .5, width, height);
 }
 
-function printCard(ctx, stock, label, picture) {
-  ctx.fillStyle = '#eee2c9';
+function printCard(ctx, stock, label, picture, away) {
+  ctx.fillStyle = away ? '#cfc7b6' : '#eee2c9';
   ctx.fillRect(0, 0, printWidth, printHeight);
-  if (stock?.complete && stock.naturalWidth) {
+  if (!away && stock?.complete && stock.naturalWidth) {
     ctx.globalAlpha = .32;
     ctx.drawImage(stock, 0, 0, printWidth, printHeight);
     ctx.globalAlpha = 1;
   }
-  cardArt(ctx, picture);
-  ctx.fillStyle = '#2d261c';
+  if (away) {
+    ctx.fillStyle = '#d9d1c0';
+    ctx.fillRect(9, 9, 262, 337);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#9b9382';
+    ctx.beginPath();
+    ctx.roundRect(90, 111, 100, 131, 8);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  } else cardArt(ctx, picture);
+  ctx.fillStyle = away ? '#534e41' : '#2d261c';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   let size = 43;
@@ -84,7 +93,7 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
     let changed = false;
     for (let index = 0; index < seats.length; index++) {
       const entry = edition?.[first + index];
-      const key = entry ? [entry.id, entry.title, entry.image].join('\0') : '';
+      const key = entry ? [entry.id, entry.title, entry.image, entry.away].join('\0') : '';
       if (entries[index] === key) continue;
       entries[index] = key;
       changed = true;
@@ -94,7 +103,7 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
         context.save();
         context.translate(index % 4 * tileWidth, (index >> 2) * tileHeight);
         context.scale(tileWidth / printWidth, tileHeight / printHeight);
-        printCard(context, stock, entry.title, picture);
+        printCard(context, stock, entry.title, picture, entry.away);
         context.restore();
         dirty = true;
         upload();

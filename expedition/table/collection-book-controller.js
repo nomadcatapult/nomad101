@@ -4,7 +4,7 @@
   const geometry = window.NomadCollectionBookLayout;
 
   function create({world, dock, origin, entries, placements, articleFor, thumb, titleFor, levelFor,
-    onToggle, onPocketPointerDown, place, withdraw, paint, unproject}) {
+    onToggle, onPocketPointerDown, place, withdraw, locate, paint, unproject}) {
     const slotsPerSpread = geometry.slotCount;
     const pageCount = Math.max(1, Math.ceil(entries / slotsPerSpread));
     const scale = origin.scale ?? geometry.scale;
@@ -25,6 +25,7 @@
     let selected = null;
     let hovered = null;
     let carrying = false;
+    let carrySlot = null;
     let webgl = false;
     let extracting = null;
     let animating = false;
@@ -40,33 +41,37 @@
       onToggle,
       onWithdraw: withdraw,
       onPlace: place,
+      onLocate: locate,
       onPocketPointerDown,
       onPocketSelect: select,
-      onPage(delta) {
-        const next = Math.max(0, Math.min(pageCount - 1, page + delta));
-        if (page === next) return;
-        page = next;
-        selected = hovered = null;
-        refresh();
-      },
+      onPage: delta => setPage(page + delta),
     });
 
     function refresh(eligibility = cardEligibility) {
       cardEligibility = eligibility;
-      const {pockets: ids} = placements.snapshot();
-      if (selected !== null && !ids[selected]) selected = null;
-      const domState = {open:opened, ids, page, pageCount, hovered, selected, webgl, carrying, extracting, ...eligibility};
+      const {pockets:ids, slots = ids} = placements.snapshot();
+      if (selected !== null && !slots[selected]) selected = null;
+      const domState = {open:opened, ids, homes:slots, page, pageCount, hovered, selected, webgl, carrying, carrySlot,
+        extracting, ...eligibility};
       const nextUIKey = JSON.stringify(domState);
       if (uiKey !== nextUIKey) {
         uiKey = nextUIKey;
         view.render(domState);
       }
       const first = page * slotsPerSpread;
-      const visible = ids.slice(first, first + slotsPerSpread).map((id, i) => id && first + i !== extracting ? [id, levelFor(id)] : null);
+      const visible = slots.slice(first, first + slotsPerSpread).map((id, index) => {
+        const slot = first + index;
+        if (!id || slot === extracting) return null;
+        return [id, !ids[slot], levelFor(id)];
+      });
       const key = JSON.stringify(visible);
       if (key !== contentsKey) {
         contentsKey = key;
-        content = visible.map(item => item && ({id:item[0], title:titleFor(articleFor(item[0])), image:thumb(item[0]), level:item[1]}));
+        content = visible.map(item => {
+          if (!item) return null;
+          const [id, away, level] = item;
+          return {id, away, level, title:titleFor(articleFor(id)), image:away ? undefined : thumb(id)};
+        });
       }
       publish();
     }
@@ -82,8 +87,19 @@
 
     function select(slot) {
       if (!Number.isInteger(slot)) return;
+      const {pockets, slots = pockets} = placements.snapshot();
+      if (!slots[slot]) return;
       page = Math.floor(slot / slotsPerSpread);
-      selected = placements.snapshot().pockets[slot] ? slot : null;
+      selected = slot;
+      refresh();
+    }
+
+    function setPage(value) {
+      if (!Number.isInteger(value)) return;
+      const next = Math.max(0, Math.min(pageCount - 1, value));
+      if (page === next) return;
+      page = next;
+      selected = hovered = null;
       refresh();
     }
 
@@ -137,7 +153,7 @@
       if (opened === value) return;
       opened = value;
       if (!opened) focusAfterTurn = undefined;
-      hovered = selected = extracting = null;
+      hovered = selected = extracting = carrySlot = null;
       carrying = false;
       clearClock();
       const from = progress;
@@ -167,10 +183,11 @@
     refresh();
     return {
       get open() { return opened; },
+      get page() { return page; },
       get snapshot() { return snapshot; },
       get surface() { return progress >= 1 ? pages : cover; },
       get frame() { return openBounds; },
-      refresh, select, setOpen,
+      refresh, select, setOpen, setPage,
       pocketRect(slot) { return Number.isInteger(slot) && slot >= 0 ? pockets[slot % slotsPerSpread] : null; },
       setExtracting(slot) {
         const next = Number.isInteger(slot) ? slot : null;
@@ -211,10 +228,13 @@
         const box = opened ? pages : cover;
         return inside(unproject(point, box.elevation), box);
       },
-      showCarry(slot, active) {
-        if (hovered === slot && carrying === active) return;
-        hovered = slot;
+      showCarry(slot, active, eligibleSlot = null) {
+        const target = active && Number.isInteger(eligibleSlot) ? eligibleSlot : null;
+        const over = slot === target ? target : null;
+        if (hovered === over && carrying === active && carrySlot === target) return;
+        hovered = over;
         carrying = active;
+        carrySlot = target;
         refresh();
       },
       focusCover: view.focusCover,

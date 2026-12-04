@@ -1,12 +1,12 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=leather-tabs1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=collection-light1';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
-import { createMapPaper } from './board-map-3d.js?v=paper-specimens1';
+import { createMapPaper } from './board-map-3d.js?v=collection-light1';
 import { createStationProps } from './station-props.js';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import './surface-orientation.js';
@@ -16,7 +16,8 @@ const boardWidth = 190;
 const boardHeight = 304;
 const floorSize = 131072;
 const floorStep = floorSize / 4;
-const keyOffset = new THREE.Vector3(338, 356, 690);
+const {x:lightX, y:lightY, z:lightHeight} = globalThis.NomadTableLight.key;
+const keyOffset = new THREE.Vector3(lightX, lightY, lightHeight);
 const tabTop = -.22;
 const tabDepth = 2.41;
 const foilRiseMs = 115;
@@ -29,6 +30,7 @@ const cardCorners = [
 function setupLighting(renderer, scene, mobile) {
   scene.add(new THREE.HemisphereLight(0xfffaf1, 0xc9c6c3, 1.29));
   const key = new THREE.DirectionalLight(0xfff3e3, 2.02);
+  key.position.copy(keyOffset);
   key.castShadow = true;
   key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
   Object.assign(key.shadow.camera, {near: 10, far: 1850});
@@ -256,7 +258,7 @@ export async function makeTableRenderer({
         || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       bookPending = true;
-      import('./collection-book-3d.js?v=book-motion1').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=collection-light1').then(({createCollectionBook3D}) => {
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate);
       }).then(model => {
         if (dead) { model?.dispose(); return; }
@@ -307,13 +309,13 @@ export async function makeTableRenderer({
     }
 
     const slots = state.tabActions;
-    const shape = slots.map(({action, width, height, side}) => `${action}:${width}×${height}:${side}`).join('|');
+    const shape = `${state.category}/${slots.map(({action, width, height, side}) => `${action}:${width}×${height}:${side}`).join('|')}`;
     if (shape !== tabStock) {
       tabStock = '';
       paperTabs.clear();
       try {
         const newTabs = slots.map(({action, width, height, side}) => boards.makeTab(action,
-          {width, height, leftSide:side === 'left', align:'center'}));
+          {width, height, leftSide:side === 'left', align:'center', kind:state.category}));
         paperTabs.add(...newTabs);
       } catch {
         showTabs(false);
