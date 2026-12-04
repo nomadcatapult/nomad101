@@ -168,25 +168,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .table-tabs { z-index: 120; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
 .table-tabs button {
-  --tab-join: to right;
+  --stamp-offset: 3px;
   position: absolute; display: grid; place-items: center; padding: 0;
-  border: 1px solid #a88153; border-radius: 3px 6px 6px 3px;
-  background:
-    linear-gradient(var(--tab-join), #6a452c49, transparent 12px),
-    linear-gradient(166deg, #ffebc13d, transparent 55%, #744a2129),
-    #e3bd80 url('../../assets/design/card-3d/studio-stock.webp') 19% 23% / 240px;
-  background-blend-mode: normal, normal, multiply;
-  box-shadow: 0 1px 0 #a47b51, 1px 3px 4px #563a2045, inset 0 0 0 1px #fff0c389;
+  border: 1px solid #8b603d; border-radius: 3px 5px 5px 3px;
+  background: #b0835b url('../../assets/design/card-3d/tab-leather.webp') left top / 100% auto no-repeat border-box;
+  box-shadow: 0 1px 0 #865937, 1px 2px 4px #4f332a53, inset 0 .65px #e1ad7e80;
   pointer-events: auto; animation: fixed-tab-slide .26s ease-out both;
 }
-.table-tabs button[data-side='left'] { border-radius: 6px 3px 3px 6px; --tab-shift: 38px; --tab-join: to left; }
-.table-tabs button[data-side='right'] { --tab-shift: -38px; }
-.table-tabs button:hover { background-color: #edcca0; }
+.table-tabs button[data-side='left'] { border-radius: 5px 3px 3px 5px; --tab-shift: 36px; --stamp-offset: -3px; }
+.table-tabs button[data-side='right'] { --tab-shift: -36px; }
 .table-tabs button:focus-visible { outline: 2px solid #5b422b; outline-offset: 2px; }
-.table-tabs .tool-icon { width: 21px; height: 21px; color: var(--tab-ink, #604120); filter: drop-shadow(.4px .7px #fff4d3); }
-.table-tabs button[data-tab='branch'] { --tab-ink: #514e29; }
-.table-tabs button[data-tab='map'] { --tab-ink: #4a4f49; }
-.table-tabs button[data-tab='align'] { --tab-ink: #674731; }
+.table-tabs .tool-icon { width: 21px; height: 21px; color: #573820; translate: var(--stamp-offset) 0; filter: drop-shadow(.25px .65px #e9b986ab); }
 @keyframes fixed-tab-slide { from { opacity: 0; translate: var(--tab-shift) 0; } }
 .stack-inspector { position: fixed; z-index: 10; display: grid; gap: 3px; width: 205px; padding: 9px 11px; border: 1px solid #ad8a54; background: #f7ebce; color: #34382a; box-shadow: 2px 5px 11px #43311d42; pointer-events: none; }
 .stack-inspector span { color: #72573b; font-size: .72rem; }

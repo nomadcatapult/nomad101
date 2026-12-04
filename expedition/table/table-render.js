@@ -1,5 +1,5 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=journal-tabs1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=leather-tabs1';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
@@ -317,7 +317,7 @@ export async function makeTableRenderer({
       tabStarted = now;
     }
     const fraction = reduceMotion.matches ? 1 : Math.min(1, (now - tabStarted) / 270);
-    const slide = 46 * (1 - fraction) ** 3;
+    const slide = (slots[0].width - 6) * (1 - fraction) ** 3;
     tabs.style.setProperty('--tab-slide', `${slide.toFixed(3)}px`);
     tabs.classList.toggle('is-sliding', fraction < .79);
     slots.forEach(({x, y, width, height, side}, index) => {

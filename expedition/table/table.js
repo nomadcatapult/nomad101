@@ -113,7 +113,7 @@
     map:{side:'right', row:2},
     align:{side:'right', row:3},
   };
-  const tabWidth = 62;
+  const tabWidth = 42;
   const tabHeight = 32;
   function tabSlot(action) {
     const {side, row} = tabSlotByAction[action];
@@ -2561,7 +2561,7 @@
   if (awaitingWebGL()) {
     collectionBook.expectRenderer(true);
     window.addEventListener('nomad-table-startup-timeout', restoreFlatTable, {once: true});
-    import('./table-render.js?v=journal-controls1').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=leather-tabs1').then(async ({ makeTableRenderer }) => {
       if (!awaitingWebGL()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, map, mapRect, onUnavailable: restoreFlatTable,
