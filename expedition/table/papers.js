@@ -39,16 +39,15 @@
     const sample = article.steps?.find(step => step.action?.includes('palungan'));
     const regionPhoto = sample?.image && new URL(sample.image, new URL('../../', location.href)).href;
     const region = article.region?.split(' — ')[0];
-    const figure = scene?.overview;
-    const path = figure && `../../cards/sea-salt/${figure.path}`;
     const print = paper.querySelector('.table-paper-content');
     print.innerHTML = `<article class="foldout-copy" aria-labelledby="table-paper-heading-${article.id}">
       <header class="foldout-heading">
         <p class="reader-category">Технологии${article.indonesian ? ` <span lang="id">${escape(article.indonesian)}</span>` : ''}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(article.title)}</h2>
-        <p class="reader-summary">${escape(article.summary)}</p>
+        <p class="reader-summary">Морская вода испаряется на солнце. Рассол сгущается, и из него растут кристаллы соли.</p>
       </header>
-      ${path ? `<figure class="foldout-diagram"><img src="${escape(path)}" alt="${escape(figure.alt)}" decoding="async"></figure>` : ''}
+      <figure class="foldout-panorama"><img src="../../cards/sea-salt/assets/ponds-panorama.webp"
+        alt="Условный вид солнечных соляных прудов на морском берегу" width="1280" height="640" decoding="async"></figure>
     </article>`;
 
     const lower = document.createElement('section');
@@ -348,7 +347,7 @@
   }
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, articles = window.NOMAD_CONTENT?.articles ?? [],
-    onOpenArticle, onShowMap, onShowPonds, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
+    onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
 
@@ -415,7 +414,7 @@
     else {
       paper.style.setProperty('--sheet-height', `${articleHeight}px`);
       if (sodiumChloride) {
-        nacl = window.NomadNaclSheet.create({article, onTechnology: () => onOpenArticle?.('sea-salt'), onLayout: refreshLattice,
+        nacl = window.NomadNaclSheet.create({article, onTechnology: () => onOpenArticle?.('sea-salt'), onPeriodic:onShowPeriodic,
           onLift(active) {
             if ((!latticeAvailable && active) || lifted === active) return;
             lifted = active;

@@ -28,15 +28,16 @@
   <link rel="stylesheet" href="materials.css?v=journal-controls1">
   <link rel="stylesheet" href="glass-overlay.css?v=table-ui-hotfix1">
   <link rel="stylesheet" href="camera-controls.css?v=table-ui-hotfix1">
-  <link rel="stylesheet" href="board-map.css?v=world-map-journal">
+  <link rel="stylesheet" href="board-map.css?v=table-stations1">
   <link rel="stylesheet" href="collection-book.css?v=journal-controls1">
   <link rel="stylesheet" href="vegetation.css">
-  <link rel="stylesheet" href="papers.css?v=foldout2">
-  <link rel="stylesheet" href="nacl-sheet.css?v=current1">
+  <link rel="stylesheet" href="papers.css?v=table-stations1">
+  <link rel="stylesheet" href="nacl-sheet.css?v=table-stations1">
+  <link rel="stylesheet" href="periodic-board.css?v=table-stations1">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <link rel="stylesheet" href="table-settings.css?v=language-list1">
-  <script defer src="locale-preferences.js?v=journal-controls1"></script>
+  <script defer src="locale-preferences.js?v=table-stations1"></script>
   <script defer src="coconut-level0.js"></script>
   <script defer src="../../content.js"></script>
   <script defer src="../../assets/depth/maize.js"></script>
@@ -49,14 +50,15 @@
   <script defer src="board-map-tiles.js"></script>
   <script defer src="board-map.js?v=world-map-journal"></script>
   <script defer src="vegetation.js"></script>
-  <script defer src="nacl-sheet.js?v=current1"></script>
-  <script defer src="papers.js?v=foldout2"></script>
+  <script defer src="nacl-sheet.js?v=table-stations1"></script>
+  <script defer src="periodic-board.js?v=table-stations1"></script>
+  <script defer src="papers.js?v=table-stations1"></script>
   <script defer src="../contacts/contact.js?v=world-map-v2"></script>
   <script defer src="card-physics.js?v=stackcontact1"></script>
   <script defer src="drag-pose.js"></script>
   <script defer src="surface-orientation.js"></script>
   <script defer src="table-settings.js?v=language-list1"></script>
-  <script defer src="card-rest.js?v=book-motion1"></script>
+  <script defer src="card-rest.js?v=table-stations1"></script>
   <script defer src="camera.js?v=world-map-v2"></script>
   <script defer src="salt-table.js?v=polish1"></script>
   <script defer src="navigation.js?v=locale1"></script>
@@ -64,7 +66,7 @@
   <script defer src="collection-placements.js"></script>
   <script defer src="collection-book.js?v=journal-controls1"></script>
   <script defer src="collection-book-controller.js?v=journal-controls1"></script>
-  <script defer src="table.js?v=leather-tabs1"></script>
+  <script defer src="table.js?v=table-stations1"></script>
 </head>
 <body>
   <header class="table-header">
@@ -73,6 +75,9 @@
     <div class="map-tools" id="map-tools" role="group" data-l10n-aria="map.world" hidden>
       <button type="button" data-map-amed data-l10n-aria="map.amedAction" data-l10n-title="map.amedAction">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="7"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/><circle cx="12" cy="12" r="1.5"/></svg>
+      </button>
+      <button type="button" data-flight="periodic" data-l10n-aria="periodicHeading" data-l10n-title="periodicHeading" aria-label="Периодическая таблица элементов" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 17V6h4v5h10V6h4v11zm4-6v6m5-6v6m5-6v6"/></svg>
       </button>
     </div>
   </header>

@@ -1,20 +1,6 @@
 'use strict';
 
 (() => {
-  const elementSymbols = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr '
-    + 'Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu '
-    + 'Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db '
-    + 'Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og').split(' ');
-  const sequence = (first, count) => Array.from({ length: count }, (_, index) => first + index);
-  const periods = [
-    [1, ...Array(16).fill(0), 2],
-    [3, 4, ...Array(10).fill(0), ...sequence(5, 6)],
-    [11, 12, ...Array(10).fill(0), ...sequence(13, 6)],
-    sequence(19, 18), sequence(37, 18),
-    [55, 56, '57–71', ...sequence(72, 15)], [87, 88, '89–103', ...sequence(104, 15)],
-    [0, 0, ...sequence(57, 15)], [0, 0, ...sequence(89, 15)],
-  ];
-
   function node(tag, className, content) {
     const result = document.createElement(tag);
     if (className) result.className = className;
@@ -58,31 +44,7 @@
     return plate;
   }
 
-  function buildPeriodicTable(elements, inspect) {
-    const table = node('div', 'nacl-periodic-table');
-    table.dataset.naclPeriodic = '';
-    table.setAttribute('role', 'group');
-    table.setAttribute('aria-label', 'Периодическая таблица с карточками натрия и хлора');
-    const number = new Map(elements.map(element => [element.atomicNumber, element]));
-    for (const [row, period] of periods.entries()) {
-      for (const [column, atomicNumber] of period.entries()) {
-        if (!atomicNumber) continue;
-        const selected = number.get(atomicNumber);
-        const symbol = elementSymbols[atomicNumber - 1] ?? atomicNumber;
-        const cell = selected ? button(symbol, selected.id, () => inspect(selected)) : node('span', '', String(symbol));
-        cell.classList.add('nacl-element-cell');
-        if (Number.isInteger(atomicNumber)) cell.prepend(node('sup', '', String(atomicNumber)));
-        else cell.classList.add('nacl-element-series');
-        if (selected) cell.setAttribute('aria-label', `${selected.title} (${selected.symbol}), ${atomicNumber}`);
-        cell.style.gridColumn = String(column + 1);
-        cell.style.gridRow = String(row + 1);
-        table.append(cell);
-      }
-    }
-    return table;
-  }
-
-  function create({ article, onLift, onTechnology, onLayout, webgl = false }) {
+  function create({ article, onLift, onTechnology, onPeriodic, webgl = false }) {
     const paper = node('article', 'nacl-sheet');
     paper.dataset.naclSheet = '';
     const heading = node('header', 'nacl-heading');
@@ -144,11 +106,6 @@
     figure.append(diagram, controls);
     spread.append(readingPanel(reading), figure);
 
-    const elementGallery = node('div', 'nacl-element-gallery sheet-reading');
-    const elementClip = readingPanel(elementGallery);
-    const tablePage = node('section', 'nacl-table-page');
-    const elementDetail = node('section', 'nacl-element-detail');
-    const elementNavigation = node('div', 'nacl-element-nav');
     let lifted = false;
 
     function setLifted(active) {
@@ -166,63 +123,18 @@
       if (!webgl) setLifted(false);
     }
 
-    function showReading() {
-      elementClip.hidden = true;
-      spread.hidden = false;
-      tableButton.hidden = false;
-      backButton.hidden = true;
-      elementBack.hidden = true;
-      tableButton.focus({ preventScroll: true });
-      onLayout?.();
-    }
-
-    function showElements() {
+    const footer = node('nav', 'nacl-navigation');
+    footer.setAttribute('aria-label', 'Связи и инструменты NaCl');
+    const tableButton = button(window.NomadLocale.t('periodicAction'), 'periodic', () => {
       if (lifted) {
         setLifted(false);
         onLift?.(false);
       }
-      spread.hidden = true;
-      elementClip.hidden = false;
-      tablePage.hidden = false;
-      elementDetail.hidden = true;
-      tableButton.hidden = true;
-      backButton.hidden = false;
-      elementBack.hidden = true;
-      elementNavigation.querySelector('button')?.focus({ preventScroll: true });
-      onLayout?.();
-    }
-
-    function inspect(element) {
-      tablePage.hidden = true;
-      elementDetail.hidden = false;
-      elementBack.hidden = false;
-      elementGallery.scrollTop = 0;
-      const name = node('h3', '', `${element.title} · ${element.symbol}`);
-      name.tabIndex = -1;
-      elementDetail.replaceChildren(name,
-        node('p', 'nacl-element-facts', `№ ${element.atomicNumber} · группа ${element.group} · период ${element.period}`),
-        node('p', '', element.description));
-      name.focus({ preventScroll: true });
-    }
-
-    const elements = article.elements;
-    for (const element of elements) {
-      elementNavigation.append(button(`${element.symbol} · ${element.title}`, element.id, () => inspect(element)));
-    }
-    tablePage.append(elementNavigation, buildPeriodicTable(elements, inspect));
-    elementGallery.append(tablePage, elementDetail);
-    elementClip.hidden = true;
-
-    const footer = node('nav', 'nacl-navigation');
-    footer.setAttribute('aria-label', 'Связи и инструменты NaCl');
-    const tableButton = button('Таблица элементов', 'periodic', showElements);
-    const backButton = button('К NaCl', 'reading-back', showReading);
-    const elementBack = button('К таблице', 'periodic-back', showElements);
-    backButton.hidden = true;
-    elementBack.hidden = true;
+      onPeriodic?.(article.elements);
+    });
     const technology = button('Получение морской соли', 'sea-salt', () => onTechnology?.());
-    footer.append(tableButton, elementBack, backButton, technology);
-    paper.append(heading, spread, elementClip, footer);
+    footer.append(tableButton, technology);
+    paper.append(heading, spread, footer);
 
     depth.addEventListener('change', updateDepth);
     function updateDepth() {
@@ -233,7 +145,7 @@
     updateDepth();
     setLifted(false);
     setWebGL(webgl);
-    return { element: paper, diagram, setWebGL, setLifted, showElements };
+    return { element: paper, diagram, setWebGL, setLifted };
   }
 
   window.NomadNaclSheet = { create };

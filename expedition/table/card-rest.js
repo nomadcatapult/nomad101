@@ -44,9 +44,13 @@
     return { points, bounds: bounds(points), heightAt: p => elevation + gx * (p.x - x) + gy * (p.y - y) };
   }
 
-  function rectangle({ x, y, width, height, elevation, slopeX = 0, clearance: gap = clearance }) {
-    return makeSurface([{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }],
-      elevation + gap, x, y, slopeX);
+  function rectangle({ x, y, width, height, elevation, angle = 0, slopeX = 0, clearance: gap = clearance }) {
+    const points = [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }];
+    if (!angle) return makeSurface(points, elevation + gap, x, y, slopeX);
+    const center = {x:x + width / 2, y:y + height / 2, elevation, angle};
+    const corners = points.map(point => cardSurfacePoint(center, {x:point.x - center.x, y:point.y - center.y}));
+    return makeSurface(corners, elevation + gap, corners[0].x, corners[0].y,
+      Math.cos(angle * radians) * slopeX, Math.sin(angle * radians) * slopeX);
   }
 
   function cardPlane(card, pose, localZ, spacing) {

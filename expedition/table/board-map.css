@@ -47,9 +47,10 @@
   left: -1px;
   top: calc(100% + 6px);
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   padding-inline: 4px;
   border: 1px solid #ae966c;
   border-radius: 10px;
@@ -74,5 +75,5 @@ body:has(#table-toolbox.is-panel-collapsed) .map-tools { display: none; }
 .map-tools button:hover { background: #d3c79e; }
 
 @media (orientation:landscape) and (max-height:500px) and (min-width:620px) {
-  .map-tools { left: calc(100% + 8px); top: -1px; }
+  .map-tools { left: calc(100% + 8px); top: -1px; flex-direction: row; }
 }

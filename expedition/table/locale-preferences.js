@@ -10,6 +10,18 @@
 
   // Each UI string uses the same order as codes. Card content is stored separately.
   const messages = {
+    periodicAction: ['Таблица элементов', 'Element table', 'Tabel unsur'],
+    periodicHeading: ['Периодическая таблица элементов', 'Periodic table of the elements', 'Tabel periodik unsur'],
+    periodicBack: ['К карточке «Соль»', 'To the Salt card', 'Ke kartu Garam'],
+    periodicGrid: ['18 групп и 7 периодов, лантаноиды и актиноиды вынесены вниз', '18 groups and 7 periods, with the lanthanides and actinides below', '18 golongan dan 7 periode, dengan lantanida dan aktinida di bawah'],
+    periodicLanthanides: ['Лантаноиды', 'Lanthanides', 'Lantanida'],
+    periodicActinides: ['Актиноиды', 'Actinides', 'Aktinida'],
+    periodicSodium: ['Натрий', 'Sodium', 'Natrium'],
+    periodicChlorine: ['Хлор', 'Chlorine', 'Klorin'],
+    periodicFactHeading: ['Натрий и хлор в соли', 'Sodium and chlorine in salt', 'Natrium dan klorin dalam garam'],
+    periodicFactHint: ['Выберите Na или Cl на схеме, чтобы прочитать об элементе.', 'Select Na or Cl to read about the element.', 'Pilih Na atau Cl untuk membaca tentang unsurnya.'],
+    periodicElementFacts: ['Атомный номер {atomicNumber}, группа {group}, период {period}.', 'Atomic number {atomicNumber}, group {group}, period {period}.', 'Nomor atom {atomicNumber}, golongan {group}, periode {period}.'],
+    periodicElementLabel: ['{name} ({symbol}), атомный номер {atomicNumber}', '{name} ({symbol}), atomic number {atomicNumber}', '{name} ({symbol}), nomor atom {atomicNumber}'],
     'book.title': ['Журнал коллекции', 'Collection journal', 'Jurnal koleksi'],
     'book.foldArticle': ['Сначала сверни статью карточки.', 'Fold the card’s article first.', 'Lipat artikel kartu terlebih dahulu.'],
     'book.detachSalt': ['Сначала сложи соляные пруды.', 'Pack up the salt ponds first.', 'Lipat kolam garam terlebih dahulu.'],

@@ -7,6 +7,7 @@ import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
 import { createMapPaper } from './board-map-3d.js?v=world-map-journal';
+import { createStationProps } from './station-props.js';
 import './surface-orientation.js';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
@@ -62,7 +63,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  viewport, camera, tabs, woodRect, map, mapRect, onFirstFrame, onCardReady, onCardError,
+  viewport, camera, tabs, woodRect, map, mapRect, periodicRect, onFirstFrame, onCardReady, onCardError,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onUnavailable,
 }) {
   const canvas = document.createElement('canvas');
@@ -103,6 +104,8 @@ export async function makeTableRenderer({
   const overviewStock = makeStudioOverviewPaper(THREE, paper.material.map, floorStock);
   const mapPaper = createMapPaper(renderer, mapRect, map, invalidate);
   scene.add(mapPaper.group);
+  const props = createStationProps(THREE, {mapRect, periodicRect});
+  scene.add(props.group);
   const vegetation = createVegetation3D(THREE);
   const salt = createSaltScene();
   const wood = woodRect && makeWoodBoard(THREE, woodRect);
@@ -547,6 +550,9 @@ export async function makeTableRenderer({
       }
     }
     if (activeNacl) includeRect(activeNacl, activeNacl.elevation);
+    for (const object of props.group.children) {
+      if (object.visible) includeRect(object.userData.worldBounds, object.userData.worldBounds.elevation);
+    }
     if (bookLoaded?.root.visible) includeRect(collectionBook.bounds, collectionBook.bounds.elevation);
     if (woodRect) includeRect(woodRect, woodRect.elevation);
     if (activePaper?.progress > .005) {
@@ -652,6 +658,9 @@ export async function makeTableRenderer({
     layoutTabs(now);
     const bounds = mapFraming(width, height);
     const {visible, coversView} = bounds;
+    if (props.update({x:bounds.left, y:bounds.top, width:bounds.right - bounds.left, height:bounds.bottom - bounds.top})) {
+      shadowsDirty = true;
+    }
     const mapFlight = viewport.dataset.view === 'map' && camera.flying;
     const mapOverview = compact && (visible && pose.zoom < .31 || mapFlight)
       && ![...cards.values()].some(({snapshot}) => snapshot.held);
@@ -731,6 +740,7 @@ export async function makeTableRenderer({
     paper.material.dispose();
     overviewStock.dispose();
     mapPaper.dispose();
+    props.dispose();
     vegetation.dispose();
     salt.dispose();
     wood?.dispose();

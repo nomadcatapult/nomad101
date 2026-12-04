@@ -499,7 +499,10 @@
 .table-paper--foldout {
   height: calc(2 * var(--foldout-half));
   transform-style: preserve-3d;
-  --foldout-stock: #f1e4c7 url('../../assets/design/card-3d/studio-stock.webp') top left / 455px;
+  --foldout-stock: #f8edd5 url('../../assets/design/card-3d/studio-stock.webp') top left / 455px;
+  --foldout-ink: #312a21;
+  --foldout-muted: #625744;
+  --foldout-rule: #97846888;
 }
 .table-paper--foldout[data-lower-folded] { height: var(--foldout-half); }
 
@@ -507,120 +510,153 @@
 .table-paper--foldout .foldout-lower {
   height: var(--foldout-half);
   min-height: 0;
-  border: 1px solid #ae956c;
+  border: 1px solid #b49d75;
   background: var(--foldout-stock);
   background-blend-mode: multiply;
-  box-shadow: 1px 2px 0 #ad9671, 3px 6px 12px #58432250;
+  box-shadow: inset 0 1px 0 #fff9e680, 1px 2px 0 #a88d68, 2px 5px 12px #58432245;
   transform-origin: left top;
   transform-style: preserve-3d;
 }
 
 .table-paper--foldout .table-paper-surface {
-  grid-template-rows: 41px minmax(0, 1fr);
-  border-radius: 6px 8px 0 0;
+  grid-template-rows: 37px minmax(0, 1fr);
+  border-radius: 9px 10px 0 0;
   border-block-end: 0;
   transform: scaleX(var(--foldout-width-reveal, 1));
 }
 .table-paper--foldout[data-lower-folded] .table-paper-surface {
   border-block-end: 1px solid #ae956c;
-  border-radius: 6px 8px 8px 6px;
+  border-radius: 9px 10px 9px 8px;
 }
 
-.table-paper--foldout .table-paper-toolbar { padding-inline: 18px; }
+.table-paper--foldout .table-paper-toolbar { gap: 12px; padding: 2px 15px 0; }
+.table-paper--foldout .table-paper-toolbar :is(a, button) {
+  padding-inline: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--foldout-muted);
+  font-size: 15px;
+}
+.table-paper--foldout .table-paper-toolbar :is(a, button):is(:hover, :focus-visible) { color: #553b24; background: #8a603b16; }
 .table-paper--foldout .foldout-toggle {
   position: relative;
+  padding-inline: 9px;
   white-space: nowrap;
   touch-action: manipulation;
 }
 .foldout-toggle::after { position: absolute; inset: -5px -2px; content: ''; }
-.foldout-toggle[aria-expanded='false'] { background: #f2e2bf; }
-.table-paper--foldout .table-paper-content { padding: 0 20px; }
-.foldout-copy { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; gap: 7px; padding-block-end: 5px; }
-.foldout-heading .reader-category span { margin-inline-start: 9px; color: #745d3f; }
-.table-paper--foldout .foldout-heading h2 { font-size: 38px; }
-.table-paper--foldout .foldout-heading .reader-summary { margin: 5px 0 0; font: 500 19px/1.17 Georgia, serif; }
-.foldout-heading .sheet-language-fallback { margin: 5px 0 0; }
-.foldout-diagram {
+.table-paper--foldout .foldout-toggle[aria-expanded='false'] { background: #d5b78145; color: #574028; }
+.table-paper--foldout .table-paper-content { min-height: 0; padding: 0 18px 14px; }
+.foldout-copy { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; gap: 9px; }
+.foldout-heading { color: var(--foldout-ink); }
+.table-paper--foldout .foldout-heading .reader-category {
+  margin: 0 0 3px;
+  color: #5b6b59;
+  font: 680 13px/1.1 system-ui, sans-serif;
+  letter-spacing: .12em;
+}
+.foldout-heading .reader-category span { margin-inline-start: 8px; color: #715d46; }
+.table-paper--foldout .foldout-heading h2 {
+  margin: 0;
+  padding-block-end: 5px;
+  border-bottom: 1px solid var(--foldout-rule);
+  color: inherit;
+  font: 670 40px/1.05 Georgia, serif;
+  letter-spacing: -.025em;
+}
+.table-paper--foldout .foldout-heading .reader-summary { margin: 6px 0 0; font: 500 17px/1.2 Georgia, serif; }
+.foldout-heading .sheet-language-fallback { margin: 4px 0 0; font-size: 12px; }
+.foldout-panorama {
+  position: relative;
+  min-width: 0;
   min-height: 0;
   margin: 0;
-  background: #ebe0c8;
-  border: 1px solid #c0ac83;
-  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid #816b4c65;
+  border-radius: 4px;
+  background: #dfd4b3;
+  isolation: isolate;
 }
-.foldout-diagram img { display: block; width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
-
+.foldout-panorama img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 38%; }
+.foldout-panorama::after {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #fff8db48;
+  border-radius: inherit;
+  pointer-events: none;
+  content: '';
+}
 .table-paper--foldout .foldout-lower {
   position: absolute;
   inset: var(--foldout-half) 0 auto;
-  border-radius: 0 0 8px 6px;
-  border-block-start-color: #9b7e514d;
-  background-image: linear-gradient(180deg, #9b704331, transparent 13px), url('../../assets/design/card-3d/studio-stock.webp');
+  border-radius: 0 0 10px 8px;
+  border-block-start-color: #876e4f9c;
+  background-image: linear-gradient(180deg, #76502f3b 0, #fff6dc65 2px, #b6956330 6px, transparent 15px), url('../../assets/design/card-3d/studio-stock.webp');
   transform: scaleX(var(--foldout-width-reveal, 1)) rotateX(var(--foldout-hinge-angle, 0deg));
 }
 .table-paper--foldout[data-hinge-open='false'] .foldout-lower { visibility: hidden; }
 .foldout-lower-ink, .foldout-insert { opacity: var(--foldout-lower-ink, 1); }
-.foldout-lower-ink { width: 100%; padding: 11px 18px 16px; }
-.foldout-process-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.foldout-process-heading h3 { margin: 0; font: 650 24px/1.1 Georgia, serif; white-space: nowrap; }
+.foldout-lower-ink { width: 100%; padding: 12px 18px; color: var(--foldout-ink); }
+.foldout-process-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--foldout-rule);
+}
+.foldout-process-heading h3 { margin: 0; font: 650 25px/1.1 Georgia, serif; white-space: nowrap; }
 .foldout-scene-link {
   display: inline-grid;
   grid-auto-flow: column;
   place-items: center;
   gap: 6px;
   min-height: 44px;
-  padding-inline: 9px;
-  border: 1px solid #a0875c;
-  border-radius: 3px;
-  background: #e9d8b3;
+  padding-inline: 5px;
   color: #314c3f;
-  font: 650 16px/1.1 system-ui, sans-serif;
-  text-decoration: none;
+  font: 640 15px/1.1 system-ui, sans-serif;
+  text-decoration-color: #55726083;
+  text-underline-offset: 4px;
   white-space: nowrap;
 }
 .foldout-stages {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   counter-reset: foldout-stage;
-  gap: 7px 9px;
+  gap: 9px 15px;
   width: 378px;
   padding: 0;
-  margin: 8px 0 11px;
+  margin: 12px 0 10px;
   list-style: none;
 }
 .foldout-stages li {
   position: relative;
-  min-height: 45px;
-  padding: 4px 0 0 24px;
-  border-top: 1px solid #ab94725c;
+  min-height: 47px;
+  padding: 3px 0 0 26px;
+  border-top: 1px solid var(--foldout-rule);
 }
 .foldout-stages li::before {
   counter-increment: foldout-stage;
-  content: counter(foldout-stage);
+  content: counter(foldout-stage, decimal-leading-zero);
   position: absolute;
   inset: 5px auto auto 0;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #486459;
-  color: #ffefce;
-  text-align: center;
-  font: 700 12px/18px system-ui, sans-serif;
+  color: #586954;
+  font: 650 15px/1 Georgia, serif;
+  font-variant-numeric: tabular-nums;
 }
 .foldout-stages strong, .foldout-stages span { display: block; }
-.foldout-stages strong { font: 650 19px/1.1 Oswald, system-ui, sans-serif; }
-.foldout-stages span { font: 500 14px/1.15 system-ui, sans-serif; }
+.foldout-stages strong { font: 650 18px/1.1 Georgia, serif; }
+.foldout-stages span { margin-block-start: 3px; font: 500 14px/1.17 system-ui, sans-serif; }
 .foldout-region {
   display: flex;
-  gap: 9px;
+  align-items: flex-start;
+  gap: 11px;
   width: 378px;
-  padding: 6px;
-  border: 1px solid #ac9369;
-  border-radius: 3px;
-  background: #e5d4af6e;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--foldout-rule);
 }
-.foldout-region img { width: 69px; height: 69px; border-radius: 2px; object-fit: cover; }
-.foldout-region h4 { margin: 1px 0 4px; font: 650 20px/1.05 Oswald, system-ui, sans-serif; }
-.foldout-region p { margin: 0; font: 500 15px/1.15 system-ui, sans-serif; }
+.foldout-region img { width: 60px; height: 60px; border: 1px solid #8d785a60; border-radius: 2px; object-fit: cover; }
+.foldout-region h4 { margin: 0 0 4px; color: #56412e; font: 650 19px/1.05 Georgia, serif; }
+.foldout-region p { margin: 0; font: 500 15px/1.15 Georgia, serif; }
 
 .foldout-insert {
   position: absolute;

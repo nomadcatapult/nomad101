@@ -1,0 +1,128 @@
+.periodic-board {
+  --periodic-ink: #233c3e;
+  --periodic-muted: #635c47;
+  --periodic-rule: #8e7d5c;
+  position: absolute;
+  transform-origin: center;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 13px;
+  padding: 36px 45px 38px 35px;
+  border: 2px solid #a48c66;
+  border-radius: 10px 15px 11px 13px;
+  background: linear-gradient(158deg, #fff7df80, #d6bc8854), url('../../assets/design/paper-fiber.webp') 30% 46% / 720px 720px repeat #f3e6c6;
+  background-blend-mode: normal, multiply;
+  box-shadow: inset 0 0 0 3px #fff3d481, inset 0 0 0 7px #9a805735,
+    0 4px 0 #a88b60, 3px 6px 0 #96794e98, 5px 12px 14px #50381850, 9px 24px 37px #50381839;
+  color: var(--periodic-ink);
+  font-family: Georgia, serif;
+  pointer-events: none;
+  user-select: none;
+}
+
+.periodic-board-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 32px;
+  padding: 0 0 18px 42px;
+  border-bottom: 2px solid var(--periodic-rule);
+}
+
+.periodic-board-header h2 {
+  margin: 0;
+  font-size: 52px;
+  line-height: 1.08;
+  letter-spacing: -.025em;
+}
+
+.periodic-board-header h2:focus-visible { outline: 3px solid #934727; outline-offset: 7px; }
+
+.periodic-board-back {
+  padding: 12px 19px;
+  border: 1.5px solid #a48c66;
+  border-radius: 4px;
+  background: #f9efd4;
+  box-shadow: 1px 3px 0 #a48c6678;
+  color: var(--periodic-ink);
+  font: 600 22px/1.1 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.periodic-board-grid {
+  display: grid;
+  grid-template-columns: 39px repeat(18, minmax(0, 1fr));
+  grid-template-rows: 27px repeat(7, minmax(0, 1fr)) 10px repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.periodic-board-index,
+.periodic-board-series-name {
+  align-self: center;
+  color: var(--periodic-muted);
+  font: 600 19px/1 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.periodic-board-index { justify-self: center; }
+.periodic-board-series-name { justify-self: end; padding-inline-end: 12px; }
+
+.periodic-board-cell {
+  display: grid;
+  grid-template-rows: 18px 1fr;
+  min-width: 0;
+  padding: 5px 7px 3px;
+  border: 1px solid #8e7d5cb0;
+  border-radius: 2px;
+  background: #fff8e577;
+  color: var(--periodic-ink);
+  text-align: start;
+}
+
+.periodic-board-number {
+  color: var(--periodic-muted);
+  font: 600 17px/1 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.periodic-board-symbol {
+  align-self: center;
+  justify-self: center;
+  font: 600 33px/1 Oswald, 'Segoe UI', sans-serif;
+}
+
+.periodic-board-series {
+  place-content: center;
+  grid-template-rows: auto;
+  background: #aa927723;
+  color: #60553e;
+  font: 600 17px/1 'Segoe UI', sans-serif;
+}
+
+.periodic-board-cell[data-periodic-element] {
+  border: 2px solid #6b7476;
+  background: #dfe4c3;
+  box-shadow: inset 0 0 0 2px #fff7da9e;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.periodic-board-cell[data-periodic-element='Cl'] { border-color: #6a607a; background: #e5dbea; color: #39304c; }
+.periodic-board-cell[data-periodic-element] .periodic-board-symbol { font-size: 42px; }
+.periodic-board-cell[aria-pressed='true'] { outline: 3px solid currentColor; outline-offset: -4px; }
+.periodic-board button:focus-visible { outline: 4px solid #934727; outline-offset: 2px; }
+
+.periodic-board-fact {
+  align-self: end;
+  margin: 0 10px 8px;
+  padding: 10px 19px 10px;
+  border-inline-start: 3px solid #8c7954;
+  color: var(--periodic-ink);
+}
+
+.periodic-board-fact[data-element='Na'] { border-color: #649075; background: #c1ce9d2b; }
+.periodic-board-fact[data-element='Cl'] { border-color: #8a7396; background: #bcafd82e; }
+.periodic-board-fact h3 { margin: 0 0 4px; font-size: 33px; line-height: 1.02; }
+.periodic-board-fact p { margin: 0; font: 500 21px/1.19 'Segoe UI', sans-serif; }

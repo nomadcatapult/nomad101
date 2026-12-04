@@ -34,6 +34,9 @@
   const gestureHelp = $('#gesture-details');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const mapRect = window.NomadMapLayout;
+  const mapStation = { ...mapRect, y:mapRect.y - 145, height:mapRect.height + 360 };
+  const periodicRect = {x:1440, y:1290, width:1620, height:920, elevation:1.45, angle:-3};
+  const periodicStation = {x:1384, y:periodicRect.y - 60, width:1996, height:1040};
   const originalDesk = { x: -535, y: -278, width: 1077, height: 544 };
   const phoneDesk = { x: -301, y: -212, width: 545, height: 440 };
   const contactsDemo = new URLSearchParams(location.search).get('layout') === 'contacts';
@@ -195,6 +198,17 @@
     onUpdate: () => tableRenderer?.invalidate(),
   });
   const mapSupport = { ...contactSurface(mapRect, 'map'), walkable: true };
+  const periodicSupport = { ...contactSurface(periodicRect, 'periodic'), walkable:true };
+  const periodic = window.NomadPeriodicBoard.create({world, rect:periodicRect, t,
+    onBack:() => navigation.go({card:sodiumChloride})});
+  let periodicVisible = false;
+  let periodicData;
+  periodic.element.inert = true;
+  new IntersectionObserver(([entry]) => {
+    periodicVisible = entry.isIntersecting;
+    periodic.element.inert = !periodicVisible && view !== 'periodic';
+    if (periodicVisible) loadPeriodicFacts();
+  }, {root:viewport}).observe(periodic.element);
   const mapTools = $('#map-tools');
   const physics = window.NomadTablePhysics.create({ cards, fixed: card => hasOpenJournal(card.id),
     onChange: drawCards, onSettled: savePositions });
@@ -596,7 +610,7 @@
   }
 
   function tableSurfaces(sheets) {
-    return [...(woodRect ? [woodRect] : []), mapRect, ...bookSupports(), ...sheets];
+    return [...(woodRect ? [woodRect] : []), mapRect, periodicRect, ...bookSupports(), ...sheets];
   }
 
   function settleStack(entries, terrain) {
@@ -730,7 +744,7 @@
 
   function contactSurface(rect, id, kind = 'paper') {
     return { id, kind, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, halfX: rect.width / 2,
-      halfY: rect.height / 2, bottom: rect.bottom ?? .10,
+      halfY: rect.height / 2, angle:rect.angle, bottom: rect.bottom ?? .10,
       top: rect.elevation + Math.max(0, (rect.slopeX ?? 0) * rect.width) + (rect.clearance ?? .10) };
   }
 
@@ -739,7 +753,7 @@
       .sort((a, b) => a.z - b.z);
     const arrangement = arrangeBoards(order, now, false);
     const solids = paperFootprints().map((sheet, i) => contactSurface(sheet, `paper-${i}`));
-    solids.push(mapSupport);
+    solids.push(mapSupport, periodicSupport);
     solids.push(...bookSupports().map(surface => contactSurface(surface, `collection-book-${surface.id}`, 'block')));
     if (woodRect) solids.push(contactSurface(woodRect, 'wood', 'block'));
     const cardSolids = [];
@@ -850,7 +864,7 @@
     const actions = refreshTabs();
     const selectedSheet = selected && paperFor(selected.id);
     const paperFocusActive = Boolean(selectedSheet && view === 'paper');
-    tabs.hidden = !selected || Boolean(selectedSheet) || throwFlight?.card === selected || view === 'map';
+    tabs.hidden = !selected || Boolean(selectedSheet) || throwFlight?.card === selected || ['map', 'periodic'].includes(view);
     const heldUnder = gesture?.mode === 'card' && coveringPull(gesture);
     order.forEach((card, index) => {
       const node = nodes.get(card.id);
@@ -1288,6 +1302,7 @@
   function setView(destination) {
     view = destination;
     viewport.dataset.view = view;
+    periodic.element.inert = !periodicVisible && view !== 'periodic';
     if (view !== 'paper' && hideZoomForPaper) { hideZoomForPaper = false; syncZoomPanel?.(); }
     if (hideZoomForMap && ['desk','paper','salt'].includes(view)) {
       hideZoomForMap = false;
@@ -1345,11 +1360,22 @@
     placeJournalSlider();
     clearStack();
     setView(destination);
-    if (destination === 'map') {
+    if (destination === 'map' || destination === 'periodic') {
       hideZoomForMap = compact();
       syncZoomPanel();
-      camera.fly(camera.fit(mapRect, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0}), duration);
+      const station = destination === 'map' ? mapStation : periodicStation;
+      camera.fly(camera.fit(station, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0}), duration);
+      if (destination === 'periodic') {
+        loadPeriodicFacts();
+        if (duration !== 0) periodic.focus();
+      }
     } else aim(contactsDemo ? contactDesk : compact() ? phoneDesk : originalDesk, compact() ? .88 : 1.15, duration);
+  }
+
+  function loadPeriodicFacts() {
+    periodicData ??= window.NomadExpeditionArticle.load(sodiumChloride).then(article => {
+      periodic.setElements(article.elements);
+    }).catch(() => { periodicData = undefined; });
   }
 
   function select(card, focus = false) {
@@ -1630,6 +1656,10 @@
         navigation.go({view: 'map', card: id});
       },
       onShowPonds: () => navigation.go({scene:'sea-salt'}),
+      onShowPeriodic: elements => {
+        periodic.setElements(elements);
+        navigation.go({view:'periodic'});
+      },
       onInsertChange: () => navigation.persist(),
       onLowerChange: () => navigation.persist(),
       onClose: () => closeStudyPaper(panel),
@@ -1643,9 +1673,9 @@
     return panel;
   }
 
-  function layOutFoldout(article, mode, card) {
+  function findArticlePosition(article, mode, card) {
     const dimensions = window.NomadTablePapers.dimensions?.(article, mode);
-    if (!dimensions || dimensions.height < 600) return undefined;
+    if (!dimensions || mode !== 'article' || article.id === sodiumChloride) return undefined;
     const {width, height} = dimensions;
     const preferBelow = compact() && viewport.clientHeight >= viewport.clientWidth;
     const directions = [
@@ -1681,7 +1711,7 @@
     } else discardPaper(openPaper);
     discardPaper(foldingPaper);
     const below = mode === 'article' && (article.id === sodiumChloride || viewport.clientWidth <= 660 && viewport.clientWidth < viewport.clientHeight);
-    const sheetPosition = layOutFoldout(article, mode, selected);
+    const sheetPosition = findArticlePosition(article, mode, selected);
     const panel = existing || mountSheet(mode, article, { x: selected.x, y: selected.y, below, sheetPosition });
     if (!panel) return;
     openPaper = Object.assign(panel, { mode, id: article.id, backToSalt: returnToSalt });
@@ -1723,7 +1753,7 @@
   }
 
   function showRouteScene(route, saved, initial = false) {
-    if (saved && ['desk', 'free', 'map', 'salt', 'paper'].includes(saved.view)
+    if (saved && ['desk', 'free', 'map', 'salt', 'paper', 'periodic'].includes(saved.view)
       && ['x','y','zoom','zoomTilt','side','manualPitch','roll'].every(key => Number.isFinite(saved.pose?.[key]))
       && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
       select(byId.has(saved.selected) ? getCard(saved.selected) : undefined);
@@ -1758,6 +1788,7 @@
       return;
     }
     if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial);
+    else if (route.view === 'periodic') flight('periodic', initial ? 0 : undefined);
     else if (route.view === 'map') {
       if (byId.has(route.card)) {
         const card = getCard(route.card);
@@ -2538,8 +2569,9 @@
   announceStatus();
   navigation.start();
   new ResizeObserver(() => {
-    if (camera.resize() && view === 'map' && camera.pose.zoom < .23 && !camera.flying) {
-      camera.set(camera.fit(mapRect, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0}));
+    if (camera.resize() && ['map', 'periodic'].includes(view) && camera.pose.zoom < .23 && !camera.flying) {
+      camera.set(camera.fit(view === 'map' ? mapStation : periodicStation, mapOverviewFrame(), 1.3,
+        {side:0, manualPitch:0, roll:0}));
     }
   }).observe(viewport);
 
@@ -2561,10 +2593,10 @@
   if (awaitingWebGL()) {
     collectionBook.expectRenderer(true);
     window.addEventListener('nomad-table-startup-timeout', restoreFlatTable, {once: true});
-    import('./table-render.js?v=leather-tabs1').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=table-stations1').then(async ({ makeTableRenderer }) => {
       if (!awaitingWebGL()) return;
       const renderer = await makeTableRenderer({
-        viewport, camera, tabs, woodRect, map, mapRect, onUnavailable: restoreFlatTable,
+        viewport, camera, tabs, woodRect, map, mapRect, periodicRect, onUnavailable: restoreFlatTable,
         onCollectionBookReady() { collectionBook.setWebGL(true); },
         onCollectionBookFrame(now) { collectionBook.afterWebGLFrame(now); },
         onCollectionBookError() { collectionBook.expectRenderer(false); },
