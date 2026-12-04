@@ -1,12 +1,12 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=ink-budget1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=journal-tabs1';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
-import { createMapPaper } from './board-map-3d.js';
+import { createMapPaper } from './board-map-3d.js?v=world-map-journal';
 import './surface-orientation.js';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
@@ -660,7 +660,7 @@ export async function makeTableRenderer({
     floor.visible = !coversView || !mapPaper.ready;
     floor.material = mapOverview || compact && bookAnimating ? overviewStock : paper.material;
     if (map.wantsTiles) map.tiles.update(visible ? bounds : undefined);
-    if (mapPaper.update({visible, detailed:map.detailed, overviewRevision:map.overviewRevision,
+    if (mapPaper.update({visible, groundVisible:floor.visible, detailed:map.detailed, overviewRevision:map.overviewRevision,
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale})) invalidate();
     try {
       renderer.render(scene, view);

@@ -1,6 +1,6 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
 
-export function createMapPaper(renderer, rect, {print, ink, closeInk, tiles, note, amedWorld}, invalidate) {
+export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, note, amedWorld}, invalidate) {
   const group = new THREE.Group();
   const texture = new THREE.Texture(print);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -21,6 +21,10 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, tiles, not
     [side, side, side, side, face, side]);
   paper.position.z = rect.elevation / 2;
   group.add(paper);
+
+  // The paper's contact shadow is a static decal. It needs no shadow-map pass.
+  const contactShade = makeContactShade(rect);
+  group.add(contactShade);
 
   const tileMeshes = new Map();
   const {columns, rows, width, height, gutter} = rect.tiles;
@@ -48,6 +52,8 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, tiles, not
   }
   const overview = inkPlane(ink, .019, 1);
   const detail = inkPlane(closeInk, .024, 2);
+  const captions = createMapLettering(rect, lettering);
+  group.add(captions);
 
   const pinTexture = new THREE.CanvasTexture(note.canvas);
   pinTexture.colorSpace = THREE.SRGBColorSpace;
@@ -120,8 +126,9 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, tiles, not
   return {
     group,
     get ready() { return ready; },
-    update({visible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale}) {
+    update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale}) {
       group.visible = visible && ready;
+      contactShade.visible = groundVisible;
       overview.visible = blend < 1;
       detail.visible = blend > 0;
       overview.material.opacity = 1 - blend;
@@ -146,6 +153,9 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, tiles, not
       tileGeometry.dispose();
       label.geometry.dispose();
       label.material.dispose();
+      contactShade.geometry.dispose();
+      contactShade.material.map.dispose();
+      contactShade.material.dispose();
       pinTexture.dispose();
       for (const [key, mesh] of tileMeshes) removeTile(key, mesh);
       face.dispose();
@@ -153,9 +163,59 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, tiles, not
       detail.material.dispose();
       overview.material.dispose();
       shadow.material.dispose();
+      captions.geometry.dispose();
+      captions.material.map.dispose();
+      captions.material.dispose();
       texture.dispose();
       overview.material.map.dispose();
       detail.material.map.dispose();
     },
   };
+}
+
+function createMapLettering(rect, {canvas, patches}) {
+  // Share one texture and draw call, with fragments only around the printed marks.
+  const vertices = [], uvs = [], indices = [];
+  for (const [left, top, right, bottom] of patches) {
+    const first = vertices.length / 3;
+    for (const [x,y] of [[left,top],[left,bottom],[right,bottom],[right,top]]) {
+      const u = x / rect.printWidth;
+      const v = 1 - y / rect.printHeight;
+      vertices.push((u-.5)*rect.width, (v-.5)*rect.height, 0);
+      uvs.push(u,v);
+    }
+    indices.push(first,first+1,first+2, first,first+2,first+3);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const mesh = new THREE.Mesh(geometry,
+    new THREE.MeshBasicMaterial({map, transparent:true, depthWrite:false, toneMapped:false}));
+  mesh.position.z = rect.elevation + .03;
+  mesh.renderOrder = 3;
+  return mesh;
+}
+
+function makeContactShade({width, height}) {
+  const margin = 24;
+  const fullWidth = width + margin * 2;
+  const fullHeight = height + margin * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(fullWidth / 5);
+  canvas.height = Math.ceil(fullHeight / 5);
+  const context = canvas.getContext('2d');
+  context.scale(canvas.width / fullWidth, canvas.height / fullHeight);
+  context.filter = 'blur(1.6px)';
+  context.fillStyle = '#4a321e69';
+  context.fillRect(margin - 4, margin + 6, width, height);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(fullWidth, fullHeight),
+    new THREE.MeshBasicMaterial({map, transparent:true, depthWrite:false, toneMapped:false}));
+  mesh.position.z = .06;
+  return mesh;
 }

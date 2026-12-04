@@ -48,6 +48,7 @@
     print.src = printURL;
     print.alt = '';
     print.className = 'board-map-print';
+    const lettering = createLettering(layout);
     const ink = document.createElement('canvas');
     ink.className = 'board-map-detail';
     ink.setAttribute('aria-hidden', 'true');
@@ -73,7 +74,7 @@
     note.canvas.style.left = pin.style.left;
     note.canvas.style.top = pin.style.top;
     note.canvas.hidden = true;
-    element.replaceChildren(print, tiles.element, ink, closeInk, note.canvas, pin);
+    element.replaceChildren(print, tiles.element, ink, closeInk, lettering.canvas, note.canvas, pin);
     const patterns = Object.fromEntries(layerKeys.map(layer => [layer, markHatch(closeInk.getContext('2d'), inks[layer], layer === 'native')]));
     const layers = {native:true, introduced:true};
     let article;
@@ -196,7 +197,7 @@
     updateInk();
 
     return {
-      print, ink, closeInk, tiles, note, amedWorld, setZoom, hasRange,
+      print, ink, closeInk, lettering, tiles, note, amedWorld, setZoom, hasRange,
       get detailed() { return detailed; },
       get wantsTiles() { return wantsTiles; },
       get noteScale() { return noteScale; },
@@ -219,6 +220,59 @@
         updateInk();
       },
     };
+  }
+
+  function createLettering({printWidth, printHeight, originX, originY, xScale, yScale, frame}) {
+    const canvas = document.createElement('canvas');
+    const patches = [];
+    canvas.className = 'board-map-lettering';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.width = 2048;
+    canvas.height = Math.round(canvas.width * printHeight / printWidth);
+    const context = canvas.getContext('2d');
+    context.scale(canvas.width / printWidth, canvas.height / printHeight);
+
+    context.fillStyle = '#504b3c';
+    context.strokeStyle = '#5a54447a';
+    context.lineWidth = .26;
+    context.font = '600 6.1px Arial, sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'bottom';
+    context.beginPath();
+    for (let longitude = -150; longitude <= 150; longitude += 30) {
+      const x = originX + longitude * xScale;
+      const sign = longitude < 0 ? '−' : longitude > 0 ? '+' : '';
+      context.fillText(`${sign}${Math.abs(longitude)}°`, x, frame.top - .85);
+      patches.push([x-10, 0, x+10, frame.top+.55]);
+      context.moveTo(x, frame.top - .74);
+      context.lineTo(x, frame.top + .55);
+    }
+    context.textAlign = 'right';
+    context.textBaseline = 'middle';
+    for (let latitude = -60; latitude <= 60; latitude += 30) {
+      const y = originY - latitude * yScale;
+      const sign = latitude < 0 ? '−' : latitude > 0 ? '+' : '';
+      context.fillText(`${sign}${Math.abs(latitude)}°`, frame.left - 1.25, y, frame.left - 2.25);
+      patches.push([0, y-4, frame.left+1, y+4]);
+      context.moveTo(frame.left - .93, y);
+      context.lineTo(frame.left + .55, y);
+    }
+    context.stroke();
+
+    context.fillStyle = 'rgba(66, 66, 66, .72)';
+    context.textAlign = 'center';
+    const oceans = [
+      ['pacific', -125, 6, 62], ['atlantic', -46, 27, 53], ['indian', 75, -34, 62],
+      ['arctic', 100, 84, 70], ['southern', 6, -63, 64],
+    ];
+    for (const [ocean, longitude, latitude, width] of oceans) {
+      const x = originX + longitude * xScale;
+      const y = originY - latitude * yScale;
+      context.font = `italic ${ocean === 'arctic' ? 6.5 : 7.1}px Georgia, serif`;
+      context.fillText(locale.t(`map.ocean.${ocean}`), x, y, width);
+      patches.push([x-width/2-2, Math.max(frame.top+.55, y-7), x+width/2+2, y+7]);
+    }
+    return {canvas, patches};
   }
 
   function createAmedMark(worldX, worldY) {

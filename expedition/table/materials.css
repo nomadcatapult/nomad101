@@ -109,18 +109,6 @@
 .board-card.has-mesh.is-on-paper > .board-card-face { opacity: 1; box-shadow: none; }
 #table-viewport[data-focus-input='pointer'] .board-card.has-mesh:focus-visible { outline: none; }
 
-.has-table-webgl .table-tabs button {
-  display: grid; place-items: center; min-height: 32px; margin-right: 0; padding: 0 4px 0 9px;
-  border: 1px solid #ab926b; border-radius: 3px 6px 5px 3px;
-  background: linear-gradient(125deg, #fff3db38, #7b5c2c14),
-    #dbc4a0 url('../../assets/design/card-3d/studio-stock.webp') 63% 30% / 540px auto;
-  background-blend-mode: normal, multiply;
-  box-shadow: 0 1px 0 #9b805c, -.65px 2.6px 3px #4e381f45, inset 0 0 0 2px #f9edcf88;
-  color: #604d35; font: 0 / 0 system-ui;
-}
-.has-table-webgl .table-tabs button[data-side='left'] { padding-inline: 4px 9px; }
-.has-table-webgl .table-tabs button:hover { background-color: #f2e0bc; }
-.has-table-webgl .table-tabs .tool-icon { width: 17px; height: 17px; color: #6e5334; filter: drop-shadow(.4px .8px #f6e7cb); }
 .has-table-webgl .table-tabs.has-webgl-tabs button {
   background: transparent; border-color: transparent; box-shadow: none; animation: none; pointer-events: none;
   translate: calc(-1 * var(--tab-slide, 0px)) 0;

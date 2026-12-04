@@ -1195,28 +1195,35 @@
 
   function beginBookExtract(event, slot, id) {
     if (event.button !== 0 || pointers.size || !collectionBook.open || collectionBook.snapshot.animating) return;
-    const pocket = collectionBook.pocketRect(slot);
-    if (!pocket) return;
+    const point = scenePoint(event);
+    const extract = bookExtractGesture(event.pointerId, point, slot, id);
+    if (!extract) return;
     event.stopPropagation();
     event.preventDefault();
-    const point = scenePoint(event);
     camera.stop();
     collectionBook.select(slot);
     pointers.set(event.pointerId, point);
     viewport.setPointerCapture(event.pointerId);
+    gesture = extract;
+  }
+
+  function bookExtractGesture(id, point, slot, cardId) {
+    const pocket = collectionBook.pocketRect(slot);
+    if (!pocket) return undefined;
     const center = {x:pocket.x + pocket.width / 2, y:pocket.y + pocket.height / 2};
     const elevation = pocket.cardElevation ?? pocket.elevation;
     const local = camera.toWorld(point, elevation);
     const pocketScale = pocket.width / 190;
     const grip = {x:clamp((local.x - center.x) / pocketScale, -95, 95),
       y:clamp((local.y - center.y) / pocketScale, -152, 152)};
-    gesture = {id:event.pointerId, mode:'book-extract', cardId:id, slot, start:point, point, center, elevation, pocketScale, grip};
+    return {id, mode:'book-extract', cardId, slot, start:point, point, center, elevation, pocketScale, grip};
   }
 
   function moveBookExtract(drag, point) {
     const distance = Math.hypot(point.x - drag.start.x, point.y - drag.start.y);
     if (!drag.card) {
       if (distance < 5) return;
+      collectionBook.select(drag.slot);
       drag.card = addCard(drag.cardId, drag.center.x, drag.center.y);
       drag.pulledAt = distance;
       collectionBook.setExtracting(drag.slot);
@@ -1921,6 +1928,7 @@
     const point = scenePoint(event);
     const node = event.target.closest('[data-card]');
     const touch = event.pointerType === 'touch';
+    const bookButton = touch && event.target.closest('[data-collection-cover], [data-collection-slot]');
     const slideJournal = event.button === 0 && event.target.closest('[data-journal-slider]') && journals.get(journalHandleId);
     if (touch) document.documentElement.dataset.touchInput = '';
     const control = event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
@@ -1930,16 +1938,30 @@
       ? tableRenderer?.pickTab(point) : undefined;
     const nativeTab = event.target.closest('[data-tab]');
     if (!wantsOrbit && nativeTab && !tabs.classList.contains('has-webgl-tabs')) return;
-    if (!wantsOrbit && !node && !paintedTab && !slideJournal && event.target.closest('#table-tabs, [data-board-interactive], a, button')) return;
+    if (!wantsOrbit && !node && !paintedTab && !slideJournal && !bookButton &&
+        event.target.closest('#table-tabs, [data-board-interactive], a, button')) return;
     viewport.dataset.focusInput = 'pointer';
     pointers.set(event.pointerId, point);
     viewport.setPointerCapture(event.pointerId);
     camera.stop();
     event.preventDefault();
     if (pointers.size > 1) {
+      const cancelExtract = gesture?.mode === 'book-extract' && gesture.card;
       endMove();
       gesture = beginTouchCamera(event.pointerId, point);
       clearStack();
+      if (cancelExtract) drawCards();
+      return;
+    }
+    if (bookButton) {
+      const slot = Number(bookButton.dataset.collectionSlot);
+      const occupied = collectionBook.open && !collectionBook.snapshot.animating && Number.isInteger(slot)
+        ? placements.snapshot().pockets[slot] : undefined;
+      const extract = occupied && bookExtractGesture(event.pointerId, point, slot, occupied);
+      gesture = extract ? {...extract, tapPocket:true} : {
+        id:event.pointerId, mode:'book-press', start:point, point, slot, bookButton,
+        origin:camera.toWorld(point), pose:{...camera.pose},
+      };
       return;
     }
     if (slideJournal) {
@@ -2151,6 +2173,11 @@
     const dy = pointer.y - gesture.start.y;
     gesture.point = pointer;
     if (gesture.mode === 'book-extract') { moveBookExtract(gesture, pointer); return; }
+    if (gesture.mode === 'book-press') {
+      if (Math.hypot(dx,dy) < 9) return;
+      gesture.mode = 'pan';
+      viewport.classList.add('is-panning');
+    }
     if (gesture.mode === 'journal-slide') {
       const progress = dx > 0 && dx > Math.abs(dy) * 1.15 ? clamp(dx / gesture.distance, 0, 1) : 0;
       journalSlider.style.setProperty('--journal-progress', String(progress));
@@ -2305,6 +2332,14 @@
     }
     if (previous.mode === 'tab' && event.type === 'pointerup' && !previous.moved) {
       $(`[data-tab="${previous.action}"]`, tabs)?.click();
+    }
+    if (event.type === 'pointerup') {
+      if (previous.mode === 'book-press') {
+        if (previous.bookButton.hasAttribute('data-collection-cover')) toggleCollectionBook();
+        else collectionBook.tapSlot(previous.slot);
+      } else if (previous.mode === 'book-extract' && previous.tapPocket && !previous.card) {
+        collectionBook.tapSlot(previous.slot);
+      }
     }
     if (previous.mode === 'pending' && event.type === 'pointerup') {
       clearStack();
@@ -2526,7 +2561,7 @@
   if (awaitingWebGL()) {
     collectionBook.expectRenderer(true);
     window.addEventListener('nomad-table-startup-timeout', restoreFlatTable, {once: true});
-    import('./table-render.js?v=book-motion1').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=journal-controls1').then(async ({ makeTableRenderer }) => {
       if (!awaitingWebGL()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, map, mapRect, onUnavailable: restoreFlatTable,

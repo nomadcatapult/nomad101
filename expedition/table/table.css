@@ -168,16 +168,25 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .table-tabs { z-index: 120; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
 .table-tabs button {
-  position: absolute; display: grid; place-items: center; padding: 0 3px 0 8px;
-  border: 1px solid #ae986f; border-radius: 3px 6px 6px 3px;
-  background: #e8d1aa url('../../assets/design/paper-grain.webp'); color: #353b30;
-  box-shadow: 0 1px 0 #9b805c, 1px 3px 3px #4e381f40, inset 0 0 0 1px #f9edcf80;
+  --tab-join: to right;
+  position: absolute; display: grid; place-items: center; padding: 0;
+  border: 1px solid #a88153; border-radius: 3px 6px 6px 3px;
+  background:
+    linear-gradient(var(--tab-join), #6a452c49, transparent 12px),
+    linear-gradient(166deg, #ffebc13d, transparent 55%, #744a2129),
+    #e3bd80 url('../../assets/design/card-3d/studio-stock.webp') 19% 23% / 240px;
+  background-blend-mode: normal, normal, multiply;
+  box-shadow: 0 1px 0 #a47b51, 1px 3px 4px #563a2045, inset 0 0 0 1px #fff0c389;
   pointer-events: auto; animation: fixed-tab-slide .26s ease-out both;
 }
-.table-tabs button[data-side='left'] { padding: 0 8px 0 3px; border-radius: 6px 3px 3px 6px; --tab-shift: 38px; }
+.table-tabs button[data-side='left'] { border-radius: 6px 3px 3px 6px; --tab-shift: 38px; --tab-join: to left; }
 .table-tabs button[data-side='right'] { --tab-shift: -38px; }
-.table-tabs button:hover { background-color: #f4dca7; }
-.table-tabs .tool-icon { width: 16px; height: 16px; color: var(--tab-ink, #56644d); }
+.table-tabs button:hover { background-color: #edcca0; }
+.table-tabs button:focus-visible { outline: 2px solid #5b422b; outline-offset: 2px; }
+.table-tabs .tool-icon { width: 21px; height: 21px; color: var(--tab-ink, #604120); filter: drop-shadow(.4px .7px #fff4d3); }
+.table-tabs button[data-tab='branch'] { --tab-ink: #514e29; }
+.table-tabs button[data-tab='map'] { --tab-ink: #4a4f49; }
+.table-tabs button[data-tab='align'] { --tab-ink: #674731; }
 @keyframes fixed-tab-slide { from { opacity: 0; translate: var(--tab-shift) 0; } }
 .stack-inspector { position: fixed; z-index: 10; display: grid; gap: 3px; width: 205px; padding: 9px 11px; border: 1px solid #ad8a54; background: #f7ebce; color: #34382a; box-shadow: 2px 5px 11px #43311d42; pointer-events: none; }
 .stack-inspector span { color: #72573b; font-size: .72rem; }
@@ -190,9 +199,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   left: 50%;
   transform: translateX(-50%);
 }
-.table-tabs[data-kind='resource'] { --tab-ink: #426848; }
-.table-tabs[data-kind='bird'] { --tab-ink: #3d6671; }
-.table-tabs[data-kind='technology'] { --tab-ink: #965637; }
 .toolbox-row { display: flex; align-items: center; justify-content: center; }
 .toolbox button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 10px; white-space: nowrap; }
 .toolbox button strong { font-size: .72rem; }

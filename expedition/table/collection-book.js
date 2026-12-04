@@ -87,7 +87,7 @@
       cover.style.setProperty('--book-cover-rise', `${closedRect.elevation - (rect.elevation ?? 20)}px`);
     }
     const coverMarkers = corners(cover);
-    cover.addEventListener('click', () => onToggle?.());
+    cover.addEventListener('click', event => { if (event.pointerType !== 'touch') onToggle?.(); });
 
     const spread = element('div', 'collection-book-spread');
     spread.id = 'collection-book-spread';
@@ -183,11 +183,12 @@
       const markers = corners(slot);
       spread.append(slot);
       slot.addEventListener('pointerdown', event => {
+        if (event.pointerType === 'touch') return;
         const absolute = address(index);
         const id = state.ids[absolute];
         if (id && absolute !== state.extracting) onPocketPointerDown?.(event, absolute, id);
       });
-      slot.addEventListener('click', event => activate(index, !event.detail));
+      slot.addEventListener('click', event => { if (event.pointerType !== 'touch') activate(index, !event.detail); });
       slot.addEventListener('focus', () => updateFocus(index));
       slot.addEventListener('keydown', event => {
         const side = index >= perPage;
@@ -371,6 +372,9 @@
     render(state);
     return {
       element:root, render, setPose, slotAt, rectForSlot,
+      tapSlot(index) {
+        if (Math.floor(index / slots.length) === state.page) activate(index % slots.length, false);
+      },
       containsPoint:(x, y) => hit(state.open ? spreadMarkers : coverMarkers, x, y),
       focusCover:() => cover.focus({preventScroll:true}),
       focusOpen() {

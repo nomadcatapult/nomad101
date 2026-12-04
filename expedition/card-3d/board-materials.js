@@ -9,6 +9,14 @@ const tabStamps = {
   align: 'M3 18h18M5 13l14-5M8 5h8m-3-2 3 2-3 2',
 };
 
+const tabInk = {
+  article: '#604120',
+  branch: '#514e29',
+  imprint: '#604120',
+  map: '#4a4f49',
+  align: '#674731',
+};
+
 function surface(width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -66,31 +74,49 @@ function edgeStock(THREE, stock, anisotropy) {
   };
 }
 
-function tabStock(THREE, stock, stamp, { width, height, leftSide, align }, anisotropy) {
+function tabStock(THREE, stock, stamp, { width, height, leftSide, align, ink }, anisotropy) {
   const ctx = surface(Math.ceil(width * 8), Math.ceil(height * 8));
   ctx.scale(ctx.canvas.width / width, ctx.canvas.height / height);
-  ctx.fillStyle = '#dec9a7';
+  const stockTone = ctx.createLinearGradient(0, 0, width * .22, height);
+  stockTone.addColorStop(0, '#e9c58e');
+  stockTone.addColorStop(.58, '#e3bd80');
+  stockTone.addColorStop(1, '#cfa66e');
+  ctx.fillStyle = stockTone;
   ctx.fillRect(0, 0, width, height);
   if (stock) {
     const sourceScale = Math.min(8, (stock.width - 220) / width, (stock.height - 158) / height);
+    ctx.save();
+    ctx.globalAlpha = .4;
+    ctx.globalCompositeOperation = 'multiply';
     ctx.drawImage(stock, 214, 157, width * sourceScale, height * sourceScale, 0, 0, width, height);
-    ctx.fillStyle = '#b57f4942';
-    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
   }
 
-  const iconScale = Math.min(18, height * .57, width * .42) / 24;
+  const join = ctx.createLinearGradient(leftSide ? width : 0, 0, leftSide ? width - 12 : 12, 0);
+  join.addColorStop(0, '#6a452c55');
+  join.addColorStop(1, '#6a452c00');
+  ctx.fillStyle = join;
+  ctx.fillRect(leftSide ? width - 12 : 0, 0, 12, height);
+
+  ctx.beginPath();
+  ctx.roundRect(1.25, 1.25, width - 2.5, height - 2.5, 3.35);
+  ctx.lineWidth = .55;
+  ctx.strokeStyle = '#fff2ca9c';
+  ctx.stroke();
+
+  const iconScale = Math.min(22, height * .67, width * .48) / 24;
   const center = align === 'center' ? .5 : leftSide ? .34 : .66;
   ctx.translate(width * center - 12 * iconScale, height / 2 - 12 * iconScale);
   ctx.scale(iconScale, iconScale);
-  ctx.lineWidth = 1.25;
+  ctx.lineWidth = 1.65;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.save();
   ctx.translate(.46, .68);
-  ctx.strokeStyle = '#faf0d8';
+  ctx.strokeStyle = '#fff4d3';
   ctx.stroke(stamp);
   ctx.restore();
-  ctx.strokeStyle = '#7a5e37';
+  ctx.strokeStyle = ink;
   ctx.stroke(stamp);
   return {
     map: texture(THREE, ctx, { anisotropy }),
@@ -160,7 +186,7 @@ export async function createBoardMaterials(THREE, renderer) {
   const edge = new THREE.MeshStandardMaterial({
     ...side, color: 0xf5efe7, bumpScale: .34, roughness: .96, emissive: 0x665b51, emissiveIntensity: .25,
   });
-  const tabEdge = new THREE.MeshStandardMaterial({ ...side, color: 0xe0c7a0, bumpScale: .17, roughness: .95 });
+  const tabEdge = new THREE.MeshStandardMaterial({ ...side, color: 0xcfa876, bumpScale: .16, roughness: .96 });
   const varnish = varnishMask(THREE, roughness);
   const foilMap = foilTexture(THREE);
   const tabPrints = new Map();
@@ -173,8 +199,8 @@ export async function createBoardMaterials(THREE, renderer) {
     if (!stamp) throw new RangeError(`Unknown card tab: ${action}`);
     const key = `${action}/${width}/${height}/${leftSide}/${align}`;
     if (!tabPrints.has(key)) {
-      const paper = tabStock(THREE, stock, new Path2D(stamp), { width, height, leftSide, align }, anisotropy);
-      const print = new THREE.MeshStandardMaterial({ ...paper, bumpScale: .21, roughness: .93 });
+      const paper = tabStock(THREE, stock, new Path2D(stamp), { width, height, leftSide, align, ink:tabInk[action] }, anisotropy);
+      const print = new THREE.MeshStandardMaterial({ ...paper, bumpScale: .15, roughness: .96 });
       tabPrints.set(key, [print, tabEdge]);
     }
     return tabPrints.get(key);

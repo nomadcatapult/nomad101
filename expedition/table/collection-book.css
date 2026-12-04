@@ -13,6 +13,7 @@
 }
 .collection-book-cover {
   position: absolute;
+  touch-action: none;
   padding: 0;
   border: 3px solid #272c21;
   border-radius: 18px;

@@ -1,10 +1,11 @@
 #map-sheet {
   background: transparent;
-  box-shadow: 1px 1px 0 #75664c55, 2px 3px 4px #766a4e36;
+  box-shadow: -4px 7px 15px #4a321e55;
 }
 
 .board-map-print,
 .board-map-detail,
+.board-map-lettering,
 .board-map-tiles {
   position: absolute;
   inset: 0;
@@ -23,7 +24,7 @@
 .board-map-note { pointer-events: none; }
 
 .has-table-webgl #map-sheet { background: transparent; box-shadow: none; }
-.has-table-webgl :is(.board-map-print, .board-map-detail, .board-map-tiles, .board-map-note) { visibility: hidden; }
+.has-table-webgl :is(.board-map-print, .board-map-detail, .board-map-lettering, .board-map-tiles, .board-map-note) { visibility: hidden; }
 
 .board-map-pin {
   position: absolute;

@@ -195,6 +195,7 @@
         }
       },
       afterWebGLFrame(now) { advance(now, 'webgl'); },
+      tapSlot(slot) { if (opened && !animating) view.tapSlot(slot); },
       hit(point) {
         if (!opened || animating) return null;
         if (unproject) {
