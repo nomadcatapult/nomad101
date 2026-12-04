@@ -1,0 +1,188 @@
+#table-toolbox[data-context-layout]:not(.is-panel-collapsed) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: min(650px, calc(100vw - 8px));
+  min-height: 0;
+  padding: 3px 1px;
+  border-radius: 16px;
+  overflow: visible;
+}
+
+#table-toolbox[data-context-layout] #dock-navigation {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  width: 100%;
+  gap: 0;
+}
+#table-toolbox[data-context-layout] :is(#dock-navigation, #selection-bar, .dock-map-row) button:not([hidden]) {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  min-block-size: 44px;
+  padding: 0;
+  border-radius: 8px;
+}
+#table-toolbox[data-context-layout] :is(#dock-navigation, #selection-actions) button::before { display: none; }
+#table-toolbox[data-context-layout] :is(#dock-navigation, #selection-bar) .tool-caption,
+#table-toolbox[data-context-layout] .dock-map-row :is(#range-options button > span, #board-map-modeled-status) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+#table-toolbox[data-context-layout] .tool-icon { flex: 0 0 21px; width: 21px; height: 21px; }
+#table-toolbox[data-context-layout] #my-count {
+  position: absolute;
+  inset: 3px 4px auto auto;
+  padding: 1px 3px;
+  background: #eee0c6;
+  border-radius: 6px;
+  font-size: .61rem;
+}
+
+#table-toolbox[data-context-layout] button[data-dock-hint]::after {
+  content: attr(data-dock-hint);
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  width: max-content;
+  max-width: min(185px, 34vw);
+  padding: 5px 8px;
+  transform: translateX(-50%);
+  color: #2c251f;
+  background: #faf2e4;
+  border: 1px solid var(--glass-line);
+  border-radius: 6px;
+  font: 600 .78rem/1.2 system-ui, sans-serif;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .13s ease, visibility 0s linear .13s;
+}
+#table-toolbox[data-context-layout] :is(#dock-navigation, .dock-map-commands) button:first-child::after { left: 3px; transform: none; }
+#table-toolbox[data-context-layout] :is(#dock-navigation, #selection-actions, #map-tools) button:last-child::after,
+#table-toolbox[data-context-layout] .collapse-button::after { right: 3px; left: auto; transform: none; }
+#table-toolbox[data-context-layout] button[data-dock-hint]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+@media (hover: hover) {
+  #table-toolbox[data-context-layout] button[data-dock-hint]:hover::after {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #table-toolbox[data-context-layout] button[data-dock-hint]::after { transition: none; }
+}
+
+#table-toolbox[data-context-layout] #selection-bar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 46px;
+  padding: 2px 4px;
+  gap: 5px;
+  border-bottom: 1px solid var(--glass-line);
+}
+#table-toolbox[data-context-layout] #selection-bar > img { width: 28px; height: 35px; flex: 0 0 28px; }
+#table-toolbox[data-context-layout] .selection-label { flex: 1 1 auto; min-width: 0; }
+#table-toolbox[data-context-layout] .selection-label :is(strong, i) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#table-toolbox[data-context-layout] #selection-actions:not([hidden]) { display: flex; flex: 0 0 auto; }
+#table-toolbox[data-context-layout] :is(#selection-actions button, .collapse-button) { min-width: 44px; }
+
+#table-toolbox[data-context-layout] .dock-map-row { display: none; }
+#table-toolbox[data-context-layout] .dock-map-row:has(#map-tools:not([hidden])) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  min-height: 46px;
+  border-bottom: 1px solid var(--glass-line);
+}
+#table-toolbox[data-context-layout]:has(#map-tools:not([hidden])) #selection-bar:not(:has(.collapse-button:not([hidden]))) {
+  display: none;
+}
+#table-toolbox[data-context-layout] :is(.dock-map-commands, .dock-map-layers) {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+}
+#table-toolbox[data-context-layout] :is(#map-object-actions, #range-options, #map-tools):not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  min-width: 0;
+}
+#table-toolbox[data-context-layout] .dock-map-layers:has(#range-options:not([hidden])) {
+  border-inline-start: 1px solid var(--glass-line);
+}
+#table-toolbox[data-context-layout] .dock-map-row button:not([hidden]) { min-width: 44px; }
+#table-toolbox[data-context-layout] .dock-map-row button[data-dock-glyph] { font-size: 0; }
+#table-toolbox[data-context-layout] .dock-map-row button[data-dock-glyph]::before {
+  content: attr(data-dock-glyph);
+  font: 600 1.12rem/1 system-ui, sans-serif;
+}
+#table-toolbox[data-context-layout] .dock-map-row :is([data-layer], [data-modeled-toggle]) i {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+#table-toolbox[data-context-layout] .dock-map-row:has([data-map-done]:not([hidden])) .dock-map-layers { display: none; }
+
+#table-toolbox[data-context-layout] .table-dock-status:not(:empty) {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--glass-ink);
+  border-inline-start: 2px solid #8aa094;
+  font-size: .76rem;
+  pointer-events: none;
+}
+#table-toolbox[data-context-layout] .table-dock-status:empty,
+#table-toolbox[data-context-layout].is-panel-collapsed .table-dock-status {
+  display: block;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#table-toolbox[data-context-layout].is-panel-collapsed :is(#dock-navigation, #selection-bar, .dock-map-row, #plant-context, #world-object-dock) {
+  display: none;
+}
+@media (max-width: 340px) {
+  #table-toolbox[data-context-layout]:not(.is-panel-collapsed) {
+    max-width: calc(100vw - 2 * max(4px, env(safe-area-inset-left), env(safe-area-inset-right)));
+  }
+}
+@media (min-width: 360px) {
+  #table-toolbox[data-context-layout] .dock-map-row #range-options button[data-dock-short] {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  #table-toolbox[data-context-layout] .dock-map-row button[data-dock-short]::before {
+    content: attr(data-dock-short);
+    order: 1;
+    font: 600 .68rem/1 system-ui, sans-serif;
+  }
+}

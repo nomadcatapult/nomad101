@@ -3,6 +3,7 @@
 (() => {
   const beginner = 'У кукурузы высокий стебель и длинные листья. Сверху растёт пушистая верхушка. Сбоку, под зелёными листочками, прячется початок с рядами зёрен.';
   const choices = ['Коротко', 'Ботаника', 'Наблюдение', 'Состав'];
+  const translation = () => window.NomadArticleLanguage?.extra('maize');
   const selection = new Map();
   const nutrients = [
     ['Вода', '76,05 г', '76,05%'],
@@ -30,22 +31,26 @@
   function sourceLinks(...keys) {
     return '<ul class="plant-depth-sources">' + keys.map(key => {
       const [label, href] = sources[key];
-      return `<li><a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a></li>`;
+      return `<li><a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(translation()?.sourceLabels[key] ?? label)}</a></li>`;
     }).join('') + '</ul>';
   }
 
   function sampleTable() {
+    const table = translation()?.table;
+    const language = window.NomadArticleLanguage?.primary() ?? 'ru';
+    const amount = value => language === 'ru' ? value : value.replace('мг','mg').replace('г','g').replace(',',language === 'en' || language === 'id' ? '.' : ',');
     return `<table class="plant-depth-table">
-      <caption>Состав 100 г сырых зёрен жёлтой сахарной кукурузы</caption>
-      <thead><tr><th scope="col">Показатель</th><th scope="col">Масса</th><th scope="col">Доля массы</th></tr></thead>
-      <tbody>${nutrients.map(([name, quantity, share]) => `<tr><th scope="row">${escape(name)}</th><td>${escape(quantity)}</td><td>${escape(share)}</td></tr>`).join('')}</tbody>
+      <caption>${escape(table?.caption ?? 'Состав 100 г сырых зёрен жёлтой сахарной кукурузы')}</caption>
+      <thead><tr>${(table?.columns ?? ['Показатель','Масса','Доля массы']).map(label => `<th scope="col">${escape(label)}</th>`).join('')}</tr></thead>
+      <tbody>${nutrients.map(([name, quantity, share],i) => `<tr><th scope="row">${escape(table?.nutrients[i] ?? name)}</th><td>${escape(amount(quantity))}</td><td>${escape(amount(share))}</td></tr>`).join('')}</tbody>
     </table>`;
   }
 
   function controls(selected) {
+    const text = translation();
     return `<fieldset class="plant-depth-choice">
-      <legend>Глубина статьи</legend>
-      <div class="plant-depth-options">${choices.map((label, number) => `<label>
+      <legend>${escape(text?.controlsLegend ?? 'Глубина статьи')}</legend>
+      <div class="plant-depth-options">${(text?.choices ?? choices).map((label, number) => `<label>
         <input type="radio" name="plant-depth" value="${number}"${selected === number ? ' checked' : ''}>
         <span><b>${number}</b> ${escape(label)}</span>
       </label>`).join('')}</div>
@@ -53,13 +58,26 @@
   }
 
   function level(number, label, content, selected) {
+    const levelLabel = translation()?.levelLabel.replace('{number}',number) ?? `Уровень ${number}`;
     return `<section class="section plant-depth-level" data-depth-level="${number}"${number > selected ? ' hidden' : ''}>
-      <h2><span class="plant-depth-label">Уровень ${number}</span> ${escape(label)}</h2>
+      <h2><span class="plant-depth-label">${escape(levelLabel)}</span> ${escape(label)}</h2>
       ${content}
     </section>`;
   }
 
   function maizeLevels(selected, {botany, observation}) {
+    const translated = translation()?.levels;
+    if (translated) {
+      const [botanyText, observationText, composition] = translated;
+      const heading = item => `<h3>${escape(item.heading)}</h3>`;
+      const p = value => `<p>${escape(value)}</p>`;
+      return `<div class="plant-depth" id="plant-depth">
+        ${level(1,botanyText.title,`${botany.features}${heading(botanyText)}${botanyText.paragraphs.map(p).join('')}${sourceLinks('pollination')}${botany.context}`,selected)}
+        ${level(2,observationText.title,`${observation.comparison}${heading(observationText)}${observationText.paragraphs.map(p).join('')}${sourceLinks('kernel')}${observation.context}`,selected)}
+        ${level(3,composition.title,`${p(composition.paragraphs[0])}${sampleTable()}${p(composition.paragraphs[1])}${heading(composition)}
+          ${p(composition.paragraphs[2])}${sourceLinks('fdc','report','bran')}`,selected)}
+      </div>`;
+    }
     return `<div class="plant-depth" id="plant-depth">
       ${level(1, 'Строение и опыление', `${botany.features}
       <h3>Как появляется зерно</h3>
@@ -91,7 +109,7 @@
   }
 
   window.NomadPlantDepth = {
-    summary: id => id === 'maize' ? beginner : '',
+    summary: id => id === 'maize' ? translation()?.beginner ?? beginner : '',
     selected: id => selection.get(id) ?? 0,
     controls,
     markup: maizeLevels,

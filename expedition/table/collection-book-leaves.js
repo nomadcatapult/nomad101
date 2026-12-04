@@ -1,8 +1,9 @@
 /* Millimetres, XY spread, positive Z towards the reader. The front carries the left half. */
 
 import './collection-book-layout.js?v=book-motion1';
+import {makeSticker} from './collection-book-stickers.js';
 
-export function create(THREE, materials) {
+export function create(THREE, materials, lowMemory = false) {
   const {pockets, miniatureScale, miniatureWidth, miniatureHeight, seatHeight} = globalThis.NomadCollectionBookLayout;
   const left = new THREE.Group();
   const right = new THREE.Group();
@@ -150,7 +151,8 @@ export function create(THREE, materials) {
   }
 
   const perimeter = [];
-  const horizontal = 34, vertical = 46;
+  const horizontal = lowMemory ? 20 : 34;
+  const vertical = lowMemory ? 28 : 46;
   for (let i = 0; i < horizontal; i++) perimeter.push([eased(i / horizontal), 0]);
   for (let i = 0; i < vertical; i++) perimeter.push([1, eased(i / vertical)]);
   for (let i = horizontal; i > 0; i--) perimeter.push([eased(i / horizontal), 1]);
@@ -418,9 +420,23 @@ export function create(THREE, materials) {
     plastic(group, 'embossed-weld-and-perforation-rims', edge, seamStock, 4, matrices).userData.pocketDetail = 2;
     plastic(group, 'sleeve-rim-during-motion', turningRim, seamStock, 4, matrices).userData.pocketDetail = 1;
   }
+  function addIndexSlips() {
+    const layout=globalThis.NomadCollectionBookLayout;
+    for(const spec of layout.indexTabs) {
+      const half=spec.side?right:left, hand=spec.side?1:-1;
+      // Read the same resting sheet profile used for the printed endpaper.
+      const surfaceHeight=(x,y)=>pagePoint(hand,
+        Math.min(1,Math.max(0,(Math.abs(x)-2.85)/134.3)),
+        Math.min(1,Math.max(0,y/192+.5)),1,25,.035)[2];
+      const node=makeSticker(THREE,spec,materials.paper,surfaceHeight);
+      half.add(node);
+      globalThis.NomadCollectionBookTabs?.bindMesh(spec,node);
+    }
+  }
   makePaperBlock(left, -1);
   makePaperBlock(right, 1);
   makePagePockets(left, 0, 1);
   makePagePockets(right, 1, -1);
+  addIndexSlips();
   return { left, right, slots, changingDetail };
 }

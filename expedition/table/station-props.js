@@ -191,7 +191,7 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
     return {rim,lens};
   }
 
-  function place(name,x,y,turn,mesh,extra) {
+  function place(name,x,y,turn,mesh,extra,periodic = false) {
     const anchor = new THREE.Group();
     anchor.name = name;
     anchor.position.set(x,-y,0);
@@ -204,7 +204,7 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
     const box = new THREE.Box3().setFromObject(anchor);
     const world = {x:box.min.x,y:-box.max.y,width:box.max.x-box.min.x,height:box.max.y-box.min.y,elevation:box.max.z};
     anchor.userData.worldBounds = world;
-    props.push({anchor,world});
+    props.push({anchor,world,x,y,turn,periodic});
     anchor.visible = false;
   }
 
@@ -214,12 +214,26 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
   }
   if (periodicRect) {
     const border = periodicRect.x + periodicRect.width;
-    place('salt jar',border + 150,periodicRect.y + periodicRect.height * .28,.12,saltJar());
+    place('salt jar',border + 150,periodicRect.y + periodicRect.height * .28,.12,saltJar(),null,true);
     const {rim,lens} = loupe();
-    place('loupe',border + 165,periodicRect.y + periodicRect.height * .56,.53,rim,lens);
+    place('loupe',border + 165,periodicRect.y + periodicRect.height * .56,.53,rim,lens,true);
   }
 
   group.visible = false;
+  const box = new THREE.Box3();
+  function setPeriodicPose(station,pose) {
+    for (const prop of props) {
+      if (!prop.periodic) continue;
+      const {anchor,x,y,turn,world} = prop;
+      const point = station.point({x,y},pose);
+      anchor.position.set(point.x,-point.y,0);
+      anchor.rotation.z = turn - pose.yaw * Math.PI / 180;
+      box.setFromObject(anchor);
+      Object.assign(world,{x:box.min.x,y:-box.max.y,width:box.max.x-box.min.x,
+        height:box.max.y-box.min.y,elevation:box.max.z});
+    }
+  }
+
   function update(rect) {
     let changed = false;
     let visible = false;
@@ -240,5 +254,5 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
     for (const material of materials) material.dispose();
   }
 
-  return {group,update,dispose};
+  return {group,update,dispose,setPeriodicPose};
 }

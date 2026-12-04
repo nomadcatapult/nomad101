@@ -1,0 +1,45 @@
+.table-build-label {
+  position: absolute;
+  box-sizing: border-box;
+  transform-origin: center;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 3px 8px;
+  padding: 5px 13px;
+  pointer-events: none;
+  border: 1px solid #a78d58;
+  border-radius: 2px;
+  background: #ead6a7;
+  color: #44321a;
+  box-shadow: 1px 2px 0 #7c623c58, inset 0 0 0 2px #f7edcb;
+  font-size: 10px;
+  font-family: Georgia, serif;
+}
+.table-build-label strong { font-size: 14px; font-weight: 700; }
+.table-build-channel {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  padding: 1px 7px;
+  border: 1px solid #92623e;
+  color: #794626;
+  font-weight: 700;
+}
+.has-webgl-build-label .table-build-label { visibility: hidden; }
+.table-build-about { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid #bc9f69; }
+.table-build-about h3 { margin: 0 0 4px; font: 700 .95rem Georgia, serif; }
+.table-build-about code {
+  display: block;
+  color: #483320;
+  font-size: .73rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  padding: 6px 8px;
+  background: #e9d6ae;
+  border-radius: 4px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.table-build-about button { margin: 6px 0 0; min-height: 44px; }

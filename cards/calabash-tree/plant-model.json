@@ -1,0 +1,62 @@
+{
+  "id": "calabash-tree",
+  "species": "Crescentia cujete",
+  "bytes": 38396,
+  "sha256": "a65e4538f9ce2c3340323613e3453f01f75f3fb3ee89ea7becbb9ae967c5f1d2",
+  "triangles": 444,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 61.27,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 7.5,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 5,
+        "max": 10,
+        "unit": "m",
+        "context": {
+          "ru": "По ревизии рода для Индии",
+          "en": "In the taxonomic revision for India",
+          "id": "Menurut revisi taksonomi untuk India"
+        },
+        "sourceIds": [
+          "revision"
+        ]
+      },
+      {
+        "id": "west-indies",
+        "kind": "adult_height",
+        "form": "recorded_upper",
+        "value": 10,
+        "unit": "m",
+        "context": {
+          "ru": "Описание для Сент-Джона, Виргинские острова",
+          "en": "Description for St. John, Virgin Islands",
+          "id": "Deskripsi untuk St. John, Kepulauan Virgin"
+        },
+        "sourceIds": [
+          "nybg"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "revision",
+        "title": "Revision of Genus Crescentia L. (Bignoniaceae) in India",
+        "url": "https://scirp.org/journal/paperinformation?paperid=32719",
+        "section": "2) Crescentia cujete L."
+      },
+      {
+        "id": "nybg",
+        "title": "Memoirs of the New York Botanical Garden, Flora of St. John, via World Flora Online",
+        "url": "https://www.worldfloraonline.org/taxon/wfo-0000782030",
+        "section": "Memoirs of the New York Botanical Garden, General Information"
+      }
+    ]
+  }
+}

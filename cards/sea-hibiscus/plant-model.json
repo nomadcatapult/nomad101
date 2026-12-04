@@ -1,0 +1,63 @@
+{
+  "id": "sea-hibiscus",
+  "species": "Hibiscus tiliaceus",
+  "bytes": 38536,
+  "sha256": "0fcde5763e6011bc693ec24a241e9ff21ff1752e2db3a4f556cd903a9869cb63",
+  "triangles": 468,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 47.41,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 7,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 4,
+        "max": 10,
+        "unit": "m",
+        "context": {
+          "ru": "Кустарник или дерево по Flora of China",
+          "en": "Shrub or tree in Flora of China",
+          "id": "Semak atau pohon menurut Flora of China"
+        },
+        "sourceIds": [
+          "foc"
+        ]
+      },
+      {
+        "id": "rich-soil",
+        "kind": "adult_height",
+        "form": "recorded_upper",
+        "value": 15,
+        "unit": "m",
+        "context": {
+          "ru": "На богатой почве",
+          "en": "In rich soils",
+          "id": "Di tanah yang subur"
+        },
+        "sourceIds": [
+          "nparks"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "foc",
+        "title": "Flora of China, Hibiscus tiliaceus, vol. 12, pp. 287–288",
+        "url": "https://www.efloras.org/florataxon.aspx?flora_id=2&taxon_id=200013733",
+        "section": "Species description",
+        "corroboratingUrl": "https://www.iplant.cn/frps/pdf/49%282%29/064.PDF#page=1"
+      },
+      {
+        "id": "nparks",
+        "title": "Singapore NParks, Hibiscus tiliaceus",
+        "url": "https://www.nparks.gov.sg/florafaunaweb/flora/2/9/2954",
+        "section": "Growth Form"
+      }
+    ]
+  }
+}

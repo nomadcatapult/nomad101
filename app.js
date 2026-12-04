@@ -5,8 +5,31 @@ if(!data?.articles?.length){
   const fatal=$('#fatal');fatal.hidden=false;fatal.textContent='Контент ещё не собран. Запусти npm run build в папке Nomad101.';
 }else start(data);
 function start(data){
- const edition=data.mode==='release'?'открытая бета':'локальный прототип';
- $('#edition').textContent=edition;
+ const articleLanguage=window.NomadArticleLanguage;
+ const {ui, localized, contentLanguage, extra, coconut:coconutText}=articleLanguage;
+ const edition=()=>ui(data.mode==='release'?'publicEdition':'localEdition');
+ function readerChrome(){
+   document.documentElement.lang=articleLanguage.primary();
+   $('#edition').textContent=edition();
+   $('#edition').parentNode.firstChild.textContent=ui('personalStudy')+' · ';
+   for(const [selector,key] of [
+     ['.brand small','illustratedEncyclopedia'],['.catalog-label','encyclopedia'],
+     ['.location-label','place'],['.theme-label','nightTheme'],['.header-actions a','languageSettings'],
+     ['#read-tab','read'],['#learn-tab','study'],['#print-btn','printPDF'],['#poster-btn','cardPNG'],
+     ['#print-title','printTitle'],['#print-dialog form > p','printIntro'],['#print-confirm','printOpen'],
+     ['#poster-title','collectionCard'],['#poster-dialog form > p','pngIntro'],['#poster-confirm','downloadPNG'],
+     ['.page-footer a[href="expedition/table/"]','collectionDesk'],['.page-footer a[href="contribute.html"]','contribute'],
+     ['.page-footer a[href="credits.html"]','attribution'],
+   ])$(selector).textContent=ui(key);
+   for(const [selector,key] of [
+     ['.brand','catalogue'],['.catalog','catalogue'],['#location-settings','location'],['#theme-toggle','nightTheme'],
+     ['.mode-tabs','mode'],['#print-btn','printPDF'],['#poster-btn','downloadPNG'],
+     ['#print-dialog .close','close'],['#poster-dialog .close','close'],['#poster-preview','previewPNG'],['#lesson','miniLesson'],
+   ])$(selector).setAttribute('aria-label',ui(key));
+   $('#location-settings').title=ui('location');
+   $('#theme-toggle').title=ui('nightTheme');
+ }
+ readerChrome();
  const state={id:null,collection:null,collectionBack:null,articleBack:null,mode:'read',returnToArticle:null,articleError:false};
  const all=data.articles;
  const byId=new Map(all.map(a=>[a.id,a]));
@@ -21,10 +44,15 @@ function start(data){
  const lessons=new Map();
  const names=window.NomadLanguages;
  const locale=window.NomadLocale;
- const readerName=a=>({name:a.displayTitle||a.title,code:'ru',label:'Русский'});
- const readerLanguage=()=>{
+ const readerName=a=>{
+   const code=a.summary?contentLanguage(a):articleLanguage.primary();
+   const name=a.summary?a.displayTitle||a.title:locale.name(a)?.name??a.title;
+   const label=new Intl.DisplayNames([code],{type:'language'}).of(code);
+   return {name,code,label};
+ };
+ const readerLanguage=article=>{
    const {primary}=locale.current();
-   return primary==='ru'?'':'<p class="article-language-note" lang="'+primary+'">'+esc(locale.t('reader.fallback'))+'</p>';
+   return !article.summary||primary===contentLanguage(article)?'':'<p class="article-language-note" lang="'+primary+'">'+esc(locale.t('reader.fallback'))+'</p>';
  };
  const plantDepth=window.NomadPlantDepth;
  const maps=window.NomadRangeMap;
@@ -63,7 +91,7 @@ function start(data){
    {part:'fruit',prompt:'Какой слой на разрезе дал бы волокно для верёвки?',explanation:'Волокно берут из бурой волокнистой оболочки. Под ней видна тёмная скорлупа, а ещё глубже — белая мякоть.',alt:'Разрез кокоса с бурым волокнистым слоем, тёмной скорлупой и белой мякотью'},
    {part:'trunk',prompt:'Какие следы на стволе остаются на месте старых листьев?',alt:'Участок ствола пальмы с поперечными кольцами'}
  ];
- const articleFor=id=>articleFiles?loadedArticles.get(id):byId.get(id);
+ const articleFor=id=>localized(articleFiles?loadedArticles.get(id):byId.get(id));
  const current=()=>articleFor(state.id);
  function progress(){
    if(!lessons.has(state.id))lessons.set(state.id,{step:0,visited:new Set(),revealed:new Set(),answers:new Map(),answerFirst:Math.random()<.5,water:100});
@@ -127,8 +155,9 @@ function start(data){
  }
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const image=(src,alt,cls='')=>'<img class="'+cls+'" src="'+esc(src)+'" alt="'+esc(alt)+'">';
- const category=a=>({resource:'РАСТЕНИЯ',bird:'ПТИЦЫ',technology:'ТЕХНОЛОГИИ',substance:'ВЕЩЕСТВА'})[a.type];
- const isSpecies=a=>a.type==='resource'||a.type==='bird';
+ const category=a=>a.type==='substance'?locale.t('category.substances'):
+   a.type==='animal'?locale.t('category.animals'):ui('category.'+a.type);
+ const isSpecies=a=>a.type==='resource'||a.type==='bird'||a.type==='animal';
  const langTag=entry=>'<span class="language-tag" title="'+esc(entry.label)+'">'+esc(entry.code.toUpperCase())+'</span>';
  const formatTaken=a=>isSpecies(a)?a.images?.[0]:a.images?.at(-1);
  const taxonomyOf=a=>a.taxonomy??(a.id==='coconut'?{
@@ -211,7 +240,7 @@ function start(data){
      state.id=id;
    }
    state.collection=collection;
-   state.mode=destination.mode??'read';
+   state.mode=byId.get(id)?.type==='animal'?'read':destination.mode??'read';
    state.returnToArticle=null;
     state.articleError=false;
     const ready=Boolean(collection||current());
@@ -259,8 +288,8 @@ function start(data){
  function readSources(a){
    if(!a.sources?.length)return '';
    const links=a.sources.map(s=>'<li><a href="'+esc(s.url)+'" target="_blank" rel="noreferrer noopener">'+esc(s.label)+'</a></li>').join('');
-   const note=(formatTaken(a)?'Учебная иллюстрация. ':'')+'NOMAD101 · '+edition+'.';
-   return '<section class="sources"><h3>Источники</h3><ul>'+links+'</ul><p class="source-note">'+note+'</p></section>';
+   const note=(formatTaken(a)?ui('illustration')+'. ':'')+'NOMAD101 · '+edition()+'.';
+   return '<section class="sources"><h3>'+ui('sources')+'</h3><ul>'+links+'</ul><p class="source-note">'+note+'</p></section>';
  }
  function backLink(href,label){
    return '<a class="page-back" href="'+href+'">← '+esc(label)+'</a>';
@@ -315,66 +344,66 @@ function start(data){
    const scientific=a.formula?'':scientificName(a);
    const parent=state.collectionBack;
    const parentRoute=parent?.id==='taxonomy'&&parent.selected?'taxonomy/'+encodeURIComponent(parent.selected):parent?.id;
-   const back=parent&&!inTree?backLink('#'+parentRoute,parent.id==='catalog'?'К коллекции':parent.title):'';
-   const label=formatTaken(a)?category(a):'Текстовый черновик';
-   const lead=depth!==null?'<p class="plant-depth-label">Уровень 0 · Коротко</p><p class="lead">'+esc(plantDepth.summary(a.id))+'</p>'+plantDepth.controls(depth)
+   const back=parent&&!inTree?backLink('#'+parentRoute,parent.id==='catalog'?ui('catalogue'):parent.title):'';
+   const label=formatTaken(a)?category(a):ui('draft');
+   const lead=depth!==null?'<p class="plant-depth-label">'+ui('levelZero')+'</p><p class="lead">'+esc(plantDepth.summary(a.id))+'</p>'+plantDepth.controls(depth)
      :a.summary?'<p class="lead">'+esc(a.summary)+'</p>':'';
    return '<header class="article-head">'+back+'<div class="eyebrow"><span>'+label+'</span>'+langTag(primary)+'</div><h1 tabindex="-1" lang="'+primary.code+'">'+esc(primary.name)+'</h1>'+
        (a.formula?'<p class="substance-formula">'+scientificName(a)+'</p>':'')+
-       (scientific?'<div class="subnames">'+scientific+'</div>':'')+readerLanguage()+lead+'</header>';
+       (scientific?'<div class="subnames">'+scientific+'</div>':'')+readerLanguage(a)+lead+'</header>';
  }
  const useCards=items=>items.map(x=>'<div class="use"><h3>'+esc(x.label)+'</h3><p>'+esc(x.body)+'</p></div>').join('');
  function banner(a,inTree=false){
-   const label=a.id==='coconut'?'Научиться узнавать пальму':isSpecies(a)?'Изучить признаки':
-     a.type==='substance'?'Найти соседей в решётке':'Изучить испарение';
+   const label=ui(a.id==='coconut'?'identifyPalm':isSpecies(a)?'studyFeatures':
+     a.type==='substance'?'studyLattice':'studyEvaporation');
    const action=inTree?'<a class="start-lesson" href="#learn/'+encodeURIComponent(a.id)+'">'+label+' →</a>'
      :'<button type="button" class="start-lesson">'+label+' →</button>';
    return '<div class="learn-banner">'+action+'</div>';
  }
- function warnings(a){return a.warning?'<div class="warning"><strong>Важно</strong>'+esc(a.warning)+'</div>':'';}
+ function warnings(a){return a.warning?'<div class="warning"><strong>'+ui('warning')+'</strong>'+esc(a.warning)+'</div>':'';}
  function taxonomyMarkup(a){
    const taxonomy=taxonomyOf(a);
    if(!taxonomy)return '';
-   const ranks=[['order','Порядок'],['family','Семейство'],['genus','Род'],['species','Вид']];
-   const fields=ranks.filter(([key])=>taxonomy[key]).map(([key,label])=>{
+   const ranks=['order','family','genus','species'];
+   const fields=ranks.filter(key=>taxonomy[key]).map(key=>{
      const value=esc(taxonomy[key]);
      const name=key==='family'?'<a href="#'+familyRoute(taxonomy.family)+'">'+value+'</a>'
        :key==='genus'||key==='species'?'<i>'+value+'</i>':value;
-     return '<div><dt>'+label+'</dt><dd lang="la">'+name+'</dd></div>';
+     return '<div><dt>'+ui('taxon.'+key)+'</dt><dd lang="la">'+name+'</dd></div>';
    });
-   return '<dl class="taxonomy" aria-label="Классификация">'+fields.join('')+'</dl>';
+   return '<dl class="taxonomy" aria-label="'+ui('taxonomy')+'">'+fields.join('')+'</dl>';
  }
  function resourceArt(a){
    const art=formatTaken(a);
    if(!art)return '';
-   const coconut=a.id==='coconut';
-   const alt=coconut?'Кокосовая пальма с перистым листом, плод целиком и в разрезе':a.imageAlt||'Иллюстрация к статье «'+a.title+'»';
-   const caption=coconut?'Общий вид, лист и плод · учебная иллюстрация':'Учебная иллюстрация';
-   return '<figure class="hero-art">'+image(art,alt)+'<figcaption>'+caption+'</figcaption></figure>';
+   const alt=a.imageAlt||ui('illustrationLabel',{title:a.title});
+   const caption=a.illustration?.rightsStatus==='local-preview-only'
+     ? locale.t('reader.previewArt')+' · '+a.illustration.credit : ui('illustration');
+   return '<figure class="hero-art">'+image(art,alt)+'<figcaption>'+esc(caption)+'</figcaption></figure>';
  }
  function resourceUses(a){
    if(!a.uses?.length)return '';
     const lawn=groups.get('lawn')?.articleIds.includes(a.id);
-    const title=a.type==='bird'?'Образ жизни':a.id==='coconut'?'Что даёт пальма':lawn?'Что наблюдать':'Что даёт растение';
+    const title=ui(a.type==='bird'?'lifestyle':lawn?'observation':'plantUses');
    const uses=a.uses.map(x=>'<div><dt>'+esc(x.label)+'</dt><dd>'+esc(x.body)+'</dd></div>').join('');
    return '<section class="section"><h2>'+title+'</h2><dl class="resource-uses">'+uses+'</dl></section>';
  }
  function resourceRegion(a){
    if(!a.region)return '';
    const amed=isAmed(a)||a.locality==='amed-birds';
-   const title=a.regionTitle||(amed?'Амед, Бали':'Региональный пример');
+   const title=a.regionTitle||ui(amed?'amed':'regionalExample');
    const id=amed?' id="range-region-amed"':'';
-   const amedLink=a.locality==='amed-birds'?'<a href="#amed-birds">Птицы Амеда →</a>'
-     :amed?'<a href="#amed">Растения Амеда →</a>':'';
-   const saltLink=a.id==='coconut'?'<a href="#sea-salt">Получение морской соли →</a>':'';
+   const amedLink=a.locality==='amed-birds'?'<a href="#amed-birds">'+ui('amedBirds')+' →</a>'
+     :amed?'<a href="#amed">'+ui('amedPlants')+' →</a>':'';
+   const saltLink=a.id==='coconut'?'<a href="#sea-salt">'+esc(locale.name(byId.get('sea-salt')).name)+' →</a>':'';
    const links=amedLink||saltLink?'<p class="article-links">'+amedLink+saltLink+'</p>':'';
-   const sample=a.localSample?'<p class="bird-sample">Число записей после объединения повторов — <strong>'+esc(a.localSample.records)+'</strong>.</p>':'';
+   const sample=a.localSample?'<p class="bird-sample">'+esc(ui('localRecords',{count:a.localSample.records}))+'</p>':'';
    return '<section class="region"'+id+'><h2>'+esc(title)+'</h2><p>'+esc(a.region)+'</p>'+sample+links+'</section>';
  }
  function resourceRelations(a,inTree){
    const related=all.filter(other=>isSpecies(other)&&other.id!==a.id&&a.relatedIds?.includes(other.id));
    if(!related.length)return '';
-   return '<section class="section"><h2>Связанные статьи</h2><ul class="related-list">'+related.map(other=>'<li>'+articleLink(other,inTree)+'</li>').join('')+'</ul></section>';
+   return '<section class="section"><h2>'+ui('relatedArticles')+'</h2><ul class="related-list">'+related.map(other=>'<li>'+articleLink(other,inTree)+'</li>').join('')+'</ul></section>';
  }
   function rangeMarkup(a){
     if(deferredMapScripts&&!locations)return '<div class="article-request">'+mapNotice('карту')+'</div>';
@@ -417,40 +446,46 @@ function start(data){
    const features=a.features.map((x,i)=>'<div class="feature"><span class="badge" aria-hidden="true">'+String(i+1).padStart(2,'0')+'</span><div><h3>'+esc(x.label)+'</h3><p>'+esc(x.body)+'</p></div></div>').join('');
    const featureList='<div class="feature-list">'+features+'</div>';
    const comparison=a.compare?'<div class="note">'+esc(a.compare)+'</div>':'';
-   const habitat=a.habitat?'<section class="section habitat"><h2>'+(a.type==='bird'?'Где встречается':'Где растёт')+'</h2><p class="intro">'+esc(a.habitat)+'</p>'+
+   const habitat=a.habitat?'<section class="section habitat"><h2>'+ui(a.type==='bird'?'birdRange':'plantRange')+'</h2><p class="intro">'+esc(a.habitat)+'</p>'+
      (a.type==='resource'?'<div data-article-range>'+rangeMarkup(a)+'</div>':'')+'</section>':'';
    const depth=plantDepth?.summary(a.id)?plantDepth.selected(a.id):null;
-   const treeLink=!inTree&&taxonTree?.contains(a.id)?'<p class="taxon-entry-link"><a href="#taxonomy/'+encodeURIComponent(a.id)+'">Показать в дереве растений →</a>'+(a.id==='maize'?' · <a href="expedition/table/?card=maize">Карточка на столе →</a>':'')+'</p>':'';
+   const treeLink=!inTree&&taxonTree?.contains(a.id)?'<p class="taxon-entry-link"><a href="#taxonomy/'+encodeURIComponent(a.id)+'">'+ui('plantTree')+' →</a>'+(a.id==='maize'?' · <a href="expedition/table/?card=maize">'+ui('onDesk')+' →</a>':'')+'</p>':'';
    const context=taxonomyMarkup(a)+(depth===null?treeLink:'')+resourceUses(a);
    const fieldNotes=habitat+resourceRegion(a)+resourceRelations(a,inTree);
    const lesson=banner(a,inTree);
    const sources=readSources(a);
    const warning=warnings(a);
    const body=depth===null
-     ?'<div class="resource-hero'+(art?'':' text-only')+'">'+art+'<section><h2>Как узнать</h2>'+featureList+comparison+lesson+'</section></div>'+context+fieldNotes+warning+sources
+     ?'<div class="resource-hero'+(art?'':' text-only')+'">'+art+'<section><h2>'+ui('identify')+'</h2>'+featureList+comparison+lesson+'</section></div>'+context+fieldNotes+warning+sources
      :'<div class="plant-depth-overview">'+art+treeLink+'</div>'+plantDepth.markup(depth,{
        botany:{features:featureList,context},observation:{comparison,context:fieldNotes+sources},
      })+warning+lesson;
-   return '<article class="article">'+header(a,inTree,depth)+'<div class="article-body">'+body+'</div></article>';
+   return '<article class="article">'+header(a,inTree,depth)+'<div class="article-body" lang="'+contentLanguage(a)+'">'+body+'</div></article>';
+ }
+ function animal(a){
+   const blocks=a.features.map(({id,label,body})=>'<section class="section" data-fauna-block="'+esc(id)+'"><h2>'+esc(label)+'</h2><p>'+esc(body)+'</p></section>').join('');
+   return '<article class="article">'+header(a)+'<div class="article-body" lang="'+contentLanguage(a)+'">'+
+     '<div class="resource-hero">'+resourceArt(a)+'<div>'+blocks+'</div></div>'+readSources(a)+'</div></article>';
  }
  function substance(a){
    const world='expedition/table/?card='+encodeURIComponent(a.id);
-   const links='<p class="article-links"><a href="'+world+'">Карточка на столе →</a><a href="#sea-salt">Получение морской соли →</a></p>';
+   const links='<p class="article-links"><a href="'+world+'">'+ui('onDesk')+' →</a><a href="#sea-salt">'+esc(locale.name(byId.get('sea-salt')).name)+' →</a></p>';
    const scheme='<figure class="hero-art substance-art">'+image(formatTaken(a),a.imageAlt)+
-     '<figcaption>Учебная схема среза кристалла · Nomad101. Цвета и размеры ионов условны.</figcaption></figure>';
-   const [overview,...levels]=a.levels.map(({level,sections})=>'<section class="section"><p class="kicker">Уровень '+level+'</p>'+
+     '<figcaption>'+ui('schemeCaption')+'</figcaption></figure>';
+   const [overview,...levels]=a.levels.map(({level,sections})=>'<section class="section"><p class="kicker">'+locale.t('reader.level',{number:level})+'</p>'+
      sections.map(({title,paragraphs})=>'<h2>'+esc(title)+'</h2>'+paragraphs.map(text=>'<p>'+esc(text)+'</p>').join('')).join('')+'</section>');
-   const elements='<section class="section"><h2>Элементы</h2><dl class="resource-uses">'+a.elements.map(element=>
-     '<div><dt lang="ru">'+esc(element.title)+' · '+esc(element.symbol)+'</dt><dd>№ '+element.atomicNumber+
-     ' · группа '+element.group+' · период '+element.period+'. '+esc(element.description)+'</dd></div>').join('')+'</dl></section>';
+   const elements='<section class="section"><h2>'+ui('elements')+'</h2><dl class="resource-uses">'+a.elements.map(element=>
+     '<div><dt>'+esc(element.title)+' · '+esc(element.symbol)+'</dt><dd>'+ui('elementPosition',{number:element.atomicNumber,group:element.group,period:element.period})+
+     '. '+esc(element.description)+'</dd></div>').join('')+'</dl></section>';
    return '<article class="article substance-article">'+header(a)+'<div class="article-body">'+links+
      '<div class="substance-overview">'+scheme+overview+'</div>'+levels.join('')+elements+banner(a)+readSources(a)+'</div></article>';
  }
  function salt(a){
-   const steps=a.steps.map((x,i)=>'<section class="step-card"><div class="step-photo">'+image(x.image,x.title)+'</div><div class="step-copy"><p class="step-number">ШАГ '+String(i+1).padStart(2,'0')+'</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.action)+'</p><p class="why"><b>Зачем:</b> '+esc(x.why)+'</p></div></section>').join('');
+   const copy=extra('sea-salt');
+   const steps=a.steps.map((x,i)=>'<section class="step-card"><div class="step-photo">'+image(x.image,x.title)+'</div><div class="step-copy"><p class="step-number">'+ui('step',{step:String(i+1).padStart(2,'0')})+'</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.action)+'</p><p class="why"><b>'+ui('why')+':</b> '+esc(x.why)+'</p></div></section>').join('');
    const compoundHref=byId.has('sodium-chloride')?'expedition/table/?card=sodium-chloride':'chemistry/index.html#sodium-chloride';
-   const ponds='<section class="section"><h2>Солнечные соляные пруды</h2><p class="intro">В прудах рассол последовательно сгущается, затем соль кристаллизуется. Ниже разобран отдельный способ из Амеда, где рассол получают с помощью грунта и выпаривают в деревянных лотках.</p><p class="article-links"><a href="expedition/table/?scene=sea-salt">Открыть пруды на столе →</a><a href="'+compoundHref+'">Хлорид натрия (NaCl) →</a></p></section>';
-   return '<article class="article">'+header(a)+'<div class="article-body"><h2>Принцип</h2><div class="principle">'+useCards(a.principle)+'</div><p class="intro">'+esc(a.explanation)+'</p>'+banner(a)+ponds+'<section class="section"><p class="kicker">Один из региональных способов</p><h2>Амед, Бали</h2><p class="intro">'+esc(a.region)+'</p><div class="steps">'+steps+'</div></section><section class="section"><h2>Материалы и инструменты</h2><div class="use-grid">'+useCards(a.materials)+'</div><p class="article-links"><a href="#coconut">Кокосовая пальма →</a><a href="#amed">Растения Амеда →</a></p></section>'+warnings(a)+readSources(a)+'</div></article>';
+   const ponds='<section class="section"><h2>'+esc(copy?.reader.ponds??'Солнечные соляные пруды')+'</h2><p class="intro">'+esc(copy?.reader.pondsBody??'В прудах рассол последовательно сгущается, затем соль кристаллизуется. Ниже разобран отдельный способ из Амеда, где рассол получают с помощью грунта и выпаривают в деревянных лотках.')+'</p><p class="article-links"><a href="expedition/table/?scene=sea-salt">'+esc(copy?.foldout.sceneLink??'Открыть пруды на столе')+' →</a><a href="'+compoundHref+'">'+esc(copy?.reader.saltLink??'Хлорид натрия (NaCl)')+' →</a></p></section>';
+   return '<article class="article">'+header(a)+'<div class="article-body"><h2>'+ui('principle')+'</h2><div class="principle">'+useCards(a.principle)+'</div><p class="intro">'+esc(a.explanation)+'</p>'+banner(a)+ponds+'<section class="section"><p class="kicker">'+ui('regionalMethod')+'</p><h2>'+ui('amed')+'</h2><p class="intro">'+esc(a.region)+'</p><div class="steps">'+steps+'</div></section><section class="section"><h2>'+ui('materials')+'</h2><div class="use-grid">'+useCards(a.materials)+'</div><p class="article-links"><a href="#coconut">'+esc(locale.name(byId.get('coconut')).name)+' →</a><a href="#amed">'+ui('amedPlants')+' →</a></p></section>'+warnings(a)+readSources(a)+'</div></article>';
  }
  async function taxonDetails(host,id){
    try{
@@ -500,8 +535,8 @@ function start(data){
       const summary=byId.get(state.id);
       document.title=readerName(summary).name+' · Nomad101';
       const status=state.articleError
-        ?'<p role="alert">Не удалось загрузить статью.'+(location.protocol==='file:'?' Для веб-сборки открой гид через локальный сервер.':'')+'</p><button type="button" class="outline" data-retry-article>Повторить</button>'
-        :'<p role="status">Загружаем статью…</p>';
+        ?'<p role="alert">'+ui('loadError')+(location.protocol==='file:'?' '+ui('localHTTP'):'')+'</p><button type="button" class="outline" data-retry-article>'+ui('retry')+'</button>'
+        :'<p role="status">'+ui('loadingArticle')+'</p>';
       reading.innerHTML='<article class="article">'+header(summary)+'<div class="article-body article-request">'+status+'</div></article>';
       reading.querySelector('[data-retry-article]')?.addEventListener('click',()=>showPage(summary.id,null,{focus:true,mode:state.mode}));
       reading.hidden=false;
@@ -509,20 +544,21 @@ function start(data){
       return;
     }
    document.title=readerName(a).name+' · Nomad101';
-    reading.innerHTML=a.type==='substance'?substance(a):isSpecies(a)?resource(a):salt(a);
+    reading.innerHTML=a.type==='substance'?substance(a):a.type==='animal'?animal(a):isSpecies(a)?resource(a):salt(a);
     bindRange(a);
     plantDepth?.bind(reading,a.id);
-    reading.querySelector('.start-lesson').addEventListener('click',()=>mode('learn',true));
+    reading.querySelector('.start-lesson')?.addEventListener('click',()=>mode('learn',true));
    $('#poster-btn').hidden=!formatTaken(a);
    $('#read-tab').classList.toggle('active',state.mode==='read');
    $('#learn-tab').classList.toggle('active',state.mode==='learn');
+   $('#learn-tab').hidden=a.type==='animal';
    $('#read-tab').setAttribute('aria-pressed',String(state.mode==='read'));
    $('#learn-tab').setAttribute('aria-pressed',String(state.mode==='learn'));
     reading.hidden=state.mode!=='read';$('#lesson').hidden=state.mode!=='learn';
    if(state.mode==='learn') renderLesson();
  }
  function mode(m,fromArticle=false){
-    if(m===state.mode||state.collection||!current())return;
+    if(m===state.mode||state.collection||!current()||(m==='learn'&&current().type==='animal'))return;
    if(m==='learn')state.returnToArticle=fromArticle?window.scrollY:null;
    if(m==='read'&&location.hash==='#learn/'+encodeURIComponent(state.id))history.replaceState(null,'',articleHref(current()));
    state.mode=m;render();
@@ -557,25 +593,26 @@ function start(data){
        button.classList.toggle('correct',selected&&answer);
        button.classList.toggle('wrong',selected&&!answer);
      }
-     fb.textContent=answer?'Верно! '+q.feedback:q.hint;
+     fb.textContent=answer?ui('correct')+' '+q.feedback:q.hint;
    }
    for(const button of buttons)button.addEventListener('click',()=>{
      lesson.answers.set(step,button.dataset.correct==='true');
      showAnswer();
-     if(trackStudy())fb.textContent+=' Карточка отмечена как проверенная.';
+     if(trackStudy())fb.textContent+=' '+ui('mastered');
    });
    showAnswer();
  }
  function modelBlock(){
    const dots=Array.from({length:18},(_,i)=>'<span class="salt-dot" style="left:'+((i%6+.65)*16)+'%;bottom:'+((Math.floor(i/6)+.6)*30)+'%"></span>').join('');
-   return '<p class="kicker">Исследуй явление</p><h2>Что меняется при испарении?</h2><p class="lesson-lead">Передвинь ползунок. Белые точки обозначают растворённую соль, бирюзовая область — воду.</p><div class="model"><div class="vessel-wrap"><div class="vessel" aria-hidden="true"><div class="water" id="water-fill">'+dots+'</div></div><span class="legend">● 18 условных частиц соли</span></div><div><label for="water-input">Осталось воды: <output id="water-label">100%</output></label><input id="water-input" type="range" min="25" max="100" step="5" value="100"><p class="readout">×<output id="density-label">1,00</output></p><p>Концентрация относительно начала</p><small>Модель не показывает реальную концентрацию морской воды, насыщение или момент образования кристаллов.</small></div></div><div class="note" style="margin-top:16px" aria-live="polite" id="model-message">Соль остаётся в сосуде, даже когда воды становится меньше.</div>';
+   return '<p class="kicker">'+ui('discover')+'</p><h2>'+ui('evaporationTitle')+'</h2><p class="lesson-lead">'+ui('evaporationIntro')+'</p><div class="model"><div class="vessel-wrap"><div class="vessel" aria-hidden="true"><div class="water" id="water-fill">'+dots+'</div></div><span class="legend">● '+ui('evaporationParticles')+'</span></div><div><label for="water-input">'+ui('evaporationWater')+': <output id="water-label">100%</output></label><input id="water-input" type="range" min="25" max="100" step="5" value="100"><p class="readout">×<output id="density-label">'+new Intl.NumberFormat(articleLanguage.primary(),{minimumFractionDigits:2}).format(1)+'</output></p><p>'+ui('evaporationDensity')+'</p><small>'+ui('evaporationNote')+'</small></div></div><div class="note" style="margin-top:16px" aria-live="polite" id="model-message">'+ui('evaporationStart')+'</div>';
  }
  function bindModel(){
    const range=$('#water-input');
    const lesson=progress();
+   const ratio=new Intl.NumberFormat(articleLanguage.primary(),{minimumFractionDigits:2,maximumFractionDigits:2});
    function updateModel(){
-     const v=Number(range.value);lesson.water=v;$('#water-fill').style.height=v+'%';$('#water-label').value=v+'%';$('#density-label').value=(100/v).toFixed(2).replace('.',',');
-     $('#model-message').textContent=v===100?'Соль остаётся в сосуде, даже когда воды становится меньше.':'Воды меньше, условных частиц соли столько же. Концентрация растёт.';
+     const v=Number(range.value);lesson.water=v;$('#water-fill').style.height=v+'%';$('#water-label').value=v+'%';$('#density-label').value=ratio.format(100/v);
+     $('#model-message').textContent=ui(v===100?'evaporationStart':'evaporationChange');
    }
    range.value=lesson.water;
    range.addEventListener('input',updateModel);
@@ -595,11 +632,11 @@ function start(data){
  }
  function lessonQuiz(a,i){
    if(a.type==='substance')return {...a.questions[i],answerFirst:lessons.get(a.id).answerFirst};
-   if(a.id==='coconut'&&i===0)return leafQuiz;
+   const coconutLesson=coconutText('lesson');
+   if(a.id==='coconut'&&i===0)return {...leafQuiz,...coconutLesson?.leafQuiz};
    if(i!==lessonCount(a)-1)return null;
-   if(a.id==='coconut')return {...a.quiz,answerFirst:true,hint:'Перистые листья и рубцы на стволе встречаются у разных пальм. Поищи дополнительный признак.'};
-   const hint=a.id==='sea-salt'?'При испарении из сосуда уходит вода. Вспомни, что происходило с частицами соли в модели.'
-     :a.quiz.hint||a.quiz.feedback||'Сравни ответ с признаками на предыдущих шагах.';
+   if(a.id==='coconut')return {...a.quiz,answerFirst:true,hint:coconutLesson?.finalQuizHint??'Перистые листья и рубцы на стволе встречаются у разных пальм. Поищи дополнительный признак.'};
+   const hint=a.id==='sea-salt'?ui('evaporationHint'):a.quiz.hint||a.quiz.feedback||ui('reviewFeatures');
    return {...a.quiz,answerFirst:lessons.get(a.id).answerFirst,hint};
  }
  function lessonScene(a,i,q){
@@ -607,23 +644,23 @@ function start(data){
    if(isSpecies(a)){
      if(i===a.features.length)return quizBlock(q);
      const x=a.features[i];
-     const observation=a.id==='coconut'&&formatTaken(a)?coconutObservations[i]:null;
+     const observation=a.id==='coconut'&&formatTaken(a)?{...coconutObservations[i],...coconutText('lesson')?.coconutObservations[i]}:null;
      if(!observation)return '<section class="lesson-feature"><h2>'+esc(x.label)+'</h2><p>'+esc(x.body)+'</p></section>';
-     const answer=q?'<div class="observation-options">'+quizChoices(q)+'</div>':'<details class="observation-answer"'+(progress().revealed.has(i)?' open':'')+'><summary>Объяснение</summary><p>'+esc(observation.explanation||x.body)+'</p></details>';
+     const answer=q?'<div class="observation-options">'+quizChoices(q)+'</div>':'<details class="observation-answer"'+(progress().revealed.has(i)?' open':'')+'><summary>'+ui('explanation')+'</summary><p>'+esc(observation.explanation||x.body)+'</p></details>';
      return '<div class="observation"><div class="observation-prompt"><h2>'+esc(q?.question||x.label)+'</h2><p>'+esc(q?.prompt||observation.prompt)+'</p></div><figure class="lesson-art observation-art '+observation.part+'">'+image(a.images[0],observation.alt)+'</figure>'+answer+'</div>';
    }
    if(i===0)return modelBlock();
    if(q)return quizBlock(q);
    const x=a.steps[i-1];
-   return '<div class="lesson-action"><figure class="lesson-art">'+image(x.image,x.title)+'</figure><div class="lesson-copy"><p class="kicker">АМЕД · ДЕЙСТВИЕ '+String(i).padStart(2,'0')+'</p><h2>'+esc(x.title)+'</h2><p>'+esc(x.action)+'</p><div class="note"><b>Зачем:</b> '+esc(x.why)+'</div></div></div>';
+   return '<div class="lesson-action"><figure class="lesson-art">'+image(x.image,x.title)+'</figure><div class="lesson-copy"><p class="kicker">'+ui('amed')+' · '+ui('step',{step:String(i).padStart(2,'0')})+'</p><h2>'+esc(x.title)+'</h2><p>'+esc(x.action)+'</p><div class="note"><b>'+ui('why')+':</b> '+esc(x.why)+'</div></div></div>';
  }
  function renderLesson(focusStep=false){
    const a=current(),n=lessonCount(a),lesson=progress(),i=lesson.step;
    const q=lessonQuiz(a,i), primary=readerName(a);
    lesson.visited.add(i);
    trackStudy();
-   const bar=Array.from({length:n},(_,j)=>'<button type="button" aria-label="Шаг '+(j+1)+(lesson.visited.has(j)&&j!==i?', просмотрен':'')+'" data-step="'+j+'" class="'+(lesson.visited.has(j)?'passed':'')+'" aria-current="'+(j===i?'step':'false')+'"></button>').join('');
-   $('#lesson').innerHTML='<div class="lesson"><div class="lesson-head"><div class="eyebrow"><span>Мини-урок</span><span>Шаг '+(i+1)+' из '+n+'</span></div><div class="lesson-identity"><h1 tabindex="-1" lang="'+primary.code+'">'+esc(primary.name)+'</h1>'+scientificName(a)+'</div>'+readerLanguage()+'<div class="progress-bar" role="group" aria-label="Шаги урока">'+bar+'</div></div><div class="lesson-body">'+lessonScene(a,i,q)+'</div><div class="lesson-nav"><button type="button" id="prev-step" class="outline" '+(i===0?'disabled':'')+'>← Назад</button><button type="button" id="next-step" class="primary">'+(i===n-1?'К статье':'Далее →')+'</button></div></div>';
+   const bar=Array.from({length:n},(_,j)=>'<button type="button" aria-label="'+ui('step',{step:j+1})+(lesson.visited.has(j)&&j!==i?', '+ui('visited'):'')+'" data-step="'+j+'" class="'+(lesson.visited.has(j)?'passed':'')+'" aria-current="'+(j===i?'step':'false')+'"></button>').join('');
+   $('#lesson').innerHTML='<div class="lesson"><div class="lesson-head"><div class="eyebrow"><span>'+ui('miniLesson')+'</span><span>'+ui('stepOf',{step:i+1,total:n})+'</span></div><div class="lesson-identity"><h1 tabindex="-1" lang="'+primary.code+'">'+esc(primary.name)+'</h1>'+scientificName(a)+'</div>'+readerLanguage(a)+'<div class="progress-bar" role="group" aria-label="'+ui('lessonNav')+'">'+bar+'</div></div><div class="lesson-body" lang="'+contentLanguage(a)+'">'+lessonScene(a,i,q)+'</div><div class="lesson-nav"><button type="button" id="prev-step" class="outline" '+(i===0?'disabled':'')+'>← '+ui('back')+'</button><button type="button" id="next-step" class="primary">'+(i===n-1?ui('toArticle'):ui('next')+' →')+'</button></div></div>';
    function goToStep(step){lesson.step=step;renderLesson(true);}
    $('#lesson').querySelectorAll('[data-step]').forEach(b=>b.addEventListener('click',()=>goToStep(Number(b.dataset.step))));
    $('#prev-step').addEventListener('click',()=>goToStep(i-1));
@@ -671,15 +708,15 @@ function start(data){
    if(!a||state.collection||!formatTaken(a))return;
    const square=$('#poster-dialog input[name=ratio]:checked').value==='square';
    canvas.width=1080;canvas.height=square?1080:1350;
-   $('#poster-confirm').disabled=true;$('#poster-status').textContent='Подготовка…';
+   $('#poster-confirm').disabled=true;$('#poster-status').textContent=ui('preparing');
    const img=new Image();img.src=formatTaken(a);
-   try{await img.decode()}catch{if(serial===posterSerial)$('#poster-status').textContent='Не удалось загрузить иллюстрацию.';return}
+   try{await img.decode()}catch{if(serial===posterSerial)$('#poster-status').textContent=ui('pngError');return}
    if(serial!==posterSerial||!$('#poster-dialog').open)return;
    try{
      const layout=window.NomadPoster.draw(ctx,{article:a,primary:names.primary(a),secondary:names.secondary(a),image:img,category:category(a)});
-     $('#poster-status').textContent=canvas.width+' × '+canvas.height+' px'+(layout.suggestedFormat?' · больше фактов в формате 4:5':'');
+     $('#poster-status').textContent=canvas.width+' × '+canvas.height+' px'+(layout.suggestedFormat?' · '+ui('pngLong'):'');
    }catch(error){
-     $('#poster-status').textContent=error instanceof RangeError?'Текст не помещается. Выбери формат 4:5.':'Не удалось собрать карточку.';
+     $('#poster-status').textContent=ui(error instanceof RangeError?'pngSize':'pngError');
      if(!(error instanceof RangeError))console.error(error);
      return;
    }
@@ -689,9 +726,9 @@ function start(data){
  $('#poster-dialog').querySelectorAll('input[name=ratio]').forEach(r=>r.addEventListener('change',drawPoster));
  $('#poster-confirm').addEventListener('click',()=>{
    const id=state.id;
-   try{$('#poster-preview').toBlob(blob=>{if(!blob){$('#poster-status').textContent='Не удалось создать PNG.';return}const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='nomad101-'+id+'.png';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#poster-status').textContent='PNG подготовлен.';},'image/png')}catch{$('#poster-status').textContent='Браузер заблокировал экспорт.';}
+   try{$('#poster-preview').toBlob(blob=>{if(!blob){$('#poster-status').textContent=ui('pngError');return}const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='nomad101-'+id+'.png';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#poster-status').textContent=ui('pngReady');},'image/png')}catch{$('#poster-status').textContent=ui('pngError');}
  });
- names.init(()=>{nav();render();});
+ names.init(()=>{readerChrome();nav();render();});
  if(locations)locations.init(onLocationChange);
  else $('#location-settings').addEventListener('click',async event=>{
    const button=event.currentTarget;

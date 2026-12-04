@@ -1,63 +1,13 @@
 .board-card > .board-card-face {
-  --card-stock: #f9edcf;
-  --card-grain: url('../../assets/design/paper-fiber.webp');
   isolation: isolate;
-  border-color: #bda273;
-  background: var(--card-stock);
   box-shadow: 0 2px 0 #b89a65, 0 4px 1px #8062419c, 0 0 5px #35251237,
     calc(11px * var(--table-light-shadow-x)) calc(11px * var(--table-light-shadow-y)) 8px #35251252;
 }
 
-.board-card > .board-card-face::before {
+.board-card[data-card-print] .board-card-face::after {
   position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: var(--card-grain) 22px 8px / 292px auto;
-  filter: brightness(.575) contrast(470%);
-  mix-blend-mode: multiply;
-  opacity: .33;
-  content: "";
-  pointer-events: none;
-}
-
-.board-card .board-card-ribbon {
-  background: linear-gradient(180deg, #fff5db20, transparent 65%), var(--ribbon);
-  box-shadow: inset 0 1px #fff1c744, inset 0 -1px #1e201950;
-  color: #fffdf0;
-  font-weight: 750;
-}
-
-.board-card :is(.card-illustration, .board-card-face > img) {
-  min-width: 0;
-  min-height: 0;
-  margin: 5px 7px 0;
-  border: 1px solid #483a264a;
-  border-radius: 3px;
-}
-
-.board-card .card-illustration {
-  position: relative;
-  display: block;
-  isolation: isolate;
-  overflow: hidden;
-  background: #b9af8d;
-}
-
-.board-card .card-illustration img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.board-card .board-card-face > img {
-  width: calc(100% - 14px);
-  height: calc(100% - 5px);
-}
-
-.board-card .card-illustration::after {
-  position: absolute;
-  inset: 0;
+  inset: var(--card-art-inset);
+  border-radius: 5px 5px 1px 1px;
   background-image: linear-gradient(133deg, #fffdfa00 32%, #fffdf520 38%, #fffdf785 44%,
     #fffdf4e6 47%, #fffdf59c 49%, #fffdf52f 55%, #fffdfa00 64%);
   background-position: calc(100% - var(--foil-x, 34%)) calc(100% - var(--foil-y, 18%));
@@ -71,12 +21,6 @@
   pointer-events: none;
 }
 
-.board-card .board-card-title {
-  position: relative;
-  color: #2a3025;
-  text-shadow: 0 1px #fff3d96e;
-}
-
 .board-card:is(.is-lifted, .is-raised) > .board-card-face {
   filter: none;
   box-shadow: 0 0 0 1px #5c7049, 0 4px 0 #997847a0,
@@ -88,11 +32,11 @@
     calc(49px * var(--table-light-shadow-x)) calc(49px * var(--table-light-shadow-y)) 24px #32241056;
 }
 
-.board-card[data-contact='held']:not(.is-held-under) .card-illustration::after {
+.board-card[data-contact='held']:not(.is-held-under) .board-card-face::after {
   opacity: .47;
   transition-duration: 115ms;
 }
-.board-card.is-raised .card-illustration::after { opacity: .76; }
+.board-card.is-raised .board-card-face::after { opacity: .76; }
 
 .table-webgl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .board-ground {
@@ -107,9 +51,37 @@
 .has-webgl-plants #vegetation-layer { visibility: hidden; }
 .board-card { transform: translate3d(-50%, -50%, var(--card-elevation, 8px)) rotate(var(--card-angle, 0deg))
   rotateX(var(--card-pitch, 0deg)) rotateY(var(--card-roll, 0deg)) scale(var(--book-card-scale, 1)); }
+.board-card[data-journal='open']::before,
+.board-card[data-journal='open']::after {
+  position: absolute;
+  z-index: -1;
+  bottom: -8px;
+  width: 27px;
+  height: 13px;
+  border: 1px solid #776345;
+  border-radius: 2px 2px 4px 4px;
+  background: linear-gradient(175deg, var(--journal-hook-rim, #e7d0a7) 1px, var(--journal-hook-face, #b5a17a) 2px,
+    var(--journal-hook-shade, #ac936a) 62%, #917950);
+  box-shadow: inset 0 -1px #72593661, 1px 2px 3px #392b2059;
+  pointer-events: none;
+  content: '';
+}
+.board-card[data-journal='open']::before { left: 23px; }
+.board-card[data-journal='open']::after { right: 23px; }
+.board-card[data-journal-tugging]::before,
+.board-card[data-journal-tugging]::after {
+  --journal-hook-rim: #f3d5a1;
+  --journal-hook-face: #d8ac78;
+  --journal-hook-shade: #c18c5a;
+  border-color: #91502b;
+}
+.board-card[data-journal-tugging] > .board-card-face {
+  translate: var(--journal-tug-x, 0px) var(--journal-tug-y, 0px);
+  rotate: var(--journal-tug-turn, 0deg);
+}
 .board-card.has-mesh > .board-card-face { opacity: 0; }
-/* The HTML print covers the journal's live text. The mesh supplies this card's edge and shadow. */
-.board-card.has-mesh.is-on-paper > .board-card-face { opacity: 1; box-shadow: none; }
+/* The mesh's own print covers live journal text, while WebGL supplies the edge and shadow. */
+.board-card.has-mesh.is-on-paper[data-card-print='mesh'] > .board-card-face { opacity: 1; box-shadow: none; }
 .board-card.has-mesh.is-on-periodic > .board-card-face {
   box-shadow: 0 0 4px #3525123b,
     calc(5px * var(--table-light-shadow-x)) calc(5px * var(--table-light-shadow-y)) 5px #35251242;
@@ -117,12 +89,11 @@
 #table-viewport[data-focus-input='pointer'] .board-card.has-mesh:focus-visible { outline: none; }
 
 .has-table-webgl .table-tabs.has-webgl-tabs button {
-  background: transparent; border-color: transparent; box-shadow: none; animation: none; pointer-events: none;
-  translate: calc(-1 * var(--tab-slide, 0px)) 0;
+  background: transparent; border-color: transparent; box-shadow: none; pointer-events: none;
 }
-.has-table-webgl .table-tabs.has-webgl-tabs button[data-side='left'] { translate: var(--tab-slide, 0px) 0; }
 .has-table-webgl .table-tabs.has-webgl-tabs button > .tool-icon { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .board-card .card-illustration::after { transition-property: none; }
+  .board-card .board-card-face::after { transition-property: none; }
+  .board-card[data-journal-tugging] > .board-card-face { translate: none; rotate: none; }
 }

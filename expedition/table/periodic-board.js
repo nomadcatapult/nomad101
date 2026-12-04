@@ -33,7 +33,7 @@
     return element;
   }
 
-  function create({ world, rect, elements, onBack, t, specimens = new Map(), onSpecimen }) {
+  function create({ world, rect, elements, onBack, t, specimens = new Map(), onSpecimen, onSpecimenPose }) {
     function label(key, fallback, params) {
       const translated = t?.(key, params);
       return translated && translated !== key ? translated : fallback;
@@ -55,14 +55,16 @@
     const board = node('article', 'periodic-board');
     board.dataset.periodicBoard = '';
     board.setAttribute('aria-labelledby', 'periodic-board-title');
-    const bottom = rect.bottom ?? 0;
-    const elevation = rect.elevation ?? bottom;
-    const angle = rect.angle ?? 0;
-    Object.assign(board.style, {
-      left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`,
-      transform: `translateZ(${elevation}px) rotate(${angle}deg)`,
-    });
-    board.style.setProperty('--periodic-depth', `${Math.max(0, elevation - bottom)}px`);
+    function paintRect() {
+      const bottom = rect.bottom ?? 0;
+      const elevation = rect.elevation ?? bottom;
+      Object.assign(board.style, {
+        left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+        transform: `translateZ(${elevation}px) rotate(${rect.angle ?? 0}deg)`,
+      });
+      board.style.setProperty('--periodic-depth', `${Math.max(0, elevation - bottom)}px`);
+    }
+    paintRect();
     for (const side of ['top', 'bottom', 'left', 'right']) {
       const edge = node('span', 'periodic-board-edge');
       edge.dataset.side = side;
@@ -70,19 +72,9 @@
       board.append(edge);
     }
 
-    const modelX = 940;
-    const modelY = rect.height + 158;
-    const radians = angle * Math.PI / 180;
-    const cos = Math.cos(radians);
-    const sin = Math.sin(radians);
-    const dx = modelX - rect.width / 2;
-    const dy = modelY - rect.height / 2;
-    const modelAnchor = {
-      x: rect.x + rect.width / 2 + dx * cos - dy * sin,
-      y: rect.y + rect.height / 2 + dx * sin + dy * cos,
-      z: bottom,
-      angle,
-    };
+    const modelAnchor = () => window.NomadTableStationPose.pointOnRect(rect,{
+      x:940,y:rect.height+158,z:rect.bottom ?? 0,
+    });
 
     const header = node('header', 'periodic-board-header');
     const title = node('h2', '', label('periodicHeading', 'Периодическая таблица элементов'));
@@ -179,7 +171,7 @@
         } else specimenImage.removeAttribute('src');
       }
       showFact(number);
-      if (activeSpecimen !== previouslyActive) onSpecimen?.(sample ?? null, sample ? modelAnchor : undefined);
+      if (activeSpecimen !== previouslyActive) onSpecimen?.(sample ?? null, sample ? modelAnchor() : undefined);
     }
 
     for (const [row, period] of periods.entries()) {
@@ -214,10 +206,16 @@
       showFact(current);
     }
 
+    function setRect(next) {
+      rect = next;
+      paintRect();
+      if (activeSpecimen !== undefined) onSpecimenPose?.(modelAnchor());
+    }
+
     setElements(elements);
     board.append(header, grid, specimen);
     world.append(board);
-    return { element: board, focus: () => title.focus({ preventScroll: true }), setElements };
+    return { element: board, focus: () => title.focus({ preventScroll: true }), setElements, setRect };
   }
 
   window.NomadPeriodicBoard = { create };

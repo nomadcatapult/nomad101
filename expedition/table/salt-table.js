@@ -1,7 +1,10 @@
 'use strict';
 
 (() => {
-  const {technologyId, stages} = window.NOMAD_SEA_SALT_SCENE;
+  const {technologyId, stages:sceneStages} = window.NOMAD_SEA_SALT_SCENE;
+  const {ui, extra} = window.NomadArticleLanguage;
+  const saltText = extra('sea-salt');
+  const stages = sceneStages.map((stage,index) => ({...stage,...saltText?.sceneStages[index]}));
   const storageKey = 'nomad101.table.salt-site.v1';
   const scale = 57;
   const siteOffset = 425;
@@ -59,13 +62,13 @@
     const plane = document.createElement('div');
     plane.className = 'salt-plane';
     plane.hidden = true;
-    plane.innerHTML = `<div class="salt-flat">${diagram}</div><button type="button" class="salt-slot" aria-label="Вернуть карточку в слот" hidden><span>Место для карточки</span></button>
+    plane.innerHTML = `<div class="salt-flat">${diagram}</div><button type="button" class="salt-slot" aria-label="${ui('saltReturnCard')}" hidden><span>${ui('saltSlot')}</span></button>
     <article class="salt-note" aria-labelledby="salt-note-title" hidden>
       <p class="salt-note-step"></p>
       <div aria-live="polite"><h2 id="salt-note-title"></h2><p class="salt-note-body"></p></div>
       <p class="salt-note-detail"></p>
-      <a class="salt-chemistry-link" href="../../chemistry/index.html#sodium-chloride" hidden>Хлорид натрия (NaCl)</a>
-      <a href="../../cards/sea-salt/sources.html">Источники схемы</a>
+      <a class="salt-chemistry-link" href="../../index.html#sodium-chloride" hidden>${saltText?.reader.saltLink ?? 'Хлорид натрия (NaCl)'}</a>
+      <a href="../../cards/sea-salt/sources.html">${ui('saltReferences')}</a>
     </article>`;
     world.prepend(plane);
 
@@ -85,13 +88,13 @@
     });
     viewport.append(markerLayer);
 
-    context.innerHTML = `<strong>Соляные пруды</strong>
-      <button type="button" data-salt-action="pin" aria-label="Закрепить здесь">Закрепить</button>
-      <button type="button" data-salt-action="carry" aria-label="Снять карточку">Снять</button>
-      <button type="button" data-salt-action="return" aria-label="Вернуть в слот">В слот</button>
-      <button type="button" data-salt-action="pack" aria-label="Сложить пруды">Сложить</button>
-      <button type="button" data-salt-action="article">К статье</button>
-      <button type="button" data-salt-action="back">К прудам</button>`;
+    context.innerHTML = `<strong>${saltText?.sceneTitle ?? 'Соляные пруды'}</strong>
+      <button type="button" data-salt-action="pin" aria-label="${ui('saltPinHere')}">${ui('saltPin')}</button>
+      <button type="button" data-salt-action="carry" aria-label="${ui('saltUnpinCard')}">${ui('saltUnpin')}</button>
+      <button type="button" data-salt-action="return" aria-label="${ui('saltReturnCard')}">${ui('saltReturn')}</button>
+      <button type="button" data-salt-action="pack" aria-label="${ui('saltPackPonds')}">${ui('saltPack')}</button>
+      <button type="button" data-salt-action="article">${ui('toArticle')}</button>
+      <button type="button" data-salt-action="back">${ui('saltBack')}</button>`;
     const slot = plane.querySelector('.salt-slot');
     const flat = plane.querySelector('.salt-flat');
     const note = plane.querySelector('.salt-note');

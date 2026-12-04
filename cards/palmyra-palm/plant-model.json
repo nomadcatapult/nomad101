@@ -1,0 +1,51 @@
+{
+  "id": "palmyra-palm",
+  "species": "Borassus flabellifer",
+  "bytes": 39816,
+  "sha256": "db2b727128222f82ae24faee00b3146b24ca35e4591971cd6d6954ab087852a2",
+  "triangles": 450,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 93.56,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 22.5,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 20,
+        "max": 25,
+        "unit": "m",
+        "context": {
+          "ru": "Диапазон по Flora of Pakistan",
+          "en": "Range in Flora of Pakistan",
+          "id": "Kisaran menurut Flora of Pakistan"
+        },
+        "sourceIds": [
+          "wfo"
+        ]
+      },
+      {
+        "id": "exceptional",
+        "kind": "adult_height",
+        "form": "exceptional_upper",
+        "value": 30,
+        "unit": "m",
+        "sourceIds": [
+          "wfo"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "wfo",
+        "title": "Flora of Pakistan via World Flora Online, Borassus flabellifer",
+        "url": "https://www.worldfloraonline.org/taxon/wfo-0000350367",
+        "section": "Flora of Pakistan, General Information"
+      }
+    ]
+  }
+}

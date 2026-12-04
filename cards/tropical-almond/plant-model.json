@@ -1,0 +1,52 @@
+{
+  "id": "tropical-almond",
+  "species": "Terminalia catappa",
+  "bytes": 31916,
+  "sha256": "52f80b70af3d1a1f35426d277634bf98068a7e46ba591d292ff9552813dba7c6",
+  "triangles": 372,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 77.05,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 20,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 15,
+        "max": 25,
+        "unit": "m",
+        "sourceIds": [
+          "icraf"
+        ]
+      },
+      {
+        "id": "maximum",
+        "kind": "adult_height",
+        "form": "recorded_upper",
+        "value": 35,
+        "unit": "m",
+        "sourceIds": [
+          "nparks"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "icraf",
+        "title": "World Agroforestry / ICRAF, Agroforestree Database: Terminalia catappa",
+        "url": "https://apps.worldagroforestry.org/treedb2/speciesprofile.php?Spid=1616",
+        "section": "Species description"
+      },
+      {
+        "id": "nparks",
+        "title": "Singapore NParks, Terminalia catappa",
+        "url": "https://www.nparks.gov.sg/florafaunaweb/flora/3/1/3181",
+        "section": "Maximum Height"
+      }
+    ]
+  }
+}

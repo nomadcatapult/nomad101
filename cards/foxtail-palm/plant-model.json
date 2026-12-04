@@ -1,0 +1,48 @@
+{
+  "id": "foxtail-palm",
+  "species": "Wodyetia bifurcata",
+  "bytes": 42084,
+  "sha256": "91cc34e08bd0f70660a73757ea184313b24b1d312e4d1e5c4ed9c10f106a6b52",
+  "triangles": 464,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 92.8,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 10.5,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 6,
+        "max": 15,
+        "unit": "m",
+        "context": {
+          "ru": "Флористическое описание вида из северо-восточного Квинсленда",
+          "en": "Flora description for the species from north-eastern Queensland",
+          "id": "Deskripsi flora jenis ini dari Queensland timur laut"
+        },
+        "sourceIds": [
+          "atrp",
+          "irvine"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "atrp",
+        "title": "Australian Tropical Rainforest Plants, Wodyetia bifurcata",
+        "url": "https://apps.lucidcentral.org/rainforest/pdf/entities/wodyetia_bifurcata.pdf#page=1",
+        "section": "Stem"
+      },
+      {
+        "id": "irvine",
+        "title": "A. K. Irvine (1983), Wodyetia, A New Arecoid Genus from Australia",
+        "url": "https://palms.org/wp-content/uploads/2016/05/v27n4p158-167.pdf#page=8",
+        "section": "Wodyetia bifurcata sp. nov., p. 165"
+      }
+    ]
+  }
+}

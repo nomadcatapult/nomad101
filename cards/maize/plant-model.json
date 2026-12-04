@@ -1,0 +1,51 @@
+{
+  "id": "maize",
+  "species": "Zea mays",
+  "bytes": 12932,
+  "sha256": "e89ee038e1eadac9afbc384938c3d2b8b0047991f80ff715cfe7dc71b0c8f151",
+  "triangles": 146,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 50.0,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 2.5,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "typical_range",
+        "min": 2,
+        "max": 3,
+        "unit": "m",
+        "context": {
+          "ru": "Обычная высота культурной кукурузы. Меняется с сортом и условиями выращивания.",
+          "en": "Usual range for cultivated maize. Varies with cultivar and growing conditions.",
+          "id": "Kisaran umum jagung budidaya. Bervariasi menurut varietas dan kondisi tumbuh."
+        },
+        "sourceIds": [
+          "cfia"
+        ]
+      },
+      {
+        "id": "exceptional",
+        "kind": "adult_height",
+        "form": "exceptional_upper",
+        "value": 7,
+        "unit": "m",
+        "sourceIds": [
+          "cfia"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "cfia",
+        "title": "Canadian Food Inspection Agency, The biology of Zea mays L. (maize)",
+        "url": "https://inspection.canada.ca/en/plant-health/plant-varieties/novel-traits/applicants/directive-94-08/biology-documents/zea-mays-maize",
+        "section": "2.6 General description"
+      }
+    ]
+  }
+}

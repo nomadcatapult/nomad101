@@ -3,16 +3,27 @@
 (() => {
   const geometry = window.NomadCollectionBookLayout;
 
-  function create({world, dock, origin, entries, placements, articleFor, thumb, titleFor, levelFor,
-    onToggle, onPocketPointerDown, place, withdraw, locate, paint, unproject}) {
+  function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor,
+    onToggle, onPocketPointerDown, place, withdraw, locate, paint, unproject, station}) {
     const slotsPerSpread = geometry.slotCount;
-    const pageCount = Math.max(1, Math.ceil(entries / slotsPerSpread));
+    const languageFor = () => window.NomadLocale?.current().primary || 'ru';
+    const language = languageFor();
+    let category = 'all', revision = 0;
+    let instantRevision;
+    let pageCount = 1, categories = [], activeSlots = [], visibleSlots = [];
+    let catalogKey, navigation, navigationKey;
+    const members = new Map();
     const scale = origin.scale ?? geometry.scale;
     const pages = {...geometry.pageBounds(origin), elevation: 13.35 * scale};
     const cover = {...geometry.closedBounds(origin), elevation: 33.04 * scale};
     const openBounds = geometry.openBounds(origin);
     const inMotion = {...geometry.movingBounds(origin), elevation:cover.elevation};
     const pockets = geometry.pocketRects(origin);
+    let worldPose = station?.pose;
+    const worldPoint = point => station ? station.point(point,worldPose) : point;
+    const localPoint = point => station ? station.local(point,worldPose) : point;
+    const surface = rect => station ? station.support(rect,worldPose) : rect;
+    const footprint = rect => station ? {...rect,...station.bounds(rect,worldPose)} : rect;
     const relative = rect => ({...rect, x: rect.x - pages.x, y: rect.y - pages.y});
     let opened = false;
     let progress = 0;
@@ -34,10 +45,51 @@
     let contentsKey;
     let content;
     let snapshot;
+    const prints = new Map();
+    const printing = [];
+    let activePrints = 0;
+
+    function runPrints() {
+      while (activePrints < 2 && printing.length) {
+        const {entry, data, resolve} = printing.shift();
+        activePrints++;
+        window.NomadCardPrint.render({...data, printScale:.5, strongPrint:true}).then(canvas => {
+          entry.canvas = canvas;
+          resolve(canvas);
+        }).catch(() => resolve(undefined)).finally(() => {
+          activePrints--;
+          runPrints();
+        });
+      }
+    }
+
+    function officialFace(id) {
+      const data = printFor(id);
+      const key = JSON.stringify(data);
+      const cached = prints.get(id);
+      if (cached?.key === key) return cached;
+      const entry = {key};
+      entry.ready = new Promise(resolve => printing.push({entry, data, resolve}));
+      prints.set(id,entry);
+      runPrints();
+      return entry;
+    }
+
+    let lockedEdition = null, focusAfterEdition = null, lastWebGLEdition = -1;
+
+    function finishEdition(number, fromWebGL) {
+      if (fromWebGL) lastWebGLEdition = number;
+      if (number !== lockedEdition || fromWebGL !== webgl) return;
+      lockedEdition = null;
+      refresh();
+      if (focusAfterEdition !== null && visibleSlots.includes(focusAfterEdition)) view.focusSlot(focusAfterEdition);
+      focusAfterEdition = null;
+    }
+    window.addEventListener('nomad-book-edition-ready', event => finishEdition(event.detail?.revision,true));
 
     const view = window.NomadCollectionBook.mount({
       world, dock, rect: pages, closedRect: relative({...cover, elevation:geometry.closedCaseElevation * scale}), slots: pockets.map(relative),
-      articleFor, thumb, titleFor,
+      articleFor, thumb, titleFor, officialFace, language,
       onToggle,
       onWithdraw: withdraw,
       onPlace: place,
@@ -45,33 +97,76 @@
       onPocketPointerDown,
       onPocketSelect: select,
       onPage: delta => setPage(page + delta),
+      onCategory:setCategory,
+      onEditionReady:number => finishEdition(number,false),
     });
+
+    // The physical shelf contains permanent home addresses. Only the printed
+    // edition is paginated and filtered, including homes whose card is on the desk.
+    function indexCatalog(homes) {
+      const key = JSON.stringify([languageFor(),homes]);
+      if (key === catalogKey) return;
+      catalogKey = key;
+      const labels = window.NomadCollectionBook.labelsFor(languageFor());
+      members.clear();
+      const all = [];
+      let count = 0;
+      homes.forEach((id, slot) => {
+        all.push(id ? slot : null);
+        if (!id) return;
+        count++;
+        const type = articleFor(id)?.type;
+        if (type) {
+          if (!members.has(type)) members.set(type, []);
+          members.get(type).push(slot);
+        }
+      });
+      while (all.length && all[all.length-1] === null) all.pop();
+      const types = [...new Set([...Object.keys(labels.categories), ...members.keys()])];
+      categories = [{id:'all', label:labels.all, count}, ...types.filter(type => members.has(type))
+        .map(id => ({id, label:labels.categories[id] || id, count:members.get(id).length}))];
+      members.set('all', all);
+      if (!members.has(category)) category = 'all';
+      navigationKey = undefined;
+    }
 
     function refresh(eligibility = cardEligibility) {
       cardEligibility = eligibility;
       const {pockets:ids, slots = ids} = placements.snapshot();
-      if (selected !== null && !slots[selected]) selected = null;
-      const domState = {open:opened, ids, homes:slots, page, pageCount, hovered, selected, webgl, carrying, carrySlot,
-        extracting, ...eligibility};
+      indexCatalog(slots);
+      activeSlots = members.get(category);
+      pageCount = Math.max(1, Math.ceil(activeSlots.length / slotsPerSpread));
+      page = Math.min(page, pageCount-1);
+      visibleSlots = Array.from({length:slotsPerSpread}, (_, index) => activeSlots[page*slotsPerSpread+index] ?? null);
+      const keyNavigation = [category, page, revision].join('/');
+      if (navigationKey !== keyNavigation) {
+        navigationKey = keyNavigation;
+        if (navigation && navigation.revision !== revision) {
+          lockedEdition = opened && !animating && instantRevision !== revision
+            && !matchMedia('(prefers-reduced-motion: reduce)').matches ? revision : null;
+          focusAfterEdition = null;
+        }
+        const section = categories.find(item => item.id === category);
+        navigation = {category, categories, title:category === 'all' ? window.NomadCollectionBook.labelsFor(languageFor()).allTitle : section.label,
+          count:section.count, page, pageCount, revision, instant:instantRevision === revision};
+      }
+      if (selected !== null && !visibleSlots.includes(selected)) selected = null;
+      const domState = {open:opened, ids, homes:slots, page, pageCount, visibleSlots, navigation, hovered, selected, webgl, carrying, carrySlot,
+        extracting, editionChanging:lockedEdition !== null, ...eligibility};
       const nextUIKey = JSON.stringify(domState);
       if (uiKey !== nextUIKey) {
         uiKey = nextUIKey;
         view.render(domState);
       }
-      const first = page * slotsPerSpread;
-      const visible = slots.slice(first, first + slotsPerSpread).map((id, index) => {
-        const slot = first + index;
+      const visible = visibleSlots.map(slot => {
+        const id = slots[slot];
         if (!id || slot === extracting) return null;
-        return [id, !ids[slot], levelFor(id)];
+        return {id, away:!ids[slot], face:opened || progress > .002 ? officialFace(id) : undefined};
       });
-      const key = JSON.stringify(visible);
+      const key = JSON.stringify(visible.map(item => item && [item.id,item.away,item.face?.key]));
       if (key !== contentsKey) {
         contentsKey = key;
-        content = visible.map(item => {
-          if (!item) return null;
-          const [id, away, level] = item;
-          return {id, away, level, title:titleFor(articleFor(id)), image:away ? undefined : thumb(id)};
-        });
+        content = visible;
       }
       publish();
     }
@@ -79,29 +174,65 @@
     function publish() {
       const mesh = webgl || transition?.clock !== 'flat';
       if (snapshot?.open === progress && snapshot.target === opened && snapshot.animating === animating
-        && snapshot.mesh === mesh && snapshot.slots === content) return;
-      snapshot = {...origin, open:progress, target:opened, animating, mesh, slots:content, bounds:animating || progress > .002 ? inMotion : cover};
+        && snapshot.mesh === mesh && snapshot.slots === content && snapshot.navigation === navigation) return;
+      snapshot = {...origin,...worldPose, open:progress, target:opened, animating, mesh, slots:content, navigation,
+        bounds:footprint(animating || progress > .002 ? inMotion : cover)};
+      view.setWorldPose?.(worldPoint(pages),worldPose?.yaw ?? 0);
       view.setPose(progress, animating);
       paint(snapshot);
+    }
+
+    // A carried card can only be stored at its permanent address. Reveal that
+    // address when the selected category would otherwise keep it off the spread.
+    function revealHome(slot) {
+      if (!Number.isInteger(slot) || visibleSlots.includes(slot)) return;
+      const type = articleFor(placements.snapshot().slots?.[slot])?.type;
+      const target = members.has(type) ? type : 'all';
+      const offset = members.get(target).indexOf(slot);
+      if (offset < 0) return;
+      category = target;
+      page = Math.floor(offset / slotsPerSpread);
+      selected = hovered = carrySlot = null;
+      instantRevision = ++revision;
+      refresh();
     }
 
     function select(slot) {
       if (!Number.isInteger(slot)) return;
       const {pockets, slots = pockets} = placements.snapshot();
       if (!slots[slot]) return;
-      page = Math.floor(slot / slotsPerSpread);
+      const type = articleFor(slots[slot])?.type;
+      const nextCategory = activeSlots.includes(slot) ? category : members.has(type) ? type : 'all';
+      const nextPage = Math.floor(members.get(nextCategory).indexOf(slot) / slotsPerSpread);
+      if (nextCategory !== category || nextPage !== page) {
+        revision++;
+        hovered = carrySlot = null;
+      }
+      category = nextCategory;
+      page = nextPage;
       selected = slot;
       refresh();
     }
 
     function setPage(value) {
-      if (!Number.isInteger(value)) return;
+      if (!Number.isInteger(value) || extracting !== null) return;
       const next = Math.max(0, Math.min(pageCount - 1, value));
       if (page === next) return;
       page = next;
-      selected = hovered = null;
+      revision++;
+      selected = hovered = carrySlot = null;
       refresh();
     }
+
+    function setCategory(value) {
+      if (!members.has(value) || category === value || extracting !== null) return;
+      category = value;
+      page = 0;
+      revision++;
+      selected = hovered = carrySlot = null;
+      refresh();
+    }
+
 
     function clearClock() {
       if (turn) cancelAnimationFrame(turn);
@@ -152,7 +283,10 @@
     function setOpen(value, {immediate = false, onSettled} = {}) {
       if (opened === value) return;
       opened = value;
-      if (!opened) focusAfterTurn = undefined;
+      if (!opened) {
+        focusAfterTurn = undefined;
+        lockedEdition = focusAfterEdition = null;
+      }
       hovered = selected = extracting = carrySlot = null;
       carrying = false;
       clearClock();
@@ -184,11 +318,21 @@
     return {
       get open() { return opened; },
       get page() { return page; },
+      get editionChanging() { return lockedEdition !== null; },
       get snapshot() { return snapshot; },
-      get surface() { return progress >= 1 ? pages : cover; },
-      get frame() { return openBounds; },
-      refresh, select, setOpen, setPage,
-      pocketRect(slot) { return Number.isInteger(slot) && slot >= 0 ? pockets[slot % slotsPerSpread] : null; },
+      get surface() { return surface(progress >= 1 ? pages : cover); },
+      get frame() { return footprint(openBounds); },
+      refresh, select, setOpen, setPage, setCategory, revealHome, officialFace,
+      setWorldPose(next) {
+        if (!next || next === worldPose) return;
+        worldPose = next;
+        snapshot = undefined;
+        publish();
+      },
+      pocketRect(slot) {
+        const rect = Number.isInteger(slot) && pockets[visibleSlots.indexOf(slot)];
+        return rect ? surface(rect) : null;
+      },
       setExtracting(slot) {
         const next = Number.isInteger(slot) ? slot : null;
         if (extracting === next) return;
@@ -198,6 +342,7 @@
       setWebGL(value) {
         if (webgl === value) return;
         webgl = value;
+        if (!value || lastWebGLEdition === lockedEdition) lockedEdition = null;
         if (value && transition?.clock === 'waiting') {
           clearClock();
           transition.clock = 'webgl';
@@ -212,13 +357,13 @@
         }
       },
       afterWebGLFrame(now) { advance(now, 'webgl'); },
-      tapSlot(slot) { if (opened && !animating) view.tapSlot(slot); },
+      tapSlot(slot) { if (opened && !animating && lockedEdition === null) view.tapSlot(slot); },
       hit(point) {
-        if (!opened || animating) return null;
+        if (!opened || animating || lockedEdition !== null) return null;
         if (unproject) {
-          const worldPoint = unproject(point, pages.elevation);
-          const index = pockets.findIndex(rect => inside(worldPoint, rect));
-          return index < 0 ? null : page * slotsPerSpread + index;
+          const local = localPoint(unproject(point, pages.elevation));
+          const index = pockets.findIndex(rect => inside(local, rect));
+          return visibleSlots[index] ?? null;
         }
         const slot = view.slotAt(point.x, point.y);
         return Number.isInteger(slot) && slot >= 0 ? slot : null;
@@ -226,7 +371,7 @@
       contains(point) {
         if (!unproject) return view.containsPoint(point.x, point.y);
         const box = opened ? pages : cover;
-        return inside(unproject(point, box.elevation), box);
+        return inside(localPoint(unproject(point, box.elevation)), box);
       },
       showCarry(slot, active, eligibleSlot = null) {
         const target = active && Number.isInteger(eligibleSlot) ? eligibleSlot : null;
@@ -240,7 +385,8 @@
       focusCover: view.focusCover,
       focusOpen: view.focusOpen,
       focusSlot(slot) {
-        if (!animating) view.focusSlot(slot);
+        if (lockedEdition !== null) focusAfterEdition = slot;
+        else if (!animating) view.focusSlot(slot);
         else {
           focusAfterTurn = slot;
           view.focusOpen();

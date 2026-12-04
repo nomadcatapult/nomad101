@@ -1,14 +1,16 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=collection-light1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=book-pocket1';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=growth1';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
 import { createMapPaper } from './board-map-3d.js?v=collection-light1';
 import { createStationProps } from './station-props.js';
+import { createBuildLabel } from './build-label-3d.js';
 import { createElementSpecimen } from './element-specimen-3d.js';
+import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-pose1';
 import './surface-orientation.js';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
@@ -31,7 +33,7 @@ function setupLighting(renderer, scene, mobile) {
   scene.add(new THREE.HemisphereLight(0xfffaf1, 0xc9c6c3, 1.29));
   const key = new THREE.DirectionalLight(0xfff3e3, 2.02);
   key.position.copy(keyOffset);
-  key.castShadow = true;
+  key.castShadow = false;
   key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
   Object.assign(key.shadow.camera, {near: 10, far: 1850});
   key.shadow.bias = -.00016;
@@ -66,7 +68,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  viewport, camera, tabs, woodRect, map, mapRect, periodicRect, onFirstFrame, onCardReady, onCardError,
+  viewport, camera, tabs, woodRect, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardError, onCardPrintChanged,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onUnavailable,
 }) {
   const canvas = document.createElement('canvas');
@@ -100,24 +102,85 @@ export async function makeTableRenderer({
   }
 
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(floorSize, floorSize), paper.material);
+  let bookShadow;
+  const bookCasters = [];
+  let useBookCasters;
   const floorUV = floor.geometry.getAttribute('uv');
   const originUV = floorUV.array.slice();
   floor.receiveShadow = true;
   scene.add(floor);
+  const versionLabel = createBuildLabel(THREE,packageLabel);
+  if (versionLabel) scene.add(versionLabel.mesh);
   const overviewStock = makeStudioOverviewPaper(THREE, paper.material.map, floorStock);
   const mapPaper = createMapPaper(renderer, mapRect, map, invalidate);
+  let foldingMap;
+  let pendingMap;
+  let lastMapPose;
+
+  function prepareMapFold() {
+    pendingMap ??= import('./webgl-fold-map.js?v=fold-cord1').then(async ({createFoldMap}) => {
+      const model = await createFoldMap(THREE, {
+        mapRect, map, initialOpen:!getMapPose().folded,
+        invalidate() { shadowsDirty = true; invalidate(); },
+      });
+      if (dead) { model.dispose(); return; }
+      foldingMap = model;
+      model.group.visible = false;
+      scene.add(model.group);
+      lastMapPose = undefined;
+      invalidate();
+      return model;
+    }).catch(error => { pendingMap = undefined; throw error; });
+    return pendingMap;
+  }
+
+  async function setMapOpen(open) {
+    const model = await prepareMapFold();
+    return model?.setOpen(open);
+  }
+
+  function mapSurface(folded) {
+    return foldingMap?.getSurface(!folded);
+  }
+
+  function mapCordAt(point) {
+    if (!foldingMap?.group.visible || !renderWidth || !renderHeight) return;
+    const anchor = foldingMap.getCordAnchor();
+    if (!anchor) return;
+    const screen = camera.toScreen(anchor, anchor.z);
+    if (Math.abs(screen.x - point.x) > 25 || Math.abs(screen.y - point.y) > 24) return;
+    tabRayPoint.set(point.x * 2 / renderWidth - 1, 1 - point.y * 2 / renderHeight);
+    tabRay.setFromCamera(tabRayPoint, view);
+    const blockers = [];
+    for (const {pivot,model} of cards.values()) if (pivot?.visible) blockers.push(model.board);
+    const occlusion = tabRay.intersectObjects(blockers,false)[0];
+    const distance = tabRay.ray.origin.distanceTo(new THREE.Vector3(anchor.x,-anchor.y,anchor.z));
+    if (occlusion && occlusion.distance < distance) return;
+    const tip = camera.toScreen({x:anchor.x+60*anchor.direction.x,y:anchor.y+60*anchor.direction.y},anchor.z);
+    const dx=tip.x-screen.x, dy=tip.y-screen.y;
+    const length=Math.hypot(dx,dy);
+    if (length > 1) return {x:dx/length,y:dy/length, distance:Math.max(28,length)};
+  }
+
+  function setMapCordFeedback(highlight, pull = 0) {
+    foldingMap?.setCordHighlight(highlight);
+    foldingMap?.setCordPull(pull);
+  }
   scene.add(mapPaper.group);
   const props = createStationProps(THREE, {mapRect, periodicRect});
   scene.add(props.group);
   const specimen = createElementSpecimen(THREE);
   scene.add(specimen.group);
   const vegetation = createVegetation3D(THREE);
+  let plantRenderer;
+  let plantRendererPromise;
+  let planting = {plants:[], preview:null};
   const salt = createSaltScene();
   const wood = woodRect && makeWoodBoard(THREE, woodRect);
   scene.add(vegetation.group, worldPaper.group, salt.group);
   if (wood) scene.add(wood.mesh);
   let plants = [];
-  let activePaper;
+  let activePapers = [];
   let activeSalt;
   let activeNacl;
   let activeSpecimen;
@@ -138,13 +201,16 @@ export async function makeTableRenderer({
     scene.add(paperTabs);
   }
   let tabStock = '';
-  let tabOwner;
-  let tabStarted = 0;
+  let tabFrame;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const target = new THREE.Vector3();
   const receiver = new THREE.Vector3();
   const tabRay = new THREE.Raycaster();
   const tabRayPoint = new THREE.Vector2();
+  const alignPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -tabTop);
+  const alignRay = new THREE.Ray();
+  const alignInverse = new THREE.Matrix4();
+  const alignPoint = new THREE.Vector3();
   let frame = 0;
   let dead = false;
   let hasLayout = false;
@@ -162,17 +228,40 @@ export async function makeTableRenderer({
     if (!frame && !dead) frame = requestAnimationFrame(render);
   }
 
+  function ensurePlantRenderer() {
+    plantRendererPromise ??= import('./planted-plants-3d.js?v=object-tools1').then(({createPlantedPlants3D}) => {
+      if (dead) throw new Error('Table renderer is unavailable');
+      plantRenderer = createPlantedPlants3D(THREE, invalidate);
+      scene.add(plantRenderer.group);
+      invalidate();
+      return plantRenderer;
+    });
+    return plantRendererPromise;
+  }
+
+  async function preparePlant(id) {
+    const plants = await ensurePlantRenderer();
+    return plants.load(id);
+  }
+
+  function setPlanting(next) {
+    if (planting.plants === next.plants && planting.preview === next.preview) return;
+    planting = next;
+    if (next.plants.length && !plantRenderer) ensurePlantRenderer().catch(() => {});
+    invalidate();
+  }
+
   function frameRatio(width, height, pose, now) {
     const compact = width <= 660;
     if (compact && collectionBook?.animating) return Math.min(devicePixelRatio, 1.08);
     const zoomShowsPrint = pose.zoom >= .6 && pose.zoom <= 1.55;
     const usable = compact && devicePixelRatio > 1.3 && zoomShowsPrint;
     const moving = pose !== previousPose || camera.flying || collectionBook?.animating
-      || activePaper?.progress > .001 && activePaper.progress < .999
+      || activePapers.some(({progress}) => progress > .001 && progress < .999)
       || [...cards.values()].some(entry => entry.snapshot.dynamic);
     previousPose = pose;
     if (moving) detailAfter = now + 220;
-    const pending = usable && now < detailAfter;
+    const pending = compact && pose.zoom >= .6 && now < detailAfter;
     if (pending && !detailTimer) {
       detailTimer = setTimeout(() => { detailTimer = undefined; invalidate(); }, Math.ceil(detailAfter - now + 5));
     }
@@ -210,12 +299,9 @@ export async function makeTableRenderer({
     anchorFloor();
   }
 
-  function setPaper(snapshot) {
-    if (snapshot === activePaper) return;
-    activePaper = snapshot;
-    if (snapshot) worldPaper.layout(snapshot);
-    else worldPaper.hide();
-    shadowsDirty = true;
+  function setPapers(snapshots) {
+    if (snapshots.length === activePapers.length && snapshots.every((item, i) => item === activePapers[i])) return;
+    activePapers = snapshots;
     invalidate();
   }
 
@@ -239,6 +325,12 @@ export async function makeTableRenderer({
     invalidate();
   }
 
+  function setPeriodicPose(pose) {
+    props.setPeriodicPose(periodicPose,pose);
+    shadowsDirty = true;
+    invalidate();
+  }
+
   function setCollectionBook(snapshot) {
     if (collectionBook === snapshot) return;
     collectionBook = snapshot;
@@ -258,11 +350,13 @@ export async function makeTableRenderer({
         || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       bookPending = true;
-      import('./collection-book-3d.js?v=collection-light1').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=book-pose1').then(({createCollectionBook3D}) => {
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate);
       }).then(model => {
         if (dead) { model?.dispose(); return; }
         bookLoaded = model;
+        model?.root.traverse(object => { if (object.castShadow) bookCasters.push(object); });
+        useBookCasters = undefined;
         bookLoaded?.set({...collectionBook, visible:false});
         invalidate();
       }).catch(() => { if (!dead) onCollectionBookError?.(); });
@@ -291,31 +385,26 @@ export async function makeTableRenderer({
     if (paperTabs.visible !== visible) shadowsDirty = true;
     paperTabs.visible = visible;
     tabs.classList.toggle('has-webgl-tabs', visible);
-    if (!visible) {
-      tabOwner = undefined;
-      tabs.classList.remove('is-sliding');
-      tabs.style.removeProperty('--tab-slide');
-    }
   }
 
-  function layoutTabs(now) {
+  function layoutTabs() {
     if (!paperTabs) return;
-    const entry = [...cards.values()].find(card => card.snapshot.selected);
-    const state = entry?.snapshot;
-    if (tabs.hidden || !entry?.pivot?.visible || !state.tabActions?.length ||
-      ['map', 'paper'].includes(viewport.dataset.view)) {
+    const state = tabFrame;
+    const entry = state && cards.get(state.id);
+    if (!entry?.pivot?.visible || !state.amount) {
       showTabs(false);
       return;
     }
 
-    const slots = state.tabActions;
-    const shape = `${state.category}/${slots.map(({action, width, height, side}) => `${action}:${width}×${height}:${side}`).join('|')}`;
+    const slots = state.slots;
+    const kind = entry.snapshot.category;
+    const shape = `${kind}/${slots.map(({action, disabled}) => `${action}:${disabled}`).join('|')}`;
     if (shape !== tabStock) {
       tabStock = '';
       paperTabs.clear();
       try {
-        const newTabs = slots.map(({action, width, height, side}) => boards.makeTab(action,
-          {width, height, leftSide:side === 'left', align:'center', kind:state.category}));
+        const newTabs = slots.map(({action, width, height, side, disabled}) => boards.makeTab(action,
+          {width, height, disabled, leftSide:side === 'left', align:'center', kind}));
         paperTabs.add(...newTabs);
       } catch {
         showTabs(false);
@@ -329,16 +418,9 @@ export async function makeTableRenderer({
       || paperTabs.rotation.z !== -yaw || paperTabs.rotation.x !== -tiltX || paperTabs.rotation.y !== tiltY) shadowsDirty = true;
     paperTabs.position.set(state.x, -state.y, state.elevation);
     paperTabs.rotation.set(-tiltX, tiltY, -yaw, 'ZXY');
-    if (tabOwner !== state.id) {
-      tabOwner = state.id;
-      tabStarted = now;
-    }
-    const fraction = reduceMotion.matches ? 1 : Math.min(1, (now - tabStarted) / 270);
-    const slide = (slots[0].width - 6) * (1 - fraction) ** 3;
-    tabs.style.setProperty('--tab-slide', `${slide.toFixed(3)}px`);
-    tabs.classList.toggle('is-sliding', fraction < .79);
     slots.forEach(({x, y, width, height, side}, index) => {
       const tab = paperTabs.children[index];
+      const slide = (width - 6) * (1 - state.amount);
       const localX = x + width * .5 + (side === 'left' ? slide : -slide);
       const localY = -y - height * .5;
       if (tab.position.x !== localX || tab.position.y !== localY) shadowsDirty = true;
@@ -346,20 +428,30 @@ export async function makeTableRenderer({
       tab.scale.z = tabDepth;
     });
     showTabs(true);
-    if (fraction < 1) invalidate();
   }
 
   function pickTab(point) {
-    if (!renderWidth || !renderHeight || !paperTabs?.visible || tabs.hidden || tabs.classList.contains('is-sliding')) return undefined;
+    if (!renderWidth || !renderHeight || !paperTabs?.visible || !tabFrame?.expanded || tabs.inert) return undefined;
     tabRayPoint.set(point.x * 2 / renderWidth - 1, 1 - point.y * 2 / renderHeight);
     tabRay.setFromCamera(tabRayPoint, view);
     const hit = tabRay.intersectObjects(paperTabs.children, false).find(candidate => candidate.face?.materialIndex === 0);
-    if (!hit) return undefined;
+    let distance = hit?.distance;
+    let action = hit?.object.userData.action;
+    const align = tabFrame.slots.find(slot => slot.action === 'align');
+    if (!hit && align && !align.disabled) {
+      alignRay.copy(tabRay.ray).applyMatrix4(alignInverse.copy(paperTabs.matrixWorld).invert());
+      if (alignRay.intersectPlane(alignPlane, alignPoint) && alignPoint.x >= align.x - 12 && alignPoint.x <= align.x + align.width
+          && -alignPoint.y >= align.y - 11 && -alignPoint.y <= align.y + align.height + 11) {
+        distance = tabRay.ray.origin.distanceTo(paperTabs.localToWorld(alignPoint));
+        action = 'align';
+      }
+    }
+    if (!action || tabFrame.slots.find(slot => slot.action === action)?.disabled) return undefined;
     const blockers = [];
     for (const {pivot, model} of cards.values()) if (pivot?.visible) blockers.push(model.board);
     const front = tabRay.intersectObjects(blockers, false)[0];
-    if (front && front.distance < hit.distance) return undefined;
-    return hit.object.userData.action;
+    if (front && front.distance < distance) return undefined;
+    return action;
   }
 
   function setSalt(snapshot) {
@@ -371,8 +463,20 @@ export async function makeTableRenderer({
     invalidate();
   }
 
+  function pickPlant(point) {
+    if (!renderWidth || !renderHeight || !plantRenderer) return undefined;
+    tabRayPoint.set(point.x * 2 / renderWidth - 1, 1 - point.y * 2 / renderHeight);
+    tabRay.setFromCamera(tabRayPoint, view);
+    const hit = plantRenderer.pick(tabRay);
+    if (!hit) return undefined;
+    const targets = [];
+    for (const {pivot, model} of cards.values()) if (pivot?.visible) targets.push(model.board);
+    const blocker = targets.length && tabRay.intersectObjects(targets,false)[0];
+    return !blocker || blocker.distance >= hit.distance ? hit.plant : undefined;
+  }
+
   function pickSalt(point) {
-    if (!renderWidth || !renderHeight || !salt.group.visible || activePaper?.progress > .002) return undefined;
+    if (!renderWidth || !renderHeight || !salt.group.visible) return undefined;
     tabRayPoint.set(point.x * 2 / renderWidth - 1, 1 - point.y * 2 / renderHeight);
     tabRay.setFromCamera(tabRayPoint, view);
     return salt.hit(tabRay);
@@ -388,13 +492,13 @@ export async function makeTableRenderer({
     if (entry.loading) return;
     entry.loading = true;
     const data = entry.snapshot;
-    entry.scale = visibleDetail(data, zoom);
+    entry.scale = data.pocketPrint ? .5 : visibleDetail(data, zoom);
     entry.level = data.level ?? 0;
     entry.illustration = data.illustration;
     boards.card({
       id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
       illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
-      width: boardWidth, height: boardHeight,
+      width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint,
     }).then(model => {
       if (dead || cards.get(data.id) !== entry) {
         model.dispose();
@@ -437,8 +541,9 @@ export async function makeTableRenderer({
     shadowsDirty = true;
   }
 
-  function update(snapshots, plantLayout = []) {
+  function update(snapshots, plantLayout = [], nextTabs) {
     plants = plantLayout;
+    tabFrame = nextTabs;
     if (dead) return;
     hasLayout = true;
     const current = new Set();
@@ -495,7 +600,7 @@ export async function makeTableRenderer({
     foil.visible = foil.material.opacity > .003;
   }
 
-  function updateCard(entry, zoom, optics, now) {
+  function updateCard(entry, zoom, optics, now, deferPrint) {
     const {snapshot: data, model, pivot, surface} = entry;
     if (!model) return;
     const visible = !data.dom;
@@ -514,11 +619,14 @@ export async function makeTableRenderer({
     const elevation = data.elevation ?? (data.bottom ?? .04) + depth;
     const scale = data.scale ?? 1;
     const {yaw, tiltX, tiltY} = cardSurfaceAngles(data);
-    if (pivot.position.x !== data.x || pivot.position.y !== -data.y || pivot.position.z !== elevation ||
-      pivot.rotation.z !== -yaw || surface.rotation.x !== -tiltX || surface.rotation.y !== tiltY
+    const x = data.x + (data.lockTugX ?? 0);
+    const y = -data.y - (data.lockTugY ?? 0);
+    const rotation = -yaw - (data.lockTugTurn ?? 0) * Math.PI / 180;
+    if (pivot.position.x !== x || pivot.position.y !== y || pivot.position.z !== elevation ||
+      pivot.rotation.z !== rotation || surface.rotation.x !== -tiltX || surface.rotation.y !== tiltY
       || model.board.scale.z !== depth || pivot.scale.x !== scale) shadowsDirty = true;
-    pivot.position.set(data.x, -data.y, elevation);
-    pivot.rotation.z = -yaw;
+    pivot.position.set(x, y, elevation);
+    pivot.rotation.z = rotation;
     pivot.scale.set(scale, scale, 1);
     surface.rotation.set(-tiltX, tiltY, 0, 'XYZ');
     model.board.position.z = -depth / 2;
@@ -528,12 +636,16 @@ export async function makeTableRenderer({
     updateFoil(entry, data.held && !data.dim, optics, elevation, now);
 
     const level = data.level ?? 0;
-    const detail = visibleDetail(data, zoom);
+    const detail = deferPrint || data.held ? entry.scale : visibleDetail(data, zoom);
     if (detail <= entry.scale && level === entry.level && data.illustration === entry.illustration) return;
     entry.scale = Math.max(entry.scale, detail);
     entry.level = level;
     entry.illustration = data.illustration;
-    model.update({level, printScale: entry.scale, illustration: entry.illustration}).then(invalidate).catch(error => onCardError?.(data.id, error));
+    model.update({level, printScale: entry.scale, illustration: entry.illustration}).then(changed => {
+      if (!changed) return;
+      onCardPrintChanged?.(data.id);
+      invalidate();
+    }).catch(error => onCardError?.(data.id, error));
   }
 
   function updateShadows(width, height, zoom) {
@@ -563,6 +675,11 @@ export async function makeTableRenderer({
         minY = Math.min(minY, -bottom); maxY = Math.max(maxY, -top);
       }
     }
+    const packet = foldingMap?.state;
+    if (packet && (packet.moving || !packet.open)) {
+      const footprint = packet.moving ? mapRect : foldingMap.getSurface();
+      includeRect(mapPose.bounds(footprint, getMapPose()), footprint.elevation);
+    }
     if (activeNacl) includeRect(activeNacl, activeNacl.elevation);
     if (activeSpecimen) includeRect({x:activeSpecimen.x - 92,y:activeSpecimen.y - 70,width:184,height:140}, 60);
     for (const object of props.group.children) {
@@ -570,9 +687,9 @@ export async function makeTableRenderer({
     }
     if (bookLoaded?.root.visible) includeRect(collectionBook.bounds, collectionBook.bounds.elevation);
     if (woodRect) includeRect(woodRect, woodRect.elevation);
-    if (activePaper?.progress > .005) {
-      const elevation = activePaper.elevation ?? paperContactHeight;
-      includeRect(activePaper.sheetBounds, elevation);
+    for (const sheet of activePapers) if (sheet.progress > .005) {
+      const elevation = sheet.elevation ?? paperContactHeight;
+      includeRect(sheet.sheetBounds, elevation);
     }
     if (!activeSalt?.dom && activeSalt?.amount > .005) {
       const {x, y, scale} = activeSalt;
@@ -607,8 +724,9 @@ export async function makeTableRenderer({
   }
 
   function mapFraming(width, height) {
+    const activePose = getMapPose();
     const footprint = [{x:0,y:0}, {x:width,y:0}, {x:0,y:height}, {x:width,y:height}]
-      .map(point => camera.toWorld(point, mapRect.elevation));
+      .map(point => mapPose.toBase(camera.toWorld(point, mapRect.elevation), activePose));
     const left = Math.min(...footprint.map(point => point.x));
     const right = Math.max(...footprint.map(point => point.x));
     const top = Math.min(...footprint.map(point => point.y));
@@ -620,6 +738,21 @@ export async function makeTableRenderer({
       visible: right > mapRect.x && left < east && bottom > mapRect.y && top < south,
       coversView: left > mapRect.x + 8 && right < east - 8 && top > mapRect.y + 8 && bottom < south - 8,
     };
+  }
+
+  function positionMap() {
+    const active = getMapPose();
+    if (active === lastMapPose) return;
+    lastMapPose = active;
+    const middle = mapPose.fromBase({x:mapRect.x+mapRect.width/2,y:mapRect.y+mapRect.height/2},active);
+    const turn = -active.yaw * Math.PI / 180;
+    mapPaper.group.position.set(middle.x,-middle.y,0);
+    mapPaper.group.rotation.z = turn;
+    if (foldingMap) {
+      foldingMap.group.position.set(active.x,-active.y,mapRect.elevation);
+      foldingMap.group.rotation.z = turn;
+    }
+    shadowsDirty = true;
   }
 
   function render(now) {
@@ -650,15 +783,24 @@ export async function makeTableRenderer({
       renderer.setPixelRatio(ratio);
       renderer.setSize(width, height, false);
     }
+    camera.paintWorld();
     updateCamera(width, height, pose, optics);
+    positionMap();
+    // Plant contact shadows render with their instances and do not enter the scene shadow map.
+    plantRenderer?.update({...planting,camera:view});
+    if (worldPaper.layout(activePapers)) {
+      for (const sheet of activePapers) sheet.paint();
+      shadowsDirty = true;
+    }
     paper.setScale(pose.zoom);
-    for (const entry of cards.values()) updateCard(entry, pose.zoom, optics, now);
+    const deferPrint = compact && now < detailAfter;
+    for (const entry of cards.values()) updateCard(entry, pose.zoom, optics, now, deferPrint);
     let visiblePlants = plants;
-    if (activePaper?.progress > .002) {
-      const { x, y, width: wide, height: tall } = activePaper.sheetBounds;
+    for (const sheet of activePapers) if (sheet.progress > .002) {
+      const { x, y, width: wide, height: tall } = sheet.sheetBounds;
       const left = x - 28, top = y - 28;
-      const right = x + wide * (activePaper.compact ? 1 : activePaper.progress) + 28;
-      const bottom = y + tall * (activePaper.compact ? activePaper.progress : 1) + 28;
+      const right = x + wide * (sheet.compact ? 1 : sheet.progress) + 28;
+      const bottom = y + tall * (sheet.compact ? sheet.progress : 1) + 28;
       visiblePlants = visiblePlants.filter(plant => plant.x < left || plant.x > right || plant.y < top || plant.y > bottom);
     }
     if (!activeSalt?.dom && activeSalt?.amount > .01) {
@@ -670,21 +812,44 @@ export async function makeTableRenderer({
     if (vegetation.animating) invalidate();
     if (nacl?.animate(now, reduceMotion.matches)) shadowsDirty = true;
     if (nacl?.animating) invalidate();
-    layoutTabs(now);
+    layoutTabs();
     const bounds = mapFraming(width, height);
     const {visible, coversView} = bounds;
     if (props.update({x:bounds.left, y:bounds.top, width:bounds.right - bounds.left, height:bounds.bottom - bounds.top})) {
       shadowsDirty = true;
     }
     const mapFlight = viewport.dataset.view === 'map' && camera.flying;
-    const mapOverview = compact && (visible && pose.zoom < .31 || mapFlight)
+    const folded = foldingMap && (foldingMap.state.moving || !foldingMap.state.open);
+    const visiblePacket = Boolean(folded && visible);
+    const mapOverview = compact && !visiblePacket && (visible && pose.zoom < .31 || mapFlight)
       && ![...cards.values()].some(({snapshot}) => snapshot.held);
     const bookAnimating = collectionBook?.animating || viewport.dataset.view === 'book' && camera.flying;
-    const shadows = !mapOverview && (bookAnimating ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
-    floor.visible = !coversView || !mapPaper.ready;
+    if (bookLoaded && useBookCasters !== !compact) {
+      useBookCasters = !compact;
+      for (const caster of bookCasters) caster.castShadow = useBookCasters;
+      shadowsDirty = true;
+    }
+    if (foldingMap) {
+      if (foldingMap.group.visible !== visiblePacket) shadowsDirty = true;
+      foldingMap.group.visible = visiblePacket;
+      if (visiblePacket) {
+        foldingMap.setLanguage(document.documentElement.lang);
+        foldingMap.refreshPrint();
+      }
+    }
+    const liveDesktopBook = !compact && collectionBook?.animating && bookLoaded?.root.visible;
+    const reuseShadow = bookAnimating && !visiblePacket && !liveDesktopBook;
+    const shadows = !mapOverview && (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
+    // A book or map flight can precede the first depth pass.
+    key.castShadow = shadows;
+    if (shadows && !key.shadow.map) renderer.shadowMap.needsUpdate = true;
+    floor.visible = folded || !coversView || !mapPaper.ready;
     floor.material = mapOverview || compact && bookAnimating ? overviewStock : paper.material;
-    if (map.wantsTiles) map.tiles.update(visible ? bounds : undefined);
-    if (mapPaper.update({visible, groundVisible:floor.visible, detailed:map.detailed, overviewRevision:map.overviewRevision,
+    const liveBookShadow = Boolean(compact && bookLoaded?.root.visible && floor.visible);
+    if (liveBookShadow) bookShadow ??= createCollectionBookShadow(THREE, scene, keyOffset);
+    bookShadow?.update(collectionBook, liveBookShadow);
+    if (map.wantsTiles) map.tiles.update(visible && !folded ? bounds : undefined);
+    if (mapPaper.update({visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale})) invalidate();
     try {
       renderer.render(scene, view);
@@ -707,8 +872,10 @@ export async function makeTableRenderer({
       onCardReady?.(id);
     }
     if (!presented) {
+      camera.useSharedFrame(true);
       viewport.prepend(canvas);
       viewport.classList.add('has-table-webgl', 'has-webgl-plants');
+      viewport.classList.toggle('has-webgl-build-label',Boolean(versionLabel));
       presented = true;
       onFirstFrame?.();
       // Start the remaining artwork after the first scene has been presented.
@@ -734,6 +901,7 @@ export async function makeTableRenderer({
   function destroy() {
     if (dead) return;
     dead = true;
+    camera.useSharedFrame(false);
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(detailTimer);
     clearTimeout(bookWarmTimer);
@@ -741,7 +909,7 @@ export async function makeTableRenderer({
     window.removeEventListener('resize', invalidate);
     reduceMotion.removeEventListener('change', invalidate);
     canvas.removeEventListener('webglcontextlost', contextLost);
-    viewport.classList.remove('has-table-webgl');
+    viewport.classList.remove('has-table-webgl','has-webgl-build-label');
     viewport.classList.remove('has-webgl-plants');
     tabs?.classList.remove('has-webgl-tabs');
     canvas.remove();
@@ -752,15 +920,19 @@ export async function makeTableRenderer({
     paper.material.map.dispose();
     paper.material.bumpMap.dispose();
     floor.geometry.dispose();
+    bookShadow?.dispose();
     paper.material.dispose();
     overviewStock.dispose();
     mapPaper.dispose();
+    foldingMap?.dispose();
     props.dispose();
     specimen.dispose();
     vegetation.dispose();
+    plantRenderer?.dispose();
     salt.dispose();
     wood?.dispose();
     worldPaper.dispose();
+    versionLabel?.dispose();
     nacl?.dispose();
     bookLoaded?.dispose();
     key.shadow.dispose();
@@ -768,5 +940,7 @@ export async function makeTableRenderer({
   }
 
   canvas.addEventListener('webglcontextlost', contextLost);
-  return {update, invalidate, setPaper, setNaclLattice, setElementSpecimen, setCollectionBook, pickTab, setSalt, pickSalt, destroy};
+  const cardPrint = id => cards.get(id)?.model?.print.map.image;
+  return {update, invalidate, cardPrint, setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+    mapCordAt, setMapCordFeedback, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

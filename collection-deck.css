@@ -178,6 +178,11 @@ html[data-theme='dark'] :is(.collection-deck, .deck-skin) {
   --card-ink: #252342;
 }
 
+.deck-item[data-kind='animal'] {
+  --card-band: var(--nomad-category-animal, #754d56);
+  --card-ink: #583944;
+}
+
 .deck-item[data-kind='technology'] {
   --card-band: var(--nomad-category-technology, #9c4322);
   --card-ink: #803315;

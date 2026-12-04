@@ -68,216 +68,213 @@
   const locale = window.NomadLocale;
   const form = document.querySelector('#table-languages');
   const selected = form.querySelector('#languages-selected');
-  const available = form.querySelector('#languages-available');
   const orderStatus = form.querySelector('#table-languages-order');
   const saveStatus = form.querySelector('#table-languages-status');
-  const languages = Object.keys(locale.languages);
-  let order = [];
-  let dragged;
-  let tap;
-  let handledTap;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const rows = new Map(Object.keys(locale.languages).map(code => [code, makeLanguageRow(code)]));
+  let preference = locale.current();
+  let order = [...preference.order];
+  let drag;
+  let scrollFrame;
 
-  function languageButton(action, icon, name, disabled = false) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset.languageAction = action.toLowerCase();
-    button.setAttribute('aria-label', locale.t(`settings.language${action}`, {name}));
-    button.textContent = icon;
-    button.disabled = disabled;
-    return button;
-  }
-
-  function languageRow(code, index = -1) {
-    const name = locale.languages[code];
+  function makeLanguageRow(code) {
     const row = document.createElement('li');
     row.className = 'table-language-row';
     row.dataset.language = code;
-    row.draggable = true;
-    row.tabIndex = -1;
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'table-language-handle';
+    handle.setAttribute('aria-describedby', 'table-languages-keyboard');
+    handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown Home End');
+
     const grip = document.createElement('span');
     grip.className = 'table-language-grip';
     grip.setAttribute('aria-hidden', 'true');
     grip.textContent = '⠿';
-    const text = document.createElement('span');
-    text.className = 'table-language-label';
     const label = document.createElement('span');
+    label.className = 'table-language-label';
     label.lang = code;
-    label.textContent = name;
-    text.append(label);
-    const actions = document.createElement('span');
-    actions.className = 'table-language-actions';
-    if (index >= 0) {
-      const role = document.createElement('small');
-      role.textContent = locale.t(index === 0 ? 'settings.languagePrimary' : 'settings.languageSecondary');
-      text.append(role);
-      actions.append(
-        languageButton('Up', '↑', name, index === 0),
-        languageButton('Down', '↓', name, index === order.length - 1),
-        languageButton('Remove', '×', name, order.length === 1),
-      );
-    } else actions.append(languageButton('Add', '+', name));
-    row.append(grip, text, actions);
-    return row;
+    label.textContent = locale.languages[code];
+    const role = document.createElement('small');
+    role.className = 'table-language-role';
+    handle.append(grip, label, role);
+    row.append(handle);
+    return {row, handle, role};
+  }
+
+  function sameOrder(a, b) {
+    return a.every((code, index) => code === b[index]);
+  }
+
+  function secondaryChoices() {
+    return sameOrder(order, preference.order) ? preference.secondary : order.slice(1, 3);
   }
 
   function showLanguages() {
-    selected.replaceChildren(...order.map(languageRow));
-    available.replaceChildren(...languages.filter(code => !order.includes(code)).map(code => languageRow(code)));
-    if (!available.childElementCount) {
-      const empty = document.createElement('li');
-      empty.className = 'table-language-empty';
-      empty.textContent = locale.t('settings.allLanguagesSelected');
-      available.append(empty);
+    const secondary = secondaryChoices();
+    for (const [index, code] of order.entries()) {
+      const {row, role} = rows.get(code);
+      const slot = index === 0 ? 'Primary' : secondary.includes(code) ? 'Secondary' : 'Reserve';
+      role.textContent = locale.t('settings.language' + slot);
+      row.dataset.languageRole = slot.toLowerCase();
+    }
+    selected.replaceChildren(...order.map(code => rows.get(code).row));
+  }
+
+  function snapshotRows() {
+    return new Map([...selected.children].map(row => [row, row.getBoundingClientRect().top]));
+  }
+
+  function animateRows(before) {
+    if (!before || reducedMotion.matches) return;
+    for (const row of selected.children) {
+      const offset = before.get(row) - row.getBoundingClientRect().top;
+      if (Math.abs(offset) > .5) row.animate([
+        {transform:'translateY(' + offset + 'px)'}, {transform:'translateY(0)'},
+      ], {duration:180, easing:'cubic-bezier(.2,.7,.3,1)'});
     }
   }
 
-  function changeOrder(next, code, preferredAction) {
-    if (next.join() === order.join()) return;
-    order = next;
+  function changeOrder(code, destination, before = snapshotRows()) {
+    const current = order.indexOf(code);
+    if (current === destination) {
+      animateRows(before);
+      return;
+    }
+    order.splice(current, 1);
+    order.splice(destination, 0, code);
     showLanguages();
-    const row = form.querySelector(`[data-language="${code}"]`);
-    const preferred = row.querySelector(`[data-language-action="${preferredAction}"]:enabled`);
-    (preferred || row.querySelector('button:enabled') || row).focus({preventScroll: true});
-    orderStatus.textContent = locale.t('settings.languageChanged', {names: order.map(code => locale.languages[code]).join(', ')});
+    animateRows(before);
+    rows.get(code).handle.focus({preventScroll:true});
+    orderStatus.textContent = locale.t('settings.languageChanged', {
+      names:order.map(item => locale.languages[item]).join(', '),
+    });
     saveStatus.textContent = '';
   }
 
-  function insertAt(code, destination) {
-    const index = order.indexOf(code);
-    const next = order.filter(item => item !== code);
-    next.splice(index >= 0 && index < destination ? destination - 1 : destination, 0, code);
-    return next;
-  }
-
-  function applyButton(button) {
-    const action = button.dataset.languageAction;
-    const code = button.closest('[data-language]')?.dataset.language;
-    if (!action || !code) return;
-    const index = order.indexOf(code);
-    if (action === 'add') changeOrder(insertAt(code, order.length), code, 'up');
-    if (action === 'remove' && order.length > 1) changeOrder(order.filter(item => item !== code), code, 'add');
-    if (action === 'up' && index > 0) changeOrder(insertAt(code, index - 1), code, index === 1 ? 'down' : 'up');
-    if (action === 'down' && index < order.length - 1) changeOrder(insertAt(code, index + 2), code, index === order.length - 2 ? 'up' : 'down');
-  }
-
-  form.addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (!button) return;
-    if (handledTap && event.detail && event.timeStamp - handledTap.time < 400 &&
-        Math.hypot(event.clientX - handledTap.x, event.clientY - handledTap.y) < 8) {
-      event.preventDefault();
-      return;
-    }
-    if (button.type !== 'submit') applyButton(button);
-  });
-
-  function dropIndex(y) {
-    const index = [...selected.children].findIndex(row => {
-      const bounds = row.getBoundingClientRect();
-      return y < bounds.top + bounds.height / 2;
-    });
-    return index < 0 ? order.length : index;
-  }
-
-  function markDrop(index) {
-    selected.querySelector('[data-drop]')?.removeAttribute('data-drop');
-    if (index === undefined) return;
-    const row = selected.children[Math.min(index, order.length - 1)];
-    row.dataset.drop = index === order.length ? 'after' : 'before';
-  }
-
-  function endDrag(index) {
-    const source = dragged;
-    dragged = undefined;
-    markDrop();
-    if (!source) return;
-    if (source.pointerId !== undefined && source.row.hasPointerCapture(source.pointerId)) {
-      source.row.releasePointerCapture(source.pointerId);
-    }
-    if (index !== undefined) changeOrder(insertAt(source.code, index), source.code, 'up');
-  }
-
-  form.addEventListener('dragstart', event => {
+  selected.addEventListener('keydown', event => {
     const row = event.target.closest('.table-language-row');
-    if (!row) return;
-    if (dragged || event.target.closest('button')) {
-      event.preventDefault();
-      return;
-    }
-    dragged = {code: row.dataset.language, row};
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', dragged.code);
-  });
-  selected.addEventListener('dragover', event => {
-    if (!dragged) return;
+    if (!row || drag) return;
+    const index = order.indexOf(row.dataset.language);
+    const target = {ArrowUp:index - 1, ArrowDown:index + 1, Home:0, End:order.length - 1}[event.key];
+    if (target === undefined) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    markDrop(dropIndex(event.clientY));
+    changeOrder(row.dataset.language, Math.max(0, Math.min(order.length - 1, target)));
   });
-  selected.addEventListener('dragleave', event => {
-    if (!selected.contains(event.relatedTarget)) markDrop();
-  });
-  selected.addEventListener('drop', event => {
-    if (!dragged) return;
-    event.preventDefault();
-    endDrag(dropIndex(event.clientY));
-  });
-  form.addEventListener('dragend', () => endDrag());
 
-  // Touch browsers can scroll the settings except when a finger starts on a grip.
-  form.addEventListener('pointerdown', event => {
-    handledTap = undefined;
-    if (event.pointerType === 'mouse' || dragged) return;
-    const button = event.target.closest('button:enabled');
-    if (button) {
-      tap = {button, id: event.pointerId, x: event.clientX, y: event.clientY};
-      return;
-    }
-    if (!event.target.closest('.table-language-grip')) return;
-    const row = event.target.closest('.table-language-row');
+  selected.addEventListener('pointerdown', event => {
+    const button = event.target.closest('.table-language-handle');
+    if (!button || drag || event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
-    dragged = {code: row.dataset.language, row, pointerId: event.pointerId};
-    row.setPointerCapture(event.pointerId);
+    button.focus({preventScroll:true});
+    const row = button.parentElement;
+    const siblings = [...selected.children];
+    for (const item of siblings) item.getAnimations().forEach(animation => animation.cancel());
+    const bounds = siblings.map(item => item.getBoundingClientRect());
+    const index = siblings.indexOf(row);
+    drag = {
+      id:event.pointerId, row, siblings, bounds, index, target:index, startY:event.clientY, latestY:event.clientY,
+      startScroll:panel.scrollTop, moving:false,
+    };
+    selected.setPointerCapture(event.pointerId);
   });
-  function touchDestination(event) {
-    return selected.contains(document.elementFromPoint(event.clientX, event.clientY)) ? dropIndex(event.clientY) : undefined;
+
+  function paintDrag() {
+    if (!drag?.moving) return;
+    const {row, siblings, bounds, index} = drag;
+    const {height, top} = bounds[index];
+    const offset = drag.latestY - drag.startY + panel.scrollTop - drag.startScroll;
+    const distance = Math.max(bounds[0].top - top, Math.min(bounds.at(-1).bottom - height - top, offset));
+    const center = top + height / 2 + distance;
+    drag.target = bounds.filter((rect, i) => i !== index && center > rect.top + rect.height / 2).length;
+    const gap = Number.parseFloat(getComputedStyle(selected).rowGap) || 0;
+    row.style.setProperty('--language-dy', distance + 'px');
+    for (const [i, item] of siblings.entries()) {
+      if (item === row) continue;
+      const shift = i > index && i <= drag.target ? -height - gap
+        : i < index && i >= drag.target ? height + gap : 0;
+      item.style.setProperty('--language-dy', shift + 'px');
+    }
   }
-  form.addEventListener('pointermove', event => {
-    if (dragged?.pointerId === event.pointerId) markDrop(touchDestination(event));
+
+  function scrollDuringDrag() {
+    scrollFrame = undefined;
+    if (!drag?.moving) return;
+    const {top,bottom} = panel.getBoundingClientRect();
+    const edge = 30;
+    const speed = drag.latestY < top + edge ? -6 : drag.latestY > bottom - edge ? 6 : 0;
+    if (!speed) return;
+    const before = panel.scrollTop;
+    panel.scrollTop += speed;
+    if (before === panel.scrollTop) return;
+    paintDrag();
+    scrollFrame = requestAnimationFrame(scrollDuringDrag);
+  }
+
+  selected.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    drag.latestY = event.clientY;
+    if (!drag.moving) {
+      if (Math.abs(drag.latestY - drag.startY) < 6) return;
+      drag.moving = true;
+      selected.dataset.dragging = '';
+      drag.row.dataset.languageMoving = '';
+    }
+    paintDrag();
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollDuringDrag);
   });
-  form.addEventListener('pointerup', event => {
-    if (dragged?.pointerId === event.pointerId) endDrag(touchDestination(event));
-    if (tap?.id !== event.pointerId) return;
-    const {button, x, y} = tap;
-    tap = undefined;
-    if (Math.hypot(event.clientX - x, event.clientY - y) > 8 ||
-        !button.contains(document.elementFromPoint(event.clientX, event.clientY))) return;
-    // Some touch browsers omit the compatibility click after a captured drag.
-    handledTap = {time: event.timeStamp, x: event.clientX, y: event.clientY};
-    if (button.type === 'submit') form.requestSubmit(button);
-    else applyButton(button);
+
+  function endDrag(commit = false) {
+    if (!drag) return;
+    const {id, row, siblings, target, moving} = drag;
+    const before = moving && panel.open ? snapshotRows() : null;
+    drag = undefined;
+    if (scrollFrame) cancelAnimationFrame(scrollFrame);
+    scrollFrame = undefined;
+    if (selected.hasPointerCapture(id)) selected.releasePointerCapture(id);
+    delete selected.dataset.dragging;
+    delete row.dataset.languageMoving;
+    for (const item of siblings) item.style.removeProperty('--language-dy');
+    if (commit && moving) changeOrder(row.dataset.language, target, before);
+    else animateRows(before);
+  }
+
+  selected.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
+    const bounds = selected.getBoundingClientRect();
+    const modal = panel.getBoundingClientRect();
+    const inside = event.clientX >= bounds.left - 10 && event.clientX <= bounds.right + 10
+      && event.clientY >= Math.max(bounds.top - 16, modal.top) && event.clientY <= Math.min(bounds.bottom + 16, modal.bottom);
+    endDrag(inside);
   });
-  for (const type of ['pointercancel', 'lostpointercapture']) form.addEventListener(type, event => {
-    if (dragged?.pointerId === event.pointerId) endDrag();
-    if (tap?.id === event.pointerId) tap = undefined;
+  for (const type of ['pointercancel','lostpointercapture']) selected.addEventListener(type, event => {
+    if (drag?.id === event.pointerId) endDrag();
   });
+  panel.addEventListener('cancel', event => {
+    if (!drag) return;
+    event.preventDefault();
+    endDrag();
+  });
+
   form.addEventListener('submit', event => {
     event.preventDefault();
+    if (drag) return;
     const previous = locale.current();
-    const [primary, ...secondary] = order;
-    const next = locale.set({primary, secondary});
+    const next = locale.set({primary:order[0], secondary:secondaryChoices(), order});
     if (JSON.stringify(previous) === JSON.stringify(next)) { panel.close(); return; }
     try {
       if (JSON.stringify(JSON.parse(localStorage.getItem('nomad101.locale.v1'))) !== JSON.stringify(next)) throw new Error();
     } catch {
       locale.set(previous);
-      order = [previous.primary, ...previous.secondary];
+      preference = previous;
+      order = [...previous.order];
       showLanguages();
       saveStatus.textContent = locale.t('settings.storage');
       return;
     }
     document.dispatchEvent(new Event('nomad-languages-apply'));
   });
+
   document.documentElement.lang = locale.current().primary;
   document.title = `${locale.t('table.title')} · Nomad101`;
   for (const element of document.querySelectorAll('[data-l10n], [data-l10n-aria], [data-l10n-title], [data-l10n-placeholder]')) {
@@ -288,8 +285,8 @@
   }
   for (const button of document.querySelectorAll('.tool-caption[data-l10n]')) button.parentElement.title = button.textContent;
   trigger.addEventListener('click', () => {
-    const {primary, secondary} = locale.current();
-    order = [primary, ...secondary];
+    preference = locale.current();
+    order = [...preference.order];
     showLanguages();
     orderStatus.textContent = '';
     saveStatus.textContent = '';
@@ -304,7 +301,6 @@
 
   panel.addEventListener('close', () => {
     endDrag();
-    tap = undefined;
     trigger.setAttribute('aria-expanded', 'false');
     trigger.focus({ preventScroll: true });
   });

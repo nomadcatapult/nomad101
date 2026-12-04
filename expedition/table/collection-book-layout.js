@@ -3,24 +3,124 @@
   if (globalThis.NomadCollectionBookLayout) return;
   const scale = 190 / 55;
   const bounds = {
-    open: [-151, -100.5, 214, 100.5],
+    open: [-151, -145, 214, 100.5],
     pages: [-151, -100.5, 142, 100.5],
     closed: [-14.5, -100.5, 142.25, 100.5],
-    moving: [-151, -100.5, 214, 100.5],
+    moving: [-151, -126, 214, 100.5],
   };
-  const miniatureScale = .52;
+  const miniatureScale = .475;
   const miniatureWidth = 44 * miniatureScale;
   const miniatureHeight = 70.4 * miniatureScale;
   const bookLift = 1.95;
   const hingeHeight = 13.4;
   const seatHeight = 11.40;
   const miniatureFace = seatHeight + .62 * miniatureScale;
+  const sleeveCrown = 12.54;
   const closedCaseElevation = 27.95;
   const pivots = [-10, 0];
-  const rows = [-64.5, -21.5, 21.5, 64.5];
+  const rows = [-50.5, -11, 28.5, 68];
   const columns = [[-124,-91,-58,-25], [24,57,90,123]];
   const pockets = columns.flatMap((page, side) => rows.flatMap(y =>
     page.map(x => ({x, y, side, spreadX:x + pivots[side]}))));
+  // Mounts stay in the original positions. Paper and tape are measured from
+  // the leaf edge in millimetres, independently of the full touch targets.
+  const indexTabs = [
+    {id:'all', edge:'right', side:1, x:137, y:-80, width:34, reach:47, color:'#b6a584', activeColor:'#efd291'},
+    {id:'resource', edge:'top', side:0, x:-113, y:-96.5, width:61, reach:27, color:'#849b75', activeColor:'#accc90'},
+    {id:'bird', edge:'top', side:0, x:-46, y:-96.5, width:61, reach:27, color:'#91a5a9', activeColor:'#bcdbd5'},
+    {id:'animal', edge:'right', side:1, x:137, y:88, width:34, reach:47, color:'#b4a08e', activeColor:'#e4c4a4'},
+    {id:'technology', edge:'top', side:1, x:35, y:-96.5, width:62, reach:27, color:'#baa189', activeColor:'#ecc09b'},
+    {id:'substance', edge:'top', side:1, x:103, y:-96.5, width:62, reach:27, color:'#aa9da8', activeColor:'#ddc6d4'},
+  ];
+  const tabTypeface = {family:'Oswald', weight:520, desktopSize:11.4, compactSize:13.0};
+  const tabMeasurements = new Map();
+  let typeContext;
+
+  function measureTabWord(label, language) {
+    const text = String(label || '').trim().replace(/\s+/gu,' ').toLocaleLowerCase(language || 'ru');
+    const {family, weight} = tabTypeface;
+    const fontLoaded = document.fonts?.check(weight + ' 16px ' + family, text || 'a') ?? false;
+    const key = JSON.stringify([text, fontLoaded]);
+    if (tabMeasurements.has(key)) return tabMeasurements.get(key);
+    typeContext ??= document.createElement('canvas').getContext('2d');
+    const em = 256;
+    typeContext.font = weight + ' ' + em + 'px ' + family + ', "Arial Narrow", sans-serif';
+    typeContext.textAlign = 'left';
+    typeContext.textBaseline = 'alphabetic';
+    const m = typeContext.measureText(text);
+    const word = {
+      text, fontLoaded, advance:m.width/em,
+      left:(m.actualBoundingBoxLeft ?? 0)/em, right:(m.actualBoundingBoxRight ?? m.width)/em,
+      ascent:(m.actualBoundingBoxAscent ?? em*.72)/em, descent:(m.actualBoundingBoxDescent ?? em*.12)/em,
+    };
+    tabMeasurements.set(key,word);
+    return word;
+  }
+
+  // Canvas and SVG use the same alphabetic baseline and natural advance.
+  // The tighter inactive profile sets the common type size for both states.
+  function stickerProfile(spec, active, {label='', language='ru', compact=false} = {}) {
+    const word = measureTabWord(label,language);
+    const side = spec.edge === 'right';
+    const target = compact ? tabTypeface.compactSize : tabTypeface.desktopSize;
+    const padX = 2.9, padY = 1.5;
+    const inkSpan = word.left + word.right;
+    const measure = Math.max(.01, word.advance, inkSpan);
+
+    // The upper sheet can mask the buried part of a tab at a 44-degree orbit.
+    const seat = tabStockHeight + (side ? 0 : 1.5) + .27;
+    const hidden = Math.max(0, seatHeight - seat) * Math.tan(44 * Math.PI / 180) + .25;
+    // The limit runs along the line of type. Descenders and accents get
+    // extra stock across the line, so they never reduce the type size.
+    const lengthLimit = side ? spec.reach - .7 : spec.width - 1.2;
+    const horizontalMargins = 2 * padX + (side ? hidden : 0);
+    const size = Math.min(target, (lengthLimit - horizontalMargins) / measure);
+    const stockLength = Math.min(lengthLimit,
+      Math.max(side ? 18.5 : 23, target * measure + horizontalMargins));
+    const glyphHeight = word.ascent + word.descent;
+    const requiredHeight = size * glyphHeight + 2 * padY;
+    const standardReach = Math.min(16.4, Math.max(13.4, target * glyphHeight + 2 * padY + hidden));
+    const idleReach = side ? stockLength : Math.max(standardReach, requiredHeight + hidden);
+    const width = side
+      ? Math.max(active ? 21.5 : 16.5, requiredHeight)
+      : stockLength;
+    const inset = side ? 2.2 : (active ? 2.9 : .9);
+    // Leave a little more exposed stock above the idle label. The printed
+    // baseline stays in the same place relative to the edge of the book.
+    const outerMargin = !active && !side ? 1.15 : 0;
+    const glue = side
+      ? {width:spec.id === 'animal' ? 8 : 13, inset:7.5, reach:1.2, across:spec.id === 'animal' ? -2.5 : 0}
+      : {width:width * .66, inset:8, reach:1.3, across:0};
+
+    const activeReach = side
+      ? Math.min(lengthLimit, idleReach + 2)
+      : Math.max(Math.min(19.5, idleReach + 4), requiredHeight + glue.reach);
+    const reach = active ? activeReach : idleReach + outerMargin;
+    const faceWidth = side ? reach + inset : width;
+    const faceHeight = side ? width : reach + inset;
+    const near = active ? glue.reach : hidden;
+    const safeLeft = side ? inset + near + padX : padX;
+    const safeRight = faceWidth - padX;
+    const safeTop = padY + outerMargin;
+    const safeBottom = side ? faceHeight - padY : reach - near - padY;
+    const ascent = word.ascent * size, descent = word.descent * size;
+    const inkLeft = (safeLeft + safeRight - inkSpan * size) / 2;
+    const inkRight = inkLeft + inkSpan * size;
+    const inkTop = (safeTop + safeBottom - ascent - descent) / 2;
+    const inkBottom = inkTop + ascent + descent;
+    const inkDepth = side ? (inkLeft + inkRight) / 2 - inset : reach - (inkTop + inkBottom) / 2;
+    return {
+      width, inset, reach, inkDepth, color: active ? spec.activeColor : spec.color, glue: active ? glue : null,
+      type: {
+        text:word.text, family:tabTypeface.family, weight:tabTypeface.weight, fontLoaded:word.fontLoaded,
+        size, x:inkLeft + word.left * size, baseline:inkTop + ascent, ascent, descent,
+        width:faceWidth, height:faceHeight, inkLeft, inkRight, inkTop, inkBottom,
+        paddingX:padX, paddingY:padY, maskedDepth:near,
+      },
+    };
+  }
+  const tabStockHeight = 7.45;
+  const selectedTabLift = 0;
 
   const strapSegments = [20, 5.22, 21.6, 5.61, 43.7];
   const strapLength = strapSegments.reduce((total, segment) => total + segment, 0);
@@ -110,6 +210,7 @@
         x + miniatureWidth / 2, y + miniatureHeight / 2]),
       index, elevation:(layout.elevation ?? 0) + (bookLift + seatHeight) * unit,
       cardElevation:(layout.elevation ?? 0) + (bookLift + miniatureFace) * unit,
+      carryElevation:(layout.elevation ?? 0) + (bookLift + seatHeight + (sleeveCrown - seatHeight) * miniatureScale) * unit + .35,
     }));
   }
 
@@ -210,10 +311,10 @@
     return [
       ...supportPart(layout, 'back-cover', [0, 141, -100, 100, .8, 4.18]),
       ...supportPart(layout, 'back-leaves', [2.85, 137.15, -96, 96, 4.32, 11.4 + edge]),
-      ...supportPart(layout, 'back-sleeves', [12, 135, -84, 84, 11.4, 12.42]),
+      ...supportPart(layout, 'back-sleeves', [12, 135, -69, 86, 11.4, 12.42]),
       ...supportPart(layout, 'front-cover', [-141, 0, -100, 100, .8, 4.18], pose),
       ...supportPart(layout, 'front-leaves', [-137.15, -2.85, -96, 96, 4.32, 11.4 + edge], pose),
-      ...supportPart(layout, 'front-sleeves', [-135, -12, -84, 84, 11.4, 12.42], pose),
+      ...supportPart(layout, 'front-sleeves', [-135, -12, -69, 86, 11.4, 12.42], pose),
       ...tapeSurfaces(layout, 'binding', ribbonSegments(tape).filter(p => p.top > bookLift + .8)),
       ...strapSurfaces(layout, progress),
     ];
@@ -221,9 +322,10 @@
 
   globalThis.NomadCollectionBookLayout = Object.freeze({
     scale, slotCount:pockets.length, pocketRects, miniatureScale, miniatureWidth, miniatureHeight, closedCaseElevation,
-    seatHeight, pockets, strapLength, studT, capProfile, socketProfile, tonguePath, tongueRelease, tonguePly, strapSurfaces,
+    seatHeight, pockets, indexTabs, stickerProfile, tabStockHeight, selectedTabLift, pageExtent:bounds.pages, pivots,
+    strapLength, studT, capProfile, socketProfile, tonguePath, tongueRelease, tonguePly, strapSurfaces,
     supportSurfaces, frontCasePose, bindingPath,
-    motionFootprint:layout => rectangle(layout, [-154, -101, 216, 101]),
+    motionFootprint:layout => rectangle(layout, [-154, -126, 216, 101]),
     openBounds:layout => rectangle(layout, bounds.open),
     pageBounds:layout => rectangle(layout, bounds.pages),
     closedBounds:layout => rectangle(layout, bounds.closed),

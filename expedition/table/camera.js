@@ -87,7 +87,12 @@
     let pose = { x: 0, y: 0, zoom: 1, zoomTilt: 1, side: 0, manualPitch: 0, roll: 0 };
     let flight = 0;
     let groundBox = '';
-    let density = 1;
+    let sharedFrame = false;
+    let paintedPose;
+    let paintedSize;
+    // A fixed backing scale keeps the HTML print sharp without relayout at zoom thresholds.
+    const printScale = CSS.supports('zoom', '2') ? 2 : 1;
+    world.style.zoom = String(printScale);
 
     function anchored(worldPoint, screenPoint, zoom, { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch, roll = pose.roll } = {}) {
       const next = { zoom: limitZoom(zoom), zoomTilt, side, manualPitch, roll };
@@ -115,33 +120,39 @@
       return anchored(center, target, lower, angles);
     }
 
-    function render() {
-      const { cx, cy, right, down, normal, focal, pitch, yaw, roll } = projection(pose, size);
+    function paintWorld() {
+      if (paintedPose === pose && paintedSize === size) return;
+      paintedPose = pose;
+      paintedSize = size;
+      const { cx, cy, right, down, normal, focal } = projection(pose, size);
       const { x, y, zoom } = pose;
       const offsetX = x - cx;
       const offsetY = y - cy;
-      // Rasterize close content at a larger layout scale, then compensate in
-      // the camera matrix so positions, depth and cursor anchoring stay exact.
-      const front = Math.abs(pitch) < .01 && Math.abs(yaw) < .01;
-      const nextDensity = zoom >= 2.15 ? 3 : zoom >= 1.36 || (front && zoom >= .65) ? 2 : 1;
-      if (density !== nextDensity) {
-        density = nextDensity;
-        world.style.zoom = String(density);
-      }
-      const scale = zoom / density;
+      // Keep live print in one layout coordinate space at every distance.
+      const scale = zoom / printScale;
       const stretch = 1 - dot(normal, offsetX, offsetY) / focal;
       const matrix = normal.flatMap((depth, index) => [
         (right[index] - cx * depth / focal) * scale, (down[index] - cy * depth / focal) * scale,
         depth * scale, -depth * zoom / focal,
       ]);
-      matrix.push((cx * stretch + dot(right, offsetX, offsetY)) / density,
-        (cy * stretch + dot(down, offsetX, offsetY)) / density, dot(normal, offsetX, offsetY) / density, stretch);
+      matrix.push((cx * stretch + dot(right, offsetX, offsetY)) / printScale,
+        (cy * stretch + dot(down, offsetX, offsetY)) / printScale, dot(normal, offsetX, offsetY) / printScale, stretch);
       world.style.transform = `matrix3d(${matrix.join(',')})`;
+    }
+
+    function useSharedFrame(enabled) {
+      sharedFrame = enabled;
+      if (!enabled) paintWorld();
+    }
+
+    function render() {
+      const { pitch, yaw, roll } = projection(pose, size);
+      const { zoom } = pose;
+      if (!sharedFrame) paintWorld();
       world.dataset.zoom = String(zoom);
       world.dataset.pitch = String(pitch);
       world.dataset.yaw = String(yaw * 180 / Math.PI);
       world.dataset.roll = String(roll);
-      world.dataset.density = String(density);
       onZoom?.(zoom);
       const visible = corners({ x: 0, y: 0, ...size }).map(point => unproject(point, pose, size));
       const edge = (axis, fn) => fn(...visible.map(point => point[axis]));
@@ -212,7 +223,7 @@
       get pose() { return pose; },
       get flying() { return Boolean(flight); },
       get optics() { return projection(pose, size); },
-      set, stop, fly, fit, anchored, resize,
+      set, stop, fly, fit, anchored, resize, paintWorld, useSharedFrame,
       toWorld: (point, elevation) => unproject(point, pose, size, elevation),
       toScreen: (point, elevation) => project(point, pose, size, elevation),
     };

@@ -1,0 +1,41 @@
+{
+  "id": "giant-milkweed",
+  "species": "Calotropis gigantea",
+  "bytes": 38620,
+  "sha256": "0d99c3e7d51a02d3a394a39bcd4f4ac7d00275c2d86f431be322c7a54b354fa5",
+  "triangles": 446,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 38.43,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 3,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 1,
+        "max": 5,
+        "unit": "m",
+        "context": {
+          "ru": "Высота кустарника по Flora of China",
+          "en": "Shrub height in Flora of China",
+          "id": "Tinggi semak menurut Flora of China"
+        },
+        "sourceIds": [
+          "foc"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "foc",
+        "title": "Flora of China, Calotropis gigantea, vol. 16, p. 203",
+        "url": "https://www.iplant.cn/foc/pdf/Calotropis.pdf#page=1",
+        "section": "Calotropis gigantea"
+      }
+    ]
+  }
+}

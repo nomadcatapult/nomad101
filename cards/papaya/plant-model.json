@@ -1,0 +1,47 @@
+{
+  "id": "papaya",
+  "species": "Carica papaya",
+  "bytes": 34676,
+  "sha256": "961d8fbb12944a0f5486d051c2df49bb95d58194f56804d037680a4ff4dd186f",
+  "triangles": 392,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 62.2,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 3.8,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "typical_range",
+        "min": 3,
+        "max": 4.6,
+        "unit": "m",
+        "approximate": true,
+        "original": {
+          "min": 10,
+          "max": 15,
+          "unit": "ft"
+        },
+        "context": {
+          "ru": "Садовые растения по данным UF/IFAS, старые экземпляры иногда выше",
+          "en": "Garden-grown plants in UF/IFAS, with some older individuals growing taller",
+          "id": "Tanaman budidaya menurut UF/IFAS, tanaman tua kadang lebih tinggi"
+        },
+        "sourceIds": [
+          "uf"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "uf",
+        "title": "University of Florida IFAS, Carica papaya: Papaya (FPS106)",
+        "url": "https://ask.ifas.ufl.edu/publication/FP106/pdf#page=1",
+        "section": "Introduction and Description"
+      }
+    ]
+  }
+}

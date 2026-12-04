@@ -1,0 +1,41 @@
+{
+  "id": "noni",
+  "species": "Morinda citrifolia",
+  "bytes": 37584,
+  "sha256": "6e0445ecfe8bf93b47b9cc22ec1c846c1937d7275fd6c6da734e4603c14a6782",
+  "triangles": 450,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 48.04,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 4.5,
+  "facts": {
+    "cardMeasurement": "height",
+    "measurements": [
+      {
+        "id": "height",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 3,
+        "max": 6,
+        "unit": "m",
+        "context": {
+          "ru": "Кустарник или небольшое дерево по флоре Гавайских островов",
+          "en": "Shrub or small tree in the Flora of the Hawaiian Islands",
+          "id": "Semak atau pohon kecil menurut flora Kepulauan Hawaii"
+        },
+        "sourceIds": [
+          "smithsonian"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "smithsonian",
+        "title": "Smithsonian National Museum of Natural History, Flora of the Hawaiian Islands: Morinda citrifolia",
+        "url": "https://naturalhistory2.si.edu/botany/hawaiianflora/speciesdescr.cfm?genus=Morinda&species=citrifolia",
+        "section": "Habit"
+      }
+    ]
+  }
+}

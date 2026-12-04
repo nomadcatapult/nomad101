@@ -5,6 +5,7 @@
     ['all', 'Все'],
     ['resource', 'Растения'],
     ['bird', 'Птицы'],
+    ['animal', 'Животные'],
     ['technology', 'Технологии'],
     ['substance', 'Вещества'],
     ['mine', 'Мои'],
@@ -12,6 +13,7 @@
   const kinds = {
     resource: {ru: 'Флора', en: 'FLORA', id: 'Flora'},
     bird: {ru: 'Фауна', en: 'FAUNA', id: 'Fauna'},
+    animal: {ru:'Животные', en:'ANIMALS', id:'Satwa', es:'ANIMALES'},
     technology: {ru: 'Технологии', en: 'TECHNOLOGY', id: 'Teknologi'},
     substance: {ru: 'Вещества', en: 'SUBSTANCES', id: 'Zat'},
   };
@@ -58,10 +60,11 @@
   function cardLink(article, name, status, {id, current, href = `#${encodeURIComponent(article.id)}`} = {}) {
     const kind = Object.hasOwn(kinds, article.type) ? article.type : '';
     const art = kind === 'technology' ? article.images?.at(-1) : article.images?.[0];
-    const plate = typeof art === 'string' && (art.startsWith('data:image/jpeg;base64,') || /^assets\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.jpe?g$/i.test(art))
+    const plate = typeof art === 'string' && (art.startsWith('data:image/jpeg;base64,') ||
+      /^assets\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.jpe?g$/i.test(art) || /^cards\/[a-z0-9-]+\/assets\/cover\.webp$/.test(art))
       ? `<img src="${escape(art)}" alt="" loading="lazy" decoding="async">`
       : '<span class="deck-no-art">Иллюстрация готовится</span>';
-    const code = ['ru', 'en', 'id'].includes(name?.code) ? name.code : 'ru';
+    const code = ['ru', 'en', 'id', 'es'].includes(name?.code) ? name.code : 'ru';
     const title = escape(name?.name ?? article.displayTitle ?? article.title);
     const formula = article.formula ? `<span class="deck-formula">${escape(article.formula)}</span>` : '';
     const anchorId = id == null ? '' : ` id="${escape(id)}"`;
@@ -69,7 +72,7 @@
 
     return `<a class="deck-card" href="${escape(href)}"${anchorId}${selection}>
         <div class="deck-card-band" lang="${code}">
-          <span class="deck-kind">${kinds[kind]?.[code] || ''}</span>
+          <span class="deck-kind">${kinds[kind]?.[code] || kinds[kind]?.ru || ''}</span>
           ${knowledgeIndicator(status, code)}
         </div>
         <div class="deck-plate">${plate}</div>
@@ -106,7 +109,7 @@
   function create({articles, primary, progress = () => 'new', kindFilter = 'all', query = '', showSample = false, locationNote, visibleLimit = pageSize}) {
     const singleKind = articles.length > 0 && articles.every(article => article.type === articles[0].type);
     const availableFilters = showSample || singleKind ? filters.filter(([id]) => id === 'all' || id === 'mine')
-      : filters.filter(([id]) => id !== 'substance' || articles.some(article => article.type === id));
+      : filters.filter(([id]) => !['animal','substance'].includes(id) || articles.some(article => article.type === id));
     const filter = availableFilters.some(([id]) => id === kindFilter) ? kindFilter : 'all';
     const terms = normalize(query).split(' ').filter(Boolean);
     const cards = articles.map(article => {
@@ -119,20 +122,20 @@
         status: Object.hasOwn(statusLabels, status) ? status : 'new',
         note: locationNote?.(article),
         names: normalize([article.title, article.formula, ...(article.aliases ?? []),
-          article.english, article.indonesian, latin, name.name].filter(Boolean).join(' ')),
+          article.english, article.indonesian, article.spanish, latin, name.name].filter(Boolean).join(' ')),
       };
     });
     const results = cards.filter(card => matches(card, filter, terms));
     const count = results.length;
     const buttons = availableFilters.map(([id, label]) =>
-      `<button type="button" data-filter="${id}" aria-pressed="${id === filter}">${label}</button>`
+      `<button type="button" data-filter="${id}" aria-pressed="${id === filter}">${id === 'animal' ? window.NomadLocale?.t('category.animals') ?? label : label}</button>`
     ).join('');
 
     const markup = `<section class="collection-deck" data-kind-filter="${filter}">
       <div class="deck-tools">
         <div class="deck-filters" role="group" aria-label="Фильтр коллекции">${buttons}</div>
         <label class="deck-search">
-          <span class="deck-search-label">Поиск по русскому, английскому, индонезийскому и научному названию</span>
+          <span class="deck-search-label">${escape(window.NomadLocale?.t('search.heading') ?? 'Поиск')}</span>
           <input type="search" value="${escape(query)}" placeholder="Найти по названию" autocomplete="off">
         </label>
       </div>

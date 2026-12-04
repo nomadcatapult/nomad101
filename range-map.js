@@ -2,9 +2,10 @@
 
 (() => {
   const layers = {
-    native: 'Естественное распространение',
-    introduced: 'Заносное распространение',
+    native: 'nativeRange',
+    introduced: 'introducedRange',
   };
+  const {ui} = window.NomadArticleLanguage;
   const toggles = new Map();
   const views = new Map();
   const worldView = '-188 -86 376 154';
@@ -41,11 +42,12 @@
     const present = Object.entries(plant.layers).filter(([, codes]) => codes.length);
     if (!present.length) return '';
     const hasAmed = window.NOMAD_CONTENT?.groups?.some(group => group.id === 'amed');
-    const baliLink = hasAmed && atlas.bali ? `<a class="range-bali" href="#amed" aria-label="Бали — открыть подборку растений Амеда"><title>Растения Амеда на Бали</title><path d="${atlas.bali}"/></a>` : '';
+    const baliLink = hasAmed && atlas.bali ? `<a class="range-bali" href="#amed" aria-label="${ui('baliLink')}"><title>${ui('amedPlants')}</title><path d="${atlas.bali}"/></a>` : '';
     const location = regionalView(localView);
     const choices = [];
-    if (baliLink && location?.viewBox !== baliView) choices.push({key:'bali', label:'Увеличить Бали', place:'Бали', viewBox:baliView});
-    if (location) choices.push({key:'location', label:`Увеличить · ${location.label}`, place:location.label, viewBox:location.viewBox});
+    const bali = window.NomadArticleLanguage.primary() === 'ru' ? 'Бали' : 'Bali';
+    if (baliLink && location?.viewBox !== baliView) choices.push({key:'bali', label:ui('zoomPlace',{place:bali}), place:bali, viewBox:baliView});
+    if (location) choices.push({key:'location', label:ui('zoomPlace',{place:location.label}), place:location.label, viewBox:location.viewBox});
     const locationId = location?.id ?? '';
     const remembered = views.get(id);
     const active = remembered?.location === locationId ? remembered.view : location ? 'location' : '';
@@ -54,17 +56,17 @@
     const transform = patternTransform(viewBox);
     const patternAttr = transform ? ` patternTransform="${transform}"` : '';
     const zoomButtons = choices.map(({key, label, place, viewBox}) => `<button type="button" class="range-zoom" aria-controls="world-range"
-      data-range-view="${key}" data-range-view-box="${viewBox}" data-range-zoom-label="${esc(label)}" data-range-place="${esc(place)}" aria-pressed="${active===key}">${active===key?'Карта мира':esc(label)}</button>`).join('');
+      data-range-view="${key}" data-range-view-box="${viewBox}" data-range-zoom-label="${esc(label)}" data-range-place="${esc(place)}" aria-pressed="${active===key}">${active===key?ui('worldMap'):esc(label)}</button>`).join('');
     const svgLayers = present.map(([layer, codes]) => `<g class="range-layer" data-layer="${layer}">
       ${codes.map(code => `<path data-area="${code}" d="${atlas.areas[code]}"/>`).join('')}
     </g>`).join('');
     const buttons = present.map(([layer]) => `<button type="button" data-range-toggle="${layer}" aria-pressed="true" aria-controls="world-range">
-      <span class="range-key ${layer}" aria-hidden="true"></span>${layers[layer]}
+      <span class="range-key ${layer}" aria-hidden="true"></span>${ui(layers[layer])}
     </button>`).join('');
-    const printLegend = present.map(([layer]) => `<span><i class="range-key ${layer}" aria-hidden="true"></i>${layers[layer]}</span>`).join('');
+    const printLegend = present.map(([layer]) => `<span><i class="range-key ${layer}" aria-hidden="true"></i>${ui(layers[layer])}</span>`).join('');
     return `<figure class="range-map" data-range="${id}" data-range-location="${esc(locationId)}">
       <svg id="world-range" class="range-globe${transform?' range-local':''}" viewBox="${viewBox}" role="${baliLink?'group':'img'}" aria-labelledby="world-range-title" aria-describedby="range-summary">
-        <title id="world-range-title">Распространение ${esc(plant.name)} по ботаническим районам</title>
+        <title id="world-range-title">${ui('botanicalRangeDescription')}</title>
         <defs>
           <pattern id="range-native" patternUnits="userSpaceOnUse" width="2.8" height="2.8"${patternAttr}>
             <rect width="2.8" height="2.8" fill="#98b59a"/>
@@ -80,13 +82,13 @@
         <path class="range-equator" d="M-180 0H180"/>
         ${baliLink}
       </svg>
-      <div class="range-controls" role="group" aria-label="Управление картой">${buttons}${zoomButtons}</div>
+      <div class="range-controls" role="group" aria-label="${ui('mapControls')}">${buttons}${zoomButtons}</div>
       <div class="range-print">${printLegend}</div>
       <figcaption>
-        <p class="range-view-place"${choice?'':' hidden'}>Масштаб · <strong>${esc(choice?.place ?? '')}</strong></p>
-        <p id="range-summary">Штриховка показывает статус вида в ботаническом районе (WGSRPD, уровень 3). При увеличении точность остаётся прежней. Данные для отдельных островов и мест уточняют по местным наблюдениям.</p>
-        ${baliLink?'<p class="range-related">Бали входит в ботанический район Малых Зондских островов. Пунктирный контур ведёт к подборке. <a href="#amed">Растения Амеда →</a></p>':''}
-        <p class="range-credit">Данные — <a href="https://doi.org/10.34885/egs6-cp24" target="_blank" rel="noopener noreferrer">Kew WCVP v16</a> (CC BY 3.0). Границы — <a href="https://github.com/floracodex/wgsrpd-geojson/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Flora Codex / TDWG</a> (CC BY 4.0), геометрия упрощена. Основа — Natural Earth. <a href="credits.html">Лицензии и атрибуция</a>.</p>
+        <p class="range-view-place"${choice?'':' hidden'}>${ui('mapScale')} · <strong>${esc(choice?.place ?? '')}</strong></p>
+        <p id="range-summary">${ui('botanicalSummary')}</p>
+        ${baliLink?`<p class="range-related">${ui('baliNote')} <a href="#amed">${ui('amedPlants')} →</a></p>`:''}
+        <p class="range-credit">${ui('mapData')} · <a href="https://doi.org/10.34885/egs6-cp24" target="_blank" rel="noopener noreferrer">Kew WCVP v16</a> (CC BY 3.0). ${ui('mapBoundaries')} · <a href="https://github.com/floracodex/wgsrpd-geojson/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Flora Codex / TDWG</a> (CC BY 4.0), ${ui('simplifiedGeometry')}. ${ui('mapBase')} · Natural Earth. <a href="credits.html">${ui('attribution')}</a>.</p>
       </figcaption>
     </figure>`;
   }
@@ -105,7 +107,7 @@
         for (const choice of zoomButtons) {
           const active = zoomed && choice === button;
           choice.setAttribute('aria-pressed', String(active));
-          choice.textContent = active ? 'Карта мира' : choice.dataset.rangeZoomLabel;
+          choice.textContent = active ? ui('worldMap') : choice.dataset.rangeZoomLabel;
         }
         place.hidden = !zoomed;
         place.querySelector('strong').textContent = zoomed ? button.dataset.rangePlace : '';

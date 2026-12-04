@@ -3,6 +3,7 @@
 (() => {
   const locale = window.NomadLocale;
   const t = locale.t;
+  const {ui, localized, contentLanguage, extra, heightContext, coconut:coconutText} = window.NomadArticleLanguage;
   const articleWidth = 560;
   const articleHeight = 350;
   const foldoutWidth = 570;
@@ -12,42 +13,40 @@
   const cardHalfWidth = 95;
   const cardHalfHeight = 152;
   const cardOverlap = 12;
-  const elevation = 2.4;
-  const labels = { order: 'Порядок', family: 'Семейство', genus: 'Род' };
-  const leafLabels = {
-    ru: {title:'Нижний лист', fold:'Свернуть нижний лист', unfold:'Развернуть нижний лист'},
-    en: {title:'Lower page', fold:'Fold the lower page', unfold:'Unfold the lower page'},
-    id: {title:'Lembar bawah', fold:'Lipat lembar bawah', unfold:'Buka lembar bawah'},
-  };
+  const stockElevation = 2.4;
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
   const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
+  const hasHinge = (article, mode) => mode === 'article' && article.id === 'butterfly-pea';
 
   function dimensions(article, mode) {
     if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutHalf * 2 };
+    if (hasHinge(article, mode)) return {width:456,height:320};
     return { width: article.id === 'sodium-chloride' ? 404 : articleWidth, height: articleHeight };
   }
 
   function assembleFoldout(paper, article, onInsert) {
     const scene = window.NOMAD_SEA_SALT_SCENE;
+    const text = extra('sea-salt');
+    const foldout = (key, ru) => escape(text?.foldout[key] ?? ru);
     const shortStages = {
       intake: 'Морская вода поступает в пруд.',
       concentration: 'Вода испаряется, рассол крепчает.',
       crystallization: 'В отдельном пруду растут кристаллы.',
       harvest: 'Рассол отводят, соль собирают.',
     };
-    const sample = article.steps?.find(step => step.action?.includes('palungan'));
+    const sample = article.steps?.find(step => step.image === 'assets/salt/05.jpg');
     const regionPhoto = sample?.image && new URL(sample.image, new URL('../../', location.href)).href;
     const region = article.region?.split(' — ')[0];
     const print = paper.querySelector('.table-paper-content');
     print.innerHTML = `<article class="foldout-copy" aria-labelledby="table-paper-heading-${article.id}">
       <header class="foldout-heading">
-        <p class="reader-category">Технологии${article.indonesian ? ` <span lang="id">${escape(article.indonesian)}</span>` : ''}</p>
+        <p class="reader-category">${foldout('category','Технологии')}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(article.title)}</h2>
-        <p class="reader-summary">Морская вода испаряется на солнце. Рассол сгущается, и из него растут кристаллы соли.</p>
+        <p class="reader-summary">${foldout('summary','Морская вода испаряется на солнце. Рассол сгущается, и из него растут кристаллы соли.')}</p>
       </header>
       <figure class="foldout-panorama"><img src="../../cards/sea-salt/assets/ponds-panorama.webp"
-        alt="Условный вид солнечных соляных прудов на морском берегу" width="1280" height="640" decoding="async"></figure>
+        alt="${foldout('panoramaAlt','Условный вид солнечных соляных прудов на морском берегу')}" width="1280" height="640" decoding="async"></figure>
     </article>`;
 
     const lower = document.createElement('section');
@@ -56,25 +55,25 @@
     lower.setAttribute('aria-labelledby', `foldout-process-${article.id}`);
     lower.innerHTML = `<div class="foldout-lower-ink">
       <header class="foldout-process-heading">
-        <h3 id="foldout-process-${article.id}">От рассола к кристаллам</h3>
-        <a class="foldout-scene-link" data-foldout-ponds href="?scene=sea-salt">Пруды на столе <span aria-hidden="true">↗</span></a>
+        <h3 id="foldout-process-${article.id}">${foldout('processHeading','От рассола к кристаллам')}</h3>
+        <a class="foldout-scene-link" data-foldout-ponds href="?scene=sea-salt">${foldout('sceneLink','Пруды на столе')} <span aria-hidden="true">↗</span></a>
       </header>
-      <ol class="foldout-stages">${(scene?.stages ?? []).map(stage => `<li>
-        <strong>${escape(stage.title)}</strong><span>${escape(shortStages[stage.id] || stage.heading)}</span></li>`).join('')}</ol>
+      <ol class="foldout-stages">${(scene?.stages ?? []).map((stage,index) => `<li>
+        <strong>${escape(text?.sceneStages[index].title ?? stage.title)}</strong><span>${escape(text?.sceneStages[index].short ?? (shortStages[stage.id] || stage.heading))}</span></li>`).join('')}</ol>
       <aside class="foldout-region" aria-labelledby="foldout-region-${article.id}">
-        ${regionPhoto ? `<img src="${escape(regionPhoto)}" alt="Рассол переливают в деревянный лоток" loading="lazy" decoding="async">` : ''}
+        ${regionPhoto ? `<img src="${escape(regionPhoto)}" alt="${foldout('regionAlt','Рассол переливают в деревянный лоток')}" loading="lazy" decoding="async">` : ''}
         <div><h4 id="foldout-region-${article.id}">${escape(region)}</h4>
-        <p>Соли накапливают в грунте. Его промывают морской водой, а крепкий рассол оставляют в деревянных лотках.</p></div>
+        <p>${foldout('regionBody','Соли накапливают в грунте. Его промывают морской водой, а крепкий рассол оставляют в деревянных лотках.')}</p></div>
       </aside>
     </div>
-    ${sample ? `<aside class="foldout-insert" aria-label="Карман для вклейки">
+    ${sample ? `<aside class="foldout-insert" aria-label="${foldout('insertPocket','Карман для вклейки')}">
       <div class="foldout-rail-axis" aria-hidden="true"><i></i><i></i></div>
       <div class="foldout-insert-window">
         <div class="foldout-insert-note" id="foldout-insert-${article.id}" aria-hidden="true" inert>
-          <strong lang="id">Palungan</strong><p>Выдолбленная половина пальмового ствола.</p>
+          <strong lang="id">${foldout('insertTitle','Palungan')}</strong><p>${foldout('insertBody','Выдолбленная половина пальмового ствола.')}</p>
         </div>
       </div>
-      <button type="button" class="foldout-insert-tab" aria-controls="foldout-insert-${article.id}" aria-expanded="false">Лоток <span aria-hidden="true">↑</span></button>
+      <button type="button" class="foldout-insert-tab" aria-controls="foldout-insert-${article.id}" aria-expanded="false">${foldout('insertTab','Лоток')} <span aria-hidden="true">↑</span></button>
     </aside>` : ''}`;
     paper.append(lower);
     const rail = lower.querySelector('.foldout-insert');
@@ -132,14 +131,13 @@
     return { lower, setInsertOpen, get insertOpen() { return insertOpen; } };
   }
 
-  function minimap(id, showMap, translate = false) {
+  function minimap(id, showMap) {
     const data = window.NOMAD_PLANT_RANGES;
     const layers = data?.species[id]?.layers;
     const land = window.NOMAD_WORLD_LAND;
-    if (!layers || !land) return '';
+    if (!layers || !land) return showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} ↗</button>` : '';
 
-    const layerLabels = translate ? { native: t('map.nativeRange'), introduced: t('map.introducedRange') }
-      : { native: 'Естественный ареал', introduced: 'Заносное распространение' };
+    const layerLabels = { native: ui('nativeRange'), introduced: ui('introducedRange') };
     const present = Object.entries(layerLabels).filter(([kind]) => layers[kind]?.length);
     if (!present.length) return '';
 
@@ -149,11 +147,11 @@
     }).join('');
     const legend = present.map(([kind, label]) => `<span><i class="table-paper-${kind}" aria-hidden="true"></i>${label}</span>`).join('');
     return `<figure class="table-paper-map">
-      <svg viewBox="-185 -85 370 153" role="img" aria-label="${translate ? t('map.title') : 'Ареал по ботаническим районам'}">
+      <svg viewBox="-185 -85 370 153" role="img" aria-label="${ui('botanicalRangeDescription')}">
         <path class="table-paper-land" d="${escape(land)}"/>
         ${areas}
       </svg>
-      <figcaption>${legend}${showMap ? `<button type="button" data-paper-control="map" data-paper-map>${translate ? t('reader.onMap') : 'На карте'} <span aria-hidden="true">↗</span></button>` : ''}</figcaption>
+      <figcaption>${legend}${showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} <span aria-hidden="true">↗</span></button>` : ''}</figcaption>
     </figure>`;
   }
 
@@ -165,7 +163,7 @@
       ids.add('sodium-chloride');
     }
     const entries = articles.filter(entry => ids.has(entry.id));
-    const label = 'Связанные статьи';
+    const label = ui('relatedArticles');
     return entries.length ? `<section class="reader-section table-paper-relatives"><h3>${label}</h3>
       <ul>${entries.map(entry => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
   }
@@ -194,10 +192,37 @@
     return content;
   }
 
+  function plantHeight(article) {
+    if (article.type !== 'resource') return '';
+    const facts = window.NOMAD_TABLE_PLANT_MODELS?.[article.id]?.facts;
+    if (!facts) return '';
+    const primary = locale.current().primary;
+    const number = new Intl.NumberFormat(primary);
+    const usedSources = new Set();
+    const measurements = facts.measurements.map(item => {
+      item.sourceIds.forEach(id => usedSources.add(id));
+      const label = ui({stem_length:'shootLength', supported_climbing_height:'heightWithSupport'}[item.kind] ?? 'height');
+      const range = Number.isFinite(item.min);
+      const limit = ui(item.form === 'exceptional_upper' ? 'exceptionalHeight' : 'upTo');
+      const context = item.context?.[primary] ?? heightContext(article.id,item.id);
+      if (item.form === 'can_reach_or_exceed' && context) return `<p><strong>${label}</strong> · ${escape(context)}</p>`;
+      const value = range ? `${number.format(item.min)}–${number.format(item.max)}` : `${limit} ${number.format(item.value)}`;
+      return `<p><strong>${label}</strong> · ${item.approximate ? '≈ ' : ''}${value}&nbsp;${ui('heightUnit')}${context ? `<br><span class="sheet-height-note">${escape(context)}</span>` : ''}</p>`;
+    });
+    const sources = facts.sources.filter(source => usedSources.has(source.id) && /^https:\/\//i.test(source.url))
+      .map(source => `<a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">${escape(source.title.split(',')[0])}</a>`).join(' · ');
+    return `<div class="sheet-height-facts" lang="${primary}">
+      ${measurements.join('')}
+      ${sources ? `<p class="sheet-height-source">${ui('sources')} · ${sources}</p>` : ''}
+    </div>`;
+  }
+
   function coconutIntroduction(article, level, showMap) {
     const content = document.createElement('article');
     content.className = 'reader-spread';
     content.lang = locale.current().primary;
+    const height = plantHeight(article);
+    const cover = `<img src="../../${escape(article.images[0])}" alt="" decoding="async">`;
     content.innerHTML = `<header class="reader-heading">
       <p class="reader-category">${t('category.plant')} · ${t('reader.level', {number:0})}</p>
       <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(level.heading)}</h2>
@@ -205,9 +230,9 @@
       </header>
       <div class="sheet-reading-clip"><div class="sheet-reading reader-copy" tabindex="0" aria-label="${t('reader.reading')}">
         <div class="sheet-overview"><p class="reader-summary">${escape(level.summary)}</p>
-        <img src="../../${escape(article.images[0])}" alt="" decoding="async"></div>
+        ${height ? `<div>${height}${cover}</div>` : cover}</div>
         <ul>${level.facts.map(fact => `<li>${escape(fact)}</li>`).join('')}</ul>
-        ${minimap(article.id, showMap, true)}
+        ${minimap(article.id, showMap)}
       </div></div>`;
     return content;
   }
@@ -217,17 +242,17 @@
     const summary = content.querySelector('.reader-summary');
     const copy = content.querySelector('.reader-copy');
     const chooser = content.querySelector('.plant-depth-choice');
-    const range = content.querySelector('.table-paper-map');
+    const range = content.querySelector('.table-paper-map, [data-paper-map]');
     const related = [...copy.querySelectorAll(':scope > .table-paper-relatives, :scope > .reader-sources')];
     const readingClip = document.createElement('div');
     readingClip.className = 'sheet-reading-clip';
     const reading = document.createElement('div');
     reading.className = 'sheet-reading';
     reading.tabIndex = 0;
-    reading.setAttribute('aria-label', 'Содержимое листа');
+    reading.setAttribute('aria-label', ui('sheetContent'));
     const navigation = document.createElement('nav');
     navigation.className = 'sheet-navigation';
-    navigation.setAttribute('aria-label', 'Разделы листа');
+    navigation.setAttribute('aria-label', ui('sheetSections'));
     const sections = new Map();
     function switchTo(id) {
       for (const [key, {panel, button}] of sections) {
@@ -259,28 +284,34 @@
     if (levelLabel) introduction.append(levelLabel);
     if (summary) introduction.append(summary);
     overview.append(introduction);
+    const height = plantHeight(article);
+    const illustration = height ? document.createElement('div') : overview;
+    if (height) {
+      illustration.innerHTML = height;
+      overview.append(illustration);
+    }
     if (article.images?.[0]) {
       const image = document.createElement('img');
       image.src = new URL(article.images[0], new URL('../../', location.href)).href;
-      image.alt = `Иллюстрация · ${article.title}`;
+      image.alt = article.imageAlt || ui('illustrationLabel', {title:article.title});
       image.decoding = 'async';
-      overview.append(image);
+      illustration.append(image);
     }
-    register('overview', 'Обзор', [overview]);
+    register('overview', ui('overview'), [overview]);
     if (range && !range.closest('[data-depth-level]')) related.unshift(range);
-    if (related.length) register('links', 'Связи', related);
-    const details = register('details', article.type === 'technology' ? 'Процесс' : 'Детали', [...copy.children]);
+    if (related.length) register('links', ui('connections'), related);
+    const details = register('details', ui(article.type === 'technology' ? 'process' : 'details'), [...copy.children]);
     if (sections.has('links')) navigation.append(sections.get('links').button);
 
     if (chooser) {
       const select = document.createElement('select');
-      select.setAttribute('aria-label', 'Глубина статьи');
+      select.setAttribute('aria-label', ui('depth'));
       select.dataset.depthSelect = '';
       select.dataset.boardInteractive = '';
       for (const input of chooser.querySelectorAll('input[type="radio"]')) {
         const number = input.value;
         const name = input.nextElementSibling.textContent.trim().slice(number.length).trim();
-        select.add(new Option(`Уровень ${number} · ${name}`, number, input.defaultChecked, input.checked));
+        select.add(new Option(ui('level', {number,name}), number, input.defaultChecked, input.checked));
       }
       chooser.replaceChildren(select);
       toolbar.prepend(chooser);
@@ -301,11 +332,11 @@
   function plantBranch(article, articles, canOpen) {
     const chosen = article.taxonomy;
     const species = articles.filter((entry) => entry.type === 'resource' && entry.taxonomy?.order === chosen.order);
-    const ranks = Object.entries(labels).filter(([rank]) => chosen[rank]).map(([rank, label]) => {
+    const ranks = ['order','family','genus'].filter(rank => chosen[rank]).map(rank => {
       const count = species.filter((entry) => entry.taxonomy[rank] === chosen[rank]).length;
       return `<li class="table-paper-rank" data-rank="${rank}">
-        <span class="table-paper-rank-name">${label}</span><strong lang="la">${escape(chosen[rank])}</strong>
-        <span class="table-paper-rank-count" aria-label="Видов в коллекции: ${count}">${count}</span>
+        <span class="table-paper-rank-name">${ui(`taxon.${rank}`)}</span><strong lang="la">${escape(chosen[rank])}</strong>
+        <span class="table-paper-rank-count" aria-label="${ui('speciesInCollection', {count})}">${count}</span>
       </li>`;
     }).join('');
 
@@ -316,21 +347,21 @@
       <ul>${entries.map((entry) => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
 
     return `<header class="table-paper-branch-heading">
-      <h2 id="table-branch-heading-${escape(article.id)}" data-paper-heading tabindex="-1">Ветвь растений</h2>
-      <p>${escape(article.title)}</p>
+      <h2 id="table-branch-heading-${escape(article.id)}" data-paper-heading tabindex="-1">${ui('plantBranch')}</h2>
+      <p>${escape(locale.name(article)?.name ?? article.title)}</p>
     </header>
-    <ol class="table-paper-branch" aria-label="От порядка к виду">
+    <ol class="table-paper-branch" aria-label="${ui('orderToSpecies')}">
       ${ranks}
       <li class="table-paper-rank table-paper-picked" data-rank="species">
-        <span class="table-paper-rank-name">Выбранный вид</span>${speciesLabel(article, canOpen)}
+        <span class="table-paper-rank-name">${ui('selectedSpecies')}</span>${speciesLabel(article, canOpen)}
       </li>
     </ol>
-    ${relatives(genus, 'Виды того же рода')}
-    ${relatives(otherGenera, 'Другие роды семейства')}`;
+    ${relatives(genus, ui('sameGenus'))}
+    ${relatives(otherGenera, ui('otherGenera'))}`;
   }
 
   function speciesLabel(article, canOpen) {
-    const name = escape(article.title);
+    const name = escape(locale.name(article)?.name ?? article.title);
     const latin = escape(article.taxonomy?.species || article.scientific);
     const label = `<strong>${name}</strong>${latin ? `<i lang="la">${latin}</i>` : ''}`;
     return canOpen ? `<button type="button" data-paper-control="article-${escape(article.id)}" data-paper-article="${escape(article.id)}">${label}</button>` : `<span>${label}</span>`;
@@ -346,38 +377,57 @@
     return { x, y, width: element.offsetWidth, height: element.offsetHeight };
   }
 
-  function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, articles = window.NOMAD_CONTENT?.articles ?? [],
+  function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, elevation:savedElevation, elevationAt,
+    articles = window.NOMAD_CONTENT?.articles ?? [],
+    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
 
     const branch = mode === 'tree';
     const primary = locale.current().primary;
-    const coconut = !branch && article.id === 'coconut' && window.NomadCoconutLevel0[primary];
-    const fallback = !coconut && primary !== 'ru';
+    const original = article;
+    article = localized(article);
+    const coconut = !branch && article.id === 'coconut' && coconutText('overview', primary);
+    const fallback = !branch && contentLanguage(article) !== primary;
     const sodiumChloride = !branch && article.id === 'sodium-chloride';
     const stackBranch = branch && compact;
     const foldout = hasFoldout(article, mode);
+    const maize = !branch && article.id === 'maize' && growthModule ? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle)) : null;
+    let sectionSet;
+    if (!branch && growthModule) {
+      try {
+        sectionSet = growthModule.articleGrowthSections(original, primary, {
+          languageData:window.NOMAD_ARTICLE_LANGUAGES,
+          maizeForLocale:language => maize && language === contentLanguage(article) ? growthModule.maizeFromReader(maize) : null,
+        });
+      } catch (error) { console.warn('Article continuation unavailable', original.id, error); }
+    }
+    // Specialist roots keep their interactive controls and tables.
+    const growthRoot = sectionSet && !foldout && !sodiumChloride && !maize;
+    const hinged = !growthRoot && hasHinge(article, mode);
     const size = dimensions(article, mode);
     const width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
     const top = sheetPosition?.y ?? (below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight);
     const left = sheetPosition?.x ?? (below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13));
+    const elevation = Number.isFinite(savedElevation) && savedElevation >= stockElevation ? savedElevation
+      : stockElevation + (elevationAt?.({x:left,y:top,width,height:branch ? 515 : size.height}) ?? 0);
     const anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
     const paper = document.createElement('section');
     paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}${foldout ? ' table-paper--foldout' : ''}`;
+    paper.classList.toggle('table-paper--growth-root',Boolean(growthRoot));
     paper.dataset.paperCard = article.id;
+    paper.toggleAttribute('data-hinged',hinged);
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
     paper.style.setProperty('--paper-elevation', `${elevation}px`);
     paper.innerHTML = `<div class="table-paper-surface">
       <div class="table-paper-toolbar">
         <button type="button" data-paper-control="close" data-paper-close aria-label="${t('reader.close')}"><span aria-hidden="true">←</span> ${t('reader.fold')}</button>
-        ${foldout ? `<button type="button" class="foldout-toggle" data-foldout-lower-toggle aria-expanded="true" aria-controls="foldout-lower-${article.id}">${leafLabels[primary].title} <span aria-hidden="true">↑</span></button>` : ''}
-        ${branch ? '' : sodiumChloride
-          ? '<a data-paper-control="reference" href="../../chemistry/index.html#sodium-chloride">Чтение и печать <span aria-hidden="true">↗</span></a>'
-          : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}"${primary !== 'ru' && foldout ? ` aria-label="${t('reader.russianReference')}"` : ''}>${t(primary === 'ru' || foldout ? 'reader.reference' : 'reader.russianReference')} <span aria-hidden="true">↗</span></a>`}
+        ${foldout ? `<button type="button" class="foldout-toggle" data-foldout-lower-toggle aria-expanded="true" aria-controls="foldout-lower-${article.id}">${ui('lowerLeaf')} <span aria-hidden="true">↑</span></button>` : ''}
+        ${branch ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(sodiumChloride || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
       </div>
-      <div class="table-paper-content"${fallback ? ' lang="ru"' : ''}></div>
+      <div class="table-paper-content" lang="${branch ? primary : contentLanguage(article)}"></div>
     </div>`;
     const content = paper.querySelector('.table-paper-content');
     let fallbackNotice;
@@ -400,19 +450,31 @@
       paper.style.setProperty('--foldout-half', `${foldoutHalf}px`);
       spread = assembleFoldout(paper, article, () => onInsertChange?.());
       if (fallbackNotice) paper.querySelector('.foldout-heading').append(fallbackNotice);
-      lowerToggle.setAttribute('aria-label',leafLabels[primary].fold);
+      lowerToggle.setAttribute('aria-label',ui('foldLowerLeaf'));
       lowerToggle.addEventListener('click',() => setLowerOpen(!lowerOpen));
       if (onShowPonds) paper.querySelector('[data-foldout-ponds]').addEventListener('click', event => {
         if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         event.preventDefault();
         onShowPonds();
       });
+    } else if (growthRoot) {
+      const overview = sectionSet.sections[0];
+      const image = article.images?.[0];
+      content.lang = sectionSet.locale;
+      content.innerHTML = `<header class="reader-heading">
+        <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal'}[article.type]))}</p>
+        <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
+        ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
+        </header><div class="growth-root-intro"><div>${overview.paragraphs.map(text => `<p class="reader-summary">${escape(text)}</p>`).join('')}</div>
+        <div>${image ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : ''}
+        ${minimap(article.id,Boolean(onShowMap))}</div></div>
+        ${plantHeight(article)}`;
     } else if (coconut && primary !== 'ru') {
-      paper.style.setProperty('--sheet-height', `${articleHeight}px`);
+      paper.style.setProperty('--sheet-height', `${size.height}px`);
       content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));
     } else if (branch) content.innerHTML = plantBranch(article, articles, Boolean(onOpenArticle));
     else {
-      paper.style.setProperty('--sheet-height', `${articleHeight}px`);
+      paper.style.setProperty('--sheet-height', `${size.height}px`);
       if (sodiumChloride) {
         nacl = window.NomadNaclSheet.create({article, onTechnology: () => onOpenArticle?.('sea-salt'), onPeriodic:onShowPeriodic,
           onLift(active) {
@@ -424,7 +486,7 @@
         nacl.element.querySelector('h2').id = `table-paper-heading-${article.id}`;
         content.append(nacl.element);
       } else {
-        const reader = read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
+        const reader = maize ?? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
         if (coconut) {
         const intro = reader.querySelector('.reader-summary');
         intro.textContent = coconut.summary;
@@ -447,17 +509,37 @@
     let controls = [];
     let progress = 1;
     let snapshot;
+    let growth;
     const controlNodes = [...paper.querySelectorAll('[data-paper-control]')];
     const currentHeight = () => foldout && !lowerOpen ? foldoutHalf : height;
     const sheetBounds = () => ({ x: left, y: top, width, height: currentHeight() });
     const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : currentHeight() });
+    function mountGrowth() {
+      const root = {...sheetBounds(),elevation};
+      const position = growth?.position;
+      growth?.dispose();
+      try {
+        growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
+          frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
+          card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
+          occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
+          onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor});
+        growth?.setRootReady(progress >= .999);
+        growth?.setWebGL(paper.classList.contains('has-webgl-paper'));
+        if (position && progress >= .999) growth?.restore(position);
+      } catch (error) { growth = undefined; console.warn('Could not arrange article continuation',original.id,error); }
+    }
     const lowerReveal = () => lowerProgress * Math.max(0, (progress - .35) / .65);
     function foldoutFootprints() {
       const upper = Math.min(1, progress / .55);
       const lower = lowerReveal();
       const sheets = [];
       if (upper > .001) sheets.push({x:left, y:top, width:width * upper, height:foldoutHalf, elevation});
-      if (lower > .94) sheets.push({x:left, y:top + foldoutHalf, width, height:foldoutHalf * Math.cos((1 - lower) * Math.PI / 2), elevation});
+      if (lower > .001) {
+        const angle = (1 - lower) * Math.PI / 2;
+        sheets.push({x:left, y:top + foldoutHalf, width:width * upper,
+          height:foldoutHalf * Math.cos(angle), elevation, slopeY:Math.tan(angle)});
+      }
       return sheets;
     }
 
@@ -469,7 +551,9 @@
         lattice = { ...diagram, x: left + diagram.x, y: top + diagram.y, elevation };
       }
       return snapshot = { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
-        anchor, progress, controls, elevation, lattice, foldout, footprints: foldout ? foldoutFootprints() : undefined };
+        anchor, progress, controls, elevation, lattice, paint, hinged,
+        foldout: foldout ? {height:foldoutHalf, upper:Math.min(1, progress / .55), lower:lowerReveal()} : undefined,
+        footprints: foldout ? foldoutFootprints() : undefined };
     }
 
     function refreshLattice() {
@@ -501,7 +585,7 @@
       if (!spread || lowerOpen === Boolean(value)) return;
       lowerOpen = Boolean(value);
       lowerToggle.setAttribute('aria-expanded', String(lowerOpen));
-      lowerToggle.setAttribute('aria-label',leafLabels[primary][lowerOpen ? 'fold' : 'unfold']);
+      lowerToggle.setAttribute('aria-label',ui(lowerOpen ? 'foldLowerLeaf' : 'unfoldLowerLeaf'));
       lowerToggle.querySelector('span').textContent = lowerOpen ? '↑' : '↓';
       spread.lower.inert = true;
       if (lowerFrame) cancelAnimationFrame(lowerFrame);
@@ -509,7 +593,7 @@
       const apply = amount => {
         lowerProgress = amount;
         snapshot = undefined;
-        paintFoldout();
+        if (!paper.classList.contains('has-webgl-paper')) paint();
         onLayout?.(layout());
       };
       const target = Number(lowerOpen);
@@ -531,6 +615,15 @@
     function setProgress(value) {
       progress = Math.max(0, Math.min(1, value));
       snapshot = undefined;
+      if (progress < .999) growth?.setControlsReady(false);
+      else {
+        growth?.setRootReady(true);
+        growth?.setControlsReady(true);
+      }
+      if (!paper.classList.contains('has-webgl-paper')) paint();
+    }
+
+    function paint() {
       paper.style.setProperty('--paper-progress', String(progress));
       const reveal = Math.max(0, (progress - .78) / .22);
       paper.style.setProperty('--paper-ink-opacity', String(reveal * reveal * (3 - 2 * reveal)));
@@ -539,7 +632,9 @@
     }
 
     function setWebGL(enabled) {
-      paper.classList.toggle('has-webgl-paper', Boolean(enabled && !foldout));
+      paper.classList.toggle('has-webgl-paper', enabled);
+      growth?.setWebGL(enabled);
+      if (!enabled) paint();
     }
 
     function setLatticeAvailable(enabled) {
@@ -553,20 +648,24 @@
 
     const observer = typeof ResizeObserver === 'function' && new ResizeObserver(() => {
       if (!paper.isConnected) { observer.disconnect(); return; }
+      const previousHeight = height;
       onLayout?.(measure());
+      if (growth && previousHeight !== height && !growth.snapshots().length && progress >= .999) mountGrowth();
     });
     observer?.observe?.(paper);
     if (onFocus) paper.addEventListener('focusin', event => {
       const target = event.target.closest('a, button');
       if (!target?.matches(':focus-visible')) return;
       const rect = localBox(target, paper);
-      onFocus({ ...rect, x: left + rect.x, y: top + rect.y });
+      onFocus({ ...rect, x: left + rect.x, y: top + rect.y, elevation });
     });
     measure();
+    if (sectionSet) mountGrowth();
 
     function dispose() {
       if (lowerFrame) cancelAnimationFrame(lowerFrame);
       observer?.disconnect?.();
+      growth?.dispose();
       paper.remove();
     }
 
@@ -584,9 +683,93 @@
       setInsertOpen(value, notify) { spread?.setInsertOpen(value, notify); },
       get lowerOpen() { return foldout ? lowerOpen : undefined; },
       setLowerOpen,
+      get growth() { return growth; },
       measure, layout, setProgress, setWebGL, setLatticeAvailable, dispose,
     };
   }
 
-  window.NomadTablePapers = { open, dimensions };
+  function mountGestureHelp(paper, anchor, { bookLeft, obstacles, onLayout, onFocus }) {
+    const closeButton = paper.querySelector('[data-paper-control="close"]');
+    let progress = 0;
+    let bounds;
+    let controls;
+    let snapshot;
+
+    function paint() {
+      paper.style.setProperty('--paper-progress', String(progress));
+      const reveal = Math.max(0, (progress - .78) / .22);
+      paper.style.setProperty('--paper-ink-opacity', String(reveal * reveal * (3 - 2 * reveal)));
+      paper.dataset.unfolding = String(progress < .999);
+    }
+
+    function measure(reposition = false) {
+      const width = paper.offsetWidth;
+      const height = paper.offsetHeight;
+      if (!width || !height) return;
+      const y = anchor.y + anchor.height + 24;
+      let x = Math.min(anchor.x + (anchor.width - width) / 2, bookLeft - width - 26);
+      if (reposition || width !== bounds?.width || height !== bounds?.height) {
+        const row = obstacles().filter(box => box.top < y + height + 14 && box.bottom > y - 14);
+        row.sort((a, b) => b.right - a.right);
+        for (const box of row) {
+          if (x < box.right + 14 && x + width > box.left - 14) x = box.left - width - 14;
+        }
+      } else x = bounds.x;
+      const box = localBox(closeButton, paper);
+      const previous = controls?.[0];
+      if (x === bounds?.x && width === bounds.width && height === bounds.height &&
+          Object.keys(box).every(key => box[key] === previous?.[key])) return;
+      paper.style.left = x + 'px';
+      paper.style.top = y + 'px';
+      bounds = { x, y, width, height };
+      controls = [{ key: 'close', ...box }];
+      snapshot = undefined;
+    }
+
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (paper.hidden) return;
+        const previous = bounds;
+        measure();
+        if (previous !== bounds) onLayout();
+      }).observe(paper);
+    }
+    paper.addEventListener('focusin', event => {
+      const target = event.target.closest('a, button');
+      if (!target?.matches(':focus-visible')) return;
+      const box = localBox(target, paper);
+      onFocus({ ...box, x: bounds.x + box.x, y: bounds.y + box.y, elevation: stockElevation });
+    });
+
+    return {
+      element: paper,
+      mode: 'help',
+      show() {
+        paper.hidden = false;
+        paper.inert = false;
+        measure(true);
+        paint();
+      },
+      layout() {
+        snapshot ??= { id: 'table-gestures', mode: 'help', compact: false, sheetBounds: bounds,
+          elevation: stockElevation, progress, controls, paint };
+        return snapshot;
+      },
+      setProgress(value) {
+        progress = value;
+        snapshot = undefined;
+        if (!paper.classList.contains('has-webgl-paper')) paint();
+      },
+      setWebGL(enabled) {
+        paper.classList.toggle('has-webgl-paper', enabled);
+        if (!enabled) paint();
+      },
+      dispose() {
+        paper.hidden = true;
+        paper.inert = true;
+      },
+    };
+  }
+
+  window.NomadTablePapers = { open, dimensions, mountGestureHelp };
 })();

@@ -1,0 +1,31 @@
+#table-viewport { -webkit-touch-callout: none; user-select: none; }
+#table-viewport .table-paper {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.world-object-ring {
+  position: absolute; width: 50px; height: 50px; border-radius: 50%;
+  background: conic-gradient(#413c2c var(--hold, 0%), #f5e9cfab 0);
+  box-shadow: 0 0 3px #291e17b0; mask: radial-gradient(transparent 58%, #000 62%);
+  pointer-events: none;
+}
+.world-object-actions:not([hidden]) {
+  display: flex; gap: 3px; position: absolute; white-space: nowrap;
+  background: #f4e6c9; border: 1px solid #927451; border-radius: 5px;
+  box-shadow: 0 2px 3px #3d2c1d61; padding: 5px;
+}
+.world-object-actions button {
+  padding: 5px 7px; min-height: 42px; border: 0; border-radius: 3px;
+  background: #e5d4af; color: #3c3429; font: 600 15px/1.2 system-ui;
+}
+.world-object-dock:not([hidden]) {
+  display: flex; justify-content: center; align-items: center; flex-wrap: wrap;
+  gap: 4px; padding: 4px 8px;
+}
+.world-object-dock select {
+  min-width: 0; max-width: 100%; min-height: 36px; color: inherit;
+  background: #f1e7cf; border: 1px solid #a08d6a; border-radius: 5px;
+}
+.world-object-dock[data-object-mode=''] select { font-size: .78rem; }
+.world-object-dock button { min-height: 42px; }

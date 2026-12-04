@@ -1,0 +1,68 @@
+'use strict';
+
+(() => {
+  const storageKey = 'nomad101.table.plantings.v1';
+  const idPattern = /^[a-z0-9-]{1,80}$/;
+  const smallest = 304 * .045;
+  const tallest = 304 / (3 * 1.1);
+
+  function random(id, channel) {
+    let seed = 2166136261;
+    for (const character of `${channel}/${id}`) seed = Math.imul(seed ^ character.charCodeAt(0), 16777619);
+    seed ^= seed >>> 16;
+    seed = Math.imul(seed, 0x7feb352d);
+    seed ^= seed >>> 15;
+    return (seed >>> 0) / 4294967296;
+  }
+
+  function create(species, saved, save) {
+    const baseHeight = id => {
+      const meters = Math.min(25, species[id]?.scaleMeters ?? 0);
+      return smallest + (tallest - smallest) * Math.log1p(meters / 2) / Math.log1p(25 / 2);
+    };
+    const ids = new Set();
+    const plants = [];
+    function valid(record) {
+      return record && typeof record.id === 'string' && idPattern.test(record.id) && !ids.has(record.id)
+        && Object.hasOwn(species, record.cardId) && ['table','wood'].includes(record.surfaceId)
+        && Number.isFinite(record.x) && Number.isFinite(record.y);
+    }
+
+    function add(record) {
+      if (!valid(record)) return false;
+      const {id,cardId,surfaceId,x,y,yaw} = record;
+      plants.push({id,cardId,surfaceId,x,y,...(Number.isFinite(yaw) ? {yaw} : {})});
+      ids.add(id);
+      return true;
+    }
+    if (saved?.version === 1 && Array.isArray(saved.plants)) for (const record of saved.plants) add(record);
+
+    function createId() {
+      const bytes = crypto.getRandomValues(new Uint32Array(3));
+      return `plant-${Array.from(bytes, number => number.toString(36)).join('-')}`;
+    }
+
+    function pose(record, wood) {
+      const base = record.surfaceId === 'table' ? {x:0,y:0,elevation:0} : wood;
+      if (!base) return undefined;
+      return {id:record.id, cardId:record.cardId, surfaceId:record.surfaceId, x:base.x + record.x, y:base.y + record.y, z:base.elevation,
+        yaw:Number.isFinite(record.yaw) ? record.yaw : 360 * random(record.id,'yaw'), height:baseHeight(record.cardId) * (.9 + .2 * random(record.id,'height'))};
+    }
+
+    function commit(record) {
+      if (!add(record)) return undefined;
+      return {saved:save({version:1,plants})};
+    }
+
+    function move({id,surfaceId,x,y,yaw}) {
+      const plant = plants.find(item => item.id === id);
+      if (!plant || !['table','wood'].includes(surfaceId) || ![x,y,yaw].every(Number.isFinite)) return undefined;
+      Object.assign(plant,{surfaceId,x,y,yaw:(yaw % 360 + 360) % 360});
+      return {saved:save({version:1,plants})};
+    }
+
+    return {createId, pose, baseHeight, commit, move, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
+  }
+
+  window.NomadTablePlanting = {create, storageKey};
+})();

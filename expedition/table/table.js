@@ -7,7 +7,8 @@
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const locale = window.NomadLocale;
   const t = locale.t;
-  const categoryKeys = { resource: 'category.plant', bird: 'category.bird', technology: 'category.technology', substance: 'category.substances' };
+  const categoryKeys = { resource: 'category.plant', bird: 'category.bird', animal:'category.animal',
+    technology: 'category.technology', substance: 'category.substances' };
   const labelFor = type => t(categoryKeys[type]);
   const sodiumChloride = 'sodium-chloride';
   const displayTitle = article => locale.name(article)?.name ?? article.title;
@@ -18,6 +19,9 @@
   const byId = new Map(articles.map(article => [article.id, article]));
   const viewport = $('#table-viewport');
   const world = $('#table-world');
+  const art = window.NomadCardPrint?.cardArtBounds;
+  if (art) world.style.setProperty('--card-art-inset', [art.y, 1 - art.x - art.width, 1 - art.y - art.height, art.x]
+    .map(edge => `${edge * 100}%`).join(' '));
   const light = window.NomadTableLight;
   light.applyPaperDirection(world);
   const ground = $('.board-ground');
@@ -30,15 +34,41 @@
   const tabs = $('#table-tabs');
   const journalSlider = $('[data-journal-slider]');
   const toolbox = $('#table-toolbox');
+  const plantContext = $('[data-plant-context]');
   const catalog = $('#table-catalog');
   const catalogGroup = $('#catalog-group');
+  if (articles.some(article => article.type === 'animal')) {
+    const option = $('#catalog-filter option[value="animal"]');
+    option.hidden = option.disabled = false;
+  }
   const collectionGroups = new Map(window.NOMAD_CONTENT.groups.map(group => [group.id, group]));
   const gestureHelp = $('#gesture-details');
+  const gestureHelpButton = $('[data-gesture-help]');
+  let gesturePaper;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const mapRect = window.NomadMapLayout;
-  const mapStation = { ...mapRect, y:mapRect.y - 145, height:mapRect.height + 360 };
+  const mapPose = window.NomadTableMapPose.create(mapRect);
+  let mapPacked = false;
+  let mapChanging = false;
+  let mapEdit;
+  const getMapPose = () => mapEdit?.preview ?? mapPose.pose;
+  const mapFoot = (folded = mapPacked) => tableRenderer?.mapSurface(folded) ?? mapRect;
+  const mapSurface = (folded = mapPacked, pose = getMapPose()) => mapPose.support(mapFoot(folded), pose);
+  function mapStation() {
+    const footprint = mapFoot();
+    const frame = mapPacked ? {...footprint, width:footprint.width + 125} : footprint;
+    const {x,y,width,height} = mapPose.bounds(frame,getMapPose());
+    return {x, y:y-145, width, height:height+360};
+  }
   const periodicRect = {x:1440, y:1290, width:1620, height:920, bottom:.10, elevation:7.10, angle:-3};
-  const periodicStation = {x:1384, y:periodicRect.y - 60, width:1996, height:1040};
+  const periodicPose = window.NomadTableStationPose.station('periodic', periodicRect);
+  const periodicId = 'periodic-station';
+  const periodicCenter = window.NomadTableStationPose.center(periodicRect);
+  const periodicFrame = {x:1384,y:periodicRect.y-60,width:1996,height:1040};
+  let periodicDisplayPose = periodicPose.pose;
+  const periodicSurface = () => periodicPose.support(periodicRect,periodicDisplayPose);
+  const periodicBounds = () => periodicPose.bounds(periodicRect,periodicDisplayPose);
+  const periodicStation = () => periodicPose.bounds(periodicFrame,periodicDisplayPose);
   const originalDesk = { x: -535, y: -278, width: 1077, height: 544 };
   const phoneDesk = { x: -301, y: -212, width: 545, height: 440 };
   const contactsDemo = new URLSearchParams(location.search).get('layout') === 'contacts';
@@ -47,8 +77,18 @@
   const cards = [];
   const nodes = new Map();
   const pointers = new Map();
+  let nativePaperPointer;
   const positionKey = contactsDemo ? 'nomad101.table.positions.contacts.v1' : 'nomad101.table.positions.v1';
   const bookOrigin = {x: -640, y: 460};
+  const bookLayout = window.NomadCollectionBookLayout;
+  const bookStationId = 'collection-station';
+  const bookPose = window.NomadTableStationPose.station('book',bookOrigin);
+  const bookCover = {...bookLayout.closedBounds(bookOrigin),elevation:33.04*bookLayout.scale};
+  const bookCentre = window.NomadTableStationPose.center(bookCover);
+  const bookMotionFootprint = bookLayout.motionFootprint(bookOrigin);
+  let bookDisplayPose = bookPose.pose;
+  const bookMotionBounds = () => bookPose.bounds(bookMotionFootprint,bookDisplayPose);
+  const packageLabel = window.NomadBuildLabel.mount(world,$('#table-settings'),bookOrigin);
   const bookSlots = window.NomadCollectionBookLayout.slotCount;
   const placements = window.NomadCollectionPlacements.create({
     positionKey, ids:byId.keys(), slotCount:Math.ceil(articles.length / bookSlots) * bookSlots,
@@ -63,6 +103,7 @@
   const surfacePoint = window.NomadTableSurface.cardSurfacePoint;
   const cardRest = window.NomadCardRest;
   const readyMeshes = new Set();
+  const flatPrints = new WeakMap();
   const fullArtwork = new Map();
   const requestedArtwork = new Set();
   const retryArtworkAfter = new Map();
@@ -97,7 +138,8 @@
     mine: 'M5 3h14v18l-7-4-7 4z',
     article: 'M5 3h14v18H5zM8 8h8m-8 4h8m-8 4h5',
     tree: 'M12 21V10m0 5c-5 0-8-3-8-7 5 0 8 2 8 7m0-4c0-5 3-8 8-8 0 5-3 8-8 8',
-    align: 'M3 18h18M5 13l14-5M8 5h8m-3-2 3 2-3 2',
+    plant: 'M4 20h16M12 19v-8m0 3C6 14 4 10 4 6c5 0 8 3 8 7m0-2c0-5 3-8 8-8 0 5-3 8-8 8',
+    align: 'M14.6 6.4l1.6 .5m1.7 .55 1.6 .5m1.6 1.15-.5 1.55m-.55 1.7-.5 1.55m-.55 1.7-.5 1.55m-.55 1.7-.46 1.46m-1.28 .23-1.55-.5m-1.7-.55-1.55-.5m-1.7-.55-1.55-.5M6 3h8.5v14.5H6z',
     'camera-grid': 'M4.5 4.5h15v15h-15zM12 4.5v15M4.5 12h15',
     'zoom-in': 'M15.8 15.8 21 21m-3-10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-10.5 0h6m-3-3v6',
     'zoom-out': 'M15.8 15.8 21 21m-3-10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-10.5 0h6',
@@ -116,23 +158,28 @@
     article:{side:'right', row:0},
     branch:{side:'right', row:1},
     map:{side:'right', row:2},
-    align:{side:'right', row:3},
+    align:{side:'left', row:0},
+    plant:{side:'right', row:4},
   };
   const tabWidth = 42;
   const tabHeight = 32;
-  function tabSlot(action) {
+  function tabSlot(action, disabled = false) {
     const {side, row} = tabSlotByAction[action];
-    return {action, side, width:tabWidth, height:tabHeight,
-      x:side === 'right' ? 88 : -88 - tabWidth, y:-110 + row * 38};
+    const width = action === 'align' ? 24 : tabWidth;
+    const height = action === 'align' ? 23 : tabHeight;
+    return {action, side, width, height, disabled,
+      x:side === 'right' ? 88 : -88 - width, y:-110 + row * 38 + (tabHeight-height) / 2};
   }
 
   let selected;
   let openPaper;
-  let webglPaper;
+  let webglPapers = new Set();
   const journals = new Map();
   let journalHandleId;
-  let foldingPaper;
-  let paperFrame = 0;
+  let journalTug;
+  const foldingPapers = new Set();
+  const paperFrames = new Map();
+  let poseSaveTimer;
   let view = 'desk';
   let gesture;
   let handledPointer;
@@ -153,10 +200,17 @@
   let restCache;
   let artworkTimer;
   let artworkInFlight = 0;
+  let flatPrintFrame = 0;
+  let flatPrintInFlight = 0;
   let tabContent = '';
+  let tabPose;
+  let tabOpen = false;
+  let tabTransition;
+  let tabBlocked;
   let flatView = false;
   let touchOrbit = false;
   let hideZoomForPaper = false;
+  let hideZoomForHelp = false;
   let hideZoomForMap = false;
   let hideZoomForBook = false;
   let bookCamera;
@@ -184,7 +238,83 @@
 
   const seen = readStore(progressKey);
   const discovery = readStore(discoveryKey);
+  const plantSpecies = window.NOMAD_TABLE_PLANT_MODELS ?? {};
+  const {create:createPlantings, storageKey:plantingKey} = window.NomadTablePlanting;
+  const plantings = createPlantings(plantSpecies, readStore(plantingKey), state => {
+    try { localStorage.setItem(plantingKey, JSON.stringify(state)); return true; }
+    catch { return false; }
+  });
+  let plantedLayout = plantings.layout(woodRect);
+  let visiblePlantings = plantedLayout;
+  let plantMode;
+  let plantPreview = null;
   const camera = window.NomadTableCamera.create(world, ground, viewport, motion, showZoom);
+  const objectTools = window.NomadWorldObjectTools.create({
+    viewport,world,dock:toolbox,camera,motion,notice,language:() => locale.current().primary,
+    onChange() {
+      if (syncPeriodic() || syncBookPose()) drawCards();
+      else syncPlanting();
+      updateDock();
+    },
+    adapter: {
+      objects:() => [
+        ...(tableRenderer && view === 'desk' ? visiblePlantings : []),
+        ...(periodicVisible || view === 'periodic' ? [periodicObject()] : []),
+        ...(canEditBook() ? [bookObject()] : []),
+      ],
+      title(item) {
+        if (item.id === bookStationId) return t('book.title');
+        if (item.id === periodicId) return $('[data-periodic-board] h2').textContent;
+        return displayTitle(byId.get(item.cardId));
+      },
+      pick(screen) {
+        if (bookAt(screen)) return bookObject();
+        return tableRenderer?.pickPlant(screen) ??
+          (periodicPose.hit(screen,camera,periodicRect,periodicDisplayPose) ? periodicObject() : undefined);
+      },
+      canStart(item) {
+        if (item.id === bookStationId) return bookClear(bookPose.pose,false);
+        return item.id !== periodicId || periodicClear(periodicPose.pose);
+      },
+      valid(item) {
+        if (item.id === bookStationId) return bookClear(bookCandidate(item),true);
+        return item.id !== periodicId || periodicClear(periodicCandidate(item));
+      },
+      grip(screen,item) {
+        const hit = item.id === bookStationId ? bookAt(screen)
+          : item.id === periodicId && periodicPose.hit(screen,camera,periodicRect,periodicDisplayPose);
+        if (!hit) return;
+        const point = camera.toWorld(screen,item.z);
+        return {offset:{x:point.x-item.x,y:point.y-item.y}};
+      },
+      site(screen,item,gesture) {
+        if (item.id === periodicId || item.id === bookStationId) {
+          if (!viewport.contains(document.elementFromPoint(screen.x,screen.y))) return;
+          const point = camera.toWorld(screen,item.z);
+          const target = {...item,x:point.x-(gesture?.offset?.x ?? 0),y:point.y-(gesture?.offset?.y ?? 0)};
+          const free = item.id === bookStationId ? bookClear(bookCandidate(target),true)
+            : periodicClear(periodicCandidate(target));
+          return free ? target : undefined;
+        }
+        const spot = plantSite(screen,item.id);
+        return spot ? plantings.pose({...item,...spot},woodRect) : undefined;
+      },
+      commit(item) {
+        if (item.id === bookStationId) {
+          const candidate = bookCandidate(item);
+          return bookClear(candidate,true) ? bookPose.commit(candidate) : undefined;
+        }
+        if (item.id === periodicId) {
+          const candidate = periodicCandidate(item);
+          return periodicClear(candidate) ? periodicPose.commit(candidate) : undefined;
+        }
+        const base = item.surfaceId === 'wood' ? woodRect : undefined;
+        const result = plantings.move({...item,x:item.x-(base?.x ?? 0),y:item.y-(base?.y ?? 0)});
+        if (result) plantedLayout = plantings.layout(woodRect);
+        return result;
+      },
+    },
+  });
   if (woodRect) {
     const wood = document.createElement('div');
     wood.className = 'table-wood';
@@ -199,13 +329,28 @@
     onAmed: () => navigation.open('amed'),
     onUpdate: () => tableRenderer?.invalidate(),
   });
-  const mapSupport = { ...contactSurface(mapRect, 'map'), walkable: true };
-  const periodicSupport = { ...contactSurface(periodicRect, 'periodic'), walkable:true };
+  const mapObjectActions = $('#map-object-actions');
+  const mapGripProgress = $('#map-grip-progress');
+  const mapWords = {
+    fold:['Сложить карту','Fold map','Lipat peta','Plegar mapa'],
+    unfold:['Разложить карту','Unfold map','Buka peta','Desplegar mapa'],
+    move:['Переместить','Move','Pindahkan','Mover'],
+    rotate:['Повернуть','Rotate','Putar','Girar'],
+    done:['Готово','Done','Selesai','Listo'],
+    cancel:['Отмена','Cancel','Batal','Cancelar'],
+    blocked:['Освободи место для карты.','Clear a space for the map.','Kosongkan ruang untuk peta.','Despeja espacio para el mapa.'],
+    failed:['Не удалось сложить карту.','The map could not be folded.','Peta tidak dapat dilipat.','No se pudo plegar el mapa.'],
+    moveHint:['Выбери место и отпусти. Клавиши со стрелками двигают карту.','Pick a spot and release. Arrow keys move the map.','Pilih tempat lalu lepas. Gunakan tombol panah untuk menggeser peta.','Elige un lugar y suelta. Las flechas mueven el mapa.'],
+    rotateHint:['Проведи вокруг карты. Стрелки поворачивают её.','Trace around the map. Arrow keys turn it.','Geser mengelilingi peta. Gunakan tombol panah untuk memutarnya.','Desliza alrededor del mapa. Las flechas lo giran.'],
+  };
+  const mapText = key => mapWords[key][['ru','en','id','es'].indexOf(locale.current().primary)] ?? mapWords[key][0];
+  const periodicSupport = () => ({ ...contactSurface(periodicSurface(), 'periodic'), walkable:true });
   let activeSpecimen;
-  const periodic = window.NomadPeriodicBoard.create({world, rect:periodicRect, t,
+  const periodic = window.NomadPeriodicBoard.create({world, rect:periodicSurface(), t,
     specimens:window.NomadElementSpecimens.catalog(t), onSpecimen:showElementSpecimen,
+    onSpecimenPose:moveElementSpecimen,
     onBack:() => navigation.go({card:sodiumChloride})});
-  light.applyPaperDirection(periodic.element, periodicRect.angle);
+  light.applyPaperDirection(periodic.element, periodicSurface().angle);
   let periodicVisible = false;
   let periodicData;
   periodic.element.inert = true;
@@ -213,6 +358,7 @@
     periodicVisible = entry.isIntersecting;
     periodic.element.inert = !periodicVisible && view !== 'periodic';
     if (periodicVisible) loadPeriodicFacts();
+    updateDock();
   }, {root:viewport}).observe(periodic.element);
   const mapTools = $('#map-tools');
   const physics = window.NomadTablePhysics.create({ cards, fixed: card => hasOpenJournal(card.id),
@@ -232,15 +378,16 @@
   const amed = new Set(['coconut', 'sea-salt', ...window.NOMAD_CONTENT.groups
     .filter(group => group.id === 'amed' || group.id === 'amed-birds').flatMap(group => group.articleIds)]);
   const navigation = window.NomadTableNavigation.create({captureScene, showScene: showRouteScene, showOverlay: showCatalog});
-  const bookMotionBounds = window.NomadCollectionBookLayout.motionFootprint(bookOrigin);
+  world.addEventListener('collection-book-edition', () => queueMicrotask(() => navigation.persist()));
   let lastBookProgress = 0;
   let bookSlide;
+  let bookInsertion;
   let bookSweep;
   const collectionBook = window.NomadCollectionBookController.create({
-    world, dock:toolbox, origin:bookOrigin, entries:articles.length, placements,
+    world, dock:toolbox, origin:bookOrigin, entries:articles.length, placements, station:bookPose,
     unproject:(point, z) => camera.toWorld(point, z),
     articleFor:id => byId.get(id), thumb, titleFor:displayTitle,
-    levelFor:id => ['learned','verified'].includes(seen[id]) ? 1 : 0, t,
+    printFor:cardPrintData, t,
     onToggle:toggleCollectionBook,
     onPocketPointerDown:beginBookExtract,
     place:slot => selected && parkCard(selected, slot, 'accessible-action'),
@@ -253,6 +400,7 @@
       if (throwFlight || cards.some(card => touchesBookMotion(card))) drawCards();
     },
   });
+  light.applyPaperDirection($('#collection-book'),bookDisplayPose.yaw);
 
   function applyLanguage() {
     savePositions();
@@ -263,6 +411,80 @@
   window.addEventListener('storage', event => { if (event.key === 'nomad101.locale.v1') applyLanguage(); });
 
   function thumb(id) { return `../../assets/thumbs/${id}.jpg`; }
+
+  function cardPrintData(id) {
+    const article = byId.get(id);
+    return {
+      title:displayTitle(article), latin:secondaryName(article), category:article.type, categoryLabel:labelFor(article.type),
+      nameLines:printedNames.get(id).map(({name}) => name),
+      illustration:fullArtwork.get(id) || (article.images?.[0] ? new URL(article.images[0], catalogueRoot).href : thumb(id)),
+      level:['learned', 'verified'].includes(seen[id]) ? 1 : 0,
+    };
+  }
+
+  function presentCardPrint(node, canvas, source) {
+    const face = $('.board-card-face', node);
+    const previous = face.querySelector('canvas');
+    if (previous === (canvas ?? null)) return;
+    previous?.remove();
+    if (!canvas) {
+      delete node.dataset.cardPrint;
+      return;
+    }
+    canvas.setAttribute('aria-hidden', 'true');
+    face.append(canvas);
+    node.dataset.cardPrint = source;
+  }
+
+  function syncMeshPrint(id) {
+    const node = nodes.get(id);
+    const canvas = tableRenderer?.cardPrint(id);
+    if (!node || !canvas || !readyMeshes.has(id)) return;
+    presentCardPrint(node, node.classList.contains('is-on-paper') ? canvas : undefined, 'mesh');
+    flatPrints.delete(node);
+  }
+
+  function scheduleFlatPrints() {
+    if (flatPrintFrame || !window.NomadCardPrint || document.documentElement.dataset.tableStartup === 'pending') return;
+    if (tableRenderer && cards.every(({id}) => readyMeshes.has(id))) return;
+    flatPrintFrame = requestAnimationFrame(refreshFlatPrints);
+  }
+
+  function refreshFlatPrints() {
+    flatPrintFrame = 0;
+    const printScale = camera.pose.zoom >= 1.2 ? 1 : .5;
+    const pending = [];
+    for (const {id,bookPull} of cards) {
+      if (tableRenderer && readyMeshes.has(id)) continue;
+      const node = nodes.get(id);
+      if (bookPull && node.dataset.cardPrint === 'pocket') continue;
+      const rect = node.getBoundingClientRect();
+      const visible = rect.right > 0 && rect.bottom > 0 && rect.left < viewport.clientWidth && rect.top < viewport.clientHeight;
+      if (!visible) {
+        flatPrints.delete(node);
+        presentCardPrint(node, undefined);
+        continue;
+      }
+      const data = cardPrintData(id);
+      const key = [data.illustration, data.level, printScale].join('|');
+      if (flatPrints.get(node) !== key) pending.push({id,node,data,key});
+    }
+    pending.sort((a,b) => Number(b.id === selected?.id) - Number(a.id === selected?.id));
+    for (const {id,node,data,key} of pending.slice(0,Math.max(0,2 - flatPrintInFlight))) {
+      flatPrints.set(node, key);
+      flatPrintInFlight++;
+      window.NomadCardPrint.render({...data, printScale, strongPrint:true}).then(canvas => {
+        if (nodes.get(id) === node && flatPrints.get(node) === key && !(tableRenderer && readyMeshes.has(id))) {
+          presentCardPrint(node, canvas, 'flat');
+        }
+      }).catch(() => {
+        // The name in the neutral paper frame remains readable if painting fails.
+      }).finally(() => {
+        flatPrintInFlight--;
+        scheduleFlatPrints();
+      });
+    }
+  }
 
   function scheduleArtwork() {
     clearTimeout(artworkTimer);
@@ -297,7 +519,6 @@
         await image.decode();
         if (!nodes.has(id)) return;
         fullArtwork.set(id, url);
-        $('.card-illustration img', nodes.get(id)).src = url;
         drawCards();
       }).catch(() => {
         requestedArtwork.delete(id);
@@ -325,6 +546,7 @@
       zoomRange.value = Math.round(1000 * fraction);
       zoomRange.setAttribute('aria-valuetext', text);
       zoomTrack.style.setProperty('--zoom-thumb', `${(1 - fraction) * 100}%`);
+      paperLayer.style.setProperty('--growth-hit',`${clamp(48/zoom,44,160)}px`);
       zoomIn.disabled = fraction >= 1 - 1e-8;
       zoomOut.disabled = fraction <= 1e-8;
     }
@@ -335,6 +557,11 @@
     salt?.place();
     tableRenderer?.invalidate();
     scheduleArtwork();
+    scheduleFlatPrints();
+    if (journals.size) {
+      clearTimeout(poseSaveTimer);
+      poseSaveTimer = setTimeout(() => navigation.persist(), 340);
+    }
   }
 
   function setupZoomRuler() {
@@ -367,7 +594,7 @@
       const controls = handle.getAttribute('aria-controls').split(' ').map(id => document.getElementById(id));
       let collapsed = contactsDemo && key === 'zoom';
       const update = () => {
-        const hidden = mobileControls.matches && (collapsed || (key === 'zoom' && (hideZoomForPaper || hideZoomForMap || hideZoomForBook)));
+        const hidden = mobileControls.matches && (collapsed || (key === 'zoom' && (hideZoomForPaper || hideZoomForMap || hideZoomForBook || hideZoomForHelp)));
         panel.classList.toggle('is-panel-collapsed', hidden);
         handle.setAttribute('aria-expanded', String(!hidden));
         handle.setAttribute('aria-label', t(`table.${hidden ? 'expand' : 'collapse'}${label}`));
@@ -377,7 +604,7 @@
       };
       handle.addEventListener('click', () => {
         collapsed = handle.getAttribute('aria-expanded') === 'true';
-        if (key === 'zoom') hideZoomForPaper = hideZoomForMap = false;
+        if (key === 'zoom') hideZoomForPaper = hideZoomForMap = hideZoomForHelp = false;
         update();
       });
       if (key === 'zoom') syncZoomPanel = update;
@@ -452,7 +679,7 @@
   }
 
   function moveGlassLight(event) {
-    if (!event.isPrimary || motion.matches || catalog.open || gestureHelp.open || (event.pointerType === 'touch' && event.type === 'pointermove')) return;
+    if (!event.isPrimary || motion.matches || catalog.open || (event.pointerType === 'touch' && event.type === 'pointermove')) return;
     targetReflectionX = clamp(event.clientX / viewport.clientWidth * 100, 0, 100);
     targetReflectionY = clamp(event.clientY / viewport.clientHeight * 100, 0, 100);
     if (!reflectionFrame) reflectionFrame = requestAnimationFrame(paintGlass);
@@ -504,13 +731,15 @@
   function announceStatus() { $('#my-count').textContent = articles.filter(article => mine(article.id)).length; }
 
   function notice(message) {
-    $('#table-status').textContent = message;
+    const status = $('#table-dock-status');
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { $('#table-status').textContent = ''; }, 3300);
+    status.textContent = message;
+    noticeTimer = setTimeout(() => { status.textContent = ''; }, 3300);
   }
 
   function savePositions() {
-    placements.syncDesk(Object.fromEntries(cards.map(card => [card.id, [card.x, card.y, card.turn?.target.heading ?? card.angle, card.z]])));
+    placements.syncDesk(Object.fromEntries(cards.filter(card => !card.bookPull)
+      .map(card => [card.id, [card.x, card.y, card.turn?.target.heading ?? card.angle, card.z]])));
   }
 
   function addCard(id, x, y, z = ++highest) {
@@ -529,19 +758,8 @@
     const title = displayTitle(article);
     const scientific = secondaryName(article);
     button.setAttribute('aria-label', [title, scientific].filter(Boolean).join(', '));
-    button.innerHTML = `<span class="board-card-face"><span class="board-card-ribbon">${labelFor(article.type)}<span data-known aria-label="${escape(t('table.saved'))}"${mine(id) ? '' : ' hidden'}>◆</span></span>
-      <span class="card-illustration"><img src="${thumb(id)}" alt="" draggable="false"></span><span class="board-card-identity">
-      <span class="board-card-title" title="${escape(title)}">${escape(title)}</span>
-      ${scientific ? `<small class="board-card-scientific" title="${escape(scientific)}">${escape(scientific)}</small>` : ''}</span></span>`;
-    const identity = $('.board-card-title', button).parentElement;
-    for (const {code, name} of printedNames.get(id)) {
-      const line = document.createElement('small');
-      line.className = 'board-card-subname';
-      line.lang = code;
-      line.textContent = name;
-      identity.append(line);
-    }
-    button.style.setProperty('--card-ident-lines', printedNames.get(id).length + Number(Boolean(scientific)));
+    if (mine(id)) button.setAttribute('aria-description', t('table.saved'));
+    button.innerHTML = `<span class="board-card-face" aria-hidden="true"><span class="board-card-placeholder">${escape(title)}</span></span>`;
     cardLayer.append(button);
     nodes.set(id, button);
     return card;
@@ -589,21 +807,27 @@
     card.tiltY = pose.tiltY;
   }
 
+  function visiblePapers() {
+    const panels = [...journals.values(), openPaper?.mode === 'tree' ? openPaper : undefined, gesturePaper, ...foldingPapers];
+    return panels.filter(panel => panel && !panel.element.hidden);
+  }
+
   function paperFootprints() {
-    const panels = [...journals.values(), openPaper?.mode === 'tree' ? openPaper : undefined, foldingPaper];
-    return panels.filter(panel => panel && !panel.element.hidden).flatMap(panel => {
-      const { sheetBounds, progress, compact, elevation, footprints } = panel.layout();
-      if (footprints) return footprints;
-      if (progress <= .001 || !sheetBounds.height) return [];
-      return [{ ...sheetBounds, width: sheetBounds.width * (compact ? 1 : progress),
-        height: sheetBounds.height * (compact ? progress : 1), elevation }];
+    return visiblePapers().flatMap(panel => {
+      const { sheetBounds, progress, compact, elevation, footprints, hinged } = panel.layout();
+      const settled = panel.growth?.footprints() ?? [];
+      if (footprints) return [...footprints,...settled];
+      if (progress <= .001 || !sheetBounds.height) return settled;
+      const width = hinged && tableRenderer ? sheetBounds.width * (progress < .999 ? .5 : 1) :
+        sheetBounds.width * (compact ? 1 : progress);
+      return [{ ...sheetBounds, width, height: sheetBounds.height * (compact ? progress : 1), elevation },...settled];
     });
   }
 
   let stableBookSupports;
   let supportsForProgress;
   function touchesBookMotion(card) {
-    return window.NomadTablePhysics.overlapsRect(card, bookMotionBounds);
+    return window.NomadTablePhysics.overlapsRect(card,bookMotionBounds());
   }
 
   function bookSupports() {
@@ -611,13 +835,48 @@
     if (stableBookSupports && supportsForProgress === progress) return stableBookSupports;
     supportsForProgress = progress;
     // Fabric curvature can cross the simplified collision face by a fraction of a unit.
-    stableBookSupports = window.NomadCollectionBookLayout.supportSurfaces(bookOrigin, progress)
-      .map(surface => ({...surface, clearance:.52}));
+    stableBookSupports = bookLayout.supportSurfaces(bookOrigin,progress)
+      .map(surface => ({...bookPose.support(surface,bookDisplayPose),clearance:.52}));
     return stableBookSupports;
   }
 
+  function canEditBook() {
+    return view === 'desk' && !collectionBook.open && !collectionBook.snapshot.animating && !bookSlide;
+  }
+
+  function bookAt(screen) {
+    return canEditBook() && bookPose.hit(screen,camera,bookCover,bookDisplayPose);
+  }
+
+  function bookObject() {
+    return {...bookPose.point(bookCentre),id:bookStationId,z:bookCover.elevation,
+      height:bookCover.height,yaw:bookPose.pose.yaw};
+  }
+
+  function bookCandidate(item) {
+    return bookPose.around(bookCentre,item,item.yaw);
+  }
+
+  function bookClear(pose,moving) {
+    const surfaces = moving ? [...bookLayout.supportSurfaces(bookOrigin,1),bookCover] : [bookCover];
+    const plants = plantedLayout.map(plant => ({x:plant.x-12,y:plant.y-12,width:24,height:24}));
+    return bookPose.clear({surfaces,pose,cards:cards.filter(card => !card.bookPull),
+      obstacles:[mapSurface(),periodicSurface(),woodRect,...paperFootprints(),...plants].filter(Boolean)});
+  }
+
+  function syncBookPose() {
+    const preview = objectTools.preview;
+    const next = preview?.id === bookStationId ? bookCandidate(preview) : bookPose.pose;
+    if (next.x === bookDisplayPose.x && next.y === bookDisplayPose.y && next.yaw === bookDisplayPose.yaw) return false;
+    bookDisplayPose = next;
+    stableBookSupports = bookSweep = undefined;
+    collectionBook.setWorldPose(next);
+    light.applyPaperDirection($('#collection-book'),next.yaw);
+    return true;
+  }
+
   function tableSurfaces(sheets) {
-    return [...(woodRect ? [woodRect] : []), mapRect, periodicRect, ...bookSupports(), ...sheets];
+    return [...(woodRect ? [woodRect] : []), mapSurface(), periodicSurface(), ...bookSupports(), ...sheets];
   }
 
   function settleStack(entries, terrain) {
@@ -681,6 +940,7 @@
     const covered = new Set();
     const sheets = paperFootprints();
     const terrain = tableSurfaces(sheets);
+    const periodicContact = periodicSupport();
     const surfaces = terrain.map(cardRest.rectangle);
     const dragging = gesture?.mode === 'card' ? gesture.card : undefined;
     const airborne = gesture?.mode === 'card' && gesture.raised ? gesture.card : undefined;
@@ -710,7 +970,7 @@
     for (const { card, depth, held, tossing, below, fixedPose } of entries) {
       const supports = [...surfaces, ...below.map(other => arrangement.get(other).surface)];
       const rest = targets.get(card)?.pose ?? cardRest.rest(card, supports, depth);
-      const periodicPaper = window.NomadTableContact.overlaps(card, periodicSupport);
+      const periodicPaper = window.NomadTableContact.overlaps(card, periodicContact);
       const papers = periodicPaper || sheets.some(sheet => window.NomadTablePhysics.overlapsRect(card, sheet));
       let pose = rest;
       if (card.landing && !held) {
@@ -739,6 +999,7 @@
       if (fixedPose && pose.elevation > fixedPose.elevation) raisedCovers.push(surface);
       arrangement.set(card, { ...pose, depth, restingTop: rest.elevation, top: pose.elevation,
         surface, onPaper: papers, periodicPaper,
+        settling: Boolean(card.visualRest?.settling) || Math.abs(rest.tiltX-pose.tiltX) + Math.abs(rest.tiltY-pose.tiltY) >= .055,
         covered: covered.has(card), landing: Boolean(card.landing) });
     }
     const peek = order.find(card => card.id === stack?.current);
@@ -753,7 +1014,8 @@
   function contactSurface(rect, id, kind = 'paper') {
     return { id, kind, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, halfX: rect.width / 2,
       halfY: rect.height / 2, angle:rect.angle, bottom: rect.bottom ?? .10,
-      top: rect.elevation + Math.max(0, (rect.slopeX ?? 0) * rect.width) + (rect.clearance ?? .10) };
+      top: rect.elevation + Math.max(0, (rect.slopeX ?? 0) * rect.width) + Math.max(0, (rect.slopeY ?? 0) * rect.height)
+        + (rect.clearance ?? .10) };
   }
 
   function contactSolids(movingCard, now) {
@@ -761,7 +1023,7 @@
       .sort((a, b) => a.z - b.z);
     const arrangement = arrangeBoards(order, now, false);
     const solids = paperFootprints().map((sheet, i) => contactSurface(sheet, `paper-${i}`));
-    solids.push(mapSupport, periodicSupport);
+    solids.push({...contactSurface(mapSurface(), 'map'), walkable:true}, periodicSupport());
     solids.push(...bookSupports().map(surface => contactSurface(surface, `collection-book-${surface.id}`, 'block')));
     if (woodRect) solids.push(contactSurface(woodRect, 'wood', 'block'));
     const cardSolids = [];
@@ -852,6 +1114,8 @@
 
   function drawCards() {
     const now = performance.now();
+    advanceBookInsertion(now);
+    const lockMotion = sampleJournalTug(now);
     const pinned = salt?.state?.mode === 'pinned' && cards.find(card => card.id === salt.id);
     if (pinned && !(gesture?.mode === 'card' && gesture.card === pinned)) {
       pinned.x = salt.state.anchor.x;
@@ -869,10 +1133,9 @@
       }
     } else carrySupports = [];
     const models = [];
-    const actions = refreshTabs();
     const selectedSheet = selected && paperFor(selected.id);
-    const paperFocusActive = Boolean(selectedSheet && view === 'paper');
-    tabs.hidden = !selected || Boolean(selectedSheet) || throwFlight?.card === selected || ['map', 'periodic'].includes(view);
+    const treeFocusActive = selectedSheet?.mode === 'tree' && view === 'paper';
+    const tabFrame = updateTabs(physical, selectedSheet, now);
     const heldUnder = gesture?.mode === 'card' && coveringPull(gesture);
     order.forEach((card, index) => {
       const node = nodes.get(card.id);
@@ -890,9 +1153,9 @@
       node.classList.toggle('is-peek', isPeek);
       node.classList.toggle('in-stack', Boolean(stack?.ids.includes(card.id)));
       const pulled = card.bookPull;
-      const held = Boolean(pulled || gesture?.mode === 'card' && gesture.card === card);
-      const slot = physical.get(card) ?? {top:pulled.elevation, restingTop:pulled.elevation, depth:cardDepth, tiltX:0, tiltY:0};
-      let visualScale = pulled?.scale ?? 1;
+      const held = Boolean(pulled && !pulled.deposit || gesture?.mode === 'card' && gesture.card === card);
+      const slot = physical.get(card) ?? {top:pulled.elevation, restingTop:pulled.elevation, depth:cardDepth*pulled.scale, tiltX:0, tiltY:0};
+      let visualScale = pulled?.scale ?? (held ? gesture?.bookScale : undefined) ?? 1;
       if (card.bookGrow) {
         const elapsed = motion.matches ? 1 : clamp((now - card.bookGrow.start) / 145, 0, 1);
         visualScale = 1 - (1 - card.bookGrow.scale) * (1 - elapsed) ** 2;
@@ -900,6 +1163,7 @@
         else card.bookGrow = undefined;
       }
       node.toggleAttribute('data-book-pull', Boolean(pulled));
+      node.toggleAttribute('data-book-insert', Boolean(pulled?.deposit));
       node.style.setProperty('--book-card-scale', visualScale);
       const { restingTop: resting, top: elevation, depth, tiltX, tiltY } = slot;
       if (!tableRenderer || !readyMeshes.has(card.id) || slot.periodicPaper) light.applyPaperDirection(node, card.angle);
@@ -913,34 +1177,35 @@
       node.classList.toggle('is-lifted', Boolean(pulled) || held && gesture.liftStarted !== undefined);
       node.classList.toggle('is-raised', Boolean(pulled) || held && elevation > gesture.floor + liftHeight * .5);
       node.classList.toggle('is-held-under', held && heldUnder);
-      node.classList.toggle('is-dim', paperFocusActive && !active);
+      const lockTug = lockMotion?.card === card ? lockMotion : undefined;
+      drawJournalTug(node, card, tiltX, tiltY, lockTug);
+      node.classList.toggle('is-dim', treeFocusActive && !active);
       node.setAttribute('aria-pressed', String(active));
       node.classList.toggle('has-mesh', Boolean(tableRenderer && readyMeshes.has(card.id)));
       node.classList.toggle('is-on-paper', slot.onPaper);
       node.classList.toggle('is-on-periodic', Boolean(slot.periodicPaper));
       if (tableRenderer) {
-        const article = byId.get(card.id);
+        syncMeshPrint(card.id);
         models.push({
           id: card.id, x: card.x, y: card.y, angle: card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
           scale:visualScale,
+          pocketPrint:card.pocketPrint,
           selected: active, held, dynamic:held || Boolean(card.landing) || throwFlight?.card === card,
-          dim: paperFocusActive && !active, category: article.type,
-          level: ['learned', 'verified'].includes(seen[card.id]) ? 1 : 0,
-          title: displayTitle(article), latin: secondaryName(article), categoryLabel: labelFor(article.type),
-          nameLines: printedNames.get(card.id).map(({name}) => name),
-          illustration: fullArtwork.get(card.id) || (article.images?.[0] ? new URL(article.images[0], catalogueRoot).href : thumb(card.id)),
-          tabActions: active && !tabs.hidden ? actions : [],
+          dim: treeFocusActive && !active,
+          lockTugX: lockTug?.x ?? 0, lockTugY: lockTug?.y ?? 0, lockTugTurn: lockTug?.turn ?? 0,
+          ...cardPrintData(card.id),
         });
       }
     });
     const plants = vegetation.update(cards.filter(card => !card.bookPull));
-    tableRenderer?.update(models, plants);
+    tableRenderer?.update(models, plants, tabFrame);
+    syncPlanting();
     tableRenderer?.setCollectionBook(collectionBook.snapshot);
     updateOcclusionOutline();
-    placeTabs(physical);
     placeJournalSlider();
     syncPaper();
     scheduleArtwork();
+    scheduleFlatPrints();
   }
 
   function paperFor(id) {
@@ -948,9 +1213,181 @@
     return panel?.element.hidden ? undefined : panel;
   }
 
+  function inPlantRect(point, rect, border = 0) {
+    if (!rect) return false;
+    return point.x >= rect.x - border && point.y >= rect.y - border
+      && point.x <= rect.x + rect.width + border && point.y <= rect.y + rect.height + border;
+  }
+
+  function syncPlanting() {
+    if (!tableRenderer || (!plantedLayout.length && !plantPreview && !visiblePlantings.length)) return;
+    const sheets = paperFootprints();
+    const layout = sheets.length ? plantedLayout.filter(plant =>
+      !sheets.some(sheet => inPlantRect(plant, sheet, plant.height * .4))) : plantedLayout;
+    if (layout.length !== visiblePlantings.length || layout.some((plant, i) => plant !== visiblePlantings[i])) {
+      visiblePlantings = layout;
+    }
+    const preview = [periodicId,bookStationId].includes(objectTools.preview?.id) ? undefined : objectTools.preview;
+    tableRenderer.setPlanting({plants:preview ? visiblePlantings.filter(item => item.id !== preview.id) : visiblePlantings,
+      preview:preview ?? plantPreview});
+  }
+
+  function plantSite(screen, ignoreId) {
+    if (!viewport.contains(document.elementFromPoint(screen.x, screen.y))) return undefined;
+    const woodPoint = woodRect && camera.toWorld(screen, woodRect.elevation);
+    const base = inPlantRect(woodPoint, woodRect) ? woodRect : undefined;
+    const point = base ? woodPoint : camera.toWorld(screen);
+    const footprint = mapFoot();
+    const mapOverlap = mapPose.hit(point,{...footprint,x:footprint.x-12,y:footprint.y-12,
+      width:footprint.width+24,height:footprint.height+24},getMapPose());
+    const free = !mapOverlap && [periodicBounds(), collectionBook.snapshot.bounds, ...paperFootprints()]
+      .every(rect => !inPlantRect(point, rect, 12));
+    if (!free || (!base && inPlantRect(point, woodRect))) return undefined;
+    for (const card of cards) {
+      const pose = displayedPose(card);
+      const above = camera.toWorld(screen, pose.elevation);
+      const angle = -card.angle * Math.PI / 180;
+      const dx = above.x - card.x;
+      const dy = above.y - card.y;
+      if (Math.abs(dx * Math.cos(angle) - dy * Math.sin(angle)) < 104
+        && Math.abs(dx * Math.sin(angle) + dy * Math.cos(angle)) < 161) return undefined;
+    }
+    if (plantedLayout.some(plant => plant.id !== ignoreId && Math.hypot(point.x - plant.x, point.y - plant.y) < 15)) return undefined;
+    return {surfaceId:base ? 'wood' : 'table', x:point.x - (base?.x ?? 0), y:point.y - (base?.y ?? 0)};
+  }
+
+  function pointPlanting(screen) {
+    if (!plantMode?.ready) return undefined;
+    plantMode.screen = screen;
+    const spot = screen && plantSite(screen);
+    const record = spot && {id:plantMode.id, cardId:plantMode.cardId, ...spot};
+    plantPreview = record ? plantings.pose(record, woodRect) : null;
+    if (plantPreview) viewport.dataset.plantPreview = 'valid';
+    else delete viewport.dataset.plantPreview;
+    // Clearing a preview sends the null snapshot as well, even before the first planting.
+    tableRenderer?.setPlanting({plants:visiblePlantings,preview:plantPreview});
+    return record;
+  }
+
+  function finishPlanting() {
+    if (!plantMode) return;
+    pointPlanting(null);
+    plantMode = undefined;
+    delete viewport.dataset.planting;
+    updateDock();
+    drawCards();
+  }
+
+  function canPlant(id) {
+    return Boolean(tableRenderer && viewport.dataset.renderer === 'webgl2' && Object.hasOwn(plantSpecies, id));
+  }
+
+  async function beginPlanting() {
+    if (plantMode || !selected || !canPlant(selected.id)) return;
+    const mode = {id:plantings.createId(),cardId:selected.id,ready:false};
+    plantMode = mode;
+    viewport.dataset.planting = 'loading';
+    camera.stop();
+    updateDock();
+    drawCards();
+    try { await tableRenderer.preparePlant(mode.cardId); }
+    catch {
+      if (plantMode === mode) { finishPlanting(); notice(t('plant.missing')); }
+      return;
+    }
+    if (plantMode !== mode) return;
+    mode.ready = true;
+    viewport.dataset.planting = 'active';
+    updateDock();
+    viewport.focus({preventScroll:true});
+    const frame = visibleFrame();
+    for (const [x,y] of [[.5,.52],[.26,.62],[.74,.62],[.26,.29],[.74,.29]]) {
+      if (pointPlanting({x:frame.x+frame.width*x,y:frame.y+frame.height*y})) break;
+    }
+  }
+
+  function placePlant(screen) {
+    const record = pointPlanting(screen);
+    if (!record) { notice(t('plant.blocked')); return; }
+    const result = plantings.commit(record);
+    if (!result) return;
+    plantedLayout = plantings.layout(woodRect);
+    plantMode.id = plantings.createId();
+    pointPlanting(null);
+    // The next pointer move starts a fresh specimen with a new persistent ID.
+    plantMode.screen = screen;
+    syncPlanting();
+    notice(t(result.saved ? 'plant.saved' : 'plant.notSaved'));
+  }
+
   function hasOpenJournal(id) {
     const journal = journals.get(id);
-    return Boolean(journal && !journal.element.hidden);
+    return Boolean(journal && !journal.element.hidden) || isJournalFolding(id);
+  }
+
+  function isJournalFolding(id) {
+    for (const panel of foldingPapers) if (panel.mode === 'article' && panel.id === id) return true;
+    return false;
+  }
+
+  function pullJournal(current, point) {
+    const {card} = current;
+    if (journalHandleId === card.id) return;
+    if (selected !== card) select(card);
+    const dx = point.x - current.start.x;
+    const dy = point.y - current.start.y;
+    const distance = Math.hypot(dx, dy);
+    // The print follows a resisted portion of the screen-space drag. The card and all contacts stay fixed.
+    const amount = motion.matches || !distance ? 0 : 26 * -Math.expm1(-distance / 40) / distance;
+    const elevation = Number(nodes.get(card.id).dataset.elevation) || 0;
+    const start = camera.toWorld(current.start, elevation);
+    const end = camera.toWorld({x:current.start.x + dx * amount, y:current.start.y + dy * amount}, elevation);
+    journalTug = {card, gesture:current, x:end.x - start.x, y:end.y - start.y, turn:dx * amount * .045};
+    animateBodies();
+  }
+
+  function releaseJournalTug(current, released) {
+    if (!journalTug || journalTug.gesture !== current) return;
+    if (!released) journalTug = undefined;
+    else journalTug.releasedAt ??= performance.now();
+    animateBodies();
+  }
+
+  function sampleJournalTug(now) {
+    if (!journalTug) return undefined;
+    const {card, x, y, turn, releasedAt} = journalTug;
+    if (!journals.has(card.id) || journalHandleId === card.id) {
+      journalTug = undefined;
+      return undefined;
+    }
+    if (releasedAt === undefined) return {card, x, y, turn};
+    const progress = motion.matches ? 1 : clamp((now - releasedAt) / 240, 0, 1);
+    if (progress === 1) {
+      if (selected === card) journalHandleId = card.id;
+      journalTug = undefined;
+      return undefined;
+    }
+    animateBodies();
+    const spring = Math.cos(progress * 1.55 * Math.PI) * (1 - progress) ** 3;
+    return {card, x:x * spring, y:y * spring, turn:turn * spring};
+  }
+
+  function drawJournalTug(node, card, tiltX, tiltY, tug) {
+    if (tug) {
+      const pose = { angle:card.angle, tiltX, tiltY };
+      const horizontal = faceOffset(pose, {x:1, y:0});
+      const vertical = faceOffset(pose, {x:0, y:1});
+      const determinant = horizontal.x * vertical.y - horizontal.y * vertical.x;
+      const x = Math.abs(determinant) < .01 ? 0 : (tug.x * vertical.y - tug.y * vertical.x) / determinant;
+      const y = Math.abs(determinant) < .01 ? 0 : (horizontal.x * tug.y - horizontal.y * tug.x) / determinant;
+      node.setAttribute('data-journal-tugging', '');
+      node.style.setProperty('--journal-tug-x', `${x}px`);
+      node.style.setProperty('--journal-tug-y', `${y}px`);
+      node.style.setProperty('--journal-tug-turn', `${tug.turn}deg`);
+    } else if (node.hasAttribute('data-journal-tugging')) {
+      node.removeAttribute('data-journal-tugging');
+      for (const property of ['--journal-tug-x', '--journal-tug-y', '--journal-tug-turn']) node.style.removeProperty(property);
+    }
   }
 
   function placeJournalSlider() {
@@ -964,14 +1401,61 @@
     journalSlider.style.transform = `translate3d(-50%, -50%, ${point.z}px) rotate(${card.angle}deg) rotateX(${pose.tiltX}deg) rotateY(${pose.tiltY}deg)`;
   }
 
-  function placeTabs(physical) {
-    if (tabs.hidden || !selected) return;
-    const display = physical?.get(selected) ?? displayedPose(selected);
-    const depth = display.top ?? display.elevation;
-    const point = surfacePoint({...selected, ...display, elevation:depth}, {x:0,y:0,z:-.22});
+  function journalSlideProgress(slide, point) {
+    const dx = point.x - slide.start.x;
+    const dy = point.y - slide.start.y;
+    return dx > 0 && dx > Math.abs(dy) * 1.15 ? clamp(dx / slide.distance, 0, 1) : 0;
+  }
+
+  function updateTabs(physical, sheet, now) {
+    const resting = physical.get(selected);
+    const alignAvailable = canAlign(selected);
+    $('#selection-actions [data-align]').hidden = !alignAvailable;
+    const idle = resting && !selected.turn && !selected.bookGrow && !resting.settling
+      && !resting.landing && throwFlight?.card !== selected
+      && !(gesture?.card === selected && (gesture.mode === 'card' || gesture.caughtThrow));
+    const covered = idle && [...physical].some(([card, pose]) => card !== selected
+      && cardRest.overlapRise(resting.surface, pose.surface) > .08);
+    if (selected && (!idle || covered)) tabBlocked = {id:selected.id, until:now + 75};
+    const available = idle && !covered && sheet?.mode !== 'tree' && !isJournalFolding(selected.id)
+      && journalHandleId !== selected.id && !plantMode && !collectionBook.open && !['map', 'periodic'].includes(view);
+    const waiting = available && tabBlocked?.id === selected.id && now < tabBlocked.until;
+    if (waiting) animateBodies();
+    const open = Boolean(available && !waiting);
+    const amountAt = () => {
+      if (!tabTransition || motion.matches) return Number(tabOpen);
+      const progress = clamp((now - tabTransition.start) / (tabOpen ? 225 : 100), 0, 1);
+      if (progress < 1) animateBodies();
+      return tabTransition.from + (Number(tabOpen) - tabTransition.from) * (1 - (1-progress) ** 3);
+    };
+    if (open && tabPose?.id !== selected.id) {
+      tabOpen = false;
+      tabTransition = undefined;
+      tabPose = undefined;
+    }
+    if (open !== tabOpen) {
+      tabTransition = {from:amountAt(), start:now};
+      tabOpen = open;
+    }
+    const amount = amountAt();
+    const expanded = open && amount >= .98;
+    const owner = open ? selected : cards.find(card => card.id === tabPose?.id);
+    const pose = physical.get(owner);
+    if (!expanded && tabs.contains(document.activeElement)) nodes.get(tabPose?.id)?.focus({preventScroll:true});
+    tabs.inert = !expanded;
+    tabs.hidden = !pose || (!open && amount <= 0);
+    if (tabs.hidden) { tabPose = undefined; return; }
+    const {id,x,y,angle} = owner;
+    const {top:elevation,tiltX,tiltY} = pose;
+    const slots = open ? refreshTabs(byId.get(id), !alignAvailable) : tabPose.slots;
+    // Inactive tabs still share the moving card's pose until they are under its face.
+    tabPose = {id,x,y,angle,elevation,tiltX,tiltY,slots};
+    const point = surfacePoint(tabPose, {x:0,y:0,z:-.22});
     tabs.style.left = `${point.x}px`;
     tabs.style.top = `${point.y}px`;
-    tabs.style.transform = `translateZ(${point.z}px) rotate(${selected.angle}deg) rotateX(${display.tiltX}deg) rotateY(${display.tiltY}deg)`;
+    tabs.style.transform = `translateZ(${point.z}px) rotate(${tabPose.angle}deg) rotateX(${tabPose.tiltX}deg) rotateY(${tabPose.tiltY}deg)`;
+    tabs.style.setProperty('--tab-closed', 1 - amount);
+    return {...tabPose, amount, expanded};
   }
 
   function compact() { return mobileControls.matches; }
@@ -987,6 +1471,14 @@
 
   function aim(rect, cap, duration) { camera.fly(camera.fit(rect, visibleFrame(), cap), duration); }
 
+  function articleFrame() {
+    const frame = visibleFrame();
+    if (!compact() || zoomRuler.classList.contains('is-panel-collapsed')) return frame;
+    const rail = $('.zoom-controls').getBoundingClientRect();
+    const width = viewport.clientWidth-rail.width-24-frame.x;
+    return {...frame,width:Math.max(100,Math.min(frame.width,width))};
+  }
+
   function moveCardsClearOfBook(done) {
     if (bookSlide) return true;
     const nearby = cards.filter(card => !card.bookPull && card !== throwFlight?.card && touchesBookMotion(card));
@@ -994,7 +1486,7 @@
     const geometry = window.NomadCollectionBookLayout;
     bookSweep ??= [.16,.24,.34,.44,.54,.64,.74,.84,.94,1].flatMap(progress =>
       geometry.supportSurfaces(bookOrigin, progress).filter(rect => /^(front|strap|binding)-/.test(rect.id))
-        .map(cardRest.rectangle));
+        .map(rect => cardRest.rectangle(bookPose.support(rect,bookDisplayPose))));
     const blockers = nearby.filter(card => {
       const pose = displayedPose(card);
       const bottom = cardRest.underside(card, pose, cardDepth);
@@ -1005,7 +1497,7 @@
     if (!blockers.length) return false;
     const occupied = cards.filter(card => !blockers.includes(card));
     const moves = [];
-    const area = bookMotionBounds;
+    const area = bookMotionBounds();
     for (const card of blockers) {
       if (gesture?.card === card || hasOpenJournal(card.id) || card.id === salt?.id && salt.state?.mode === 'pinned') {
         notice(t('book.clearCover'));
@@ -1059,8 +1551,15 @@
   }
 
   function openCollectionBook(slot, cleared = false) {
+    if (!collectionBook.open) objectTools.clear();
     if (!collectionBook.open && !cleared && moveCardsClearOfBook(() => openCollectionBook(slot, true))) return;
     if (!collectionBook.open) {
+      if (gesturePaper && !gestureHelp.hidden) {
+        gestureHelpButton.setAttribute('aria-expanded', 'false');
+        hideZoomForHelp = false;
+        syncZoomPanel();
+        discardPaper(gesturePaper);
+      }
       const {clientWidth:width, clientHeight:height} = viewport;
       bookCamera ??= {pose:{...camera.pose}, width, height, view, hideZoomForMap, hideZoomForPaper,
         center:camera.toWorld({x:width / 2, y:height / 2})};
@@ -1083,7 +1582,7 @@
     drawCards();
   }
 
-  function closeCollectionBook(restore = true, cleared = false) {
+  function closeCollectionBook(restore = true, cleared = false, onClosed) {
     if (!collectionBook.open) {
       if (!restore) {
         bookCamera = undefined;
@@ -1096,7 +1595,8 @@
       gesture = undefined;
       pointers.clear();
     }
-    if (!cleared && moveCardsClearOfBook(() => closeCollectionBook(restore, true))) return;
+    if (bookInsertion) finishBookInsertion(bookInsertion);
+    if (!cleared && moveCardsClearOfBook(() => closeCollectionBook(restore, true, onClosed))) return;
     const previous = bookCamera;
     if (!restore) bookCamera = undefined;
     hideZoomForBook = false;
@@ -1111,10 +1611,13 @@
       const pose = width === previous.width && height === previous.height ? previous.pose
         : camera.anchored(previous.center, {x:width / 2, y:height / 2}, previous.pose.zoom, previous.pose);
       camera.fly(pose, 420, false);
-      $('[data-collection-book]').focus({preventScroll:true});
+      $('#dock-navigation [data-flight="book"]').focus({preventScroll:true});
       syncZoomPanel();
     }
-    collectionBook.setOpen(false, {onSettled:returnToPreviousView});
+    collectionBook.setOpen(false, {onSettled() {
+      returnToPreviousView();
+      onClosed?.();
+    }});
     syncZoomPanel();
     drawCards();
   }
@@ -1125,11 +1628,12 @@
   }
 
   function reflectBookOpen(open) {
-    for (const button of all('[data-collection-book], [data-flight="book"]')) button.setAttribute('aria-expanded', String(open));
+    for (const button of all('#dock-navigation [data-flight="book"]')) button.setAttribute('aria-expanded', String(open));
   }
 
   function bookBlock(card) {
     if (!card) return '';
+    if (bookInsertion) return 'book.waitCard';
     if (hasOpenJournal(card.id)) return 'book.foldArticle';
     if (card.id === salt?.id && salt.state && salt.state.mode !== 'free') return 'book.detachSalt';
     if (throwFlight?.card === card) return 'book.waitCard';
@@ -1142,7 +1646,7 @@
       eligibleSlot:selected && !block ? placements.slotFor(selected.id) : null});
   }
 
-  function parkCard(card, slot, source, lastPoint) {
+  function parkCard(card, slot, source, lastPoint, startScale = 1) {
     const block = bookBlock(card);
     if (block) { notice(t(block)); return false; }
     if (!collectionBook.open || collectionBook.snapshot.animating || !cards.includes(card)) return false;
@@ -1152,27 +1656,83 @@
       if (result.reason === 'wrong-slot') notice(t('book.ownSlot'));
       return false;
     }
-    cards.splice(cards.indexOf(card), 1);
-    nodes.get(card.id)?.remove();
-    nodes.delete(card.id);
-    readyMeshes.delete(card.id);
-    savePositions();
-    announceStatus();
+    collectionBook.revealHome(slot);
+    animateBookInsertion(card,slot,startScale,true,true);
     clearStack();
     if (selected === card) select(undefined);
     collectionBook.select(slot);
-    collectionBook.focusSlot(slot);
-    notice(t('book.stored'));
     drawCards();
     return true;
   }
 
+  function animateBookInsertion(card,slot,scale,viaMouth,announce) {
+    const pocket = collectionBook.pocketRect(slot);
+    const yaw = bookDisplayPose.yaw;
+    const destination = {x:pocket.x+pocket.width/2,y:pocket.y+pocket.height/2,yaw,
+      elevation:pocket.cardElevation ?? pocket.elevation,scale:pocket.width/190};
+    const mouth = bookPose.offset({x:0,y:-pocket.height},bookDisplayPose);
+    const entrance = {x:destination.x+mouth.x,y:destination.y+mouth.y};
+    const from = {x:card.x,y:card.y,angle:card.angle,
+      elevation:card.bookPull?.elevation ?? displayedPose(card).elevation,scale};
+    card.turn = card.landing = card.bookGrow = undefined;
+    card.bookPull = {...from,deposit:true};
+    collectionBook.setExtracting(slot);
+    bookInsertion = {card,slot,destination,from,viaMouth,announce,
+      entrance,lastFrame:performance.now(),elapsed:0};
+    if (motion.matches) finishBookInsertion(bookInsertion);
+    else animateBodies();
+  }
+
+  function finishBookInsertion({card,slot,announce}) {
+    bookInsertion = undefined;
+    cards.splice(cards.indexOf(card),1);
+    nodes.get(card.id)?.remove();
+    nodes.delete(card.id);
+    readyMeshes.delete(card.id);
+    collectionBook.setExtracting(null);
+    savePositions();
+    announceStatus();
+    if (announce) {
+      collectionBook.focusSlot(slot);
+      notice(t('book.stored'));
+    }
+  }
+
+  function advanceBookInsertion(now) {
+    if (!bookInsertion) return;
+    const {card,destination,from,viaMouth,entrance} = bookInsertion;
+    const duration = viaMouth ? 360 : 155;
+    bookInsertion.elapsed += clamp(now-bookInsertion.lastFrame,0,56);
+    bookInsertion.lastFrame = now;
+    const progress = motion.matches ? 1 : clamp(bookInsertion.elapsed/duration,0,1);
+    if (progress >= 1) { finishBookInsertion(bookInsertion); return; }
+    const smooth = value => value*value*(3-2*value);
+    const approach = smooth(viaMouth ? clamp(progress/.58,0,1) : progress);
+    const tuck = smooth(viaMouth ? clamp((progress-.58)/.42,0,1) : progress);
+    const lerp = (from,to,t) => from+(to-from)*t;
+    const align = viaMouth && progress < .58;
+    const start = viaMouth && !align ? entrance : from;
+    const end = align ? entrance : destination;
+    const fraction = align ? approach : tuck;
+    card.x = lerp(start.x,end.x,fraction);
+    card.y = lerp(start.y,end.y,fraction);
+    const turn = ((destination.yaw-from.angle)%360+540)%360-180;
+    card.angle = from.angle+turn*approach;
+    card.bookPull = {deposit:true,elevation:viaMouth
+      ? lerp(lerp(from.elevation,destination.elevation+6,approach),destination.elevation,tuck)
+      : lerp(from.elevation,destination.elevation,tuck),
+      scale:lerp(from.scale,destination.scale,approach)};
+    animateBodies();
+  }
+
   function returnFromBook(id, drag, pointer) {
     const saved = placements.location(id);
-    if (!collectionBook.open || collectionBook.snapshot.animating || saved?.kind !== 'pocket') return false;
-    const book = collectionBook.surface;
+    if (bookInsertion || !collectionBook.open || collectionBook.snapshot.animating || saved?.kind !== 'pocket') return false;
     const pocket = collectionBook.pocketRect(saved.slot);
-    const preferred = drag?.card ?? {x:pocket ? pocket.x + pocket.width / 2 : bookOrigin.x, y:book.y - 164};
+    if (!pocket) return false;
+    const base = bookPose.local({x:pocket.x+pocket.width/2,y:pocket.y+pocket.height/2},bookDisplayPose);
+    const page = bookLayout.pageBounds(bookOrigin);
+    const preferred = drag?.card ?? bookPose.point({x:base.x,y:page.y-164},bookDisplayPose);
     const angle = drag?.card.angle ?? saved.lastPoint[2];
     const order = cards.filter(card => !card.bookPull && card !== throwFlight?.card).sort((a, b) => a.z - b.z);
     const arrangement = arrangeBoards(order, performance.now(), false);
@@ -1187,7 +1747,8 @@
       let previous = cardRest.minimum(intended, support, cardDepth, 0, 0);
       for (let step = 0; step < 2; step++) {
         const under = camera.toWorld(pointer, previous);
-        const adjusted = {x:under.x - drag.grip.x * drag.scale, y:under.y - drag.grip.y * drag.scale, angle};
+        const grip = bookPose.offset({x:drag.grip.x*drag.scale,y:drag.grip.y*drag.scale},drag.pose);
+        const adjusted = {x:under.x-grip.x,y:under.y-grip.y,angle};
         const next = cardRest.minimum(adjusted, support, cardDepth, 0, 0);
         if (Math.abs(previous - next) > 2 || !Number.isFinite(adjusted.x + adjusted.y)) break;
         Object.assign(intended, adjusted);
@@ -1223,7 +1784,8 @@
   }
 
   function beginBookExtract(event, slot, id) {
-    if (event.button !== 0 || pointers.size || !collectionBook.open || collectionBook.snapshot.animating) return;
+    if (event.button !== 0 || pointers.size || !collectionBook.open || collectionBook.snapshot.animating ||
+      collectionBook.editionChanging || bookInsertion) return;
     const point = scenePoint(event);
     const extract = bookExtractGesture(event.pointerId, point, slot, id);
     if (!extract) return;
@@ -1237,38 +1799,69 @@
   }
 
   function bookExtractGesture(id, point, slot, cardId) {
+    if (bookInsertion || collectionBook.editionChanging) return undefined;
     const pocket = collectionBook.pocketRect(slot);
     if (!pocket) return undefined;
     const center = {x:pocket.x + pocket.width / 2, y:pocket.y + pocket.height / 2};
     const elevation = pocket.cardElevation ?? pocket.elevation;
-    const local = camera.toWorld(point, elevation);
+    const origin = camera.toWorld(point, elevation);
+    const pose = bookDisplayPose;
     const pocketScale = pocket.width / 190;
-    const grip = {x:clamp((local.x - center.x) / pocketScale, -95, 95),
-      y:clamp((local.y - center.y) / pocketScale, -152, 152)};
-    return {id, mode:'book-extract', cardId, slot, start:point, point, center, elevation, pocketScale, grip};
+    const delta = bookPose.inverseOffset({x:origin.x-center.x,y:origin.y-center.y},pose);
+    const grip = {x:clamp(delta.x/pocketScale,-95,95),y:clamp(delta.y/pocketScale,-152,152)};
+    return {id, mode:'book-extract', cardId, slot, start:point, point, center, elevation, pocketScale, grip,
+      carryElevation:pocket.carryElevation,
+      origin, pose, exit:pocket.height};
   }
 
   function moveBookExtract(drag, point) {
-    const distance = Math.hypot(point.x - drag.start.x, point.y - drag.start.y);
+    const world = camera.toWorld(point,drag.elevation);
+    const delta = bookPose.inverseOffset({x:world.x-drag.origin.x,y:world.y-drag.origin.y},drag.pose);
+    const longitudinal = Math.max(0,-delta.y);
     if (!drag.card) {
-      if (distance < 5) return;
+      if (Math.hypot(point.x-drag.start.x,point.y-drag.start.y) < 5 || longitudinal <= 0) return;
+      const face = collectionBook.officialFace(drag.cardId).canvas;
+      if (!face) return;
       collectionBook.select(drag.slot);
       drag.card = addCard(drag.cardId, drag.center.x, drag.center.y);
-      drag.pulledAt = distance;
+      drag.card.angle = drag.pose.yaw;
+      drag.card.pocketPrint = face;
+      const clone = document.createElement('canvas');
+      clone.width = face.width;
+      clone.height = face.height;
+      clone.getContext('2d').drawImage(face,0,0);
+      presentCardPrint(nodes.get(drag.cardId),clone,'pocket');
       collectionBook.setExtracting(drag.slot);
     }
-    const travel = clamp((distance - drag.pulledAt) / 65, 0, 1);
-    const eased = travel * travel * (3 - 2 * travel);
-    const scale = motion.matches ? 1 : drag.pocketScale + (1 - drag.pocketScale) * eased;
     const card = drag.card;
+    if (!drag.free && longitudinal < drag.exit) {
+      const stroke = bookPose.offset({x:0,y:-longitudinal},drag.pose);
+      card.x = drag.center.x+stroke.x;
+      card.y = drag.center.y+stroke.y;
+      drag.scale = drag.pocketScale;
+      const clearance = clamp(longitudinal / (drag.exit * .12),0,1);
+      card.bookPull = {elevation:drag.elevation + (drag.carryElevation-drag.elevation) * clearance, scale:drag.scale};
+      drawCards();
+      return;
+    }
+    if (!drag.free) {
+      drag.free = true;
+      const offset = bookPose.offset({x:delta.x,y:-drag.exit},drag.pose);
+      drag.detached = {x:drag.origin.x+offset.x,y:drag.origin.y+offset.y,lateral:delta.x};
+    }
+    const travel = drag.travel = Math.max(drag.travel ?? 0,
+      clamp(Math.hypot(world.x-drag.detached.x,world.y-drag.detached.y)/86,0,1));
+    const eased = travel * travel * (3 - 2 * travel);
+    const scale = drag.pocketScale + (1 - drag.pocketScale) * eased;
     const hold = h => {
-      const world = camera.toWorld(point, h);
-      card.x = world.x - drag.grip.x * scale;
-      card.y = world.y - drag.grip.y * scale;
+      const at = camera.toWorld(point, h);
+      const grip = bookPose.offset({x:drag.grip.x*scale+drag.detached.lateral*(1-eased),y:drag.grip.y*scale},drag.pose);
+      card.x = at.x-grip.x;
+      card.y = at.y-grip.y;
     };
-    let elevation = drag.elevation + (motion.matches ? 10 : eased * 25);
+    let elevation = drag.carryElevation + eased * 25;
     hold(elevation);
-    if (travel > .3 || motion.matches) {
+    if (travel > .3) {
       const surfaces = tableSurfaces(paperFootprints()).map(cardRest.rectangle);
       elevation = Math.max(elevation, cardRest.minimum(card, surfaces, cardDepth, 0, 0) + 3);
       hold(elevation);
@@ -1281,14 +1874,9 @@
   function endBookExtract(drag, released, point) {
     if (!drag.card) return;
     if (released && point) moveBookExtract(drag, point);
-    const kept = released && point && collectionBook.hit(point) !== drag.slot && returnFromBook(drag.cardId, drag, point);
-    if (!kept) {
-      cards.splice(cards.indexOf(drag.card), 1);
-      nodes.get(drag.cardId).remove();
-      nodes.delete(drag.cardId);
-      readyMeshes.delete(drag.cardId);
-    }
-    collectionBook.setExtracting(null);
+    const kept = released && point && drag.free && collectionBook.hit(point) !== drag.slot && returnFromBook(drag.cardId, drag, point);
+    if (kept) collectionBook.setExtracting(null);
+    else animateBookInsertion(drag.card,drag.slot,drag.scale,Boolean(drag.free),false);
   }
 
   function mapOverviewFrame() {
@@ -1298,7 +1886,7 @@
     const zoom = zoomHandle.getBoundingClientRect();
     const dock = $('.dock-handle', toolbox).getBoundingClientRect();
     const top = Math.max($('.table-header').getBoundingClientRect().bottom,
-      mapTools.getBoundingClientRect().bottom, portrait ? zoom.bottom : 0);
+      portrait ? zoom.bottom : 0);
     const bottom = Math.min(toolbox.getBoundingClientRect().top, dock.top);
     const gap = portrait ? 14 : 6;
     const margin = 11;
@@ -1309,7 +1897,7 @@
   function mapFootprint() {
     const {cx, cy} = camera.optics;
     const points = [{x:0,y:0}, {x:cx * 2,y:0}, {x:0,y:cy * 2}, {x:cx * 2,y:cy * 2}]
-      .map(point => camera.toWorld(point,mapRect.elevation));
+      .map(point => mapPose.toBase(camera.toWorld(point,mapRect.elevation),getMapPose()));
     return {left:Math.min(...points.map(point => point.x)), right:Math.max(...points.map(point => point.x)),
       top:Math.min(...points.map(point => point.y)), bottom:Math.max(...points.map(point => point.y))};
   }
@@ -1329,45 +1917,173 @@
   }
 
   function onMap() {
-    if (view === 'map') return true;
+    if (view === 'map' || mapEdit) return true;
     const {cx, cy} = camera.optics;
-    const center = camera.toWorld({x:cx, y:cy});
-    return center.x >= mapRect.x && center.x <= mapRect.x + mapRect.width && center.y >= mapRect.y && center.y <= mapRect.y + mapRect.height;
+    const center = camera.toWorld({x:cx, y:cy},mapSurface().elevation);
+    return mapPose.hit(center,mapFoot(),getMapPose());
+  }
+
+  function paintMapPose() {
+    const pose = getMapPose();
+    mapSheet.style.left = `${pose.x}px`;
+    mapSheet.style.top = `${pose.y}px`;
+    mapSheet.style.transform = `translateZ(${mapRect.elevation}px) rotate(${pose.yaw}deg)`;
+    mapSheet.toggleAttribute('data-packed',Boolean(tableRenderer && (mapPacked || mapChanging)));
+    mapSheet.inert = mapSheet.hasAttribute('data-packed');
+    tableRenderer?.invalidate();
+  }
+
+  function clearMapHold(current) {
+    if (!current?.mapHoldFrame) return;
+    cancelAnimationFrame(current.mapHoldFrame);
+    current.mapHoldFrame = 0;
+    mapGripProgress.hidden = true;
+  }
+
+  function beginMapHold(current) {
+    if (!tableRenderer || mapChanging || current.card || current.inPaper || current.sceneStage) return;
+    const at = camera.toWorld(current.start,mapSurface().elevation);
+    if (!mapPose.hit(at,mapFoot(),getMapPose())) return;
+    const begun = performance.now();
+    function show(now) {
+      if (gesture !== current || current.mode !== 'pending') { clearMapHold(current); return; }
+      const progress = clamp((now-begun)/460,0,1);
+      if (progress === 1) {
+        clearMapHold(current);
+        current.mode = 'map-held';
+        setView('map');
+        $('[data-map-fold]').focus({preventScroll:true});
+        return;
+      }
+      mapGripProgress.hidden = motion.matches || progress < .15;
+      mapGripProgress.style.left = `${at.x-23}px`;
+      mapGripProgress.style.top = `${at.y-23}px`;
+      mapGripProgress.style.transform = `translateZ(${mapSurface().elevation+.12}px)`;
+      mapGripProgress.style.setProperty('--hold',`${progress*100}%`);
+      current.mapHoldFrame = requestAnimationFrame(show);
+    }
+    current.mapHoldFrame = requestAnimationFrame(show);
+  }
+
+  function mapClear(folded, next) {
+    const surface = contactSurface(mapSurface(folded,next),'map');
+    if (cards.some(card => window.NomadTableContact.overlaps(card,surface))) return false;
+    const bounds = mapPose.bounds(mapFoot(folded),next);
+    return [periodicBounds(), collectionBook.snapshot.bounds, woodRect, ...paperFootprints()].filter(Boolean)
+      .every(rect => bounds.x + bounds.width <= rect.x || rect.x + rect.width <= bounds.x ||
+        bounds.y + bounds.height <= rect.y || rect.y + rect.height <= bounds.y);
+  }
+
+  async function toggleMapFold() {
+    if (!tableRenderer || mapChanging || mapEdit) return;
+    const renderer = tableRenderer;
+    renderer.setMapCordFeedback(false);
+    if (!mapClear(mapPacked) || (mapPacked && !mapClear(false))) { notice(mapText('blocked')); return; }
+    const next = !mapPacked;
+    try {
+      await renderer.prepareMapFold();
+      if (tableRenderer !== renderer || mapChanging) return;
+      mapChanging = true;
+      paintMapPose();
+      updateMapTools();
+      if (await renderer.setMapOpen(!next)) {
+        mapPacked = next;
+        mapPose.update({folded:next});
+        if (view === 'map') camera.fly(camera.fit(mapStation(),mapOverviewFrame(),1.3),motion.matches ? 0 : 330,false);
+      }
+    } catch { notice(mapText('failed')); }
+    finally {
+      mapChanging = false;
+      paintMapPose();
+      updateMapTools();
+      drawCards();
+    }
+  }
+
+  function startMapEdit(mode) {
+    if (!tableRenderer || !mapPacked || mapChanging || mapEdit || !mapClear(true)) {
+      if (mapPacked) notice(mapText('blocked'));
+      return;
+    }
+    tableRenderer.setMapCordFeedback(false);
+    mapEdit = {mode, preview:mapPose.pose};
+    updateMapTools();
+    notice(mapText(mode === 'move' ? 'moveHint' : 'rotateHint'));
+    viewport.focus({preventScroll:true});
+  }
+
+  function finishMapEdit(save) {
+    if (!mapEdit) return;
+    if (save && !mapClear(true,mapEdit.preview)) { notice(mapText('blocked')); return; }
+    if (save) mapPose.update(mapEdit.preview);
+    mapEdit = undefined;
+    paintMapPose();
+    updateMapTools();
+    drawCards();
+  }
+
+  const mapCentre = rect => ({x:rect.x+rect.width/2,y:rect.y+rect.height/2});
+  const mapBearing = (point,centre) => Math.atan2(point.y-centre.y,point.x-centre.x)*180/Math.PI;
+
+  function updateMapDrag(current, screen) {
+    if (!mapEdit) return;
+    const point = camera.toWorld(screen,mapFoot().elevation);
+    const target = mapEdit.mode === 'move'
+      ? mapPose.around(current.base,point,current.startPose.yaw)
+      : mapPose.around(current.base,current.centre,current.startPose.yaw+mapBearing(point,current.centre)-current.bearing);
+    if (mapClear(true,target)) { mapEdit.preview = target; paintMapPose(); }
   }
 
   function updateMapTools() {
     const visible = onMap();
     if (mapTools.hidden === visible) mapTools.hidden = !visible;
     const id = selected?.id || mappedArticle;
-    const hidden = !visible || !id || Boolean(paperFor(id)) || !map.hasRange(id);
-    const ranges = $('#range-options');
-    if (ranges.hidden !== hidden) ranges.hidden = hidden;
+    map.updateLegend(visible && !mapPacked && !mapChanging && (view === 'map' || !(id && paperFor(id))));
+    mapObjectActions.hidden = !visible || !tableRenderer;
+    const foldButton = $('[data-map-fold]',mapObjectActions);
+    foldButton.hidden = Boolean(mapEdit);
+    foldButton.disabled = mapChanging;
+    foldButton.textContent = mapText(mapPacked ? 'unfold' : 'fold');
+    mapObjectActions.dataset.state = mapChanging ? 'moving' : mapPacked ? 'folded' : 'open';
+    for (const button of all('[data-map-word]:not([data-map-fold])',mapObjectActions)) {
+      const editing = Boolean(mapEdit);
+      button.hidden = button.hasAttribute('data-map-transform') ? !mapPacked || mapChanging || editing : !editing;
+      button.textContent = mapText(button.dataset.mapWord);
+    }
   }
 
   function updateDock() {
     updateMapTools();
+    const objectPreview = objectTools.preview;
+    objectTools.paint(!plantMode && !mapEdit && !collectionBook.open && ['desk','periodic'].includes(view));
+    if (objectPreview && !objectTools.preview) {
+      if (syncPeriodic() || syncBookPose()) drawCards();
+      else syncPlanting();
+    }
     refreshBookEligibility();
     const article = byId.get(selected?.id || mappedArticle);
-    $('#selection-bar').hidden = !article;
+    plantContext.hidden = !plantMode;
+    if (plantMode) {
+      $('[data-plant-title]', plantContext).textContent = displayTitle(byId.get(plantMode.cardId));
+      $('[data-plant-hint]', plantContext).textContent = t(plantMode.ready ? 'plant.place' : 'plant.loading');
+    }
+    $('#selection-bar').hidden = !article || Boolean(plantMode) || objectTools.active;
     if (!article) { delete toolbox.dataset.kind; return; }
     toolbox.dataset.kind = article.type;
     $('#selected-image').src = thumb(article.id);
     $('#selected-name').textContent = displayTitle(article);
     $('#selected-species').textContent = secondaryName(article);
     const sheet = paperFor(article.id);
-    $('#selection-actions').hidden = !selected || Boolean(sheet);
+    $('#selection-actions').hidden = !selected || Boolean(sheet) || isJournalFolding(article.id);
     $('[data-collapse]').hidden = !sheet;
-    $('#selection-actions [data-paper="tree"]').hidden = !article.taxonomy?.family;
+    $('#selection-actions [data-paper="tree"]').hidden = article.type !== 'resource' || !article.taxonomy?.family;
+    $('#selection-actions [data-plant-start]').hidden = !canPlant(article.id);
     $('[data-salt-open]').hidden = article.id !== salt?.id;
-    const areas = window.NOMAD_PLANT_RANGES?.species?.[article.id]?.layers;
-    for (const button of all('#range-options [data-layer]')) {
-      const layer = button.dataset.layer;
-      button.disabled = !areas?.[layer]?.length;
-      button.setAttribute('aria-pressed', String(!button.disabled && layers[layer]));
-    }
   }
 
   function flight(destination, duration) {
+    finishPlanting();
+    if (destination !== 'map') finishMapEdit(false);
     closeCollectionBook(false);
     returnToSalt = false;
     if (openPaper?.mode === 'tree') foldPaper(false);
@@ -1378,7 +2094,7 @@
     if (destination === 'map' || destination === 'periodic') {
       hideZoomForMap = compact();
       syncZoomPanel();
-      const station = destination === 'map' ? mapStation : periodicStation;
+      const station = destination === 'map' ? mapStation() : periodicStation();
       camera.fly(camera.fit(station, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0}), duration);
       if (destination === 'periodic') {
         loadPeriodicFacts();
@@ -1391,6 +2107,41 @@
     periodicData ??= window.NomadExpeditionArticle.load(sodiumChloride).then(article => {
       periodic.setElements(article.elements);
     }).catch(() => { periodicData = undefined; });
+  }
+
+  function periodicObject() {
+    return {...periodicPose.point(periodicCenter),id:periodicId,z:periodicRect.elevation,
+      height:periodicRect.height,yaw:periodicPose.pose.yaw};
+  }
+
+  function periodicCandidate(item) {
+    return periodicPose.around(periodicCenter,item,item.yaw);
+  }
+
+  function periodicClear(pose) {
+    const plants = plantedLayout.map(plant => ({x:plant.x-12,y:plant.y-12,width:24,height:24}));
+    return periodicPose.clear({
+      surfaces:[periodicRect], pose, cards:cards.filter(card => !card.bookPull),
+      obstacles:[mapSurface(),woodRect,collectionBook.snapshot.bounds,...paperFootprints(),...plants].filter(Boolean),
+    });
+  }
+
+  function syncPeriodic() {
+    const preview = objectTools.preview;
+    const next = preview?.id === periodicId ? periodicCandidate(preview) : periodicPose.pose;
+    if (next.x === periodicDisplayPose.x && next.y === periodicDisplayPose.y && next.yaw === periodicDisplayPose.yaw) return false;
+    periodicDisplayPose = next;
+    const rect = periodicSurface();
+    periodic.setRect(rect);
+    light.applyPaperDirection(periodic.element,rect.angle);
+    tableRenderer?.setPeriodicPose(next);
+    return true;
+  }
+
+  function moveElementSpecimen(anchor) {
+    if (!activeSpecimen) return;
+    activeSpecimen = {...activeSpecimen,...anchor};
+    tableRenderer?.setElementSpecimen(activeSpecimen);
   }
 
   function showElementSpecimen(sample, anchor) {
@@ -1408,7 +2159,9 @@
   }
 
   function select(card, focus = false) {
+    if (card) objectTools.clear();
     if (selected !== card) {
+      finishPlanting();
       pendingArticle = undefined;
       returnToSalt = false;
       journalHandleId = undefined;
@@ -1424,13 +2177,16 @@
     if (focus && card) nodes.get(card.id).focus({ preventScroll: true });
   }
 
-  function refreshTabs() {
-    const article = selected && byId.get(selected.id);
-    const showAlign = Boolean(selected && Math.abs(selected.turn?.target.heading ?? selected.angle) >= .2);
-    $('#selection-actions [data-align]').hidden = !showAlign;
-    const key = article ? `${article.id}/${showAlign}` : '';
-    const actions = article ? ['article', ...(article.taxonomy?.family ? ['branch'] : []),
-      ...(map.hasRange(article.id) ? ['map'] : []), ...(showAlign ? ['align'] : [])] : [];
+  function canAlign(card) {
+    return Boolean(card && !hasOpenJournal(card.id) && Math.abs(card.turn?.target.heading ?? card.angle) >= .2);
+  }
+
+  function refreshTabs(article, aligned) {
+    const showPlant = canPlant(article.id);
+    const key = `${article.id}/${aligned}/${showPlant}/${locale.current().primary}`;
+    const slots = ['article', ...(article.type === 'resource' && article.taxonomy?.family ? ['branch'] : []),
+      ...(map.hasRange(article.id) ? ['map'] : []), 'align', ...(showPlant ? ['plant'] : [])]
+      .map(action => tabSlot(action, action === 'align' && aligned));
     if (key !== tabContent) {
       tabContent = key;
       tabs.dataset.kind = article?.type ?? '';
@@ -1439,18 +2195,18 @@
         branch: [t('table.branch'), 'tree', 'data-paper="tree"'],
         map: [t('map.title'), 'map', 'data-flight="map"'],
         align: [t('table.align'), 'align', 'data-align'],
+        plant: [t('plant.action'), 'plant', 'data-plant-start'],
       };
-      tabs.innerHTML = actions.map(action => {
+      tabs.innerHTML = slots.map(({action, side,x,y,width,height,disabled}) => {
         const [label, glyph, attributes] = definition[action];
-        const {side,x,y,width,height} = tabSlot(action);
-        return `<button type="button" data-tab="${action}" data-side="${side}" ${attributes} style="left:${x}px;top:${y}px;width:${width}px;height:${height}px" aria-label="${label}" title="${label}"><span class="tool-icon" aria-hidden="true">${icon(glyph)}</span></button>`;
+        return `<button type="button" data-tab="${action}" data-side="${side}" ${attributes}${disabled ? ' disabled' : ''} style="left:${x}px;top:${y}px;width:${width}px;height:${height}px;--tab-travel:${width - 6}px" aria-label="${label}" title="${label}"><span class="tool-icon" aria-hidden="true">${icon(glyph)}</span></button>`;
       }).join('');
     }
-    return actions.map(tabSlot);
+    return slots;
   }
 
   function alignCard(card) {
-    if (!card) return;
+    if (!canAlign(card)) return;
     const heading = card.angle;
     const duration = 240;
     const target = { heading: 0, tiltX: 0, tiltY: 0 };
@@ -1577,53 +2333,96 @@
       writeStore(progressKey, seen);
       writeStore(discoveryKey, { ...readStore(discoveryKey), ...discovery });
     }
-    const mark = $('[data-known]', nodes.get(id));
-    if (mark && mine(id)) mark.hidden = false;
+    if (mine(id)) nodes.get(id)?.setAttribute('aria-description', t('table.saved'));
     announceStatus();
-    if (isNew) notice(`${byId.get(id).title} — в коллекции`);
+    if (isNew) notice(t('book.discovered',{title:displayTitle(byId.get(id))}));
   }
 
   function syncPaper() {
-    const panel = (openPaper?.element.hidden ? undefined : openPaper) || foldingPaper;
-    const layout = panel && !panel.element.hidden ? panel.layout() : undefined;
-    const backed = tableRenderer && layout && !layout.foldout ? panel : undefined;
-    if (webglPaper !== backed) {
-      webglPaper?.setWebGL(false);
-      webglPaper = backed;
-      webglPaper?.setWebGL(true);
-    }
+    const next = new Set(tableRenderer ? visiblePapers() : []);
+    for (const panel of webglPapers) if (!next.has(panel)) panel.setWebGL(false);
+    for (const panel of next) if (!webglPapers.has(panel)) panel.setWebGL(true);
+    webglPapers = next;
     const nacl = journals.get(sodiumChloride);
-    const latticeAvailable = Boolean(nacl && nacl === backed);
+    const latticeAvailable = next.has(nacl);
     nacl?.setLatticeAvailable(latticeAvailable);
-    tableRenderer?.setPaper(backed ? layout : undefined);
-    tableRenderer?.setNaclLattice(latticeAvailable ? layout?.lattice : undefined);
+    tableRenderer?.setPapers([...next].flatMap(panel => [panel.layout(),...(panel.growth?.snapshots() ?? [])]));
+    tableRenderer?.setNaclLattice(latticeAvailable ? nacl.layout().lattice : undefined);
   }
 
   function discardPaper(panel) {
     if (!panel) return;
+    cancelAnimationFrame(paperFrames.get(panel));
+    paperFrames.delete(panel);
+    foldingPapers.delete(panel);
     panel.dispose();
-    if (panel === foldingPaper) foldingPaper = undefined;
   }
 
-  function animatePaper(panel, target) {
-    if (paperFrame) cancelAnimationFrame(paperFrame);
-    paperFrame = 0;
-    const start = performance.now();
-    const from = panel.layout().progress;
+  function animatePaper(panel, target, onEnd) {
+    cancelAnimationFrame(paperFrames.get(panel));
+    paperFrames.delete(panel);
+    let start = performance.now();
+    const {progress:from,hinged} = panel.layout();
+    let started = false;
+    const duration = (target ? 560 : panel.mode === 'article' ? 430 : 290) * Math.abs(target - from);
     function step(now) {
-      const t = motion.matches ? 1 : clamp((now - start) / (target ? 560 : 290), 0, 1);
+      if (hinged && tableRenderer && !started && now > start) {
+        // Compiling the first visible fold frame must not skip the hinge motion.
+        start = Math.max(start,now - 100);
+        started = true;
+      }
+      const t = motion.matches || !duration ? 1 : clamp((now - start) / duration, 0, 1);
       const eased = t * t * (3 - 2 * t);
       panel.setProgress(t === 1 ? target : from + (target - from) * eased);
-      if (t === 1 && target === 0) discardPaper(panel);
+      if (t < 1) paperFrames.set(panel, requestAnimationFrame(step));
+      else {
+        paperFrames.delete(panel);
+        if (!target) discardPaper(panel);
+        onEnd?.();
+      }
       drawCards();
-      paperFrame = t < 1 ? requestAnimationFrame(step) : 0;
     }
     step(start);
   }
 
+  function toggleGestureSheet(show) {
+    if (show && collectionBook.open) {
+      closeCollectionBook(false, false, () => {
+        navigation.go({view:'desk'});
+        toggleGestureSheet(true);
+      });
+      return;
+    }
+    gestureHelpButton.setAttribute('aria-expanded', String(show));
+    hideZoomForHelp = show;
+    syncZoomPanel();
+    if (!show) {
+      gestureHelp.inert = true;
+      gestureHelpButton.focus({preventScroll:true});
+      animatePaper(gesturePaper, 0);
+      return;
+    }
+    const {x, y} = bookMotionFootprint;
+    const label = packageLabel ?? {x:x + 96, y:y - 75, width:339, height:55};
+    const {x:bookLeft} = window.NomadCollectionBookLayout.closedBounds(bookOrigin);
+    gesturePaper ??= window.NomadTablePapers.mountGestureHelp(gestureHelp, label, {
+      bookLeft, obstacles: () => cards.map(card => cardRest.face(card, displayedPose(card)).bounds),
+      onLayout:drawCards, onFocus:paperFocus,
+    });
+    gesturePaper.show();
+    const bounds = gesturePaper.layout().sheetBounds;
+    const frame = visibleFrame();
+    const left = Math.min(bounds.x, label.x);
+    const target = {x:left, y:label.y - 10, width:Math.max(bounds.x + bounds.width, label.x + label.width) - left,
+      height:bounds.y + bounds.height - label.y + 10};
+    camera.fly(camera.fit(target, frame, 1.08, {side:0,manualPitch:8,zoomTilt:0,roll:0}), 460, false);
+    animatePaper(gesturePaper, 1);
+    $('#gesture-title').focus({preventScroll:true});
+  }
+
   function paperFocus(rect) {
     const frame = visibleFrame();
-    const z = openPaper?.layout().elevation ?? 2.4;
+    const z = rect.elevation ?? openPaper?.layout().elevation;
     const corners = [[rect.x, rect.y], [rect.x + rect.width, rect.y], [rect.x, rect.y + rect.height],
       [rect.x + rect.width, rect.y + rect.height]].map(([x, y]) => camera.toScreen({ x, y }, z));
     function shift(axis, start, extent) {
@@ -1640,6 +2439,15 @@
     }
   }
 
+  let growthModule;
+  let growthRequest;
+  function loadGrowth() {
+    if (location.protocol === 'file:') return undefined;
+    growthRequest ??= import('./world-growth-continuations.js?v=growth1').then(module => { growthModule = module; })
+      .catch(error => console.warn('Article continuation could not be loaded',error));
+    return growthRequest;
+  }
+
   function requestPaper(mode) {
     const card = selected;
     if (!card) return;
@@ -1652,7 +2460,7 @@
       return;
     }
     pendingArticle = token;
-    source.load(card.id).then(article => {
+    Promise.all([source.load(card.id),loadGrowth()]).then(([article]) => {
       if (pendingArticle !== token || selected !== card) return;
       pendingArticle = undefined;
       paper(mode, article ?? entry);
@@ -1666,8 +2474,38 @@
 
   function mountSheet(mode, article, origin) {
     let panel;
+    function growthObstacles() {
+      const footprint = mapPose.bounds(mapFoot(),getMapPose());
+      return [footprint,periodicBounds(),woodRect,collectionBook.snapshot.bounds,
+        ...paperFootprints(),...cards.filter(card => card.id !== article.id && !card.bookPull).map(card => {
+          const {left,right,top,bottom} = cardRest.face(card,displayedPose(card)).bounds;
+          return {x:left,y:top,width:right-left,height:bottom-top};
+        })].filter(Boolean);
+    }
     panel = window.NomadTablePapers.open(paperLayer, {
       article, mode, ...origin, compact: compact(), articles,
+      growthModule, growthOccupied:growthObstacles,
+      growthCanPlace:rects => {
+        const obstacles = growthObstacles();
+        return rects.every(rect => obstacles.every(other =>
+          rect.x+rect.width <= other.x+.05 || rect.x >= other.x+other.width-.05 ||
+          rect.y+rect.height <= other.y+.05 || rect.y >= other.y+other.height-.05));
+      },
+      onGrowthFocus:rect => {
+        const bounds = {x:rect.x-35,y:rect.y-25,width:rect.width+70,height:rect.height+50};
+        camera.fly(camera.fit(bounds,articleFrame(),compact()?1.18:1.04),motion.matches?0:280);
+      },
+      onGrowthBlocked:notice,
+      onGrowthCursor:() => navigation.persist(),
+      elevationAt: rect => {
+        const mapBounds = {...mapPose.bounds(mapFoot(),getMapPose()),elevation:mapSurface().elevation};
+        const supports = [mapBounds, {...periodicBounds(),elevation:periodicRect.elevation}, woodRect, ...paperFootprints()].filter(Boolean);
+        return supports.reduce((highest, surface) => {
+          const intersects = rect.x < surface.x + surface.width && rect.x + rect.width > surface.x
+            && rect.y < surface.y + surface.height && rect.y + rect.height > surface.y;
+          return intersects ? Math.max(highest, surface.elevation ?? 0) : highest;
+        }, 0);
+      },
       onOpenArticle: id => {
         if (article.id === sodiumChloride && id === 'sea-salt') {
           navigation.go({card: id});
@@ -1681,9 +2519,7 @@
         select(card);
         requestPaper('article');
       },
-      onShowMap: id => {
-        navigation.go({view: 'map', card: id});
-      },
+      onShowMap: map.hasRange(article.id) ? id => navigation.go({view:'map',card:id}) : undefined,
       onShowPonds: () => navigation.go({scene:'sea-salt'}),
       onShowPeriodic: elements => {
         periodic.setElements(elements);
@@ -1698,7 +2534,7 @@
       },
       onFocus: paperFocus,
     });
-    if (panel) Object.assign(panel, { mode, id: article.id, origin });
+    if (panel) Object.assign(panel, { mode, id: article.id, origin:{...origin,elevation:panel.layout().elevation} });
     return panel;
   }
 
@@ -1727,18 +2563,14 @@
   }
 
   function paper(mode, article) {
-    if (!selected || (mode === 'tree' && !byId.get(selected.id).taxonomy?.family)) return;
+    if (!selected || isJournalFolding(selected.id) || (mode === 'tree' && !byId.get(selected.id).taxonomy?.family)) return;
     closeCollectionBook(false);
     const existing = mode === 'article' && journals.get(article.id);
     if (mode === 'article') {
       physics.stop(selected);
       if (throwFlight?.card === selected) stopThrow();
     }
-    if (openPaper?.mode === 'article') {
-      openPaper.setProgress(1);
-      openPaper.setWebGL(false);
-    } else discardPaper(openPaper);
-    discardPaper(foldingPaper);
+    if (openPaper?.mode !== 'article') discardPaper(openPaper);
     const below = mode === 'article' && (article.id === sodiumChloride || viewport.clientWidth <= 660 && viewport.clientWidth < viewport.clientHeight);
     const sheetPosition = findArticlePosition(article, mode, selected);
     const panel = existing || mountSheet(mode, article, { x: selected.x, y: selected.y, below, sheetPosition });
@@ -1747,23 +2579,26 @@
     if (mode === 'article') journals.set(article.id, panel);
     journalHandleId = undefined;
     if (!existing) panel.setProgress(0);
-    tabs.hidden = true;
     setView('paper');
     drawCards();
     hideZoomForPaper = mode === 'article' && viewport.clientWidth <= 660;
     syncZoomPanel();
+    const framePaper = panel.bounds;
+    const edge = panel.growth?.firstEdgeBounds;
+    if (edge) {
+      const right = Math.max(framePaper.x + framePaper.width,edge.x + edge.width);
+      const bottom = Math.max(framePaper.y + framePaper.height,edge.y + edge.height);
+      framePaper.x = Math.min(framePaper.x,edge.x);
+      framePaper.y = Math.min(framePaper.y,edge.y);
+      framePaper.width = right - framePaper.x;
+      framePaper.height = bottom - framePaper.y;
+    }
     if (panel.layout().foldout) {
-      aim(panel.bounds, compact() ? .9 : 1.05, 310);
+      camera.fly(camera.fit(framePaper,articleFrame(),compact() ? .9 : 1.05),310);
     } else if (mode === 'article' && compact()) {
-      const frame = visibleFrame();
-      const top = frame.y;
-      const right = $('.zoom-controls').getBoundingClientRect().left;
-      const gap = right - frame.x;
-      const railIsVisible = !zoomRuler.classList.contains('is-panel-collapsed');
-      camera.fly(camera.fit(panel.bounds, { ...frame, y: top, height: Math.max(100, frame.height + frame.y - top),
-        width: railIsVisible ? Math.min(frame.width, gap - 12) : frame.width }, .9), 270, false);
+      camera.fly(camera.fit(framePaper,articleFrame(),.9),270,false);
     } else {
-      paperFocus(mode === 'article' ? panel.bounds : { ...panel.entryBounds, height: Math.min(panel.entryBounds.height, compact() ? 285 : 320) });
+      paperFocus(mode === 'article' ? framePaper : { ...panel.entryBounds, height: Math.min(panel.entryBounds.height, compact() ? 285 : 320) });
     }
     animatePaper(panel, 1);
     const heading = $('h2', panel.element);
@@ -1771,28 +2606,33 @@
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
     }
+    if (mode === 'article') navigation.persist();
   }
 
   function captureScene() {
     return {pose: {...(bookCamera?.pose || camera.pose)}, view:bookCamera?.view ?? view, flatView,
       hideZoomForMap:bookCamera?.hideZoomForMap ?? hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id,
-      bookPage:collectionBook.page,
+      bookPage:collectionBook.page, bookCategory:collectionBook.snapshot.navigation?.category,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
         .map(panel => ({id: panel.id, origin: panel.origin, backToSalt: panel.backToSalt,
-          insertOpen:panel.insertOpen, lowerOpen:panel.lowerOpen}))};
+          insertOpen:panel.insertOpen, lowerOpen:panel.lowerOpen, growth:panel.growth?.position}))};
   }
 
   function showRouteScene(route, saved, initial = false) {
     const openingBook = route.view === 'book';
     const bookSlot = openingBook && route.card ? placements.slotFor(route.card) : null;
     if (!openingBook && collectionBook.open) closeCollectionBook(false);
+    if (openingBook && bookSlot === null && saved) {
+      if (saved.bookCategory) collectionBook.setCategory(saved.bookCategory);
+      if (Number.isInteger(saved.bookPage)) collectionBook.setPage(saved.bookPage);
+    }
     if (saved && ['desk', 'free', 'map', 'salt', 'paper', 'periodic'].includes(saved.view)
       && ['x','y','zoom','zoomTilt','side','manualPitch','roll'].every(key => Number.isFinite(saved.pose?.[key]))
       && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
       select(byId.has(saved.selected) ? getCard(saved.selected) : undefined);
-      if (saved.mappedArticle && byId.has(saved.mappedArticle)) {
+      if (saved.mappedArticle && (byId.has(saved.mappedArticle) || map.hasEntry(saved.mappedArticle))) {
         mappedArticle = saved.mappedArticle;
-        map.select(byId.get(mappedArticle));
+        map.select(byId.get(mappedArticle) ?? mappedArticle);
       }
       if (flatView !== Boolean(saved.flatView)) setCameraMode(Boolean(saved.flatView));
       camera.stop();
@@ -1800,22 +2640,21 @@
       hideZoomForMap = Boolean(saved.hideZoomForMap);
       syncZoomPanel();
       setView(saved.view);
-      if (openingBook) {
-        if (bookSlot === null && Number.isInteger(saved.bookPage)) collectionBook.setPage(saved.bookPage);
-        openCollectionBook(bookSlot);
-      }
+      if (openingBook) openCollectionBook(bookSlot);
       if (initial && Array.isArray(saved.journals)) {
-        Promise.all(saved.journals.filter(item => byId.has(item.id) && [item.origin?.x, item.origin?.y].every(Number.isFinite))
-          .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null)))
-          .then(entries => {
-            for (const entry of entries) {
+        const entries = saved.journals.filter(item => byId.has(item.id) && [item.origin?.x, item.origin?.y].every(Number.isFinite))
+          .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null));
+        Promise.all([Promise.all(entries),loadGrowth()]).then(([loaded]) => {
+            for (const entry of loaded) {
               if (!entry || journals.has(entry.item.id)) continue;
               const panel = mountSheet('article', entry.article, entry.item.origin);
               if (!panel) continue;
+              panel.setProgress(1);
               panel.setInsertOpen?.(Boolean(entry.item.insertOpen), false);
               if (typeof entry.item.lowerOpen === 'boolean') panel.setLowerOpen?.(entry.item.lowerOpen, false);
               panel.backToSalt = Boolean(entry.item.backToSalt);
               journals.set(panel.id, panel);
+              if (entry.item.growth) panel.growth?.restore(entry.item.growth);
               if (!openPaper && panel.id === saved.active) openPaper = panel;
             }
             drawCards();
@@ -1830,7 +2669,11 @@
     } else if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial);
     else if (route.view === 'periodic') flight('periodic', initial ? 0 : undefined);
     else if (route.view === 'map') {
-      if (byId.has(route.card)) {
+      if (route.card === 'amed') {
+        select(undefined);
+        mappedArticle = route.card;
+        map.select(mappedArticle);
+      } else if (byId.has(route.card)) {
         const card = getCard(route.card);
         select(card);
         if (!card) {
@@ -1839,17 +2682,18 @@
         }
       }
       flight('map', initial ? 0 : undefined);
+      updateDock();
     } else if (byId.has(route.card)) {
       if (initial) flight('desk', 0);
       goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined);
-      if (initial && selected?.id === sodiumChloride && route.card === sodiumChloride
-        && new URLSearchParams(location.search).get('article') === '1') requestPaper('article');
+      if (initial && selected?.id === route.card &&
+        new URLSearchParams(location.search).get('article') === '1') requestPaper('article');
     } else flight('desk', initial ? 0 : undefined);
   }
 
-  function foldPaper(focusCard, panel = openPaper) {
+  function foldPaper(focusCard, panel = openPaper, onEnd) {
     pendingArticle = undefined;
-    if (!panel) return;
+    if (!panel || foldingPapers.has(panel)) return;
     if (journalHandleId === panel.id) journalHandleId = undefined;
     if (panel.mode === 'article') { journals.delete(panel.id); markRead(panel.id); }
     const wasActive = panel === openPaper;
@@ -1858,27 +2702,27 @@
       hideZoomForPaper = false;
       syncZoomPanel();
     }
-    discardPaper(foldingPaper);
     panel.element.inert = true;
-    if (panel.element.hidden) {
-      if (wasActive && paperFrame) cancelAnimationFrame(paperFrame);
-      if (wasActive) paperFrame = 0;
-      discardPaper(panel);
-    } else {
-      foldingPaper = panel;
-      animatePaper(panel, 0);
-    }
-    tabs.hidden = !selected;
+    panel.element.dataset.paperFolding = '';
+    foldingPapers.add(panel);
     drawCards();
     updateDock();
     if (wasActive && view === 'paper') setView('free');
     if (focusCard) nodes.get(panel.id)?.focus({ preventScroll: true });
+    if (panel.mode === 'article') navigation.persist();
+    animatePaper(panel, 0, () => {
+      onEnd?.();
+      updateDock();
+      if (panel.mode === 'article') navigation.persist();
+    });
   }
 
-  function closeStudyPaper(panel = paperFor(selected?.id) || openPaper) {
+  function closeStudyPaper(panel = paperFor(selected?.id) || openPaper, fromSwipe = false) {
     const back = panel?.backToSalt && panel === openPaper && view === 'paper';
-    foldPaper(!back, panel);
-    if (back) openSalt();
+    foldPaper(!back && !fromSwipe, panel, () => {
+      if (fromSwipe && selected?.id === panel.id) select(undefined);
+      if (back) openSalt();
+    });
   }
 
   function stackAt(point) {
@@ -1999,29 +2843,82 @@
     const point = scenePoint(event);
     const node = event.target.closest('[data-card]');
     const touch = event.pointerType === 'touch';
-    const bookButton = touch && event.target.closest('[data-collection-cover], [data-collection-slot]');
+    const bookButton = event.target.closest('[data-collection-cover]') ??
+      (touch && event.target.closest('[data-collection-slot]'));
     const slideJournal = event.button === 0 && event.target.closest('[data-journal-slider]') && journals.get(journalHandleId);
+    const growthStep = event.button === 0 && event.target.closest('[data-growth-step]:not([hidden])');
     if (touch) document.documentElement.dataset.touchInput = '';
     const control = event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
+    const placingOnPeriodic = objectTools.editing && event.target.closest('[data-periodic-board]');
     const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && touchOrbit && !control)));
-    if (touch && !wantsOrbit && pointers.size === 0 && scrollableSheet(event.target)) return;
-    const paintedTab = !wantsOrbit && event.button === 0 && !event.shiftKey && !tabs.hidden && !tabs.classList.contains('is-sliding')
+    const cord = event.button === 0 && !wantsOrbit && !control && !mapEdit && !plantMode && !collectionBook.open
+      && !event.target.closest('.table-paper') && mapPacked && !mapChanging && tableRenderer?.mapCordAt(point);
+    const joiningTouch = touch && Boolean(pointers.size || nativePaperPointer);
+    const nativePaper = touch && event.target.closest('.table-paper, [data-growth-step]');
+    if (nativePaper && !growthStep && !joiningTouch && !wantsOrbit && (control || scrollableSheet(event.target))) {
+      // A single finger can read and activate controls. A second finger takes over the camera.
+      nativePaperPointer = {id:event.pointerId, point};
+      return;
+    }
+    const paintedTab = !wantsOrbit && event.button === 0 && !event.shiftKey && !tabs.hidden && !tabs.inert
       ? tableRenderer?.pickTab(point) : undefined;
     const nativeTab = event.target.closest('[data-tab]');
     if (!wantsOrbit && nativeTab && !tabs.classList.contains('has-webgl-tabs')) return;
-    if (!wantsOrbit && !node && !paintedTab && !slideJournal && !bookButton &&
+    if (!(joiningTouch && nativePaper) && !wantsOrbit && !node && !paintedTab && !slideJournal && !growthStep && !bookButton && !placingOnPeriodic &&
         event.target.closest('#table-tabs, [data-board-interactive], a, button')) return;
     viewport.dataset.focusInput = 'pointer';
+    if (joiningTouch && nativePaperPointer) {
+      const {id, point: first} = nativePaperPointer;
+      nativePaperPointer = undefined;
+      pointers.set(id, first);
+      viewport.setPointerCapture(id);
+    }
     pointers.set(event.pointerId, point);
     viewport.setPointerCapture(event.pointerId);
     camera.stop();
     event.preventDefault();
     if (pointers.size > 1) {
       const cancelExtract = gesture?.mode === 'book-extract' && gesture.card;
+      releaseJournalTug(journalTug?.gesture, false);
+      if (gesture?.mode === 'journal-slide') journalSlider.style.removeProperty('--journal-progress');
       endMove();
       gesture = beginTouchCamera(event.pointerId, point);
       clearStack();
       if (cancelExtract) drawCards();
+      return;
+    }
+    if (cord) {
+      gesture = {id:event.pointerId, mode:'map-cord', start:point, axis:cord};
+      tableRenderer.setMapCordFeedback(true);
+      return;
+    }
+    if (growthStep && !wantsOrbit) {
+      const target = growthStep.getBoundingClientRect();
+      const stamp = growthStep.firstElementChild.getBoundingClientRect();
+      const dx = (stamp.left+stamp.width/2)-(target.left+target.width/2);
+      const dy = (stamp.top+stamp.height/2)-(target.top+target.height/2);
+      const length = Math.max(1,Math.hypot(dx,dy));
+      gesture = {id:event.pointerId,mode:'growth-step',start:point,button:growthStep,axis:{x:dx/length,y:dy/length}};
+      return;
+    }
+    tableRenderer?.setMapCordFeedback(false);
+    if (plantMode && event.button === 0 && !wantsOrbit) {
+      gesture = {id:event.pointerId, mode:'plant-place', start:point, point};
+      pointPlanting(point);
+      return;
+    }
+    if (mapEdit && event.button === 0 && !wantsOrbit) {
+      const startPose = getMapPose();
+      const worldPoint = camera.toWorld(point,mapFoot().elevation);
+      const base = mapEdit.mode === 'move' && mapPose.hit(worldPoint,mapFoot(),startPose)
+        ? mapPose.toBase(worldPoint,startPose) : mapCentre(mapFoot());
+      const centre = mapPose.fromBase(base,startPose);
+      gesture = {id:event.pointerId, mode:'map-placement', start:point, point, startPose, centre, base,
+        bearing:mapBearing(worldPoint,centre)};
+      return;
+    }
+    if (objectTools.editing && event.button === 0 && !wantsOrbit) {
+      gesture = {id:event.pointerId,...objectTools.beginPointer(point)};
       return;
     }
     if (bookButton) {
@@ -2033,6 +2930,7 @@
         id:event.pointerId, mode:'book-press', start:point, point, slot, bookButton,
         origin:camera.toWorld(point), pose:{...camera.pose},
       };
+      if (bookButton.hasAttribute('data-collection-cover')) objectTools.beginHold(gesture);
       return;
     }
     if (slideJournal) {
@@ -2053,17 +2951,19 @@
     }
     const cardId = event.button === 0 && !event.altKey ? (event.shiftKey && stack?.current) || node?.dataset.card : undefined;
     const card = cards.find(candidate => candidate.id === cardId);
-    if (card) physics.stop(card);
+    if (card && !hasOpenJournal(card.id)) physics.stop(card);
     const cardNode = card && nodes.get(card.id);
     const floor = cardNode ? Number(cardNode.dataset.elevation) : 0;
     const origin = camera.toWorld(point, floor);
     const sceneStage = !node && !event.target.closest('.table-paper') && !event.shiftKey && event.button === 0
       ? tableRenderer?.pickSalt(point) || salt?.pickFlat(point, Boolean(tableRenderer)) : undefined;
     const pendingThrow = Boolean(card && throwFlight?.card === card);
-    const current = { id: event.pointerId, mode: 'pending', card, point, start: point, pose: { ...camera.pose }, sceneStage,
+    const current = { id: event.pointerId, mode: card && isJournalFolding(card.id) ? 'journal-folding' : 'pending',
+      card, point, start: point, pose: { ...camera.pose }, sceneStage,
       origin, inPaper: Boolean(event.target.closest('.table-paper')),
       pendingThrow, time: performance.now(), inputTime: event.timeStamp };
     gesture = current;
+    if (event.button === 0 && (current.card || current.inPaper || current.sceneStage || !objectTools.beginHold(current))) beginMapHold(current);
     if (pendingThrow) current.catchTimer = setTimeout(() => {
       if (gesture === current && current.mode === 'pending' && atCard(current.card, current.point)) {
         catchThrow(current, current.point);
@@ -2115,7 +3015,14 @@
       poseChanged = Math.abs(card.angle - pose.heading) + Math.abs(card.tiltX - tiltX) + Math.abs(card.tiltY - tiltY) > .003;
       if (poseChanged) applyAngles(card, { heading: pose.heading, tiltX, tiltY });
     }
-    const offset = faceOffset(card, grip);
+    const targetSlot = collectionBook.open && !bookBlock(card) && !coveringPull(gesture) ? collectionBook.hit(point) : null;
+    const target = targetSlot !== null && placements.canPark(card.id,targetSlot).ok ? collectionBook.pocketRect(targetSlot) : null;
+    const lastScale = gesture.bookScale ?? 1;
+    const desiredScale = target ? target.width / 190 : 1;
+    const blend = motion.matches ? 1 : -Math.expm1(-Math.min(48,elapsed)/52);
+    const nextScale = lastScale+(desiredScale-lastScale)*blend;
+    gesture.bookScale = Math.abs(nextScale-desiredScale) < .003 ? desiredScale : nextScale;
+    const offset = faceOffset(card, {x:grip.x*gesture.bookScale,y:grip.y*gesture.bookScale});
     const anchor = z => {
       const at = camera.toWorld(point, z + offset.z);
       return { x: at.x - offset.x, y: at.y - offset.y };
@@ -2131,7 +3038,7 @@
     heightChanged ||= Math.abs(placed.elevation - elevation) > .003;
     gesture.elevation = placed.elevation;
     if (Math.hypot(x - card.x, y - card.y) > .005) physics.drag(card.id, x, y, Math.max(8, elapsed));
-    else if (heightChanged || poseChanged) drawCards();
+    else if (heightChanged || poseChanged || Math.abs(lastScale-gesture.bookScale) > .002) drawCards();
     const cardNode = nodes.get(card.id);
     cardNode.style.setProperty('--foil-x', `${clamp(point.x * 100 / viewport.clientWidth, 5, 95)}%`);
     cardNode.style.setProperty('--foil-y', `${clamp(point.y * 100 / viewport.clientHeight, 5, 95)}%`);
@@ -2199,16 +3106,6 @@
     keepEdgeOpen();
   }
 
-  function handOffJournal(current, point, inputTime) {
-    const card = getCard(current.sheet.id);
-    current.sheet.element.hidden = true;
-    current.sheet.setWebGL(false);
-    current.sheet.element.inert = true;
-    current.journalStart = {x: card.x, y: card.y, z: card.z, angle: card.angle, tiltX: card.tiltX, tiltY: card.tiltY};
-    Object.assign(current, { card, start: point, point, time: performance.now(), inputTime, journalCarry: current.sheet });
-    beginCardDrag(current, point);
-  }
-
   function releaseVelocity(drag, now) {
     if (motion.matches || (drag.card.id === salt?.id && salt.state && salt.state.mode !== 'free')) return;
     const last = drag.trail.at(-1);
@@ -2225,13 +3122,39 @@
 
   viewport.addEventListener('pointermove', event => {
     pointer = scenePoint(event);
+    if (nativePaperPointer?.id === event.pointerId) nativePaperPointer.point = pointer;
     if (!gesture || !pointers.has(event.pointerId)) {
+      if (event.pointerType === 'mouse') {
+        const hovering = mapPacked && !mapChanging && !mapEdit && !plantMode && !collectionBook.open
+          && !event.target.closest('.table-paper, [data-board-interactive], a, button:not(.board-card)')
+          && Boolean(tableRenderer?.mapCordAt(pointer));
+        tableRenderer?.setMapCordFeedback(hovering);
+        viewport.toggleAttribute('data-map-cord-hover', hovering);
+      }
+      if (plantMode?.ready && event.pointerType !== 'touch') pointPlanting(pointer);
       if (event.shiftKey) showStack(pointer);
       else clearStack();
       return;
     }
     pointers.set(event.pointerId, pointer);
-    if (gesture.mode === 'wait-release') return;
+    if (gesture.mode === 'growth-step') return;
+    if (gesture.mode === 'map-cord') {
+      const {start,axis} = gesture;
+      const progress = clamp(((pointer.x-start.x)*axis.x+(pointer.y-start.y)*axis.y)/axis.distance,0,1);
+      tableRenderer?.setMapCordFeedback(true, motion.matches ? 0 : progress);
+      if (progress === 1) {
+        gesture.mode = 'map-cord-done';
+        viewport.removeAttribute('data-map-cord-hover');
+        if (mapPacked) toggleMapFold();
+      }
+      return;
+    }
+    if (gesture.mode === 'map-cord-done') return;
+    if (gesture.mode === 'plant-place') { pointPlanting(pointer); return; }
+    if (gesture.mode === 'map-placement') { updateMapDrag(gesture,pointer); return; }
+    if (gesture.mode === 'object-placement') { objectTools.updatePointer(gesture,pointer); return; }
+    if (gesture.mode === 'map-held' || gesture.mode === 'object-held') return;
+    if (gesture.mode === 'wait-release' || gesture.mode === 'journal-folding') return;
     if (gesture.mode === 'touch-roll') {
       twistCamera(gesture, gesture.bearing, touchPair());
       return;
@@ -2246,13 +3169,17 @@
     if (gesture.mode === 'book-extract') { moveBookExtract(gesture, pointer); return; }
     if (gesture.mode === 'book-press') {
       if (Math.hypot(dx,dy) < 9) return;
+      objectTools.cancelHold(gesture);
       gesture.mode = 'pan';
       viewport.classList.add('is-panning');
     }
     if (gesture.mode === 'journal-slide') {
-      const progress = dx > 0 && dx > Math.abs(dy) * 1.15 ? clamp(dx / gesture.distance, 0, 1) : 0;
+      const progress = journalSlideProgress(gesture, pointer);
       journalSlider.style.setProperty('--journal-progress', String(progress));
-      if (progress === 1) handOffJournal(gesture, pointer, event.timeStamp);
+      return;
+    }
+    if (gesture.mode === 'journal-locked') {
+      pullJournal(gesture, pointer);
       return;
     }
     if (gesture.mode === 'tab') {
@@ -2271,13 +3198,19 @@
     }
     if (gesture.mode === 'pending') {
       if (Math.hypot(dx, dy) < (event.pointerType === 'touch' ? 9 : 5)) return;
+      clearMapHold(gesture);
+      objectTools.cancelHold(gesture);
       clearStack();
       if (gesture.pendingThrow && !gesture.caughtThrow && !atCard(gesture.card, pointer)) {
         clearTimeout(gesture.catchTimer);
         gesture.card = undefined;
       }
       if (gesture.card) {
-        if (hasOpenJournal(gesture.card.id)) return;
+        if (hasOpenJournal(gesture.card.id)) {
+          gesture.mode = 'journal-locked';
+          pullJournal(gesture, pointer);
+          return;
+        }
         if (openPaper?.mode === 'tree') foldPaper(false);
         if (gesture.pendingThrow && !gesture.caughtThrow) {
           gesture.start = pointer;
@@ -2292,7 +3225,6 @@
       if (!openPaper && view !== 'salt') setView('free');
     }
     if (gesture.mode === 'card') {
-      if (gesture.journalCarry && Math.hypot(dx, dy) > 4) gesture.journalMoved = true;
       for (const sample of event.getCoalescedEvents?.() ?? []) {
         gesture.trail.push({ ...scenePoint(sample), time: sample.timeStamp });
       }
@@ -2301,7 +3233,7 @@
       moveHeld(pointer, performance.now());
       if (collectionBook.open) {
         const slot = collectionBook.hit(pointer);
-        const eligible = !gesture.journalCarry && !bookBlock(gesture.card) && !coveringPull(gesture);
+        const eligible = !bookBlock(gesture.card) && !coveringPull(gesture);
         collectionBook.showCarry(eligible && slot !== null && placements.canPark(gesture.card.id, slot).ok ? slot : null,
           eligible && collectionBook.contains(pointer), eligible ? placements.slotFor(gesture.card.id) : null);
       }
@@ -2311,9 +3243,50 @@
 
   function endMove(releaseTime, releasePoint) {
     const released = releaseTime !== undefined;
+    clearMapHold(gesture);
+    objectTools.cancelHold(gesture);
+    if (gesture?.mode === 'growth-step') {
+      const {button,start,axis} = gesture;
+      if (!released || !releasePoint || !button.isConnected || button.hidden) return;
+      const dx=releasePoint.x-start.x, dy=releasePoint.y-start.y;
+      const along=dx*axis.x+dy*axis.y;
+      if (Math.hypot(dx,dy) < 9 || (along >= 17 && along > Math.abs(dx*axis.y-dy*axis.x))) {
+        button.dispatchEvent(new Event('nomad-paper-pull'));
+      }
+      return;
+    }
+    if (gesture?.mode === 'map-cord' || gesture?.mode === 'map-cord-done') {
+      viewport.removeAttribute('data-map-cord-hover');
+      tableRenderer?.setMapCordFeedback(false);
+      return;
+    }
+    if (gesture?.mode === 'object-placement') {
+      objectTools.endPointer(gesture,released ? releasePoint : undefined);
+      return;
+    }
+    if (gesture?.mode === 'map-placement') {
+      if (released) {
+        updateMapDrag(gesture,releasePoint);
+        finishMapEdit(true);
+      } else if (mapEdit) {
+        mapEdit.preview = mapPose.pose;
+        paintMapPose();
+      }
+      return;
+    }
+    if (gesture?.mode === 'plant-place') {
+      if (released && plantMode?.ready) placePlant(releasePoint);
+      else pointPlanting(null);
+      return;
+    }
     clearTimeout(gesture?.catchTimer);
+    releaseJournalTug(gesture, released);
     journalSlider.style.removeProperty('--journal-progress');
     collectionBook.showCarry(null, false);
+    if (gesture?.mode === 'journal-slide' && released && journalSlideProgress(gesture, releasePoint) === 1
+      && journals.get(gesture.sheet.id) === gesture.sheet) {
+      closeStudyPaper(gesture.sheet, true);
+    }
     if (gesture?.mode === 'book-extract') {
       endBookExtract(gesture, released, releasePoint);
       return;
@@ -2329,13 +3302,13 @@
       const now = performance.now();
       const releasedClear = !coveringPull(gesture);
       const bookPoint = releasePoint || gesture.point;
-      if (collectionBook.open && bookPoint && collectionBook.contains(bookPoint) && !gesture.journalCarry) {
+      if (collectionBook.open && bookPoint && collectionBook.contains(bookPoint)) {
         const drag = gesture;
         const slot = collectionBook.hit(bookPoint);
         const {x, y, angle, z} = drag.cardStart;
         physics.end(card.id);
         gesture = undefined;
-        const parked = released && releasedClear && slot !== null && parkCard(card, slot, 'held-release', [x,y,angle,z]);
+        const parked = released && releasedClear && slot !== null && parkCard(card, slot, 'held-release', [x,y,angle,z],drag.bookScale);
         if (!parked) {
           Object.assign(card, drag.cardStart);
           card.turn = card.landing = undefined;
@@ -2346,27 +3319,14 @@
         return;
       }
       const coast = released && releasedClear && window.NomadTableSettings?.contactsEnabled() !== false
-        && (!gesture.journalCarry || gesture.journalMoved) && releaseVelocity(gesture, releaseTime);
+        && releaseVelocity(gesture, releaseTime);
       if (!gesture.raised && releasedClear) card.z = ++highest;
       const turn = (releasedClear || gesture.raised) && !motion.matches ? gesture.swing.release() : undefined;
       card.turn = !coast && turn ? { ...turn, start: now } : undefined;
       card.landing = { ...displayedPose(card), start: now, supporting: !releasedClear };
       physics.end(card.id);
-      if (released && (!gesture.journalCarry || gesture.journalMoved)) dropSalt(card, gesture.cardStart);
+      if (released) dropSalt(card, gesture.cardStart);
       else if (card.id === salt?.id && salt.state?.mode === 'pinned') moveSaltCard(card, salt.state.anchor);
-      if (gesture.journalCarry) {
-        const panel = gesture.journalCarry;
-        if (!released || !gesture.journalMoved) {
-          Object.assign(card, gesture.journalStart);
-          card.landing = undefined;
-          card.turn = undefined;
-        }
-        if (released) foldPaper(false, panel);
-        else {
-          panel.element.hidden = false;
-          panel.element.inert = false;
-        }
-      }
       if (coast) startThrow(card, coast, Number(nodes.get(card.id).dataset.elevation) - cardDepth, turn, now);
       savePositions();
     }
@@ -2376,6 +3336,8 @@
   }
 
   function endPointer(event) {
+    if (event.type === 'lostpointercapture' && event.target !== viewport) return;
+    if (nativePaperPointer?.id === event.pointerId) nativePaperPointer = undefined;
     if (!pointers.has(event.pointerId) || !gesture) return;
     const previous = gesture;
     if (previous.frame) {
@@ -2415,27 +3377,39 @@
     if (previous.mode === 'pending' && event.type === 'pointerup') {
       clearStack();
       if (previous.sceneStage) salt?.choose(previous.sceneStage);
-      else if (previous.card) {
-        select(previous.card, true);
-        journalHandleId = journals.has(previous.card.id) ? previous.card.id : undefined;
-      } else if (!previous.inPaper) select(undefined);
+      else if (previous.card) select(previous.card, true);
+      else if (!previous.inPaper) select(undefined);
     }
     drawCards();
     updateDock();
   }
 
   viewport.addEventListener('pointerup', endPointer);
-  viewport.addEventListener('contextmenu', event => { if (!event.target.closest('a, button:not(.board-card)')) event.preventDefault(); });
+  viewport.addEventListener('touchstart', event => {
+    if (event.touches.length > 1 && ['touch-camera', 'touch-roll'].includes(gesture?.mode)) event.preventDefault();
+  }, {passive:false});
+  viewport.addEventListener('contextmenu', event => {
+    if (!event.target.closest('.table-paper, a, button:not(.board-card), input, select, textarea, [contenteditable]')) event.preventDefault();
+  });
   viewport.addEventListener('pointercancel', endPointer);
   viewport.addEventListener('lostpointercapture', endPointer);
+  viewport.addEventListener('pointerleave', () => {
+    viewport.removeAttribute('data-map-cord-hover');
+    if (!gesture) tableRenderer?.setMapCordFeedback(false);
+  });
+  $('[data-map-fold]').addEventListener('focus', () => {
+    if (mapPacked && !mapChanging) tableRenderer?.setMapCordFeedback(true);
+  });
+  $('[data-map-fold]').addEventListener('blur', () => tableRenderer?.setMapCordFeedback(false));
 
   function listCatalog() {
-    const query = $('#catalog-query').value.trim().toLowerCase().replaceAll('ё', 'е');
+    const searchText = value => value.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu,'');
+    const query = searchText($('#catalog-query').value.trim());
     const category = $('#catalog-filter').value;
     const group = collectionGroups.get(catalogGroup.value);
     const results = articles.filter(article => {
-      const text = [article.title, displayTitle(article), secondaryName(article), article.english, article.indonesian,
-        ...(article.aliases ?? [])].join(' ').toLowerCase().replaceAll('ё', 'е');
+      const text = searchText([article.title, displayTitle(article), secondaryName(article), article.english, article.indonesian, article.spanish,
+        ...(article.aliases ?? [])].join(' '));
       return (catalogMode !== 'mine' || mine(article.id)) && (catalogMode !== 'amed' || amed.has(article.id))
         && (!category || category === article.type) && (!group || group.articleIds.includes(article.id))
         && query.split(/\s+/).every(word => text.includes(word));
@@ -2456,6 +3430,7 @@
       return;
     }
     catalogMode = route.panel;
+    finishPlanting();
     const heading = $('#catalog-title');
     const query = $('#catalog-query');
     heading.textContent = t({ mine: 'search.mine', amed: 'search.amed', collection: 'table.collection', search: 'search.heading' }[route.panel]);
@@ -2479,10 +3454,20 @@
       return;
     }
     const button = event.target.closest('button');
-    if (!button) return;
-    if (button.hasAttribute('data-collection-book')) { toggleCollectionBook(); return; }
+    if (!button || button.disabled || (button.dataset.tab && (tabs.hidden || tabs.inert))) return;
+    if (button.dataset.flight === 'book') { toggleCollectionBook(); return; }
+    if (button.hasAttribute('data-map-fold')) { toggleMapFold(); return; }
+    if (button.hasAttribute('data-map-done')) { finishMapEdit(true); return; }
+    if (button.hasAttribute('data-map-cancel')) { finishMapEdit(false); return; }
+    if (button.dataset.mapTransform) { startMapEdit(button.dataset.mapTransform); return; }
     if (event.detail && button.dataset.tab && handledPointer?.tab && performance.now() - handledPointer.time < 450
       && Math.hypot(event.clientX - handledPointer.x, event.clientY - handledPointer.y) < 14) return;
+    if (button.hasAttribute('data-plant-start')) { beginPlanting(); return; }
+    if (button.hasAttribute('data-plant-finish')) {
+      finishPlanting();
+      if (selected) nodes.get(selected.id)?.focus({preventScroll:true});
+      return;
+    }
     const { flight: next, paper: mode, layer, catalog: list, find, card } = button.dataset;
     if (next) navigation.go({view: next, card: next === 'map' ? selected?.id || mappedArticle : undefined});
     else if (mode) {
@@ -2503,15 +3488,9 @@
       // Touch browsers can deliver a retargeted click without the expected capture sequence.
       const fromHandledPointer = event.detail && handledPointer && performance.now() - handledPointer.time < 450
         && Math.hypot(event.clientX - handledPointer.x, event.clientY - handledPointer.y) < 14;
-      if (fromHandledPointer) return;
+      if (fromHandledPointer || isJournalFolding(card)) return;
       if (selected?.id !== card) select(cards.find(item => item.id === card));
       if (event.detail) return;
-      if (journals.has(card)) {
-        journalHandleId = card;
-        placeJournalSlider();
-        journalSlider.focus({preventScroll: true});
-        return;
-      }
       const rect = button.getBoundingClientRect();
       if (rect.right < 0 || rect.bottom < 0 || rect.left > viewport.clientWidth || rect.top > viewport.clientHeight) goToCard(card);
     }
@@ -2520,9 +3499,21 @@
   document.addEventListener('keydown', event => {
     viewport.dataset.focusInput = 'keyboard';
     if (event.key === 'Shift' && pointer && !gesture) showStack(pointer);
-    if (catalog.open || gestureHelp.open || $('#table-settings').open) return;
+    if (catalog.open || $('#table-settings').open) return;
+    if (event.key === 'Escape' && gestureHelpButton.getAttribute('aria-expanded') === 'true') {
+      event.preventDefault();
+      toggleGestureSheet(false);
+      return;
+    }
+    if (!event.altKey && !event.ctrlKey && !event.metaKey && objectTools.key(event)) return;
     if (event.key === 'Escape') {
-      if (gesture?.mode === 'book-extract' || (collectionBook.open && gesture?.mode === 'card')) {
+      if (mapEdit) {
+        finishMapEdit(false);
+        $('[data-map-fold]').focus({preventScroll:true});
+      } else if (plantMode) {
+        finishPlanting();
+        if (selected) nodes.get(selected.id)?.focus({preventScroll:true});
+      } else if (gesture?.mode === 'book-extract' || (collectionBook.open && gesture?.mode === 'card')) {
         endMove();
         gesture = undefined;
         pointers.clear();
@@ -2537,6 +3528,34 @@
       return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input, select, textarea, [contenteditable]')) return;
+    if (mapEdit && event.target === viewport) {
+      if (event.key === 'Enter') { event.preventDefault(); finishMapEdit(true); return; }
+      const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+      if (delta) {
+        event.preventDefault();
+        const base = mapCentre(mapFoot());
+        const at = mapPose.fromBase(base,mapEdit.preview);
+        const next = mapEdit.mode === 'move'
+          ? mapPose.around(base,{x:at.x+24*delta[0],y:at.y+24*delta[1]},mapEdit.preview.yaw)
+          : mapPose.around(base,at,mapEdit.preview.yaw+15*(delta[0]+delta[1]));
+        if (mapClear(true,next)) { mapEdit.preview = next; paintMapPose(); }
+        return;
+      }
+    }
+    if (plantMode?.ready && event.target === viewport && event.key === 'Enter') {
+      event.preventDefault();
+      if (plantMode.screen) placePlant(plantMode.screen);
+      return;
+    }
+    const plantStep = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+    if (plantMode?.ready && event.target === viewport && plantStep) {
+      event.preventDefault();
+      const frame = visibleFrame();
+      const {x,y} = plantMode.screen ?? {x:frame.x+frame.width/2,y:frame.y+frame.height/2};
+      pointPlanting({x:clamp(x+plantStep[0]*20,frame.x+1,frame.x+frame.width-1),
+        y:clamp(y+plantStep[1]*20,frame.y+1,frame.y+frame.height-1)});
+      return;
+    }
     if (event.key === 'Home') {
       event.preventDefault();
       resetCameraAngle();
@@ -2581,8 +3600,9 @@
   zoomOut.addEventListener('click', () => zoomCentered(camera.pose.zoom / 1.2));
   cameraMode.addEventListener('click', () => setCameraMode(!flatView));
   touchOrbitButton.addEventListener('click', () => setTouchOrbit(!touchOrbit));
-  $('[data-gesture-help]').addEventListener('click', () => gestureHelp.showModal());
-  $('[data-gesture-close]').addEventListener('click', () => gestureHelp.close());
+  gestureHelpButton.addEventListener('click', () =>
+    toggleGestureSheet(gestureHelpButton.getAttribute('aria-expanded') !== 'true'));
+  $('[data-gesture-close]').addEventListener('click', () => toggleGestureSheet(false));
   journalSlider.addEventListener('click', event => {
     if (!event.detail) closeStudyPaper(journals.get(journalHandleId));
   });
@@ -2607,10 +3627,11 @@
   });
   restoreCards();
   announceStatus();
+  paintMapPose();
   navigation.start();
   new ResizeObserver(() => {
     if (camera.resize() && ['map', 'periodic'].includes(view) && camera.pose.zoom < .23 && !camera.flying) {
-      camera.set(camera.fit(view === 'map' ? mapStation : periodicStation, mapOverviewFrame(), 1.3,
+      camera.set(camera.fit(view === 'map' ? mapStation() : periodicStation(), mapOverviewFrame(), 1.3,
         {side:0, manualPitch:0, roll:0}));
     }
   }).observe(viewport);
@@ -2619,11 +3640,16 @@
     startupPage.dataset.tableStartup = 'flat';
     const renderer = tableRenderer;
     tableRenderer = undefined;
+    mapPacked = mapChanging = false;
+    mapEdit = undefined;
+    paintMapPose();
     collectionBook.expectRenderer(false);
     readyMeshes.clear();
     delete viewport.dataset.renderer;
     viewport.classList.remove('has-table-webgl');
     renderer?.destroy();
+    finishPlanting();
+    updateDock();
     syncPaper();
     drawCards();
   }
@@ -2633,25 +3659,42 @@
   if (awaitingWebGL()) {
     collectionBook.expectRenderer(true);
     window.addEventListener('nomad-table-startup-timeout', restoreFlatTable, {once: true});
-    import('./table-render.js?v=collection-light1').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=release1').then(async ({ makeTableRenderer }) => {
       if (!awaitingWebGL()) return;
       const renderer = await makeTableRenderer({
-        viewport, camera, tabs, woodRect, map, mapRect, periodicRect, onUnavailable: restoreFlatTable,
+        viewport, camera, tabs, woodRect, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onUnavailable: restoreFlatTable,
         onCollectionBookReady() { collectionBook.setWebGL(true); },
         onCollectionBookFrame(now) { collectionBook.afterWebGLFrame(now); },
         onCollectionBookError() { collectionBook.expectRenderer(false); },
         onFirstFrame() {
           viewport.dataset.renderer = 'webgl2';
           startupPage.dataset.tableStartup = 'webgl';
+          scheduleFlatPrints();
+          drawCards();
+          updateDock();
         },
         onCardReady(id) {
           readyMeshes.add(id);
           const card = cards.find(item => item.id === id);
-          if (tableRenderer && card) nodes.get(id).classList.add('has-mesh');
+          if (tableRenderer && card) {
+            nodes.get(id).classList.add('has-mesh');
+            syncMeshPrint(id);
+          }
         },
+        onCardPrintChanged:syncMeshPrint,
       });
       if (!awaitingWebGL()) { renderer.destroy(); return; }
       tableRenderer = renderer;
+      paintMapPose();
+      if (mapPose.pose.folded) renderer.prepareMapFold().then(model => {
+        if (!model || tableRenderer !== renderer) return;
+        mapPacked = true;
+        paintMapPose();
+        if (view === 'map') camera.fly(camera.fit(mapStation(),mapOverviewFrame(),1.3),0,false);
+        drawCards();
+        updateMapTools();
+      }).catch(() => {});
+      renderer.setPeriodicPose(periodicDisplayPose);
       renderer.setElementSpecimen(activeSpecimen);
       salt?.render();
       drawCards();

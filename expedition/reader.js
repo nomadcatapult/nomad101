@@ -1,8 +1,8 @@
 'use strict';
 
 (() => {
-  const labels = { resource: 'Растения', bird: 'Птицы', technology: 'Технологии' };
-  const ranks = { order: 'Порядок', family: 'Семейство', genus: 'Род', species: 'Вид' };
+  const {ui, localized, contentLanguage, extra} = window.NomadArticleLanguage;
+  const ranks = ['order', 'family', 'genus', 'species'];
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
   const linkTo = (id) => `../index.html#${encodeURIComponent(id)}`;
@@ -20,43 +20,47 @@
   function sources(article) {
     const items = (article.sources ?? []).filter(({ url }) => /^https?:\/\//i.test(url));
     const list = items.map(({ label, url }) => `<li><a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a></li>`).join('');
-    return section('Источники', list && `<ul>${list}</ul>`, 'reader-sources');
+    return section(ui('sources'), list && `<ul>${list}</ul>`, 'reader-sources');
   }
 
   function region(article) {
     if (!article.region) return '';
     const isAmed = article.locality?.startsWith('amed') || article.id === 'coconut';
-    const heading = article.regionTitle || (isAmed ? 'Амед, Бали' : 'Региональный пример');
+    const heading = article.regionTitle || ui(isAmed ? 'amed' : 'regionalExample');
     const count = article.localSample?.records;
-    const sample = Number.isInteger(count) ? `<p>Записей после объединения повторов — <strong>${count}</strong>.</p>` : '';
+    const sample = Number.isInteger(count) ? `<p>${escape(ui('localRecords', {count}))}</p>` : '';
     return section(heading, paragraph(article.region) + sample, 'reader-region');
   }
 
   function species(article, selectedDepth) {
     const bird = article.type === 'bird';
     const lawn = window.NOMAD_CONTENT?.groups?.some((group) => group.id === 'lawn' && group.articleIds.includes(article.id));
-    const useTitle = bird ? 'Образ жизни' : lawn ? 'Что наблюдать' : 'Что даёт растение';
+    const useTitle = ui(bird ? 'lifestyle' : lawn ? 'observation' : 'plantUses');
     const range = window.NOMAD_PLANT_RANGES?.species?.[article.id];
     const map = Object.values(range?.layers ?? {}).some((areas) => areas.length) ? `
-      <button type="button" class="reader-action" data-show-range="${escape(article.id)}">На карте</button>` : '';
-    const taxonomy = Object.entries(ranks).filter(([key]) => article.taxonomy?.[key]).map(([key, label]) => ({ label, body: article.taxonomy[key] }));
+      <button type="button" class="reader-action" data-show-range="${escape(article.id)}">${ui('onMap')}</button>` : '';
+    const taxonomy = ranks.filter(key => article.taxonomy?.[key]).map(key => ({label:ui(`taxon.${key}`), body:article.taxonomy[key]}));
     if (selectedDepth !== undefined) {
       return window.NomadPlantDepth.markup(selectedDepth, {
         botany: {
           features: facts(article.features),
-          context: section(useTitle, facts(article.uses)) + section('Классификация', facts(taxonomy), 'reader-taxonomy'),
+          context: section(useTitle, facts(article.uses)) + section(ui('taxonomy'), facts(taxonomy), 'reader-taxonomy'),
         },
         observation: {
           comparison: paragraph(article.compare),
-          context: section('Где растёт', paragraph(article.habitat) + map) + region(article) + sources(article),
+          context: section(ui('plantRange'), paragraph(article.habitat) + map) + region(article) + sources(article),
         },
       });
     }
-    return section('Как узнать', facts(article.features) + paragraph(article.compare))
-      + section(bird ? 'Где встречается' : 'Где растёт', paragraph(article.habitat) + map)
+    return section(ui('identify'), facts(article.features) + paragraph(article.compare))
+      + section(ui(bird ? 'birdRange' : 'plantRange'), paragraph(article.habitat) + map)
       + section(useTitle, facts(article.uses))
       + region(article)
-      + section('Классификация', facts(taxonomy), 'reader-taxonomy');
+      + section(ui('taxonomy'), facts(taxonomy), 'reader-taxonomy');
+  }
+
+  function animal(article) {
+    return article.features.map(({label,body}) => section(label,paragraph(body))).join('');
   }
 
   function stages(article, inside) {
@@ -71,7 +75,7 @@
         <div class="reader-stage-copy">
           <h4>${escape(stage.title)}</h4>
           ${paragraph(stage.action)}
-          ${stage.why ? `<p><strong>Зачем</strong> · ${escape(stage.why)}</p>` : ''}
+          ${stage.why ? `<p><strong>${ui('why')}</strong> · ${escape(stage.why)}</p>` : ''}
         </div>
       </li>`;
     });
@@ -79,47 +83,53 @@
   }
 
   function technology(article, inside, base) {
-    const heading = article.id === 'sea-salt' ? 'Как получают соль в Амеде' : 'Этапы';
-    const ponds = article.id === 'sea-salt' ? section('Солнечные соляные пруды', `
-      <p>В прудах рассол постепенно сгущается и соль осаждается. В Амеде используют грунт и деревянные лотки.</p>
-      <p class="article-links"><a href="${base}expedition/table/?scene=sea-salt">Пруды на столе</a> ·
+    const salt = extra('sea-salt');
+    const heading = article.id === 'sea-salt' ? salt?.reader?.stages ?? 'Как получают соль в Амеде' : ui('stages');
+    const ponds = article.id === 'sea-salt' ? section(salt?.reader?.ponds ?? 'Солнечные соляные пруды', `
+      <p>${escape(salt?.reader?.pondsBody ?? 'В прудах рассол постепенно сгущается и соль осаждается. В Амеде используют грунт и деревянные лотки.')}</p>
+      <p class="article-links"><a href="${base}expedition/table/?scene=sea-salt">${escape(salt?.foldout.sceneLink ?? 'Пруды на столе')}</a> ·
       <a href="${base}${window.NOMAD_CONTENT?.articles.some(entry => entry.id === 'sodium-chloride')
-        ? 'expedition/table/?card=sodium-chloride&amp;article=1' : 'chemistry/index.html#sodium-chloride'}">Соль · NaCl</a></p>`) : '';
-    return section('Принцип', paragraph(article.explanation) + facts(article.principle))
+        ? 'expedition/table/?card=sodium-chloride&amp;article=1' : 'chemistry/index.html#sodium-chloride'}">${escape(salt?.reader.saltLink ?? 'Соль · NaCl')}</a></p>`) : '';
+    return section(ui('principle'), paragraph(article.explanation) + facts(article.principle))
       + ponds
       + section(heading, paragraph(article.region) + stages(article, inside), 'reader-region')
-      + section('Материалы и инструменты', facts(article.materials));
+      + section(ui('materials'), facts(article.materials));
   }
 
   window.NomadExpeditionReader = (article, options = {}) => {
+    const namesFrom = window.NOMAD_CONTENT?.articles.find(entry => entry.id === article.id) ?? article;
+    article = localized(article);
     const depth = window.NomadPlantDepth;
     const beginner = depth?.summary(article.id);
     const selectedDepth = beginner ? depth.selected(article.id) : undefined;
-    const content = article.type === 'technology' ? technology(article, options.inside, options.base ?? '../') : species(article, selectedDepth);
+    const locale = window.NomadLocale;
+    const isAnimal = article.type === 'animal';
+    const content = article.type === 'technology' ? technology(article, options.inside, options.base ?? '../') :
+      isAnimal ? animal(article) : species(article, selectedDepth);
     const names = [
       article.scientific && `<i lang="la">${escape(article.scientific)}</i>`,
-      article.english && `<span lang="en">${escape(article.english)}</span>`,
-      article.indonesian && `<span lang="id">${escape(article.indonesian)}</span>`,
+      ...window.NomadLocale.secondaryNames(namesFrom).filter(entry => entry.code !== contentLanguage(article))
+        .map(({code,name}) => `<span lang="${code}">${escape(name)}</span>`),
     ].filter(Boolean).join('<span aria-hidden="true">·</span>');
-    const card = options.card ? `<aside class="reader-card" aria-label="Карточка коллекции">${options.card}</aside>` : '';
+    const card = options.card ? `<aside class="reader-card" aria-label="${ui('collectionCard')}">${options.card}</aside>` : '';
     return `<div class="reader-shell">
       <div class="reader-toolbar">
-        <button type="button" class="reader-close" data-close><span aria-hidden="true">←</span> ${escape(options.origin || 'К атласу')}</button>
-        <a class="reader-full" href="${linkTo(article.id)}">Урок, печать и PNG <span aria-hidden="true">↗</span></a>
+        <button type="button" class="reader-close" data-close><span aria-hidden="true">←</span> ${escape(options.origin || ui('backToAtlas'))}</button>
+        <a class="reader-full" href="${linkTo(article.id)}">${ui(isAnimal ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>
       </div>
-      <article class="reader-spread${card ? ' has-card' : ''}" aria-labelledby="reader-title">
+      <article class="reader-spread${card ? ' has-card' : ''}" lang="${contentLanguage(article)}" aria-labelledby="reader-title">
         <header class="reader-heading">
-          <p class="reader-category">${escape(labels[article.type])}</p>
+          <p class="reader-category">${escape(isAnimal ? locale.t('category.animals') : ui(`category.${article.type}`))}</p>
           <h2 id="reader-title" tabindex="-1">${escape(article.title)}</h2>
           ${names ? `<p class="reader-names">${names}</p>` : ''}
-          ${beginner ? `<p class="plant-depth-label">Уровень 0 · Коротко</p>
+          ${beginner ? `<p class="plant-depth-label">${ui('levelZero')}</p>
             <p class="reader-summary">${escape(beginner)}</p><div data-board-interactive>${depth.controls(selectedDepth)}</div>` :
             article.summary ? `<p class="reader-summary">${escape(article.summary)}</p>` : ''}
         </header>
         ${card}
         <div class="reader-copy">
           ${content}
-          ${section('Важно', paragraph(article.warning), 'reader-warning')}
+          ${section(ui('warning'), paragraph(article.warning), 'reader-warning')}
           ${beginner ? '' : sources(article)}
         </div>
       </article>

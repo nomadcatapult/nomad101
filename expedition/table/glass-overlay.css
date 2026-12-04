@@ -97,6 +97,13 @@
   --glass-line: #bbdccb52;
 }
 
+.toolbox[data-kind='animal'] {
+  --glass-solid: #e9d7d8;
+  --glass-tint: rgb(226 199 205 / .76);
+  --glass-ink: #382b32;
+  --glass-rim: rgb(117 77 86 / .64);
+}
+
 .toolbox[data-kind='technology'] {
   --glass-solid: #eed7c3;
   --glass-tint: rgb(239 207 181 / .75);
@@ -126,6 +133,7 @@
 
 .toolbox :is(.toolbox-row, .selection-actions) { gap: 0; }
 .toolbox .toolbox-row button { flex: 1 1 auto; min-width: 0; }
+.toolbox .toolbox-periodic .tool-caption { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
 
 .toolbox button {
   position: relative;
@@ -266,7 +274,7 @@
 
   .toolbox .toolbox-row {
     display: grid;
-    grid-template-columns: .76fr 1.22fr 1.13fr .86fr .80fr .86fr;
+    grid-template-columns: .76fr 1.22fr 1.13fr .72fr .86fr .80fr .86fr;
   }
 
   .toolbox .toolbox-row button {
@@ -278,6 +286,12 @@
   }
 
   .toolbox .toolbox-row .tool-icon { flex-basis: 100%; height: 19px; }
+  .toolbox .toolbox-row .tool-caption {
+    padding-inline: 2px;
+    font-size: clamp(.61rem, 2.7vw, .76rem);
+    text-align: center;
+    white-space: normal;
+  }
   .salt-context strong { font-size: .78rem; }
   .toolbox .salt-context button { padding-inline: 5px; font-size: .74rem; }
   .toolbox .selection-bar { --selection-height: 44px; column-gap: 7px; }

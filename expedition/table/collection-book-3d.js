@@ -2,51 +2,10 @@ import { create as createBook } from './collection-book-model.js?v=book-motion1'
 import { createBookMaterials } from './collection-book-materials.js';
 
 const {scale:unitsPerMillimetre, miniatureScale} = globalThis.NomadCollectionBookLayout;
-const printWidth = 280;
-const printHeight = 448;
 const tileWidth = 160;
 const tileHeight = 256;
 
-function cardArt(ctx, picture) {
-  const x = 9, y = 9, width = 262, height = 337;
-  if (picture) {
-    const scale = Math.max(width / picture.naturalWidth, height / picture.naturalHeight);
-    const sw = width / scale, sh = height / scale;
-    ctx.drawImage(picture, (picture.naturalWidth - sw) / 2, (picture.naturalHeight - sh) / 2, sw, sh,
-      x, y, width, height);
-  }
-  ctx.strokeStyle = '#927d5b';
-  ctx.strokeRect(x + .5, y + .5, width, height);
-}
-
-function printCard(ctx, stock, label, picture, away) {
-  ctx.fillStyle = away ? '#cfc7b6' : '#eee2c9';
-  ctx.fillRect(0, 0, printWidth, printHeight);
-  if (!away && stock?.complete && stock.naturalWidth) {
-    ctx.globalAlpha = .32;
-    ctx.drawImage(stock, 0, 0, printWidth, printHeight);
-    ctx.globalAlpha = 1;
-  }
-  if (away) {
-    ctx.fillStyle = '#d9d1c0';
-    ctx.fillRect(9, 9, 262, 337);
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = '#9b9382';
-    ctx.beginPath();
-    ctx.roundRect(90, 111, 100, 131, 8);
-    ctx.stroke();
-    ctx.lineWidth = 1;
-  } else cardArt(ctx, picture);
-  ctx.fillStyle = away ? '#534e41' : '#2d261c';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  let size = 43;
-  do { ctx.font = `570 ${size--}px Oswald, 'Arial Narrow', sans-serif`; }
-  while (size > 25 && ctx.measureText(label).width > printWidth - 28);
-  ctx.fillText(label, printWidth / 2, 394, printWidth - 24);
-}
-
-function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
+function createPagePrints(THREE, seats, anisotropy, invalidate) {
   const canvas = document.createElement('canvas');
   canvas.width = 4 * tileWidth;
   canvas.height = 4 * tileHeight;
@@ -78,6 +37,8 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
   prints.visible = false;
   seats[0].parent.add(prints);
   const entries = Array(seats.length).fill('');
+  const painted = Array(seats.length).fill(false);
+  let open = false;
   let disposed = false;
   let paused = false;
   let dirty = false;
@@ -93,39 +54,52 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
     let changed = false;
     for (let index = 0; index < seats.length; index++) {
       const entry = edition?.[first + index];
-      const key = entry ? [entry.id, entry.title, entry.image, entry.away].join('\0') : '';
+      const key = entry?.face ? JSON.stringify([entry.id,entry.face.key,entry.away]) : '';
       if (entries[index] === key) continue;
       entries[index] = key;
+      painted[index] = false;
       changed = true;
-      if (!entry) continue;
+      if (!key) continue;
       const redraw = picture => {
-        if (disposed || entries[index] !== key) return;
+        if (!picture || disposed || entries[index] !== key) return;
+        const x = index % 4 * tileWidth;
+        const y = (index >> 2) * tileHeight;
         context.save();
-        context.translate(index % 4 * tileWidth, (index >> 2) * tileHeight);
-        context.scale(tileWidth / printWidth, tileHeight / printHeight);
-        printCard(context, stock, entry.title, picture, entry.away);
+        context.clearRect(x,y,tileWidth,tileHeight);
+        const filter = 'filter' in context;
+        if (entry.away && filter) context.filter = 'grayscale(1) contrast(.82)';
+        context.drawImage(picture,x,y,tileWidth,tileHeight);
         context.restore();
+        if (entry.away && !filter) {
+          const tile = context.getImageData(x,y,tileWidth,tileHeight);
+          for (let i = 0; i < tile.data.length; i += 4) {
+            const gray = .2126 * tile.data[i] + .7152 * tile.data[i+1] + .0722 * tile.data[i+2];
+            tile.data[i] = tile.data[i+1] = tile.data[i+2] = 128 + (gray-128)*.82;
+          }
+          context.putImageData(tile,x,y);
+        }
+        painted[index] = true;
+        refreshIndices();
         dirty = true;
         upload();
       };
-      redraw();
-      if (entry.image) {
-        const picture = new Image();
-        picture.decoding = 'async';
-        picture.onload = () => redraw(picture);
-        picture.src = entry.image;
-      }
+      if (entry.face.canvas) redraw(entry.face.canvas);
+      else entry.face.ready.then(redraw);
     }
-    if (!changed) return;
+    if (changed) refreshIndices();
+  }
+
+  function refreshIndices() {
     let offset = 0;
-    entries.forEach((key, index) => {
-      if (!key) return;
+    painted.forEach((visible, index) => {
+      if (!visible) return;
       const start = index * 4;
       indices.array.set([start, start + 1, start + 2, start, start + 2, start + 3], offset);
       offset += 6;
     });
     indices.needsUpdate = true;
     geometry.setDrawRange(0, offset);
+    prints.visible = open && offset > 0;
   }
   return {
     set,
@@ -133,7 +107,18 @@ function createPagePrints(THREE, seats, stock, anisotropy, invalidate) {
       paused = value;
       upload();
     },
-    show(open) { prints.visible = open && geometry.drawRange.count > 0; },
+    show(value) {
+      open = value;
+      prints.visible = open && geometry.drawRange.count > 0;
+    },
+    opacity(value) {
+      const transparent = value < 1;
+      if (material.transparent !== transparent) {
+        material.transparent = transparent;
+        material.needsUpdate = true;
+      }
+      material.opacity = value;
+    },
     retire() { disposed = true; },
   };
 }
@@ -146,15 +131,67 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   root.visible = false;
   root.add(model.root);
   scene.add(root);
-  const miniStock = materials.paper.map.image;
   const middle = model.slots.length / 2;
   const pagePrints = [model.slots.slice(0, middle), model.slots.slice(middle)]
-    .map(seats => createPagePrints(THREE, seats, miniStock, anisotropy, invalidate));
+    .map(seats => createPagePrints(THREE, seats, anisotropy, invalidate));
   let currentEdition;
   let open = 0;
   let animating = false;
   let prepared;
   let disposed = false;
+  let editionRevision;
+  let editionRequest;
+  let editionFrame = 0;
+
+  function applyEdition(edition) {
+    currentEdition = edition;
+    pagePrints.forEach((page, side) => page.set(edition, side * middle));
+  }
+
+  function changeEdition(layout) {
+    const revision = layout.navigation?.revision;
+    const transition = !layout.navigation?.instant && editionRevision !== undefined && revision !== editionRevision
+      && open >= .999 && layout.open >= .999 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (transition && editionRequest?.revision === revision) {
+      editionRequest.layout = layout;
+      return;
+    }
+    if (editionRequest) {
+      cancelAnimationFrame(editionFrame);
+      editionRequest = undefined;
+      for (const page of pagePrints) page.opacity(1);
+    }
+    if (!transition) {
+      editionRevision = revision;
+      if (currentEdition !== layout.slots) applyEdition(layout.slots);
+      return;
+    }
+    const request = { revision, layout };
+    editionRequest = request;
+    Promise.allSettled(layout.slots.map(entry => entry?.face?.ready)).then(() => {
+      if (disposed || editionRequest !== request) return;
+      const start = performance.now();
+      let swapped = false;
+      function fade(now) {
+        if (disposed || editionRequest !== request) return;
+        const progress = Math.min(1,(now-start)/240);
+        if (progress >= .5 && !swapped) {
+          swapped = true;
+          applyEdition(request.layout.slots);
+        }
+        const opacity = Math.abs(1-2*progress);
+        for (const page of pagePrints) page.opacity(opacity);
+        invalidate?.();
+        if (progress < 1) editionFrame = requestAnimationFrame(fade);
+        else {
+          editionRequest = undefined;
+          editionRevision = revision;
+          window.dispatchEvent(new CustomEvent('nomad-book-edition-ready',{detail:{revision}}));
+        }
+      }
+      editionFrame = requestAnimationFrame(fade);
+    });
+  }
 
   function set(layout) {
     if (!layout) {
@@ -167,12 +204,10 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
     if (animating !== moving) {
       for (const page of pagePrints) page.pauseUploads(moving);
     }
-    if (!moving && currentEdition !== layout.slots) {
-      currentEdition = layout.slots;
-      pagePrints.forEach((page, side) => page.set(currentEdition, side * middle));
-    }
+    if (!moving) changeEdition(layout);
     if (!root.visible) return;
     root.position.set(layout.x, -layout.y, layout.elevation ?? 0);
+    root.rotation.z = -(layout.yaw ?? 0) * Math.PI / 180;
     root.scale.setScalar(layout.scale ?? unitsPerMillimetre);
     if (open !== progress || animating !== moving) {
       open = progress;
@@ -202,6 +237,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
 
   function dispose() {
     disposed = true;
+    cancelAnimationFrame(editionFrame);
     for (const page of pagePrints) page.retire();
     root.removeFromParent();
     const geometries = new Set();

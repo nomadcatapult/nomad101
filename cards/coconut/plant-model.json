@@ -1,0 +1,58 @@
+{
+  "id": "coconut",
+  "species": "Cocos nucifera",
+  "bytes": 45396,
+  "sha256": "18b535d636827bb8da2d28f36db6b9b85c4e11a5dcd16f2c00c9c8b0466367dd",
+  "triangles": 492,
+  "materials": 1,
+  "asset": "assets/plant.glb",
+  "meshHeight": 92.85,
+  "authorship": "Original Nomad101 procedural mesh",
+  "scaleMeters": 25,
+  "facts": {
+    "cardMeasurement": "tall",
+    "measurements": [
+      {
+        "id": "tall",
+        "kind": "adult_height",
+        "form": "described_range",
+        "min": 20,
+        "max": 30,
+        "unit": "m",
+        "context": {
+          "ru": "Высокорослая группа сортов",
+          "en": "Tall cultivar group",
+          "id": "Kelompok varietas kelapa dalam"
+        },
+        "sourceIds": [
+          "cgiar"
+        ]
+      },
+      {
+        "id": "dwarf",
+        "kind": "height_at_age",
+        "form": "described_range",
+        "min": 8,
+        "max": 10,
+        "unit": "m",
+        "ageYears": 20,
+        "context": {
+          "ru": "Карликовая группа, к 20 годам",
+          "en": "Dwarf group at 20 years",
+          "id": "Kelompok kelapa genjah pada umur 20 tahun"
+        },
+        "sourceIds": [
+          "cgiar"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "cgiar",
+        "title": "CGIAR / Bioversity International, Regeneration guidelines: Coconut",
+        "url": "https://genebanks.cgiar.org/resources/publications/coconut-en/#page=1",
+        "section": "Introduction"
+      }
+    ]
+  }
+}

@@ -66,35 +66,48 @@
   }
 
   function editorial(article) {
+    const language = window.NomadArticleLanguage;
+    const label = (key, ru) => language?.ui(key) ?? ru;
+    if (article.type === 'animal') {
+      const [identification,topic,context] = article.features;
+      return {
+        accent:'#754d56',
+        section:identification.label,
+        facts:[identification,topic].map(({label,body}) => ({label,body:digest(body,120)})),
+        context:{label:context.label,body:digest(context.body,155)},
+        caption:window.NomadLocale.t('reader.previewArt'),
+      };
+    }
     if (article.type === 'substance') {
       const structure = article.levels[2].sections;
+      const food = article.levels[0].sections[1];
       return {
         accent: '#734a3e',
-        section: 'Устройство кристалла',
+        section: structure[0].title,
         facts: structure.map(({title, paragraphs}) => ({label:title, body:digest(paragraphs[0],140)})),
-        context: {label:'Поваренная соль', body:article.levels[0].sections[1].paragraphs[0]},
-        caption: 'Учебная схема · срез решётки NaCl',
-        caution: 'Модель показывает конечный фрагмент кристалла. Часть соседей у его границ находится за пределами модели.',
+        context: {label:food.title, body:food.paragraphs[0]},
+        caption: label('schemeCaption','Учебная схема · срез решётки NaCl'),
+        caution: label('latticeCaution','Модель показывает конечный фрагмент кристалла. Часть соседей у его границ находится за пределами модели.'),
       };
     }
     if (article.type !== 'technology') {
       const coconut = article.id === 'coconut';
       return {
         accent: article.type==='bird'?'#765036':'#306556',
-        section: 'Как узнать',
+        section: label('identify','Как узнать'),
         facts: coconut ? article.features : article.features.map(({label,body}) => ({label,body:digest(body,115)})),
-        context: { label: article.type==='bird'?'Где встречается':'Где растёт', body: coconut?article.habitat:digest(article.habitat,150) },
-        caption: coconut ? 'Учебная иллюстрация · пальма, лист и плод' : 'Учебная иллюстрация',
-        caution: coconut ? 'Под кроной могут упасть тяжёлые плоды. Съедобность по рисунку не определяют.' : article.warning,
+        context: { label: article.type==='bird'?label('birdRange','Где встречается'):label('plantRange','Где растёт'), body: coconut?article.habitat:digest(article.habitat,150) },
+        caption: label('illustration','Учебная иллюстрация'),
+        caution: coconut ? label('coconutCaution','Под кроной могут упасть тяжёлые плоды. Съедобность по рисунку не определяют.') : article.warning,
       };
     }
     return {
       accent: '#89502d',
-      section: 'Как получают соль',
+      section: language?.extra('sea-salt')?.reader.stages ?? 'Как получают соль',
       facts: article.principle,
-      context: { label: 'Соляные лотки Амеда', body: article.steps?.at(-2)?.action },
-      caption: 'Учебная иллюстрация · сбор кристаллов в Амеде',
-      caution: 'Фильтрация и испарение сами по себе не подтверждают пищевую безопасность соли.',
+      context: { label: label('amed','Амед, Бали'), body: article.steps?.at(-2)?.action },
+      caption: label('illustration','Учебная иллюстрация'),
+      caution: label('saltCaution','Фильтрация и испарение сами по себе не подтверждают пищевую безопасность соли.'),
     };
   }
 
@@ -228,7 +241,7 @@
     const footerY = footerTop + (canvas.height - footerTop - caution.height) / 2;
     ctx.font = `800 18px ${sans}`;
     ctx.fillStyle = '#f2cb91';
-    ctx.fillText('ВАЖНО', margin, footerY + 3);
+    ctx.fillText((window.NomadArticleLanguage?.ui('warning') ?? 'Важно').toLocaleUpperCase(window.NomadArticleLanguage?.primary()), margin, footerY + 3);
     write(ctx, caution, margin + 112, footerY);
   }
 

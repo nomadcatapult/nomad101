@@ -1,17 +1,18 @@
 import { makeBoard } from './card-geometry.js';
-import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=ink-budget1';
+import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=fauna1';
 
 const tabStamps = {
   article: 'M3 5c4-2 7-1 9 1v15c-2-2-5-3-9-1V5zm9 1c2-2 5-3 9-1v15c-4-2-7-1-9 1',
   branch: 'M7 16l5-5m2-2 4-4m-4 5 4 3M7 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm8-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm6-6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
   imprint: 'M5 3h14v18H5zM10 16h4m-3 0v-7l-2 1.5',
   map: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16',
-  align: 'M3 18h18M5 13l14-5M8 5h8m-3-2 3 2-3 2',
+  align: 'M14.6 6.4l1.6 .5m1.7 .55 1.6 .5m1.6 1.15-.5 1.55m-.55 1.7-.5 1.55m-.55 1.7-.5 1.55m-.55 1.7-.46 1.46m-1.28 .23-1.55-.5m-1.7-.55-1.55-.5m-1.7-.55-1.55-.5M6 3h8.5v14.5H6z',
+  plant: 'M12 21v-9m0 4C6 16 4 12 4 7c5 0 8 3 8 7m0-2c1-6 4-8 8-8 0 5-3 8-8 8M7 21h10',
 };
 
 const tabLeatherURL = new URL('../../assets/design/card-3d/tab-leather.webp', import.meta.url);
 const tabCategory = {
-  resource: 'plant', plant: 'plant', bird: 'bird', substance: 'element', element: 'element',
+  resource: 'plant', plant: 'plant', bird: 'bird', animal: 'animal', substance: 'element', element: 'element',
 };
 const plainLeather = { face: '#b0835b', dark: '#573820', light: '#e9b986ab', edge: '#805532' };
 
@@ -97,7 +98,7 @@ function edgeStock(THREE, stock, anisotropy) {
   };
 }
 
-function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align, tone }, anisotropy) {
+function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align, tone, disabled }, anisotropy) {
   const face = surface(Math.ceil(width * 8), Math.ceil(height * 8));
   const relief = surface(face.canvas.width, face.canvas.height);
   const iconScale = Math.min(21, height * .67, width * .5) / 24;
@@ -129,16 +130,19 @@ function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align, ton
   face.lineWidth = 2.05;
   face.save();
   face.translate(.3, .46);
-  face.globalAlpha = tone.tint ? .66 : 1;
+  const impression = disabled ? .36 : 1;
+  face.globalAlpha = (tone.tint ? .66 : 1) * impression;
   face.strokeStyle = tone.light;
   face.stroke(stamp);
   face.restore();
   face.lineWidth = 1.8;
+  face.globalAlpha = impression;
   face.strokeStyle = tone.dark;
   face.stroke(stamp);
 
   prepare(relief, '#999', .62);
   relief.lineWidth = 2.25;
+  relief.globalAlpha = impression;
   relief.strokeStyle = '#595959';
   relief.stroke(stamp);
   return {
@@ -220,23 +224,23 @@ export async function createBoardMaterials(THREE, renderer) {
   const cards = new Set();
   let disposed = false;
 
-  function tabMaterials(action, { width = 43, height = 41, leftSide = false, align, kind } = {}) {
+  function tabMaterials(action, { width = 43, height = 41, leftSide = false, align, kind, disabled = false } = {}) {
     const stamp = tabStamps[action];
     if (!stamp) throw new RangeError(`Unknown card tab: ${action}`);
     const category = leatherColors.has(tabCategory[kind]) ? tabCategory[kind] : 'leather';
     const tone = leatherColors.get(category);
-    const key = `${action}/${width}/${height}/${leftSide}/${align}/${category}`;
+    const key = `${action}/${width}/${height}/${leftSide}/${align}/${category}/${disabled}`;
     if (!tabPrints.has(key)) {
       if (!tabEdges.has(category)) tabEdges.set(category, new THREE.MeshStandardMaterial({ color: tone.edge, roughness: .94 }));
-      const leatherFace = leatherPrint(THREE, leather, new Path2D(stamp), { width, height, leftSide, align, tone }, anisotropy);
+      const leatherFace = leatherPrint(THREE, leather, new Path2D(stamp), { width, height, leftSide, align, tone, disabled }, anisotropy);
       const print = new THREE.MeshStandardMaterial({ ...leatherFace, bumpScale: .24, roughness: .87 });
       tabPrints.set(key, [print, tabEdges.get(category)]);
     }
     return tabPrints.get(key);
   }
 
-  function makeTab(action, { width = 43, height = 41, leftSide = false, align, kind } = {}) {
-    const materials = tabMaterials(action, { width, height, leftSide, align, kind });
+  function makeTab(action, { width = 43, height = 41, leftSide = false, align, kind, disabled } = {}) {
+    const materials = tabMaterials(action, { width, height, leftSide, align, kind, disabled });
     const key = `${action}/${width}/${height}`;
     if (!tabShapes.has(key)) {
       const size = Math.min(width, height);
@@ -252,7 +256,13 @@ export async function createBoardMaterials(THREE, renderer) {
 
   async function card(data) {
     const { id, width = 190, height = 304, level = 0, printScale = 1.5 } = data;
-    const map = await makeCardPrint(THREE, { ...data, level, printScale });
+    const map = data.initialPrint
+      ? new THREE.CanvasTexture(data.initialPrint)
+      : await makeCardPrint(THREE, { ...data, level, printScale });
+    if (data.initialPrint) {
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 8;
+    }
     if (disposed) {
       map.dispose();
       throw new Error('Card materials have been disposed.');
