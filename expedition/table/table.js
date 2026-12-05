@@ -997,6 +997,8 @@
         return contact !== undefined && Math.abs(contact)<=.16;
       });
       entries.push({id:card.id,pose:{x:card.x,y:card.y,angle:card.angle,z:card.z},underside:underside.points,
+        tilt:Math.max(Math.abs(pose.tiltX),Math.abs(pose.tiltY)),
+        low:Math.min(...underside.points.map(point => underside.heightAt(point))),
         touchesBoard:rise !== undefined && rise >= -.16,
         unstable:Boolean(hasOpenJournal(card.id) || card.turn || card.landing || card.bookGrow || pose.settling ||
           card.id===salt?.id && salt.state?.mode==='pinned'),supportIds:contacts.map(item=>item.id)});
@@ -3051,7 +3053,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=growth1').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=narrow-hinge1').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }

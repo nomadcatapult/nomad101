@@ -100,8 +100,13 @@ export function planGrowth(sections, measure, locale = 'ru', { root, card = sour
     const direction = panels.length === 1 ? 'right' : panels.length === 2 ? 'down' : preferred === 'down' ? 'right' : preferred;
     const lowest = panels.reduce((best, panel) => bottom(panel) >= bottom(best) ? panel : best);
     const candidates = [];
-    function offer(parent, side, flexible = false) {
+    function offer(parent, side, flexible = false, narrow = false, snug = false) {
       const geometry = attachment(parent,side);
+      if (snug) geometry.snug = true;
+      if (narrow) {
+        geometry.width = 220;
+        if (side === 'left') geometry.x = parent.x - geometry.width;
+      }
       if (side === 'down') {
         // Slide the hinge along its lower edge when the source card occupies the middle.
         const overlap = Math.min(68,parent.width*.32);
@@ -117,7 +122,11 @@ export function planGrowth(sections, measure, locale = 'ru', { root, card = sour
         const shared = Math.min(68,height/2,parent.height/2);
         const first = parent.y-height+shared;
         const last = bottom(parent)-shared;
-        for (const y of [parent.y,(first+parent.y)/2,(last+parent.y)/2,first,last]) {
+        const ends = narrow || snug ? [card,...panels,...occupied]
+          .filter(box => geometry.x < right(box) && right(geometry) > box.x)
+          .flatMap(box => [bottom(box)+.1,box.y-height-.1])
+          .filter(y => y >= first && y <= last) : [];
+        for (const y of new Set([parent.y,(first+parent.y)/2,(last+parent.y)/2,first,last,...ends])) {
           const hingeY = (Math.max(y,parent.y)+Math.min(y+height,bottom(parent)))/2;
           candidates.push({...geometry,y,hingeY});
         }
@@ -154,6 +163,24 @@ export function planGrowth(sections, measure, locale = 'ru', { root, card = sour
       }
       free = candidates.slice(start).filter(geometry => fits(geometry,obstacles));
     }
+    if (!tail && !free.length && panels[1]?.width === 220) {
+      const start = candidates.length;
+      for (const parent of [...panels].reverse()) {
+        for (const side of ['left','right']) {
+          offer(parent,side,true,false,true);
+          offer(parent,side,true,true,true);
+        }
+      }
+      free = candidates.slice(start).filter(geometry => fits(geometry,obstacles));
+    }
+    if (!tail && !free.length && panels.length === 1) {
+      // At the first hinge a narrow leaf can use a gap between stations.
+      // The same text measurement splits content across leaves when required.
+      const start = candidates.length;
+      offer(anchor,'left',true,true);
+      offer(anchor,'right',true,true);
+      free = candidates.slice(start).filter(geometry => fits(geometry,obstacles));
+    }
     const nearest = free.find(rect => rect.x >= minLeft && right(rect) <= maxRight) ?? free[0];
     if (tail) return nearest;
     if (nearest) return nearest;
@@ -187,7 +214,7 @@ export function planGrowth(sections, measure, locale = 'ru', { root, card = sour
           : clamp(previous.height * .86, 182, 334);
         const width = geometry.width;
         if (!minimumHeights.has(width)) minimumHeights.set(width,measure(pageFor(width).spec,width));
-        return integral(Math.max(Math.min(target,maximum),minimumHeights.get(width)));
+        return integral(geometry.snug ? minimumHeights.get(width) : Math.max(Math.min(target,maximum),minimumHeights.get(width)));
       }
       const geometry = placeGeometry(previous,preferred,heightFor,tail);
       if (!geometry) {

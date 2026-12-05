@@ -72,7 +72,10 @@
       }
       const localUnderside = entry.underside.map(toLocal);
       if (direct && localUnderside.some(({x,y}) => Math.abs(x)>board.width/2+epsilon || Math.abs(y)>board.height/2+epsilon)) {
-        return blocked('overhang',entry.id);
+        const centre = toLocal(entry.pose);
+        const levelOverhang = supportIds.length === 1 && entry.tilt <= .10 && entry.low > board.z - .2
+          && Math.abs(centre.x) < board.width/2 - 12 && Math.abs(centre.y) < board.height/2 - 12;
+        if (!levelOverhang) return blocked('overhang',entry.id);
       }
       const localPose = {...toLocal(entry.pose),angle:canonical(entry.pose.angle-yaw(board))};
       cargo.push({id:entry.id,localPose,localUnderside,supportIds});

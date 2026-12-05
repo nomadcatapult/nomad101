@@ -1,4 +1,4 @@
-import { planGrowth } from './webgl-growth-plan.js';
+import { planGrowth } from './webgl-growth-plan.js?v=narrow-hinge1';
 export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js';
 
 const labels = {

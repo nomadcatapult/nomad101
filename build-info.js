@@ -1,2 +1,2 @@
 /* Generated for this build. */
-window.NOMAD_BUILD = {"schema":1,"version":"0.2.0","channel":"public","source":{"kind":"checkout","revision":"307258e0c8920559b4796ea1788bc779592baecb","dirty":false},"packageId":"e3f5e9a37a69faaf2c93ea7bd85b00fb49a11c287a2a4a5f7f58a114b8c50470"};
+window.NOMAD_BUILD = {"schema":1,"version":"0.2.0","channel":"public","source":{"kind":"checkout","revision":"494ec4019cc9799339041d13bc4e60724df88785","dirty":false},"packageId":"8dc7801308e3d498f0f15f7ca9ce293f1576d9e80dc074de9e8f1b9590c72d84"};
