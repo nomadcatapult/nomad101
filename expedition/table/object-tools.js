@@ -170,7 +170,7 @@
     function start(mode, direct) {
       const object = current();
       if (!object || edit) return false;
-      const limit = adapter.blockReason(object) ?? adapter.prepare?.(object);
+      const limit = adapter.blockReason(object,mode) ?? adapter.prepare?.(object,mode);
       if (limit) { notice(tr(limit)); return false; }
       armed = false;
       edit = {mode,base:object,target:object,direct};

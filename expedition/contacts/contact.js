@@ -60,6 +60,54 @@
     return a < b ? [a, b] : [b, a];
   }
 
+  function slideStation(body, target, cards, obstacles) {
+    const delta = {x:target.x-body.x,y:target.y-body.y};
+    const distance = length(delta);
+    if (!distance) return {x:0,y:0,pushed:[]};
+    const direction = {x:delta.x/distance,y:delta.y/distance};
+
+    function reachContact(from, to, remaining) {
+      const axes = footprint(from,to,{x:direction.x*remaining,y:direction.y*remaining});
+      if (!axes) return Infinity;
+      let entry = 0, exit = remaining;
+      for (const {axis,position,radius} of axes) {
+        const range = interval(position,dot(direction,axis),-radius,radius);
+        if (!range) return Infinity;
+        entry = Math.max(entry,range[0]);
+        exit = Math.min(exit,range[1]);
+        if (entry >= exit) return Infinity;
+      }
+      return entry;
+    }
+
+    // Follow the shortest chain of contacts along the drag. Each card only
+    // travels the remainder after it is reached, even across a fast pointer move.
+    const pending = new Map([[body,0]]);
+    const reached = new Map();
+    let travel = distance;
+    while (pending.size) {
+      const [from, start] = [...pending].reduce((a,b) => a[1] <= b[1] ? a : b);
+      if (start >= travel) break;
+      pending.delete(from);
+      reached.set(from,start);
+      for (const fixed of obstacles) {
+        // A card can slide on an existing support. The journal can withdraw
+        // from a legacy overlap with a stationary object.
+        if (overlaps(from,fixed) && (from !== body || dot({x:from.x-fixed.x,y:from.y-fixed.y},direction) > 0)) continue;
+        travel = Math.min(travel,start+reachContact(from,fixed,travel-start));
+      }
+      for (const card of cards) {
+        if (reached.has(card) || from === body && overlaps(body,card)) continue;
+        const contact = start+reachContact(from,card,travel-start);
+        if (contact < travel && contact < (pending.get(card) ?? Infinity)) pending.set(card,contact);
+      }
+    }
+    const push = amount => ({x:direction.x*amount,y:direction.y*amount});
+    const pushed = [...reached].filter(([card,start]) => card !== body && start < travel)
+      .map(([card,start]) => ({card,...push(travel-start)}));
+    return {...push(travel),pushed};
+  }
+
   function intersect(body, move, solid) {
     const axes = footprint(body, solid, move);
     if (!axes) return;
@@ -248,5 +296,5 @@
     return { body, advance, get moving() { return !body.settled || nudges.size > 0; } };
   }
 
-  globalThis.NomadTableContact = { floor, depth, block, demoCards, shots, tuning, layout, overlaps, create };
+  globalThis.NomadTableContact = { floor, depth, block, demoCards, shots, tuning, layout, overlaps, slideStation, create };
 })();

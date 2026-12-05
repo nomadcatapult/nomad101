@@ -110,6 +110,7 @@
   let nativePaperPointer;
   const positionKey = contactsDemo ? 'nomad101.table.positions.contacts.v1' : 'nomad101.table.positions.v1';
   const woodMoveKey = 'nomad101.table.wood-move.v1';
+  const bookMoveKey = 'nomad101.table.book-move.v1';
   const bookOrigin = {x: -640, y: 460};
   const bookLayout = window.NomadCollectionBookLayout;
   const bookStationId = 'collection-station';
@@ -118,6 +119,7 @@
   const bookCentre = window.NomadTableStationPose.center(bookCover);
   const bookMotionFootprint = bookLayout.motionFootprint(bookOrigin);
   let bookDisplayPose = bookPose.pose;
+  let bookDrag;
   const bookMotionBounds = () => bookPose.bounds(bookMotionFootprint,bookDisplayPose);
   const packageLabel = window.NomadBuildLabel.mount(world,$('#table-settings'));
   const bookSlots = window.NomadCollectionBookLayout.slotCount;
@@ -352,10 +354,10 @@
         if (woodPose?.hit(screen,camera,woodBase,woodDisplayPose)) return woodObject();
         if (tableRenderer && mapPose.hit(camera.toWorld(screen,mapFoot().elevation),mapFoot(),getMapPose())) return mapObject();
       },
-      blockReason(item) {
+      blockReason(item,mode) {
         if (item.id === bookStationId) {
           if (collectionBook.open) return 'closeBook';
-          if (!bookClear(bookPose.pose,false)) return 'occupied';
+          if (mode === 'rotate' && !bookClear(bookPose.pose,false)) return 'occupied';
         }
         if (item.id === periodicId && !periodicClear(periodicPose.pose)) return 'occupied';
         if (item.id === mapId) {
@@ -364,7 +366,11 @@
         }
         if (item.id === woodId && !woodCargo && (throwFlight || bookInsertion || collectionBook.snapshot.animating || mapChanging)) return 'occupied';
       },
-      prepare(item) {
+      prepare(item,mode) {
+        if (item.id === bookStationId && mode === 'move') {
+          if (throwFlight || bookInsertion || bookBatch || mapChanging) return 'occupied';
+          startBookDrag();
+        }
         if (item.id !== woodId) return;
         woodCargo = captureWoodCargo();
         if (!woodCargo) return 'occupied';
@@ -380,6 +386,7 @@
         const z = gesture?.z ?? item.z;
         const point = camera.toWorld(screen,z);
         const target = {...item,x:point.x-(gesture?.offset?.x ?? 0),y:point.y-(gesture?.offset?.y ?? 0)};
+        if (item.id === bookStationId && bookDrag) return moveBookDrag(target);
         if (!item.cardId) return this.valid(target) ? target : undefined;
         const at = camera.toScreen(target,z);
         const spot = plantSite(at,item.id);
@@ -389,6 +396,7 @@
       commit(item) {
         if (item.id === bookStationId) {
           const candidate = bookCandidate(item);
+          if (bookDrag) return commitBookDrag(candidate);
           return bookClear(candidate,true) ? bookPose.commit(candidate) : undefined;
         }
         if (item.id === periodicId) {
@@ -942,7 +950,8 @@
   function savePositions() {
     if (bookBatch) return;
     placements.syncDesk(Object.fromEntries(cards.filter(card => !card.bookPull)
-      .map(card => [card.id, woodCargo?.original.get(card.id) ?? [card.x, card.y, card.turn?.target.heading ?? card.angle, card.z]])));
+      .map(card => [card.id, woodCargo?.original.get(card.id) ?? bookDrag?.original.get(card.id) ??
+        [card.x, card.y, card.turn?.target.heading ?? card.angle, card.z]])));
   }
 
   function addCard(id, x, y, z = ++highest) {
@@ -969,7 +978,8 @@
   }
 
   function restoreCards() {
-    recoverWoodMove();
+    if (recoverStationMove(woodMoveKey,woodPose)) syncWoodPose();
+    if (recoverStationMove(bookMoveKey,bookPose)) syncBookPose();
     const saved = placements.snapshot().desk;
     const loaded = new Set();
     for (const [id, point] of Object.entries(saved)) {
@@ -1063,6 +1073,43 @@
     return bookPose.around(bookCentre,item,item.yaw);
   }
 
+  function startBookDrag() {
+    physics.cancel();
+    const cover = contactSurface(bookPose.support(bookCover,bookDisplayPose));
+    const riders = new Set(cards.filter(card => !card.bookPull && window.NomadTableContact.overlaps(cover,card)));
+    bookDrag = {original:new Map(),riders};
+  }
+
+  function moveBookDrag(target) {
+    const current = bookPose.point(bookCentre,bookDisplayPose);
+    const cover = contactSurface(bookPose.support(bookCover,bookDisplayPose));
+    const desired = {x:cover.x+target.x-current.x,y:cover.y+target.y-current.y};
+    const stationary = [mapSurface(),periodicContactSurface(),woodRect,packageLabel,...paperFootprints(),
+      ...plantedLayout.map(({x,y}) => ({x:x-12,y:y-12,width:24,height:24}))].filter(Boolean)
+      .map(rect => contactSurface(rect));
+    const movable = [];
+    for (const card of cards) {
+      if (card.bookPull) continue;
+      if (hasOpenJournal(card.id) || card.turn || card.landing || card.id === salt?.id && salt.state?.mode === 'pinned') {
+        stationary.push(card);
+      } else movable.push(card);
+    }
+    const slide = window.NomadTableContact.slideStation(cover,desired,movable,stationary);
+    for (const {card,x,y} of slide.pushed) {
+      if (!bookDrag.original.has(card.id)) bookDrag.original.set(card.id,[card.x,card.y,card.angle,card.z]);
+      card.x += x;
+      card.y += y;
+    }
+    return {...target,x:current.x+slide.x,y:current.y+slide.y};
+  }
+
+  function commitBookDrag(pose) {
+    const deck = Object.fromEntries(cards.filter(card => bookDrag.original.has(card.id))
+      .map(card => [card.id,[card.x,card.y,card.angle,card.z]]));
+    bookDrag = undefined;
+    return Object.keys(deck).length ? {saved:persistStationMove(bookMoveKey,bookPose,pose,deck)} : bookPose.commit(pose);
+  }
+
   function mapObject() {
     const footprint = mapFoot();
     return {...mapPose.fromBase(window.NomadTableStationPose.center(footprint)),id:mapId,
@@ -1151,7 +1198,7 @@
     return window.NomadWoodCargo.validate({board:woodObject(pose),cargo:woodCargo.cargo,obstacles,epsilon:.10});
   }
 
-  function applyWoodCards(changes) {
+  function applyCardPoses(changes) {
     for (const [id,point] of changes) {
       const card = cards.find(candidate=>candidate.id===id);
       if (!card) continue;
@@ -1171,10 +1218,10 @@
     const next = preview?.id === woodId ? woodCandidate(preview) : woodPose.pose;
     const moved = next.x!==woodDisplayPose.x || next.y!==woodDisplayPose.y || next.yaw!==woodDisplayPose.yaw;
     if (woodCargo && !objectTools.editing) {
-      if (moved) applyWoodCards(woodCargo.original);
+      if (moved) applyCardPoses(woodCargo.original);
       woodCargo = undefined;
     } else if (moved && woodCargo) {
-      applyWoodCards(woodPoints(window.NomadWoodCargo.transform(woodObject(next),woodCargo.cargo)));
+      applyCardPoses(woodPoints(window.NomadWoodCargo.transform(woodObject(next),woodCargo.cargo)));
     }
     if (!moved) return false;
     woodDisplayPose = next;
@@ -1184,41 +1231,41 @@
     return true;
   }
 
-  function persistWoodMove(pose,deck) {
+  function persistStationMove(key,station,pose,deck) {
     const record = {version:1,pose,deck};
     let written = false;
-    try { storage.setItem(woodMoveKey,JSON.stringify(record)); written = true; }
+    try { storage.setItem(key,JSON.stringify(record)); written = true; }
     catch { /* The movable scene remains usable when storage is disabled. */ }
-    const result = woodPose.commit(pose);
+    const result = station.commit(pose);
     placements.syncDesk(deck);
     if (!written || !result?.saved) return false;
     try {
       const saved = JSON.parse(storage.getItem(`${positionKey}.placements.v4`));
       if (!Object.entries(deck).every(([id,point])=>point.every((value,i)=>saved?.placements[id]?.point?.[i]===value))) return false;
-      storage.removeItem(woodMoveKey);
+      storage.removeItem(key);
       return true;
     } catch { return false; }
   }
 
-  function recoverWoodMove() {
-    if (!woodPose) return;
+  function recoverStationMove(key,station) {
+    if (!station) return false;
     let record;
-    try { record = JSON.parse(storage.getItem(woodMoveKey)); }
-    catch { return; }
+    try { record = JSON.parse(storage.getItem(key)); }
+    catch { return false; }
     if (record?.version!==1 || ![record.pose?.x,record.pose?.y,record.pose?.yaw].every(Number.isFinite) ||
       !record.deck || Object.entries(record.deck).some(([id,point])=>!byId.has(id) || !Array.isArray(point) ||
-        point.length!==4 || !point.every(Number.isFinite))) return;
-    persistWoodMove(record.pose,record.deck);
-    syncWoodPose();
+        point.length!==4 || !point.every(Number.isFinite))) return false;
+    persistStationMove(key,station,record.pose,record.deck);
+    return true;
   }
 
   function commitWood(pose) {
     const target = woodTarget(pose);
     if (!target.ok) return;
     const points = woodPoints(target.entries);
-    applyWoodCards(points);
+    applyCardPoses(points);
     woodCargo = undefined;
-    return {saved:persistWoodMove(pose,Object.fromEntries(points))};
+    return {saved:persistStationMove(woodMoveKey,woodPose,pose,Object.fromEntries(points))};
   }
 
   function syncObjectPoses() {
@@ -1240,9 +1287,14 @@
   }
 
   function syncBookPose() {
+    const restore = bookDrag && !objectTools.editing;
+    if (restore) {
+      if (bookDrag.original.size) applyCardPoses(bookDrag.original);
+      bookDrag = undefined;
+    }
     const preview = objectTools.preview;
     const next = preview?.id === bookStationId ? bookCandidate(preview) : bookPose.pose;
-    if (next.x === bookDisplayPose.x && next.y === bookDisplayPose.y && next.yaw === bookDisplayPose.yaw) return false;
+    if (next.x === bookDisplayPose.x && next.y === bookDisplayPose.y && next.yaw === bookDisplayPose.yaw) return Boolean(restore);
     bookDisplayPose = next;
     stableBookSupports = bookSweep = undefined;
     collectionBook.setWorldPose(next);
@@ -1277,7 +1329,7 @@
     }
     const minimum = cardRest.minimum(card, supports, depth, tiltX, tiltY);
     const movingBook = collectionBook.snapshot.animating && touchesBookMotion(card)
-      || bookSlide?.moves.some(move => move.card === card);
+      || bookSlide?.moves.some(move => move.card === card) || bookDrag?.riders.has(card);
     const settling = !motion.matches && (previous?.settling || movingBook) && previous?.elevation - minimum > .05;
     const elevation = settling ? previous.elevation + (minimum - previous.elevation) * blend : minimum;
     if (settling) animateBodies();
