@@ -144,7 +144,8 @@
     board.dataset.periodicBoard = '';
     board.setAttribute('aria-labelledby', `${prefix}-title`);
     if (variant) board.dataset.periodicVariant = variant;
-    const backing = variant === 'light' && world.style.zoom === '2' ? 2 : 1;
+    const light = variant === 'light' || !variant && /\b(?:iPhone|iPod)\b/.test(navigator.userAgent);
+    const backing = light && world.style.zoom === '2' ? 2 : 1;
     if (backing === 2) board.style.zoom = '.5';
     function paintRect() {
       const bottom = rect.bottom ?? 0;
@@ -396,6 +397,8 @@
     const hydrogen = buttons.get(1);
     const stackRect = {x:hydrogen.offsetLeft - 9, y:hydrogen.offsetTop - 9,
       width:hydrogen.offsetWidth + 18, height:hydrogen.offsetHeight + 18, depth:stackDepth};
+    const miniatureCells = [...buttons].map(([number,cell]) => ({number,x:cell.offsetLeft,y:cell.offsetTop,
+      width:cell.offsetWidth,height:cell.offsetHeight}));
     Object.assign(stack.style, {left:`${stackRect.x}px`, top:`${stackRect.y}px`,
       width:`${stackRect.width}px`, height:`${stackRect.height}px`});
     stack.style.setProperty('--periodic-stack-rise', `${stackDepth}px`);
@@ -406,6 +409,79 @@
     crystalShadow.setAttribute('aria-hidden', 'true');
     world.append(crystalShadow, crystalPrint);
     let crystalProgress = 0;
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    let miniature;
+    let foldAnimation;
+    let focusAfterFold = false;
+
+    function drawMiniature() {
+      const canvas = node('canvas', 'periodic-fold-print');
+      canvas.width = 256;
+      canvas.height = Math.round(canvas.width * rect.height / rect.width);
+      canvas.setAttribute('aria-hidden', 'true');
+      const ink = canvas.getContext('2d');
+      if (!ink) return;
+      const sx = canvas.width / rect.width;
+      const sy = canvas.height / rect.height;
+      ink.fillStyle = '#f3e6c6';
+      ink.fillRect(0,0,canvas.width,canvas.height);
+      ink.strokeStyle = '#b5a079';
+      ink.strokeRect(.5,.5,canvas.width-1,canvas.height-1);
+      ink.fillStyle = '#233c3e';
+      ink.font = `bold ${52*sx}px Georgia`;
+      ink.fillText(title.textContent,79*sx,88*sy,canvas.width-92*sx);
+      ink.fillRect(36*sx,110*sy,1537*sx,.4);
+      ink.textAlign = 'center';
+      ink.font = `600 ${35*sx}px sans-serif`;
+      for (const {number,x,y,width,height} of miniatureCells) {
+        ink.fillStyle = number >= 89 && number <= 103 ? '#eddec5' : number >= 57 && number <= 71 ? '#e2e7cc' : '#fbf0d6';
+        ink.fillRect(x*sx,y*sy,width*sx,height*sy);
+        ink.strokeRect(x*sx,y*sy,width*sx,height*sy);
+        ink.fillStyle = '#233c3e';
+        ink.fillText(elements[number-1].symbol,(x+width/2)*sx,(y+height*.72)*sy);
+      }
+      return canvas;
+    }
+
+    function finishFoldMotion() {
+      const previous = foldAnimation;
+      foldAnimation = undefined;
+      previous?.cancel();
+      miniature?.remove();
+      delete board.dataset.periodicFoldMotion;
+      grid.inert = folded;
+      if (focusAfterFold && !folded && board.isConnected) title.focus({preventScroll:true});
+      focusAfterFold = false;
+    }
+
+    function animateFold() {
+      if (motion.matches || !board.isConnected || typeof board.animate !== 'function') {
+        finishFoldMotion();
+        return;
+      }
+      if (foldAnimation) {
+        board.dataset.periodicFoldMotion = folded ? 'close' : 'open';
+        foldAnimation.reverse();
+        return;
+      }
+      miniature ??= drawMiniature();
+      if (!miniature) return;
+      const frame = ({x,y,width,height},z) => {
+        const point = window.NomadTableStationPose.pointOnRect(rect,{x,y});
+        return `translate3d(${point.x}px,${point.y}px,${z}px) rotate(${rect.angle ?? 0}deg) scale(${width/miniature.width},${height/miniature.height})`;
+      };
+      const elevation = rect.elevation ?? 0;
+      miniature.style.width = `${miniature.width}px`;
+      miniature.style.height = `${miniature.height}px`;
+      world.append(miniature);
+      board.dataset.periodicFoldMotion = folded ? 'close' : 'open';
+      const animation = miniature.animate([
+        {transform:frame({x:0,y:0,width:rect.width,height:rect.height},elevation+.2)},
+        {transform:frame(stackRect,elevation+stackDepth+.2)},
+      ],{duration:230,easing:'cubic-bezier(.3,.12,.27,1)',direction:folded?'normal':'reverse',fill:'both'});
+      foldAnimation = animation;
+      animation.onfinish = () => { if (foldAnimation === animation) finishFoldMotion(); };
+    }
 
     function crystalPose(progress) {
       const phase = folded ? progress : 1 - progress;
@@ -440,7 +516,7 @@
 
     function paintFold() {
       board.dataset.folded = String(folded);
-      grid.inert = folded;
+      grid.inert = folded || Boolean(foldAnimation);
       crystalProgress = 0;
       paintCrystal();
     }
@@ -448,7 +524,7 @@
 
     return {
       element: board,
-      dispose() { board.remove(); crystalPrint.remove(); crystalShadow.remove(); },
+      dispose() { focusAfterFold = false; finishFoldMotion(); board.remove(); crystalPrint.remove(); crystalShadow.remove(); },
       get folded() { return folded; },
       stackRect,
       grip: () => ({...crystalPose(0),controls:grid.id}),
@@ -458,15 +534,20 @@
         crystalProgress = progress;
         paintCrystal();
       },
-      focus: () => title.focus({preventScroll:true}),
+      focus() {
+        if (foldAnimation) focusAfterFold = true;
+        else title.focus({preventScroll:true});
+      },
       setFolded(next) {
         if (folded === next) return false;
         folded = next;
+        animateFold();
         paintFold();
         saveState();
         return true;
       },
       setRect(next) {
+        if (foldAnimation) finishFoldMotion();
         rect = next;
         paintRect();
         paintCrystal();
