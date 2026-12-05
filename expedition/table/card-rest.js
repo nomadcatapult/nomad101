@@ -6,6 +6,8 @@
   const floor = .10;
   const clearance = .10;
   const localCorners = [{ x: -95, y: -152 }, { x: 95, y: -152 }, { x: 95, y: 152 }, { x: -95, y: 152 }];
+  const corners = ({halfX,halfY}) => halfX && halfY
+    ? localCorners.map(point=>({x:Math.sign(point.x)*halfX,y:Math.sign(point.y)*halfY})) : localCorners;
   const slopeLimit = Math.tan(38 * radians);
   const allowedSlopes = Array.from({ length: 16 }, (_, i) => {
     const angle = i * Math.PI / 8;
@@ -56,7 +58,7 @@
 
   function cardPlane(card, pose, localZ, spacing) {
     const transform = { ...card, ...pose };
-    const points = localCorners.map(p => cardSurfacePoint(transform, { ...p, z: localZ }));
+    const points = corners(card).map(p => cardSurfacePoint(transform, { ...p, z: localZ }));
     const center = cardSurfacePoint(transform, { x: 0, y: 0, z: localZ });
     const gy = Math.tan(pose.tiltX * radians);
     const gx = -Math.tan(pose.tiltY * radians) / Math.cos(pose.tiltX * radians);
@@ -85,7 +87,7 @@
   }
 
   function underneath(card, supporting, thickness, tiltX, tiltY) {
-    const footprint = localCorners.map(p => cardSurfacePoint({ ...card, elevation: 0, tiltX, tiltY }, { ...p, z: -thickness }));
+    const footprint = corners(card).map(p => cardSurfacePoint({ ...card, elevation: 0, tiltX, tiltY }, { ...p, z: -thickness }));
     const box = bounds(footprint);
     const sin = Math.sin(card.angle * radians), cos = Math.cos(card.angle * radians);
     const inLocal = (p, height, surface) => ({
@@ -229,12 +231,12 @@
     return distribute(hull(active.map(s => ({ ...s.world, card: s.surface?.card }))), centre);
   }
 
-  function stack(entries, terrain) {
+  function stack(entries, terrain, canSupport = () => true) {
     function solve(loads) {
       const poses = new Map();
       for (const entry of entries) {
         const { card, depth, below, fixedPose } = entry;
-        const supports = [...terrain, ...below.map(other => poses.get(other).surface)];
+        const supports = [...terrain.filter(surface => canSupport(surface,card)), ...below.map(other => poses.get(other).surface)];
         const pose = fixedPose ?? rest(card, supports, depth, loads.get(card));
         poses.set(card, { pose, supports, surface: { ...face(card, pose), card } });
       }

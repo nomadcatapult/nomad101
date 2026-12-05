@@ -1,0 +1,51 @@
+.world-growth-page[data-a08] .world-growth-content,
+.world-growth-measure[data-a08] .world-growth-content { padding-top: 34px; }
+
+.a08-move,
+[data-a08-edge] {
+  position: absolute;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #55462e;
+  touch-action: none;
+}
+.a08-move[hidden], [data-a08-edge][hidden] { display: none; }
+.a08-move { top: 0; left: 0; width: min(72px, var(--growth-hit, 48px)); height: 38px; cursor: grab; font: 700 21px/1 system-ui,sans-serif; }
+.a08-move:active { cursor: grabbing; }
+.a08-move span { pointer-events: none; }
+[data-a08-edge] { width: min(86px, var(--growth-hit, 48px)); height: min(86px, var(--growth-hit, 48px)); cursor: grab; --tab-pull: 0px; }
+[data-a08-edge] span {
+  position: absolute;
+  width: 24px;
+  height: 9px;
+  border: 1px solid #988052;
+  border-radius: 2px 2px 4px 4px;
+  background: #d7bd8d;
+  background-image: linear-gradient(#ebd7ad66, #9a794733);
+  box-shadow: 1px 2px 2px #47332138;
+  pointer-events: none;
+}
+[data-a08-edge='top'],[data-a08-edge='down'] { left: 58%; transform: translate(-50%,-50%); }
+[data-a08-edge='top'] { top: 0; }
+[data-a08-edge='down'] { top: 100%; }
+[data-a08-edge='top'] span { top: calc(11px - var(--tab-pull)); transform: rotate(180deg); }
+[data-a08-edge='down'] span { bottom: calc(11px - var(--tab-pull)); }
+[data-a08-edge='left'],[data-a08-edge='right'] { top: 45%; transform: translate(-50%,-50%); }
+[data-a08-edge='left'] { left: 0; }
+[data-a08-edge='right'] { left: 100%; }
+[data-a08-edge='left'] span { left: calc(3px - var(--tab-pull)); transform: rotate(90deg); }
+[data-a08-edge='right'] span { right: calc(3px - var(--tab-pull)); transform: rotate(-90deg); }
+.a08-move:focus-visible,[data-a08-edge]:focus-visible { outline: 2px solid #3d5644; outline-offset: -1px; }
+
+.a08-snap-preview {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 2px dashed #54715a;
+  border-radius: 5px;
+  background: #54715a12;
+}

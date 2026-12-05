@@ -26,10 +26,11 @@ function contentFor(spec, legendTag = 'h3') {
   }
 }
 
-function makeMeasure(layer, locale,variant) {
+function makeMeasure(layer, locale,variant,a08) {
   const probe = document.createElement('div');
   probe.className = 'world-growth-measure';
   if (variant) probe.dataset.a07=variant;
+  if (a08) probe.dataset.a08='';
   probe.lang = locale;
   probe.inert = true;
   probe.setAttribute('aria-hidden', 'true');
@@ -47,14 +48,14 @@ function makeMeasure(layer, locale,variant) {
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
   layer, articleId, sectionSet, root, card, occupied = [], canPlace, onLayout, onFocus, onBlocked, onCursor, onRequestOpen, onCancelOpen,
-  frameOverview = false,variant,onPoint,
+  frameOverview = false,variant,a08,rootElement,
   motion = matchMedia('(prefers-reduced-motion: reduce)'),
 }) {
   if (sectionSet?.sections?.length < 2 || !sectionSet || !root?.height || !layer?.isConnected) return null;
   const { sections, locale } = sectionSet;
   const design = variant && window.NomadA07;
-  const loose = variant === 'loose' && onPoint;
-  const probe = makeMeasure(layer, locale,variant);
+  const model=a08 && window.NomadA08;
+  const probe = makeMeasure(layer, locale,variant,model);
   let plan;
   try {
     plan = planGrowth(sections, probe.measure, locale, {
@@ -96,13 +97,45 @@ export function createWorldGrowth({
 
   const natural = panel => ({x: root.x + panel.x, y: root.y + panel.y,
     width: panel.width, height: panel.height, elevation: root.elevation});
-  const worldBounds = panel => ({...natural(panel),...entries.get(panel.id)?.position});
+  function worldBounds(panel) {
+    const entry=entries.get(panel.id);
+    const rect={...natural(panel),...entry?.position};
+    if(entry?.offset){rect.x+=entry.offset.x;rect.y+=entry.offset.y;}
+    return rect;
+  }
   const panelsFor = stage => plan.panels.filter(panel => panel.stage === stage);
 
-  function mount(panel) {
+  let rootRail;
+  function openingFrom(anchor,side,next) {
+    let start=anchor;
+    return new Map(next.map(panel=>{
+      const parent=start.id;
+      const rect=model.nextTo(start.rect,natural(panel),side);
+      start={id:panel.id,rect};
+      return [panel.id,{parent,side,rect}];
+    }));
+  }
+
+  function currentAnchor() {
+    const panel=cursor && panelsFor(cursor).at(-1);
+    return panel ? {id:panel.id,rect:worldBounds(panel)} : {id:'root',rect:root};
+  }
+
+  function rail(element,read,which) {
+    const enabled=()=>!disposed && rootReady && controlsReady && !animating &&
+      !entries.get(which)?.dynamic && currentAnchor().id===which && cursor<plan.stages;
+    return model.rail(element,locale,{enabled,covered:a08.covered,axis:side=>a08.axis(read(),side),pull(side,keyboard){
+      onCancelOpen?.();
+      const placement=openingFrom(currentAnchor(),side,panelsFor(cursor+1));
+      change(1,{focus:true,placement,keyboard,anchor:read()});
+    }});
+  }
+
+  function mount(panel,initial) {
     const element = document.createElement('section');
     element.className = 'table-paper world-growth-page';
     if (variant) element.dataset.a07=variant;
+    if (model) element.dataset.a08='';
     element.dataset.paperCard = articleId;
     element.dataset.growthStage = String(panel.stage);
     element.lang = locale;
@@ -115,13 +148,23 @@ export function createWorldGrowth({
     heading.tabIndex = -1;
     element.append(surface);
     layer.insertBefore(element, forward.element);
-    const entry = { panel, element, heading, progress: 0 };
+    const entry = { panel, element, heading, surface, progress: 0 };
     element.classList.toggle('has-webgl-paper', graphics);
+    if(initial) Object.assign(entry,{position:initial.rect,parent:initial.parent,side:initial.side});
     entries.set(panel.id, entry);
-    if (loose) entry.loose = design.attach({element,layer,root,locale,
-      natural:()=>natural(panel), read:()=>worldBounds(panel),
-      place:(x,y)=>{entry.position={x,y};refresh();}, project:onPoint,
-      clear:rect=>!canPlace || canPlace([rect],`growth/${articleId}/${panel.id}`), focus:onFocus});
+    if (model) {
+      const read=()=>worldBounds(panel);
+      entry.rail=rail(element,read,panel.id);
+      entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,onGrip:onCancelOpen??(()=>{}),
+        update:(rect,dynamic)=>{entry.position=rect;entry.dynamic=dynamic;refresh();},
+        anchors:()=>{
+          const nodes=[{id:'root',rect:root},...[...entries.values()].filter(other=>other!==entry && !other.dynamic)
+            .map(other=>({id:other.panel.id,rect:worldBounds(other.panel)}))];
+          const primary=nodes.findIndex(item=>item.id===entry.parent);
+          if(primary>0) nodes.unshift(...nodes.splice(primary,1));
+          return nodes;
+        }});
+    }
     return entry;
   }
 
@@ -129,10 +172,15 @@ export function createWorldGrowth({
     const next = panelsFor(cursor + 1)[0];
     const current = cursor && panelsFor(cursor).at(-1);
     const hidden = !rootReady || !controlsReady || animating;
-    forward.element.hidden = hidden || !next;
+    forward.element.hidden = Boolean(model) || hidden || !next;
     back.element.hidden = hidden || !current;
+    if(model){
+      const selected=current?.id;
+      rootRail?.hide(hidden || !next || Boolean(selected));
+      for(const entry of entries.values()) entry.rail?.hide(hidden || !next || entry.dynamic || selected!==entry.panel.id);
+    }
     if (hidden) return;
-    if (next) {
+    if (next && !model) {
       const rect = worldBounds(next);
       const horizontal = next.direction !== 'down';
       placeMarker(forward, next.direction,
@@ -155,20 +203,23 @@ export function createWorldGrowth({
       const otherSections = plan.panels.filter(panel => panel !== current && panel.stage <= cursor).map(worldBounds);
       const exposed = edges.filter(({x,y,dx,dy}) => !otherSections.some(box =>
         x+dx > box.x && x+dx < box.x+box.width && y+dy > box.y && y+dy < box.y+box.height));
+      if(model && entries.get(current.id)?.dynamic){back.element.hidden=true;return;}
       const forwardX = Number.parseFloat(forward.element.style.left);
       const forwardY = Number.parseFloat(forward.element.style.top);
-      const edge = exposed.find(({x,y}) => !next || Math.max(Math.abs(x-forwardX),Math.abs(y-forwardY)) >= 125)
+      const edge = exposed.find(({x,y}) => model ? Math.max(Math.abs(x-(rect.x+rect.width/2)),Math.abs(y-(rect.y+rect.height/2))) >= 88 :
+        !next || Math.max(Math.abs(x-forwardX),Math.abs(y-forwardY)) >= 125)
         ?? exposed[0] ?? edges[2];
       placeMarker(back, edge.side, edge.x, edge.y,
-        arrow[opposite[current.direction]], `${previousLabel}. ${current.spec.title}`);
+        model ? '↩' : arrow[opposite[current.direction]], `${previousLabel}. ${current.spec.title}`);
     }
   }
 
   function placeMarker({element,stamp}, side, x, y, glyph, label) {
     element.dataset.growthSide = side;
     Object.assign(element.style, {left:`${x}px`, top:`${y}px`});
-    element.style.setProperty('--growth-elevation', `${root.elevation}px`);
-    stamp.textContent = design ? (element.dataset.growthStep === 'next'
+    const z=model && cursor ? worldBounds(panelsFor(cursor).at(-1)).elevation : root.elevation;
+    element.style.setProperty('--growth-elevation', `${z}px`);
+    stamp.textContent = design && !model ? (element.dataset.growthStep === 'next'
       ? `${design.labels[locale][1]} ${glyph}` : `↩ ${design.labels[locale][2]}`) : glyph;
     element.setAttribute('aria-label', label);
   }
@@ -180,6 +231,7 @@ export function createWorldGrowth({
     element.style.setProperty('--paper-elevation', `${elevation}px`);
     element.style.setProperty('--paper-progress', String(progress));
     const moving = panel.stage === movingStage;
+    if(model) element.dataset.a08Dock=entry.loose?.dock?.side??'';
     element.dataset.unfolding = String(moving || progress < .999);
     element.dataset.growthDirection = panel.direction;
     element.classList.toggle('table-paper--compact', panel.direction === 'down');
@@ -188,7 +240,8 @@ export function createWorldGrowth({
     entry.loose?.paint({x,y,width,height,elevation},rootReady && !moving && progress>=.999);
     const sheetBounds = { x, y, width, height };
     return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact:panel.direction === 'down',
-      growthDirection:panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, controls:[], paint() {}};
+      growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
+      beneath:entry.position?.beneath, looseLeaf:Boolean(model), ink:entry.surface, controls:[], paint() {}};
   }
 
   function refresh() {
@@ -202,30 +255,35 @@ export function createWorldGrowth({
     onFocus?.(entry ? worldBounds(entry.panel) : root);
   }
 
-  function change(delta, { focus = false, animate = true, keyboard = false, persist = true, confirmed = false } = {}) {
+  function change(delta, { focus = false, animate = true, keyboard = false, persist = true, confirmed = false, placement, anchor, restored = false } = {}) {
     if (disposed || animating || !rootReady || !controlsReady) return false;
     const opening = delta > 0;
     const target = cursor + delta;
     if (target < 0 || target > plan.stages) return false;
     const stage = panelsFor(opening ? target : cursor);
-    const rects = opening ? stage.map(worldBounds) : [];
+    const rects = opening ? stage.map(panel=>placement?.get(panel.id)?.rect??worldBounds(panel)) : [];
     if (opening && onRequestOpen && persist && !confirmed) {
-      const valid = () => !disposed && rootReady && controlsReady && !animating && cursor + 1 === target;
+      const valid = () => {
+        const rect=currentAnchor().rect;
+        return !disposed && rootReady && controlsReady && !animating && cursor + 1 === target &&
+          (!anchor || (rect.x===anchor.x && rect.y===anchor.y && rect.elevation===anchor.elevation));
+      };
       onRequestOpen({rects,valid,clear:() => !canPlace || canPlace(rects),
-        open:() => { if (valid()) change(delta,{focus,animate,keyboard,persist,confirmed:true}); }});
+        open:() => { if (valid()) change(delta,{focus,animate,keyboard,persist,confirmed:true,placement,anchor}); }});
       return true;
     }
     if (!opening) onCancelOpen?.();
-    if (opening && canPlace && !canPlace(rects)) {
+    if (opening && !restored && canPlace && !canPlace(rects)) {
       onBlocked?.(blockedLabel);
       return false;
     }
-    const moving = opening ? stage.map(mount) : stage.map(panel => entries.get(panel.id)).reverse();
+    const moving = opening ? stage.map(panel=>mount(panel,placement?.get(panel.id))) : stage.map(panel => entries.get(panel.id)).reverse();
     animating = true;
     movingStage = opening ? target : cursor;
     function finish() {
       frame = 0;
       if (!opening) for (const entry of moving) {
+        entry.rail?.dispose();
         entry.loose?.dispose();
         entry.element.remove();
         entries.delete(entry.panel.id);
@@ -237,11 +295,31 @@ export function createWorldGrowth({
       if (persist) onCursor?.(cursorSource());
       if (focus) onFocus?.(frameForStage(cursor));
       if (keyboard) {
-        const control = opening ? (forward.element.hidden ? back : forward) : forward;
-        control.element.focus({preventScroll:true});
+        if(model && cursor<plan.stages){
+          const nextRail=entries.get(currentAnchor().id)?.rail??rootRail;
+          nextRail?.focus(moving[0]?.side??'right');
+        } else {
+          const control = opening ? (forward.element.hidden ? back : forward) : forward;
+          control.element.focus({preventScroll:true});
+        }
       }
     }
-    if (!animate || motion.matches || loose) {
+    if(model && placement && animate && !motion.matches){
+      const start=performance.now();
+      const {dx,dy}=model.edges[moving[0].side];
+      for(const entry of moving){entry.progress=1;entry.offset={x:-28*dx,y:-28*dy};}
+      refresh();
+      function slide(now){
+        const t=Math.min(1,(now-start)/155);
+        const travel=-28*(1-t)**2;
+        for(const entry of moving) entry.offset=t===1?undefined:{x:travel*dx,y:travel*dy};
+        if(t===1) finish();
+        else {refresh();frame=requestAnimationFrame(slide);}
+      }
+      frame=requestAnimationFrame(slide);
+      return true;
+    }
+    if (!animate || motion.matches || model) {
       for (const entry of moving) entry.progress = Number(opening);
       finish();
       return true;
@@ -275,6 +353,10 @@ export function createWorldGrowth({
 
   function frameForStage(at) {
     const bounds = at ? panelsFor(at).map(worldBounds) : [root];
+    if (model) {
+      const rect=currentAnchor().rect;
+      bounds.push({x:rect.x-45,y:rect.y-45,width:rect.width+90,height:rect.height+90});
+    }
     if (at === 1 && frameOverview) bounds.push(root);
     for (const {element} of [forward,back]) {
       const edge = !element.hidden && markerBounds(element);
@@ -293,6 +375,7 @@ export function createWorldGrowth({
     });
     element.addEventListener('nomad-paper-pull', () => action({focus:true}));
   }
+  if(model) rootRail=rail(rootElement,()=>root,'root');
   positionMarker();
   return {
     next,
@@ -307,21 +390,41 @@ export function createWorldGrowth({
       const index = Number.isInteger(position?.part) ? Math.max(0, Math.min(position.part,steps.length-1)) : steps.length-1;
       const stage = steps[index];
       let restored = stage !== undefined;
-      while (restored && cursor < stage) restored = next({animate:false,persist:false});
+      while (restored && cursor < stage) {
+        const panels=panelsFor(cursor+1);
+        const recorded=model && panels.map(panel=>position?.sheets?.[panel.id]);
+        const safe=recorded && recorded.every(row=>row && [row.x,row.y,row.elevation].every(Number.isFinite) &&
+          Math.max(Math.abs(row.x-root.x),Math.abs(row.y-root.y))<20000 && row.elevation>=0 && row.elevation<300);
+        const placement=safe ? new Map(panels.map((panel,index)=>{
+          const {x,y,elevation,beneath,parent,side}=recorded[index];
+          return [panel.id,{parent,side,rect:{...natural(panel),x,y,elevation,beneath}}];
+        })) : undefined;
+        restored = next({animate:false,persist:false,placement,restored:Boolean(safe)});
+      }
       return restored;
     },
+    refreshSupports() {
+      if (model && rootReady && !animating) for(const entry of entries.values()) entry.loose.refreshSupport();
+    },
     snapshots: () => snapshots,
-    footprints: () => snapshots.filter(sheet => !sheet.moving && sheet.progress >= .999)
-      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation,growthOwner:loose?sheet.id:undefined,comparison:Boolean(variant) })),
+    footprints: () => snapshots.filter(sheet => !sheet.moving && !sheet.dynamic && sheet.progress >= .999)
+      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation,growthOwner:model?sheet.id:undefined,comparison:Boolean(variant),
+        ...(model?{depth:model.depth,bottom:sheet.elevation-model.depth,beneath:sheet.beneath}:{}) })),
     get firstEdgeBounds() {
-      return markerBounds(forward.element);
+      return model ? {x:root.x-45,y:root.y-45,width:root.width+90,height:root.height+90} : markerBounds(forward.element);
     },
     get animating() { return animating; },
     get cursor() { return cursorSource(); },
     get position() {
       const sourceId = this.cursor;
       const steps = [...new Set(plan.panels.filter(panel => panel.sourceId === sourceId).map(panel => panel.stage))];
-      return {sourceId, part:steps.indexOf(cursor)};
+      const result={sourceId,part:steps.indexOf(cursor)};
+      if (model) result.sheets=Object.fromEntries([...entries.values()].filter(entry=>!entry.dynamic && entry.panel.stage<=cursor)
+        .map(entry=>{
+          const {x,y,elevation,beneath}=worldBounds(entry.panel);
+          return [entry.panel.id,{x,y,elevation,beneath,parent:entry.parent,side:entry.side}];
+        }));
+      return result;
     },
     setControlsReady(ready) {
       if (controlsReady === Boolean(ready)) return;
@@ -342,9 +445,10 @@ export function createWorldGrowth({
       disposed = true;
       onCancelOpen?.();
       if (frame) cancelAnimationFrame(frame);
+      rootRail?.dispose();
       forward.element.remove();
       back.element.remove();
-      for (const entry of entries.values()) {entry.loose?.dispose();entry.element.remove();}
+      for (const entry of entries.values()) {entry.rail?.dispose();entry.loose?.dispose();entry.element.remove();}
       entries.clear();
       snapshots = [];
     },

@@ -17,6 +17,7 @@
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
   const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
+  const hasMovableGrowth = (article,mode) => mode==='article' && article.id!=='sodium-chloride' && article.id!=='maize' && !hasFoldout(article,mode);
   const hasHinge = (article, mode) => mode === 'article' && article.id === 'butterfly-pea';
 
   function dimensions(article, mode) {
@@ -379,7 +380,7 @@
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
-    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPoint,onGrowthPlace,
+    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
@@ -405,7 +406,7 @@
     }
     // Specialist roots keep their interactive controls and tables.
     const growthRoot = sectionSet && !foldout && !sodiumChloride && !maize;
-    const comparison = growthRoot && window.NomadA07?.organize(original,sectionSet);
+    const comparison = growthRoot && !a08 && window.NomadA07?.organize(original,sectionSet);
     if (comparison) sectionSet=comparison.set;
     const hinged = !growthRoot && hasHinge(article, mode);
     const size = dimensions(article, mode);
@@ -537,7 +538,7 @@
       try {
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
           frameOverview:Boolean(!comparison && growthRoot && content.querySelector('.sheet-height-source')),
-          variant:comparison?.variant, onPoint:onGrowthPoint,
+          variant:comparison?.variant,a08:growthRoot ? a08 : undefined,rootElement:paper,
           card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
           onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,
@@ -569,7 +570,7 @@
         lattice = { ...diagram, x: left + diagram.x, y: top + diagram.y, elevation };
       }
       return snapshot = { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
-        anchor, progress, controls, elevation, lattice, paint, hinged,
+        anchor, progress, controls, elevation, lattice, paint, hinged, ink:paper.querySelector('.table-paper-surface'),
         foldout: foldout ? {height:foldoutHalf, upper:Math.min(1, progress / .55), lower:lowerReveal()} : undefined,
         footprints: foldout ? foldoutFootprints() : undefined };
     }
@@ -790,5 +791,5 @@
     };
   }
 
-  window.NomadTablePapers = { open, dimensions, mountGestureHelp };
+  window.NomadTablePapers = { open, dimensions, mountGestureHelp, hasMovableGrowth };
 })();

@@ -209,6 +209,9 @@
   let selected;
   let openPaper;
   let webglPapers = new Set();
+  let inkSheets = [];
+  let inkCards = [];
+  const inkMask = new WeakMap();
   const journals = new Map();
   let journalHandleId;
   let journalTug;
@@ -231,6 +234,7 @@
   let returnToSalt = false;
   let bodyFrame = 0;
   let throwFlight;
+  let leafMotion;
   let carrySupports = [];
   let restCache;
   let artworkTimer;
@@ -611,7 +615,7 @@
   function openingSceneBusy() {
     return Boolean(gesture || pointers.size || objectTools.editing || catalog.open || plantMode ||
       mapChanging || mapTravel || bookSlide || bookBatch || bookInsertion || collectionBook.snapshot.animating ||
-      throwFlight || paperFrames.size || cards.some(card => card.landing || card.bookPull) ||
+      throwFlight || leafMotion || paperFrames.size || cards.some(card => card.landing || card.bookPull) ||
       visiblePapers().some(panel => panel.growth?.animating));
   }
   const sameAnchor = (a,b) => a.x === b.x && a.y === b.y && a.yaw === b.yaw;
@@ -786,6 +790,7 @@
     salt?.place();
     if (autoPlants.length) syncPlanting();
     tableRenderer?.invalidate();
+    if (inkSheets.length) syncPaperInk();
     scheduleArtwork();
     scheduleFlatPrints();
     if (journals.size) {
@@ -1326,10 +1331,19 @@
     return [...(woodRect ? [woodRect] : []), packageLabel, mapSurface(), ...periodicFootprints(), ...bookSupports(), ...sheets];
   }
 
+  function supportsCard(surface, card) {
+    const pose = surface.beneath?.[card.id];
+    return !pose || pose[0] !== card.x || pose[1] !== card.y || pose[2] !== card.z;
+  }
+
+  function paperSupport(surface) {
+    return { ...cardRest.rectangle(surface), beneath:surface.beneath };
+  }
+
   function settleStack(entries, terrain) {
     const key = JSON.stringify([terrain, entries.map(({ card, below, bearing, fixedPose }) =>
       [card.id, card.x, card.y, card.angle, bearing, fixedPose, below.map(other => other.id)])]);
-    if (restCache?.key !== key) restCache = { key, result: cardRest.stack(entries, terrain.map(cardRest.rectangle)) };
+    if (restCache?.key !== key) restCache = { key, result: cardRest.stack(entries, terrain.map(paperSupport), supportsCard) };
     return restCache.result;
   }
 
@@ -1382,13 +1396,13 @@
     return { ...original, elevation: previous.elevation + (minimum - previous.elevation) * blend };
   }
 
-  function arrangeBoards(order, now, visual = true) {
+  function arrangeBoards(order, now, visual = true, exceptLeaf) {
     const beneath = new Map();
     const covered = new Set();
-    const sheets = paperFootprints();
+    const sheets = paperFootprints().filter(sheet => !exceptLeaf || sheet.growthOwner !== exceptLeaf);
     const terrain = tableSurfaces(sheets);
     const periodicContact = periodicSupports();
-    const surfaces = terrain.map(cardRest.rectangle);
+    const surfaces = terrain.map(paperSupport);
     const dragging = gesture?.mode === 'card' ? gesture.card : undefined;
     const airborne = gesture?.mode === 'card' && gesture.raised ? gesture.card : undefined;
     const heldFace = dragging && order.includes(dragging) && !gesture.raised && cardRest.face(dragging, heldPose(gesture));
@@ -1415,7 +1429,7 @@
     const arrangement = new Map();
     const raisedCovers = [];
     for (const { card, depth, held, tossing, below, fixedPose } of entries) {
-      const supports = [...surfaces, ...below.map(other => arrangement.get(other).surface)];
+      const supports = [...surfaces.filter(surface => supportsCard(surface,card)), ...below.map(other => arrangement.get(other).surface)];
       const rest = targets.get(card)?.pose ?? cardRest.rest(card, supports, depth);
       const periodicPaper = periodicContact.some(rect => window.NomadTableContact.overlaps(card,rect));
       const papers = periodicPaper || sheets.some(sheet => window.NomadTablePhysics.overlapsRect(card, sheet));
@@ -1465,11 +1479,12 @@
         + (rect.clearance ?? .10) };
   }
 
-  function contactSolids(movingCard, now) {
+  function contactSolids(movingCard, now, exceptLeaf) {
     const order = cards.filter(card => card !== movingCard && !card.bookPull && !(gesture?.mode === 'card' && gesture.card === card))
       .sort((a, b) => a.z - b.z);
-    const arrangement = arrangeBoards(order, now, false);
-    const solids = paperFootprints().map((sheet, i) => contactSurface(sheet, `paper-${i}`));
+    const arrangement = arrangeBoards(order, now, false, exceptLeaf);
+    const solids = paperFootprints().filter(sheet=>!exceptLeaf || sheet.growthOwner!==exceptLeaf)
+      .map((sheet,i)=>contactSurface(sheet,sheet.depth ? sheet.growthOwner : `paper-${i}`));
     solids.push(contactSurface(packageLabel, 'nameplate'), {...contactSurface(mapSurface(), 'map'), walkable:true}, ...periodicSupports());
     solids.push(...bookSupports().map(surface => contactSurface(surface, `collection-book-${surface.id}`, 'block')));
     if (woodRect) solids.push(contactSurface(woodRect, 'wood', 'block'));
@@ -1491,6 +1506,55 @@
         && solid.under.length && !solids.some(other => other.under?.includes(solid)));
     }
     return solids;
+  }
+
+  function a08World() {
+    const contactEnabled=()=>window.NomadTableSettings?.contactsEnabled()!==false;
+    return {
+      point:scenePoint,
+      stopCamera:() => camera.stop(),
+      covered:event=>Boolean(cardOverLeaf(event.target,scenePoint(event))),
+      motion(active) { leafMotion=active || undefined; if (!active) openings.reconsider(); },
+      toWorld:(event,z)=>camera.toWorld(scenePoint(event),z),
+      axis(rect,side){
+        const {dx,dy}=window.NomadA08.edges[side];
+        const point={x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+        const a=camera.toScreen(point,rect.elevation);
+        const b=camera.toScreen({x:point.x+dx*40,y:point.y+dy*40},rect.elevation);
+        const length=Math.hypot(b.x-a.x,b.y-a.y)||1;
+        return {x:(b.x-a.x)/length,y:(b.y-a.y)/length};
+      },
+      velocity:(trail,elevation,now)=>contactEnabled() && trail.length>1 && releaseVelocity({trail,elevation,card:{}},now),
+      friction:()=>window.NomadTableSettings?.getFriction(),
+      solids:(id,now)=>contactSolids(undefined,now,id),
+      rest(body,id,remember=false,previous){
+        const now=performance.now();
+        const order=cards.filter(card=>!card.bookPull && card!==throwFlight?.card && card!==gesture?.card).sort((a,b)=>a.z-b.z);
+        const surfaces=tableSurfaces(paperFootprints().filter(sheet=>sheet.growthOwner!==id)).map(cardRest.rectangle);
+        const arrangement=arrangeBoards(order,now,false,id);
+        surfaces.push(...[...arrangement].filter(([card])=>!previous || previous[card.id]).map(([,row])=>row.surface));
+        const elevation=cardRest.minimum(body,surfaces,body.depth,0,0);
+        if (!remember) return elevation;
+        const beneath=Object.fromEntries(order.filter(card => (!previous || previous[card.id]) &&
+          window.NomadTableContact.overlaps(card,body))
+          .map(card => [card.id,[card.x,card.y,card.z]]));
+        return {elevation,beneath};
+      },
+      supportChanged(beneath) {
+        return Object.keys(beneath).some(id=>{
+          const card=cards.find(item=>item.id===id);
+          return !card || supportsCard({beneath},card);
+        });
+      },
+      nudgeCard(id,next,solids){
+        const card=cards.find(item=>item.id===id);
+        if(!card) return;
+        Object.assign(card,{x:next.x,y:next.y});
+        const solid=solids.find(item=>item.id===id);
+        if (solid) Object.assign(solid,{x:next.x,y:next.y});
+      },
+      save() { savePositions(); navigation.persist(); },
+    };
   }
 
   function stopThrow(now = performance.now(), land = true) {
@@ -1572,8 +1636,13 @@
     }
     settleAngles(now);
     advanceThrow(now);
+    if(!gesture && !throwFlight && !leafMotion) {
+      for(const panel of journals.values()) panel.growth?.refreshSupports();
+    }
     const order = [...cards].sort((a, b) => a.z - b.z);
     const physical = arrangeBoards(order.filter(card => !card.bookPull), now);
+    inkCards=inkSheets.some(sheet=>sheet.looseLeaf)
+      ? [...physical].map(([card,slot])=>({card,surface:slot.surface,top:slot.top})) : [];
     if (gesture?.mode === 'card') {
       carrySupports = tableSurfaces(paperFootprints()).map(cardRest.rectangle);
       for (const [card, slot] of physical) if (gesture.card !== card) {
@@ -3264,6 +3333,55 @@
     if (isNew) notice(t('book.discovered',{title:displayTitle(byId.get(id))}));
   }
 
+  function syncPaperInk() {
+    const loose = inkSheets.filter(sheet=>sheet.looseLeaf && sheet.progress >= .999);
+    if (!loose.length) {
+      for (const {ink} of inkSheets) if (inkMask.get(ink)) {
+        inkMask.delete(ink);
+        ink.style.removeProperty('mask-image');
+        ink.style.removeProperty('-webkit-mask-image');
+      }
+      return;
+    }
+    const paperCovers=loose.map(({sheetBounds:{x,y,width,height},elevation})=>({
+      bounds:{left:x,top:y,right:x+width,bottom:y+height},top:elevation,
+      points:[{x,y},{x:x+width,y},{x:x+width,y:y+height},{x,y:y+height}],heightAt:()=>elevation,
+    }));
+    for (const sheet of inkSheets) {
+      if (!sheet.ink) continue;
+      const {x,y,width,height} = sheet.sheetBounds;
+      const polygons = [];
+      const cardCovers=sheet.looseLeaf ? inkCards.map(({surface,top})=>({...surface,top})) : [];
+      if (sheet.progress >= .999) for (const cover of [...paperCovers,...cardCovers]) {
+        const {left,top,right,bottom}=cover.bounds;
+        if (cover.top<=sheet.elevation+.2 || x+width+24<left || right+24<x || y+height+24<top || bottom+24<y) continue;
+        const points=cover.points.map(point=>({...point,z:cover.heightAt(point)}));
+        const above=[];
+        for (const [index,a] of points.entries()) {
+          const b=points[(index+1)%points.length];
+          if (a.z>=sheet.elevation) above.push(a);
+          if ((a.z>sheet.elevation)===(b.z>sheet.elevation)) continue;
+          const t=(sheet.elevation-a.z)/(b.z-a.z);
+          above.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:sheet.elevation});
+        }
+        if (above.length<3) continue;
+        polygons.push(above.map(point=>{
+          const at=camera.toWorld(camera.toScreen(point,point.z),sheet.elevation);
+          return `${(at.x-x).toFixed(2)},${(at.y-y).toFixed(2)}`;
+        }).join(' '));
+      }
+      const key=polygons.join('|');
+      if (key===(inkMask.get(sheet.ink) ?? '')) continue;
+      inkMask.set(sheet.ink,key);
+      const size=`width="${width}" height="${height}"`;
+      const holes=polygons.map(points=>`<polygon points="${points}"/>`).join('');
+      const svg=`<svg xmlns="http://www.w3.org/2000/svg" ${size}><mask id="cut" maskUnits="userSpaceOnUse"><rect ${size} fill="white"/>${holes}</mask><rect ${size} fill="white" mask="url(#cut)"/></svg>`;
+      const image=key ? `url("data:image/svg+xml,${encodeURIComponent(svg)}")` : '';
+      sheet.ink.style.setProperty('mask-image',image);
+      sheet.ink.style.setProperty('-webkit-mask-image',image);
+    }
+  }
+
   function syncPaper() {
     const next = new Set(tableRenderer ? visiblePapers() : []);
     for (const panel of webglPapers) if (!next.has(panel)) panel.setWebGL(false);
@@ -3272,7 +3390,9 @@
     const nacl = journals.get(sodiumChloride);
     const latticeAvailable = next.has(nacl);
     nacl?.setLatticeAvailable(latticeAvailable);
-    tableRenderer?.setPapers([...next].flatMap(panel => [panel.layout(),...(panel.growth?.snapshots() ?? [])]));
+    inkSheets=visiblePapers().flatMap(panel => [panel.layout(),...(panel.growth?.snapshots() ?? [])]);
+    syncPaperInk();
+    tableRenderer?.setPapers(inkSheets);
     tableRenderer?.setNaclLattice(latticeAvailable ? nacl.layout().lattice : undefined);
   }
 
@@ -3372,7 +3492,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=compare1').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=a08').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -3411,13 +3531,16 @@
           return {x:left,y:top,width:right-left,height:bottom-top};
         })].filter(Boolean);
     }
+    const a08=window.NomadTablePapers.hasMovableGrowth(article,mode) && window.NomadA08 &&
+      window.NomadTableCompare?.article(article.id)!=='hinge';
     panel = window.NomadTablePapers.open(paperLayer, {
       article, mode, ...origin, compact: compact(), articles,
       growthModule, growthOccupied:growthObstacles,
-      onGrowthPoint:(event,z) => camera.toWorld(scenePoint(event),z),
+      a08:a08 ? {...a08World(),canDock:(rect,id)=>growthObstacles(true).every(other =>
+        other.growthOwner === id || !worldOverlap(rect,other))} : undefined,
       onGrowthPlace:size => findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size),
       growthCanPlace:(rects,except) => {
-        const obstacles = growthObstacles(Boolean(except)).filter(rect => !except || rect.growthOwner !== except);
+        const obstacles = growthObstacles(a08 || Boolean(except)).filter(rect => !except || rect.growthOwner !== except);
         return rects.every(rect => obstacles.every(other =>
           rect.x+rect.width <= other.x+.05 || rect.x >= other.x+other.width-.05 ||
           rect.y+rect.height <= other.y+.05 || rect.y >= other.y+other.height-.05));
@@ -3464,7 +3587,7 @@
       onLayout: () => {
         syncPaper();
         openings.reconsider();
-        if (panel?.layout().foldout) animateBodies();
+        if (a08 || panel?.layout().foldout) animateBodies();
       },
       onFocus: paperFocus,
     });
@@ -3802,10 +3925,25 @@
       y: clamp(x * length.x + y * length.y + dz * length.z, -152, 152) };
   }
 
+  function cardOverLeaf(element,point) {
+    const paper=element.closest('.world-growth-page[data-a08]');
+    if (!paper) return;
+    const z=Number.parseFloat(paper.style.getPropertyValue('--paper-elevation'));
+    let front, height=z+.2;
+    for (const {card,surface,top} of inkCards) {
+      if (top<=height) continue;
+      const polygon=surface.points.map(vertex=>camera.toScreen(vertex,surface.heightAt(vertex)));
+      const edges=polygon.map((a,i)=>{const b=polygon[(i+1)%polygon.length];return (b.x-a.x)*(point.y-a.y)-(b.y-a.y)*(point.x-a.x);});
+      if (edges.every(side=>side>=0) || edges.every(side=>side<=0)) { front=nodes.get(card.id); height=top; }
+    }
+    return front;
+  }
+
   viewport.addEventListener('pointerdown', event => {
     if ((event.button < 0 || event.button > 2) || pointers.size >= 2) return;
     const point = scenePoint(event);
-    const node = event.target.closest('[data-card]');
+    const coveringCard = cardOverLeaf(event.target,point);
+    const node = coveringCard ?? event.target.closest('[data-card]');
     const touch = event.pointerType === 'touch';
     const bookButton = event.target.closest('[data-collection-cover]') ??
       (touch && event.target.closest('[data-collection-slot]'));
@@ -3814,12 +3952,12 @@
     const slideJournal = event.button === 0 && event.target.closest('[data-journal-slider]') && journals.get(journalHandleId);
     const growthStep = event.button === 0 && event.target.closest('[data-growth-step]:not([hidden])');
     if (touch) document.documentElement.dataset.touchInput = '';
-    const control = event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
+    const control = !coveringCard && event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
     const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && touchOrbit && !control)));
     const cord = event.button === 0 && !wantsOrbit && !control && !objectTools.editing && !plantMode
       && !event.target.closest('.table-paper') && mapPacked && !mapChanging && tableRenderer?.mapCordAt(point);
     const joiningTouch = touch && Boolean(pointers.size || nativePaperPointer);
-    const nativePaper = touch && event.target.closest('.table-paper, [data-growth-step]');
+    const nativePaper = !coveringCard && touch && event.target.closest('.table-paper, [data-growth-step]');
     if (nativePaper && !growthStep && !joiningTouch && !wantsOrbit && (control || scrollableSheet(event.target))) {
       // A single finger can read and activate controls. A second finger takes over the camera.
       nativePaperPointer = {id:event.pointerId, point};

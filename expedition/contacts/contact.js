@@ -124,7 +124,7 @@
       }
       leave = Math.min(leave, plane[1]);
     }
-    const vertical = interval(body.bottom, move.z, solid.bottom - depth + tolerance, solid.top);
+    const vertical = interval(body.bottom, move.z, solid.bottom - (body.depth ?? depth) + tolerance, solid.top);
     if (!vertical) return;
     const time = Math.max(0, enter, vertical[0]);
     if (time > 1 || time + 1e-7 >= Math.min(leave, vertical[1])) return;
@@ -162,8 +162,8 @@
         && s.top > target.bottom + tolerance && overlaps(next, s));
   }
 
-  function create({ x, y, bottom, angle = 0, vx, vy, getSolids, friction = {}, moveCard = () => {}, emit = () => {} }) {
-    const body = { x, y, bottom, angle, vx, vy, vz: 0, phase: 'air', surface: '', settled: false };
+  function create({ x, y, bottom, angle = 0, halfX = box.halfX, halfY = box.halfY, depth:bodyDepth = depth, vx, vy, getSolids, friction = {}, moveCard = () => {}, emit = () => {} }) {
+    const body = { x, y, bottom, angle, halfX, halfY, depth:bodyDepth, vx, vy, vz: 0, phase: 'air', surface: '', settled: false };
     const dampingRate = { ...tuning, table: friction.table ?? tuning.table, paper: friction.paper ?? tuning.paper };
     let accumulator = 0, age = 0, traveled = 0;
     const nudges = new Map();
