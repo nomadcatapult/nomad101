@@ -239,7 +239,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
   }
 
   function redraw() {
-    const {plants = [], preview, camera} = latest;
+    const {plants = [], preview, camera, reduced} = latest;
     let visible = plants.filter(plant => validPlant(plant) && !failed.has(plant.cardId));
     if (camera) {
       worldToClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -258,12 +258,21 @@ export function createPlantedPlants3D(THREE, invalidate) {
 
     const bySpecies = new Map();
     const shadowPlants = [];
-    for (const plant of visible.slice(0, maxVisible)) {
+    const now = performance.now();
+    let growing = false;
+    for (let plant of visible.slice(0, maxVisible)) {
       if (!loaded.has(plant.cardId)) { prepare(plant.cardId); continue; }
+      const progress = reduced || plant.growSince === undefined ? 1 : Math.min(1, Math.max(0,(now-plant.growSince)/360));
+      if (progress < 1) {
+        growing = true;
+        const ease = 1 - (1-progress)**3;
+        plant = {...plant, height:plant.height*(.08+.92*ease), z:plant.z-3*(1-ease)};
+      }
       if (!bySpecies.has(plant.cardId)) bySpecies.set(plant.cardId, []);
       bySpecies.get(plant.cardId).push(plant);
       shadowPlants.push(plant);
     }
+    if (growing) invalidate?.();
     let changed = updatePreview(validPlant(preview) ? preview : undefined);
     for (const [id, {mesh, prior}] of loaded) {
       changed = writeBatch(mesh, bySpecies.get(id) ?? [], prior, (plant, index) => {
@@ -311,7 +320,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
       if (!mesh.visible) continue;
       for (const hit of ray.intersectObject(mesh,false)) {
         const plant = prior[hit.instanceId];
-        if (plant) hits.push({plant,distance:hit.distance});
+        if (plant && plant.origin !== 'auto') hits.push({plant,distance:hit.distance});
       }
     }
     return hits.sort((a,b) => a.distance-b.distance)[0];

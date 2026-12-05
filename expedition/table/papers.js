@@ -688,7 +688,7 @@
     };
   }
 
-  function mountGestureHelp(paper, anchor, { bookLeft, obstacles, onLayout, onFocus }) {
+  function mountGestureHelp(paper, anchor, { obstacles, onLayout, onFocus }) {
     const closeButton = paper.querySelector('[data-paper-control="close"]');
     let progress = 0;
     let bounds;
@@ -707,14 +707,15 @@
       const height = paper.offsetHeight;
       if (!width || !height) return;
       const y = anchor.y + anchor.height + 24;
-      let x = Math.min(anchor.x + (anchor.width - width) / 2, bookLeft - width - 26);
+      const center = anchor.x + (anchor.width - width) / 2;
+      let x = bounds?.x ?? center;
       if (reposition || width !== bounds?.width || height !== bounds?.height) {
-        const row = obstacles().filter(box => box.top < y + height + 14 && box.bottom > y - 14);
-        row.sort((a, b) => b.right - a.right);
-        for (const box of row) {
-          if (x < box.right + 14 && x + width > box.left - 14) x = box.left - width - 14;
-        }
-      } else x = bounds.x;
+        const gap = 14;
+        const row = obstacles().filter(box => box.top < y + height + gap && box.bottom > y - gap);
+        const candidates = [center, ...row.flatMap(box => [box.left - width - gap, box.right + gap])];
+        x = candidates.sort((a, b) => Math.abs(a - center) - Math.abs(b - center))
+          .find(left => row.every(box => left + width <= box.left - gap || left >= box.right + gap)) ?? center;
+      }
       const box = localBox(closeButton, paper);
       const previous = controls?.[0];
       if (x === bounds?.x && width === bounds.width && height === bounds.height &&

@@ -57,6 +57,7 @@
     'settings.languageDown': ['Опустить {name}', 'Move {name} down', 'Turunkan {name}', 'Bajar {name}'],
     'settings.languageChanged': ['Порядок языков: {names}', 'Language order: {names}', 'Urutan bahasa: {names}', 'Orden de los idiomas: {names}'],
     'settings.apply': ['Применить языки', 'Apply languages', 'Terapkan bahasa', 'Aplicar idiomas'],
+    'settings.retryWebGL': ['Включить 3D', 'Enable 3D', 'Aktifkan 3D', 'Activar 3D'],
     'settings.storage': ['Браузер запрещает сохранять настройки.', 'Browser settings prevent saving this choice.', 'Pengaturan peramban mencegah penyimpanan pilihan.', 'La configuración del navegador impide guardar esta selección.'],
     'table.viewport': ['Стол с карточками и картой мира', 'Table with cards and a world map', 'Meja dengan kartu dan peta dunia', 'Mesa con fichas y un mapa del mundo'],
     'table.ponds': ['Пруды', 'Salt ponds', 'Kolam garam', 'Estanques salineros'],

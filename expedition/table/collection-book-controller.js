@@ -2,14 +2,14 @@
 
 (() => {
   const geometry = window.NomadCollectionBookLayout;
+  const catalogueRoot = new URL('../../',document.currentScript.src);
 
   function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor,
-    onToggle, onPocketPointerDown, place, withdraw, locate, paint, unproject, station}) {
+    onToggle, onPocketPointerDown, onSelect, place, withdraw, locate, paint, unproject, station}) {
     const slotsPerSpread = geometry.slotCount;
     const languageFor = () => window.NomadLocale?.current().primary || 'ru';
     const language = languageFor();
     let category = 'all', revision = 0;
-    let instantRevision;
     let pageCount = 1, categories = [], activeSlots = [], visibleSlots = [];
     let catalogKey, navigation, navigationKey;
     const members = new Map();
@@ -51,27 +51,41 @@
 
     function runPrints() {
       while (activePrints < 2 && printing.length) {
-        const {entry, data, resolve} = printing.shift();
+        const {paint, resolve} = printing.shift();
         activePrints++;
-        window.NomadCardPrint.render({...data, printScale:.5, strongPrint:true}).then(canvas => {
-          entry.canvas = canvas;
-          resolve(canvas);
-        }).catch(() => resolve(undefined)).finally(() => {
+        Promise.resolve().then(paint).then(resolve,() => resolve(undefined)).finally(() => {
           activePrints--;
           runPrints();
         });
       }
     }
 
+    function queuePrint(paint, detail = false) {
+      return new Promise(resolve => {
+        const at = detail ? -1 : printing.findIndex(job => job.detail);
+        printing.splice(at < 0 ? printing.length : at,0,{paint,resolve,detail});
+        runPrints();
+      });
+    }
+
+    const renderPrint = data => window.NomadCardPrint.render({...data,printScale:.5,strongPrint:true});
+
     function officialFace(id) {
       const data = printFor(id);
       const key = JSON.stringify(data);
       const cached = prints.get(id);
       if (cached?.key === key) return cached;
-      const entry = {key};
-      entry.ready = new Promise(resolve => printing.push({entry, data, resolve}));
+      const entry = {key, detail: isCurrent => queuePrint(async () => {
+        if (!isCurrent()) return;
+        const article = await window.NomadExpeditionArticle?.load(id);
+        const source = article?.images?.[0];
+        if (!source || !isCurrent()) return;
+        const illustration = new URL(source,catalogueRoot).href;
+        if (data.illustration && illustration === new URL(data.illustration,location.href).href) return;
+        return renderPrint({...data,illustration,requireArtwork:true});
+      },true)};
       prints.set(id,entry);
-      runPrints();
+      entry.ready = queuePrint(async () => (entry.canvas = await renderPrint(data)));
       return entry;
     }
 
@@ -88,7 +102,8 @@
     window.addEventListener('nomad-book-edition-ready', event => finishEdition(event.detail?.revision,true));
 
     const view = window.NomadCollectionBook.mount({
-      world, dock, rect: pages, closedRect: relative({...cover, elevation:geometry.closedCaseElevation * scale}), slots: pockets.map(relative),
+      world, dock, rect: pages, closedRect: relative({...cover, elevation:geometry.closedCaseElevation * scale}),
+      slots: pockets.map(rect => ({...relative(rect), hit:relative(rect.hit)})),
       articleFor, thumb, titleFor, officialFace, language,
       onToggle,
       onWithdraw: withdraw,
@@ -142,13 +157,13 @@
       if (navigationKey !== keyNavigation) {
         navigationKey = keyNavigation;
         if (navigation && navigation.revision !== revision) {
-          lockedEdition = opened && !animating && instantRevision !== revision
+          lockedEdition = opened && !animating
             && !matchMedia('(prefers-reduced-motion: reduce)').matches ? revision : null;
           focusAfterEdition = null;
         }
         const section = categories.find(item => item.id === category);
         navigation = {category, categories, title:category === 'all' ? window.NomadCollectionBook.labelsFor(languageFor()).allTitle : section.label,
-          count:section.count, page, pageCount, revision, instant:instantRevision === revision};
+          count:section.count, page, pageCount, revision};
       }
       if (selected !== null && !visibleSlots.includes(selected)) selected = null;
       const domState = {open:opened, ids, homes:slots, page, pageCount, visibleSlots, navigation, hovered, selected, webgl, carrying, carrySlot,
@@ -182,21 +197,6 @@
       paint(snapshot);
     }
 
-    // A carried card can only be stored at its permanent address. Reveal that
-    // address when the selected category would otherwise keep it off the spread.
-    function revealHome(slot) {
-      if (!Number.isInteger(slot) || visibleSlots.includes(slot)) return;
-      const type = articleFor(placements.snapshot().slots?.[slot])?.type;
-      const target = members.has(type) ? type : 'all';
-      const offset = members.get(target).indexOf(slot);
-      if (offset < 0) return;
-      category = target;
-      page = Math.floor(offset / slotsPerSpread);
-      selected = hovered = carrySlot = null;
-      instantRevision = ++revision;
-      refresh();
-    }
-
     function select(slot) {
       if (!Number.isInteger(slot)) return;
       const {pockets, slots = pockets} = placements.snapshot();
@@ -211,6 +211,13 @@
       category = nextCategory;
       page = nextPage;
       selected = slot;
+      onSelect?.(slot);
+      refresh();
+    }
+
+    function clearSelection() {
+      if (selected === null) return;
+      selected = null;
       refresh();
     }
 
@@ -306,7 +313,7 @@
         waitStarted:clock === 'waiting' ? performance.now() : undefined};
       refresh();
       if (clock === 'flat') turn = requestAnimationFrame(flatStep);
-      else if (clock === 'waiting') waitTimer = setTimeout(useFlatClock, 3000);
+      else if (clock === 'waiting') waitTimer = setTimeout(useFlatClock, 12000);
     }
 
     function inside(point, rect) {
@@ -318,11 +325,12 @@
     return {
       get open() { return opened; },
       get page() { return page; },
+      get selectedSlot() { return selected; },
       get editionChanging() { return lockedEdition !== null; },
       get snapshot() { return snapshot; },
       get surface() { return surface(progress >= 1 ? pages : cover); },
       get frame() { return footprint(openBounds); },
-      refresh, select, setOpen, setPage, setCategory, revealHome, officialFace,
+      refresh, select, clearSelection, setOpen, setPage, setCategory, officialFace,
       setWorldPose(next) {
         if (!next || next === worldPose) return;
         worldPose = next;
@@ -362,7 +370,7 @@
         if (!opened || animating || lockedEdition !== null) return null;
         if (unproject) {
           const local = localPoint(unproject(point, pages.elevation));
-          const index = pockets.findIndex(rect => inside(local, rect));
+          const index = pockets.findIndex(rect => inside(local, rect.hit));
           return visibleSlots[index] ?? null;
         }
         const slot = view.slotAt(point.x, point.y);

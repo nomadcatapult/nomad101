@@ -36,19 +36,19 @@
       write('replaceState', route, { parent: state()?.parent ?? false, scene: captureScene() });
     }
 
-    function transition(next, saved, changeScene) {
+    function transition(next, saved, changeScene, preserveBookPose = false) {
       const changed = scenes.some(key => next[key] !== route[key]);
       route = next;
       if (!next.panel) showOverlay(next);
-      if (changeScene || changed) showScene(next, saved);
+      if (changeScene || changed) showScene(next, saved, false, preserveBookPose);
       if (next.panel) showOverlay(next);
     }
 
-    function move(next, method, parent, changeScene = false) {
+    function move(next, method, parent, changeScene = false, preserveBookPose = false) {
       const snapshot = captureScene();
       if (method === 'pushState') persist();
       write(method, next, {parent, scene: changeScene ? undefined : snapshot});
-      transition(next, undefined, changeScene);
+      transition(next, undefined, changeScene, preserveBookPose);
     }
 
     function withScene(next) {
@@ -63,7 +63,11 @@
         write('pushState', route, {parent: true, scene: captureScene()});
       }
       showOverlay(route);
-      addEventListener('popstate', () => transition(read(), state()?.scene));
+      addEventListener('popstate', () => {
+        const next = read();
+        const closingBook = route.view === 'book' && next.view !== 'book' && !route.panel && !next.panel;
+        transition(next, state()?.scene, false, closingBook);
+      });
       addEventListener('pagehide', persist);
     }
 
@@ -94,7 +98,7 @@
       closeBook() {
         if (route.view !== 'book' || route.panel) return false;
         if (state()?.parent) history.back();
-        else move(withScene({view:'desk'}), 'replaceState', false, true);
+        else move(withScene({view:'desk'}), 'replaceState', false, true, true);
         return true;
       },
     };

@@ -1,4 +1,4 @@
-import { create as createLeaves } from './collection-book-leaves.js?v=book-motion1';
+import { create as createLeaves } from './collection-book-leaves.js?v=folio-depth1';
 
 /* A hollow-back, cloth-bound field album. Distances are millimetres; Z is up.
  Built in the open pose. The front case rotates around its Y-axis shoulder. */
@@ -30,6 +30,45 @@ export function create(T, materials) {
   const beltMat = twoSided(materials.webbing);
   const selvedge = twoSided(materials.webbing);
   selvedge.color.multiplyScalar(.69);
+  const strapStamp = .745;
+  const strapStampState = {value:new T.Vector2()};
+  const strapMat = twoSided(beltMat);
+  strapMat.color.multiply(new T.Color(0xecc7a7));
+  strapMat.normalScale.multiplyScalar(.66);
+  strapMat.roughness = .9;
+  strapMat.customProgramCacheKey = () => 'collection-book-strap-stamp';
+  strapMat.onBeforeCompile = shader => {
+    shader.uniforms.strapStampState = strapStampState;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float strapFace;\nvarying float vStrapFace;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvStrapFace = strapFace;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform vec2 strapStampState;
+        varying float vStrapFace;
+        float strapArrow(vec2 p) {
+          float tail = max(abs(p.x - 1.0) - 3.6, abs(p.y) - .76);
+          float head = max(p.x + .8, abs(p.y) - (p.x + 4.6) * .75);
+          return min(tail, head);
+        }
+        vec3 strapRelief(vec3 n, float rise) {
+          vec3 along = dFdx(-vViewPosition), across = dFdy(-vViewPosition);
+          vec3 dx = cross(across, n), dy = cross(n, along);
+          float facing = dot(along, dx);
+          vec3 slope = sign(facing) * (dFdx(rise)*dx + dFdy(rise)*dy);
+          return normalize(max(abs(facing), 1e-6)*n - slope);
+        }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec2 strapLocal = vec2(vMapUv.x * 145.0 - ${(strapStamp * strapLength).toFixed(5)}, (vMapUv.y - .5) * 19.3);
+        float strapInside = strapStampState.x * smoothstep(.83, 1.0, vStrapFace);
+        float strapShape = strapArrow(strapLocal);
+        float strapAA = max(fwidth(strapShape), .18);
+        float strapInk = (1.0 - smoothstep(-strapAA, strapAA, strapShape)) * strapInside;
+        diffuseColor.rgb *= 1.0 - strapInk * mix(.36, .49, strapStampState.y);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        float strapRise = -.24 * strapInside * (1.0 - smoothstep(-.48, .24, strapShape));
+        normal = strapRelief(normal, strapRise);`);
+  };
   const hemCord = mat(0x676044);
   const lineCord = mat(0x5a523c);
   const headCloth = mat(0x534733);
@@ -317,13 +356,18 @@ export function create(T, materials) {
     }
     return {...p,nx,nz,y:strapY+.39*sin(PI*t)+.33*sin(2*PI*t),width:17.1+.19*cos(t*19)};
   }
-  const tonguePath = t => closurePath(t, release);
-  function ribbon(name,path,tess,length,reinforcement=()=>0) {
+  let gripProgress = 0;
+  let bookProgress = 0;
+  const gripFine = [], gripCoarse = [], gripShared = [];
+  function tonguePath(t) {
+    return closurePath(t,release,gripProgress);
+  }
+  function ribbon(name,path,tess,length,reinforcement=()=>0,stamp=false) {
     // Section goes around the rounded selvages and returns along the reverse face.
     const profile=[[-1,-.29],[-1.005,.06],[-.983,.41],[-.93,.57],[-.84,.55],
       [-.7,.58],[-.43,.64],[0,.72],[.43,.64],[.7,.58],[.84,.55],[.93,.57],[.983,.41],
       [1.005,.06],[1,-.29],[.97,-.48],[.86,-.51],[0,-.53],[-.86,-.51],[-.97,-.48],[-1,-.29]];
-    const fabric=[beltMat,selvedge];
+    const fabric=[stamp ? strapMat : beltMat,selvedge];
     const ribbonPoint=(p,q,h)=>v3(p.x+p.nx*h,p.y+q*p.width*.5,p.z+p.nz*h);
     const samples = [];
     function sample(u) {
@@ -337,36 +381,53 @@ export function create(T, materials) {
     const row=tess*6;
     surface.mesh.geometry.addGroup(0,2*row,1);
     surface.mesh.geometry.addGroup(2*row,11*row,0);
-    surface.mesh.geometry.addGroup(13*row,(profile.length-14)*row,1);
+    if (stamp) {
+      surface.mesh.geometry.addGroup(13*row,2*row,1);
+      surface.mesh.geometry.addGroup(15*row,4*row,0);
+      surface.mesh.geometry.addGroup(19*row,row,1);
+    } else surface.mesh.geometry.addGroup(13*row,(profile.length-14)*row,1);
     hideInMotion.push(surface.mesh);
-    delicateMotion.push(() => {
+    const redrawSurface = () => {
       samples.length = 0;
       surface.redraw();
-    });
+    };
+    delicateMotion.push(redrawSurface);
     const compactProfile = [0,2,3,7,11,12,14,16,17,18,20].map(index => profile[index]);
     const compactTess = Math.round(tess * .46);
     const sampled = [];
-    const coarse = patch(root,name + ' during motion',compactTess,compactProfile.length-1,beltMat,(u,v)=>{
+    const coarse = patch(root,name + ' during motion',compactTess,compactProfile.length-1,fabric[0],(u,v)=>{
       const [q,h] = compactProfile[Math.round(v*(compactProfile.length-1))];
       const index = Math.round(u * compactTess);
       const center = sampled[index] ?? (sampled[index] = path(u));
       return ribbonPoint(center,q,h+reinforcement(u)*clamp((h+.48)/1.03));
     },(u,v)=>[u*length/145,1-(compactProfile[Math.round(v*(compactProfile.length-1))][0]+1)/2],true);
     showInMotion.push(coarse.mesh);
-    coarseMotion.push(() => {
+    const redrawCoarse = () => {
       sampled.length = 0;
       coarse.redraw();
-    });
+    };
+    coarseMotion.push(redrawCoarse);
+    if (stamp) {
+      function attachStampSide(mesh, rows, columns) {
+        const face = rows.flatMap(([,height]) => Array(columns + 1).fill(height < -.46 ? 1 : 0));
+        mesh.geometry.setAttribute('strapFace', new T.Float32BufferAttribute(face,1));
+      }
+      attachStampSide(surface.mesh,profile,tess);
+      attachStampSide(coarse.mesh,compactProfile,compactTess);
+      gripFine.push(redrawSurface);
+      gripCoarse.push(redrawCoarse);
+    }
     for(const end of [0,1]){
       const cap=patch(root,'Cut end of woven tape',8,1,selvedge,(u,v)=>{
         return ribbonPoint(path(end),u*2-1,mix(-.48,.52+reinforcement(end)+.16*sin(PI*u),v));
       }, undefined, true);
       commonMotion.push(cap.redraw);
+      if (stamp) gripShared.push(cap.redraw);
     }
     return ribbonPoint;
   }
   ribbon('Binding tape around the case',longPath,84,267);
-  const ribbonPoint=ribbon('Doubled snap tongue folded around the fore-edge',tonguePath,54,strapLength,tonguePly);
+  const ribbonPoint=ribbon('Doubled snap tongue folded around the fore-edge',tonguePath,54,strapLength,tonguePly,true);
   // A scant line of thread set into the turned perimeter of the closure tongue.
   for(const side of [-1,1]) {
     const count=16;
@@ -384,6 +445,7 @@ export function create(T, materials) {
     stitches.mesh.geometry.setIndex(picked);
     hideInMotion.push(stitches.mesh);
     delicateMotion.push(stitches.redraw);
+    gripFine.push(stitches.redraw);
   }
   // A quiet studio reflection gives the domed brass a readable bevel even
   // when the host scene uses only direct lighting.
@@ -432,8 +494,19 @@ export function create(T, materials) {
   let lastSettle=-1;
   let reducedDetail;
   let pocketsVisible;
+  function alignSnap() {
+    const p=tonguePath(studT);
+    button.position.set(p.x,p.y,p.z);
+    button.rotation.y=Math.atan2(p.nx,p.nz);
+  }
   function setOpen(value, animating = false) {
     const t=clamp(Number(value)||0);
+    bookProgress = t;
+    if (t < .999) {
+      gripProgress = 0;
+      strapStampState.value.y = 0;
+    }
+    strapStampState.value.x = ease(clamp((t-.91)/.08));
     if (reducedDetail !== animating) {
       reducedDetail = animating;
       for (const mesh of hideInMotion) mesh.visible = !animating;
@@ -450,15 +523,29 @@ export function create(T, materials) {
     frontPivot.rotation.y=phi;
     for(const redraw of animating ? coarseMotion : delicateMotion) redraw();
     for(const redraw of commonMotion) redraw();
-    const p=tonguePath(studT);
-    button.position.set(p.x,p.y,p.z);
-    button.rotation.y=Math.atan2(p.nx,p.nz);
+    alignSnap();
     const showInserts = t <= .10 ? 0 : animating ? 1 : 2;
     if (showInserts !== pocketsVisible) {
       pocketsVisible = showInserts;
       for (const item of pocketsByPage) item.visible = showInserts === item.userData.pocketDetail;
     }
   }
+  function setStrapGrip({progress = 0, highlighted = false} = {}) {
+    const next = bookProgress >= .999 ? clamp(Number(progress) || 0) : 0;
+    const glow = bookProgress >= .999 && highlighted ? 1 : 0;
+    if (next === gripProgress && glow === strapStampState.value.y) return false;
+    strapStampState.value.y = glow;
+    if (next !== gripProgress) {
+      gripProgress = next;
+      for (const redraw of reducedDetail ? gripCoarse : gripFine) redraw();
+      for (const redraw of gripShared) redraw();
+      alignSnap();
+    }
+    return true;
+  }
+  function strapGripPoint() {
+    return bookProgress >= .999 ? ribbonPoint(tonguePath(strapStamp), 0, -.53) : undefined;
+  }
   setOpen(0);
-  return {root,setOpen,slots:pages.slots};
+  return {root,setOpen,setStrapGrip,strapGripPoint,slots:pages.slots};
 }

@@ -211,18 +211,18 @@ function start(data){
  }
  function nav(){
    const pinned=state.collection?[]:all.filter(a=>a.id==='coconut'||a.id==='sea-salt');
-   const shortcuts=[['catalog','Коллекция'],['nearby','Вокруг меня'],['amed','Растения Амеда']];
-   if(groups.has('amed-birds'))shortcuts.push(['amed-birds','Птицы Амеда']);
-   if(groups.has('lawn'))shortcuts.push(['lawn','Растения лужаек и садов']);
-   if(taxonTree?.size)shortcuts.push(['taxonomy','Дерево растений']);
-   const links=shortcuts.map(([id,label])=>
-     '<a href="#'+id+'" aria-current="'+(state.collection?.id===id?'page':'false')+'">'+esc(label)+'</a>'
+   const shortcuts=[['catalog','catalogue'],['nearby','nearby'],['amed','amedPlants']];
+   if(groups.has('amed-birds'))shortcuts.push(['amed-birds','amedBirds']);
+   if(groups.has('lawn'))shortcuts.push(['lawn','lawnPlants']);
+   if(taxonTree?.size)shortcuts.push(['taxonomy','taxonomyTree']);
+   const links=shortcuts.map(([id,key])=>
+     '<a href="#'+id+'" aria-current="'+(state.collection?.id===id?'page':'false')+'">'+esc(ui(key))+'</a>'
    ).join('');
    $('#catalog-nav').innerHTML=pinned.map(a=>{
      const primary=names.primary(a);
      const art=formatTaken(a);
      return '<a class="catalog-card'+(art?'':' text-only')+'" data-id="'+esc(a.id)+'" href="'+articleHref(a)+'" aria-current="'+(!state.collection&&a.id===state.id?'page':'false')+'">'+(art?image(art,''):'')+'<span><small>'+category(a)+'</small><strong lang="'+primary.code+'">'+esc(primary.name)+'</strong></span></a>';
-   }).join('')+'<div class="catalog-shortcuts">'+links+'<a href="contribute.html">Предложить карточку</a></div>';
+   }).join('')+'<div class="catalog-shortcuts">'+links+'<a href="contribute.html">'+esc(ui('contribute'))+'</a></div>';
  }
   function focusPage({focus,sectionId}){
     const section=sectionId&&document.getElementById(sectionId);

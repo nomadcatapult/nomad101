@@ -8,7 +8,7 @@
     closed: [-14.5, -100.5, 142.25, 100.5],
     moving: [-151, -126, 214, 100.5],
   };
-  const miniatureScale = .475;
+  const miniatureScale = .425;
   const miniatureWidth = 44 * miniatureScale;
   const miniatureHeight = 70.4 * miniatureScale;
   const bookLift = 1.95;
@@ -18,107 +18,126 @@
   const sleeveCrown = 12.54;
   const closedCaseElevation = 27.95;
   const pivots = [-10, 0];
-  const rows = [-50.5, -11, 28.5, 68];
-  const columns = [[-124,-91,-58,-25], [24,57,90,123]];
+  const rows = [-54, -12, 30, 72];
+  const columns = [[-124, -99, -74, -49, -24], [24, 49, 74, 99, 124]];
+  const pocketHitHalfWidth = 12.3;
+  const pocketHitHalfHeight = 19.5;
+  const columnsPerPage = columns[0].length;
+  const rowsPerPage = rows.length;
+  const slotsPerPage = columnsPerPage * rowsPerPage;
   const pockets = columns.flatMap((page, side) => rows.flatMap(y =>
     page.map(x => ({x, y, side, spreadX:x + pivots[side]}))));
-  // Mounts stay in the original positions. Paper and tape are measured from
-  // the leaf edge in millimetres, independently of the full touch targets.
-  const indexTabs = [
-    {id:'all', edge:'right', side:1, x:137, y:-80, width:34, reach:47, color:'#b6a584', activeColor:'#efd291'},
-    {id:'resource', edge:'top', side:0, x:-113, y:-96.5, width:61, reach:27, color:'#849b75', activeColor:'#accc90'},
-    {id:'bird', edge:'top', side:0, x:-46, y:-96.5, width:61, reach:27, color:'#91a5a9', activeColor:'#bcdbd5'},
-    {id:'animal', edge:'right', side:1, x:137, y:88, width:34, reach:47, color:'#b4a08e', activeColor:'#e4c4a4'},
-    {id:'technology', edge:'top', side:1, x:35, y:-96.5, width:62, reach:27, color:'#baa189', activeColor:'#ecc09b'},
-    {id:'substance', edge:'top', side:1, x:103, y:-96.5, width:62, reach:27, color:'#aa9da8', activeColor:'#ddc6d4'},
+  // The marks sit on the outer part of each leaf. Each hit plane can extend
+  // into the adjacent air while its paper and adhesive stay on their own leaf.
+  const mounts = [
+    ['all',        0, -137,   -139.7, 1, '#b7a888', '#c5b793'],
+    ['resource',   0,  -94.5,  -88.1, 3, '#9ea571', '#acb47d'],
+    ['bird',       0,  -52,    -36.5, 5, '#94a0a2', '#a4afb0'],
+    ['animal',     1,   42,     26.5, 2, '#b09b85', '#c0aa92'],
+    ['technology', 1,   84.5,   78.1, 4, '#c8a171', '#d6b07c'],
+    ['substance',  1,  127,    129.7, 1, '#ad9098', '#bfa1a7'],
   ];
-  const tabTypeface = {family:'Oswald', weight:520, desktopSize:11.4, compactSize:13.0};
-  const tabMeasurements = new Map();
-  let typeContext;
+  const indexTabs = mounts.map(([id, side, x, hitCenter, foldsBelowTop, color, activeColor]) => ({
+    id, side, x, y:-96.5, edge:'top', hitCenter, foldsBelowTop, width:50.6, color, activeColor,
+  }));
 
-  function measureTabWord(label, language) {
-    const text = String(label || '').trim().replace(/\s+/gu,' ').toLocaleLowerCase(language || 'ru');
-    const {family, weight} = tabTypeface;
-    const fontLoaded = document.fonts?.check(weight + ' 16px ' + family, text || 'a') ?? false;
-    const key = JSON.stringify([text, fontLoaded]);
-    if (tabMeasurements.has(key)) return tabMeasurements.get(key);
-    typeContext ??= document.createElement('canvas').getContext('2d');
-    const em = 256;
-    typeContext.font = weight + ' ' + em + 'px ' + family + ', "Arial Narrow", sans-serif';
-    typeContext.textAlign = 'left';
-    typeContext.textBaseline = 'alphabetic';
-    const m = typeContext.measureText(text);
-    const word = {
-      text, fontLoaded, advance:m.width/em,
-      left:(m.actualBoundingBoxLeft ?? 0)/em, right:(m.actualBoundingBoxRight ?? m.width)/em,
-      ascent:(m.actualBoundingBoxAscent ?? em*.72)/em, descent:(m.actualBoundingBoxDescent ?? em*.12)/em,
-    };
-    tabMeasurements.set(key,word);
-    return word;
+  // Shared 24-unit stamp outlines for the canvas texture and the SVG face.
+  // Both renderers use the even-odd fill rule to preserve the cutouts.
+  const tabIconPaths = Object.freeze({
+    all: 'M2 2.4h13.6v2H4v12.2H2z M5.2 5.8h13.4v2H7.3v12.1H5.2z M9.2 9.3h11.7q.8 0 .8.8v11.4q0 .8-.8.8H9.2q-.8 0-.8-.8V10.1q0-.8.8-.8z M11.3 12v1.7h7.4V12z',
+    resource: 'M21.7 1.7c.5 6.8-1.3 12.7-5.7 15.7-2.9 2-6.2 2.1-8.8.7l-3.4 4-1.8-1.5 3.8-4.1C3.8 12.9 4.7 9.3 7 6.8c3-3.2 8.7-3.9 14.7-5.1z M7.8 15.9c3.5-1.8 7.5-6 10-9.8-4.5 3.2-7.7 5.6-10 9.8z',
+    bird: 'M1 12.6l5.7 1.2c2.9-1.6 3.6-6.2 7.4-8.5 2.9-1.7 5.8-.8 6.5 1.9l3.1 1.3-3.4 1.4c-1.2 4.8-4.4 7.3-9.3 7.7l-3.4 3.3-1.5-1 2.2-2.6-3.1.6z M8.4 14.6c3.2-.3 6.3-2.2 7.8-5-2.8 1.3-5.6 3.2-7.8 5z',
+    animal: 'M4.2 6.7c1.4-.5 3.2 1 3.7 3.3.5 1.9-.1 3.4-1.5 3.7-1.5.3-3.1-1.1-3.7-3.2-.5-1.8.1-3.4 1.5-3.8z M9.1 2.5c1.6-.2 2.9 1.4 3 3.6.2 2-.6 3.6-2.2 3.7C8.4 10 7 8.5 6.8 6.3c-.2-2.1.7-3.6 2.3-3.8z M16.7 2.8c1.6.3 2.2 2 1.6 4.1-.6 2-2 3.2-3.4 2.8-1.6-.4-2-2.2-1.5-4.1.5-2 1.8-3.2 3.3-2.8z M21 7.5c1.4.7 1.4 2.4.4 4.2-1.1 1.8-2.6 2.6-3.8 1.9-1.3-.7-1.3-2.5-.3-4.2 1-1.6 2.5-2.6 3.7-1.9z M12 11.2c2.4 0 3.1 2.1 4.8 3.7 1.9 1.6 3 3.1 2.3 5-.7 1.9-2.5 2.2-4.6 1.4-1.8-.7-3.2-.7-5.1.1-2.2.8-4 .2-4.5-1.5-.6-2.2 1-3.7 2.7-5.1 1.5-1.4 2.1-3.6 4.4-3.6z',
+    technology: 'M9.6 1.7l3.9 2.8-.5 1.5 2.1 1.5c3.9 0 6.2 2.4 6.6 6.1-1.8-1.8-3.7-2.5-5.7-2.2l-2.1-1.5-8.3 11.9c-.4.5-1 .6-1.5.3l-1.5-1.1c-.5-.4-.6-1-.2-1.5l8.7-11.6-1.1-.8-1.4.6-2.2-1.6z',
+    substance: 'M15.3 1.1l5.9 4.8-4.5 2.1-4.6-2.1z M10.8 7.1l4.7 2.2-2.8 12.9-5.1-4.6z M17.1 9.3l4.4-2-2.1 10.9-5.1 4.2z M3 8.7l3.7-2.1 2.5 3-2.1 6.6-3-2.1z',
+  });
+
+  const smooth = (a, b, x) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const bell = x => Math.exp(-x * x);
+  function random(seed) {
+    const s = Math.sin(seed * 128.975 + 237.21) * 34487.535;
+    return s - Math.floor(s);
+  }
+  function roundedInset(y, halfHeight, radius) {
+    const d = Math.max(0, Math.abs(y) - (halfHeight - radius));
+    return radius - Math.sqrt(Math.max(0, radius * radius - d * d));
   }
 
-  // Canvas and SVG use the same alphabetic baseline and natural advance.
-  // The tighter inactive profile sets the common type size for both states.
-  function stickerProfile(spec, active, {label='', language='ru', compact=false} = {}) {
-    const word = measureTabWord(label,language);
-    const side = spec.edge === 'right';
-    const target = compact ? tabTypeface.compactSize : tabTypeface.desktopSize;
-    const padX = 2.9, padY = 1.5;
-    const inkSpan = word.left + word.right;
-    const measure = Math.max(.01, word.advance, inkSpan);
+  // The fore-edge and the two end cuts follow the same perimeter as the face.
+  // Each folded section shares a slight trim offset. The leaves inside it have
+  // finer, independent variations. Groove depth is well below one millimetre.
+  function pagePoint(hand, u, v, height, leaf, bevel = 0) {
+    const y0 = (v - 0.5) * 192;
+    const near = 2.85 + roundedInset(y0, 96, 1.5);
+    const far = 137.15 - roundedInset(y0, 96, 4.4);
+    const packet = Math.floor(leaf / 5);
+    const k = leaf + (hand > 0 ? 71 : 7);
+    const swell = Math.sin(height * Math.PI);
+    const trim = (random(packet + hand * 18) - 0.45) * 0.62 + (random(k) - 0.5) * 0.48;
+    const wavex = 0.14 * Math.sin(y0 * 0.08 + k * 0.11) + 0.16 * Math.cos(y0 * 0.032 + packet);
+    const x0 = near + (far - near) * u;
+    const x = x0 + (trim + wavex + swell * 0.4) * u + bevel * (2 * u - 1);
+    const endTrim = (random(k + 55) - 0.45) * 0.32 + (random(packet * 7) - 0.5) * 0.68;
+    const rag = 0.22 * Math.sin(x0 * 0.13 + packet * 0.65) + 0.16 * Math.sin(x0 * 0.37 + k * 0.15);
+    const y = y0 + (endTrim + rag + bevel) * (2 * v - 1);
+    const lift = -0.75 * Math.exp(-(x0 - 2.8) / 2.6)
+      + 0.47 * bell((x0 - 9) / 5.0)
+      + 0.13 * Math.sin(v * 5.3 + hand) * (0.25 + u * u)
+      + 0.11 * Math.cos(u * 9 + v * 4) * u;
+    const cornerCurl = smooth(.62, 1, u) * smooth(.3, .5, Math.abs(v - .5));
+    const deckleWave = 0.46 * Math.sin(x0 * 0.073 + v * 5.1) + 0.28 * Math.sin(x0 * 0.182 + 1.7 * v)
+      + 0.14 * Math.cos(x0 * 0.31 + y0 * .12) + cornerCurl * 0.51 * Math.sin(x0 * .11 + hand);
+    const z = 4.32 + height * (6.66 + lift) + Math.sin(height * Math.PI) * deckleWave;
+    return [hand * x, y, z];
+  }
 
-    // The upper sheet can mask the buried part of a tab at a 44-degree orbit.
-    const seat = tabStockHeight + (side ? 0 : 1.5) + .27;
-    const hidden = Math.max(0, seatHeight - seat) * Math.tan(44 * Math.PI / 180) + .25;
-    // The limit runs along the line of type. Descenders and accents get
-    // extra stock across the line, so they never reduce the type size.
-    const lengthLimit = side ? spec.reach - .7 : spec.width - 1.2;
-    const horizontalMargins = 2 * padX + (side ? hidden : 0);
-    const size = Math.min(target, (lengthLimit - horizontalMargins) / measure);
-    const stockLength = Math.min(lengthLimit,
-      Math.max(side ? 18.5 : 23, target * measure + horizontalMargins));
-    const glyphHeight = word.ascent + word.descent;
-    const requiredHeight = size * glyphHeight + 2 * padY;
-    const standardReach = Math.min(16.4, Math.max(13.4, target * glyphHeight + 2 * padY + hidden));
-    const idleReach = side ? stockLength : Math.max(standardReach, requiredHeight + hidden);
-    const width = side
-      ? Math.max(active ? 21.5 : 16.5, requiredHeight)
-      : stockLength;
-    const inset = side ? 2.2 : (active ? 2.9 : .9);
-    // Leave a little more exposed stock above the idle label. The printed
-    // baseline stays in the same place relative to the edge of the book.
-    const outerMargin = !active && !side ? 1.15 : 0;
-    const glue = side
-      ? {width:spec.id === 'animal' ? 8 : 13, inset:7.5, reach:1.2, across:spec.id === 'animal' ? -2.5 : 0}
-      : {width:width * .66, inset:8, reach:1.3, across:0};
+  const foldWeights = Array.from({length:13}, (_,i) => .68 + .65 * random(i + 4));
+  const totalWeight = foldWeights.reduce((sum,weight) => sum + weight,0);
+  let foldBase = 0;
+  const folds = foldWeights.map(weight => {
+    const thickness = weight / totalWeight;
+    const bottom = foldBase;
+    foldBase += thickness;
+    return {bottom, top:foldBase, thickness};
+  });
 
-    const activeReach = side
-      ? Math.min(lengthLimit, idleReach + 2)
-      : Math.max(Math.min(19.5, idleReach + 4), requiredHeight + glue.reach);
-    const reach = active ? activeReach : idleReach + outerMargin;
-    const faceWidth = side ? reach + inset : width;
-    const faceHeight = side ? width : reach + inset;
-    const near = active ? glue.reach : hidden;
-    const safeLeft = side ? inset + near + padX : padX;
-    const safeRight = faceWidth - padX;
-    const safeTop = padY + outerMargin;
-    const safeBottom = side ? faceHeight - padY : reach - near - padY;
-    const ascent = word.ascent * size, descent = word.descent * size;
-    const inkLeft = (safeLeft + safeRight - inkSpan * size) / 2;
-    const inkRight = inkLeft + inkSpan * size;
-    const inkTop = (safeTop + safeBottom - ascent - descent) / 2;
-    const inkBottom = inkTop + ascent + descent;
-    const inkDepth = side ? (inkLeft + inkRight) / 2 - inset : reach - (inkTop + inkBottom) / 2;
+  // The mesh, its physical tabs and their pointer targets sample the same
+  // stock in millimetres, before applying the model lift and the book pose.
+  function paperHeightAt(hand,x,y,fraction = 1) {
+    const u = Math.max(0, Math.min(1, (Math.abs(x) - 2.85) / 134.3));
+    const v = Math.max(0, Math.min(1, y / 192 + .5));
+    return pagePoint(hand,u,v,fraction,25,.035)[2];
+  }
+  const paperStock = Object.freeze({point:pagePoint, heightAt:paperHeightAt, roundedInset, folds, random});
+
+  // The icon coordinates use the top left of the coloured stock as their
+  // origin. The physical tape overlaps the join and ends below the stamp.
+  function stickerProfile(spec, active) {
+    const width = 17.5;
+    const reach = active ? 14 : 12.45;
+    const inset = active ? .8 : 2.5;
+    const size = 10;
+    const icon = {x:(width - size) / 2, y:.95, size, color:'#252a23'};
+    const paperFraction = active ? 1 : folds[folds.length - spec.foldsBelowTop].bottom;
+    const faceClearance = active ? .36 : .05;
+    const localX = spec.x - pivots[spec.side];
+    const hand = spec.side ? 1 : -1;
+    const inkDepth = reach - icon.y - size / 2;
+    const faceZ = paperHeightAt(hand,localX,-spec.y - inset,paperFraction) + faceClearance;
+    const inkY = -spec.y + inkDepth;
+    const inkZ = paperHeightAt(hand,localX,inkY,paperFraction) + faceClearance;
+    const topZ = paperHeightAt(hand,localX,inkY);
     return {
-      width, inset, reach, inkDepth, color: active ? spec.activeColor : spec.color, glue: active ? glue : null,
-      type: {
-        text:word.text, family:tabTypeface.family, weight:tabTypeface.weight, fontLoaded:word.fontLoaded,
-        size, x:inkLeft + word.left * size, baseline:inkTop + ascent, ascent, descent,
-        width:faceWidth, height:faceHeight, inkLeft, inkRight, inkTop, inkBottom,
-        paddingX:padX, paddingY:padY, maskedDepth:near,
-      },
+      width, reach, inset, across:0, icon, inkDepth, paperFraction, faceZ, inkZ,
+      color:active ? spec.activeColor : spec.color,
+      flatOffset:inkZ - topZ,
+      glue:active ? {width:14.5, inset:6, reach:1.65, across:0} : null,
     };
   }
+
   const tabStockHeight = 7.45;
   const selectedTabLift = 0;
 
@@ -145,7 +164,7 @@
     return {opening, angle:Math.PI * (1 - opening), shift:-10 * ease(opening)};
   }
 
-  function tonguePath(t, release) {
+  function tonguePath(t, release, pull = 0) {
     const lower = lerp(Math.PI / 2, .232, release);
     const upper = lerp(Math.PI, -.042, release);
     const tangents = [0, 0, lower, lower, upper, upper];
@@ -166,7 +185,8 @@
     }
     const taper = clamp((t - .62) / .36);
     const round = t > .974 ? 2.05 * (1 - Math.sqrt(Math.max(0, 1 - ((t - .974) / .026) ** 2))) : 0;
-    return {x, z, nx:Math.sin(angle), nz:-Math.cos(angle), y:-6.15 - .42 * Math.sin(t * 2.6),
+    const load = pull * ease(clamp((t - .28) / .72));
+    return {x:x-3.6*load, z:z+1.4*load, nx:Math.sin(angle), nz:-Math.cos(angle), y:-6.15 - .42 * Math.sin(t * 2.6),
       width:16.95 + 2.45 * ease(taper) - round * 2};
   }
 
@@ -208,6 +228,8 @@
     return pockets.map(({spreadX:x, y}, index) => ({
       ...rectangle(layout, [x - miniatureWidth / 2, y - miniatureHeight / 2,
         x + miniatureWidth / 2, y + miniatureHeight / 2]),
+      hit:rectangle(layout,[x - pocketHitHalfWidth, y - pocketHitHalfHeight,
+        x + pocketHitHalfWidth, y + pocketHitHalfHeight]),
       index, elevation:(layout.elevation ?? 0) + (bookLift + seatHeight) * unit,
       cardElevation:(layout.elevation ?? 0) + (bookLift + miniatureFace) * unit,
       carryElevation:(layout.elevation ?? 0) + (bookLift + seatHeight + (sleeveCrown - seatHeight) * miniatureScale) * unit + .35,
@@ -221,13 +243,13 @@
       first:-p.y - p.width * .5025, last:-p.y + p.width * .5025};
   }
 
-  function strapSurfaces(layout, progress = 0) {
+  function strapSurfaces(layout, progress = 0, pull = 0) {
     const release = tongueRelease(progress);
     const samples = Array.from({length:81}, (_, i) => {
       const t = i / 80;
-      return tapeSample(tonguePath(t, release), .72 + tonguePly(t));
+      return tapeSample(tonguePath(t, release, pull), .72 + tonguePly(t));
     });
-    const stud = tonguePath(studT, release);
+    const stud = tonguePath(studT, release, pull);
     const capOffset = tonguePly(studT);
     const studExtent = [...capProfile.map(([radius, z]) => [radius, z + capOffset]), ...socketProfile];
     const axialBound = (axis, radial, side) => Math[side > 0 ? 'max' : 'min'](
@@ -304,7 +326,7 @@
     });
   }
 
-  function supportSurfaces(layout, progress = 0) {
+  function supportSurfaces(layout, progress = 0, strapPull = 0) {
     const pose = frontCasePose(progress);
     const edge = 1.3 * (1 - ease(clamp(pose.opening / .35)));
     const tape = Array.from({length:85}, (_, i) => tapeSample(bindingPath(i / 84, pose), .72));
@@ -316,13 +338,14 @@
       ...supportPart(layout, 'front-leaves', [-137.15, -2.85, -96, 96, 4.32, 11.4 + edge], pose),
       ...supportPart(layout, 'front-sleeves', [-135, -12, -69, 86, 11.4, 12.42], pose),
       ...tapeSurfaces(layout, 'binding', ribbonSegments(tape).filter(p => p.top > bookLift + .8)),
-      ...strapSurfaces(layout, progress),
+      ...strapSurfaces(layout, progress, strapPull),
     ];
   }
 
   globalThis.NomadCollectionBookLayout = Object.freeze({
-    scale, slotCount:pockets.length, pocketRects, miniatureScale, miniatureWidth, miniatureHeight, closedCaseElevation,
-    seatHeight, pockets, indexTabs, stickerProfile, tabStockHeight, selectedTabLift, pageExtent:bounds.pages, pivots,
+    scale, columnsPerPage, rowsPerPage, slotsPerPage, slotCount:pockets.length, pocketRects,
+    miniatureScale, miniatureWidth, miniatureHeight, closedCaseElevation,
+    seatHeight, bookLift, paperStock, pockets, indexTabs, stickerProfile, tabIconPaths, tabStockHeight, selectedTabLift, pageExtent:bounds.pages, pivots,
     strapLength, studT, capProfile, socketProfile, tonguePath, tongueRelease, tonguePly, strapSurfaces,
     supportSurfaces, frontCasePose, bindingPath,
     motionFootprint:layout => rectangle(layout, [-154, -126, 216, 101]),

@@ -7,13 +7,6 @@
 #map-sheet[data-packed] { visibility: hidden; pointer-events: none; }
 .map-object-actions:not([hidden]) { display:flex; justify-content:center; flex-wrap:wrap; gap:4px; padding:5px 8px; }
 .map-object-actions button { min-height:40px; padding-inline:8px; }
-#map-grip-progress {
-  position:absolute; width:46px; height:46px; border-radius:50%; pointer-events:none;
-  background:conic-gradient(#413727 var(--hold, 0%), #f2e4b28a 0);
-  border:1px solid #fdf2ce; box-shadow:0 0 4px #3625127d;
-  mask:radial-gradient(transparent 62%, #000 64%);
-}
-
 #map-sheet::before {
   position: absolute;
   inset: var(--map-stock-inset);

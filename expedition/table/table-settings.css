@@ -1,26 +1,3 @@
-.table-settings-trigger {
-  position: fixed;
-  z-index: 5;
-  top: max(20px, env(safe-area-inset-top));
-  right: max(24px, env(safe-area-inset-right));
-  min-width: 44px;
-  min-height: 45px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding-inline: 10px;
-  border: 1px solid #ae966c;
-  background: #f2e6c8f5;
-  color: var(--table-ink);
-  box-shadow: 2px 3px 0 #a58b612a;
-  font-size: .81rem;
-  font-weight: 650;
-  touch-action: manipulation;
-}
-
-.table-settings-trigger:hover, .table-settings-trigger[aria-expanded="true"] { background: #fff3d5; }
-
 #table-settings {
   --settings-inset: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
   --settings-block-inset: max(12px, env(safe-area-inset-top), env(safe-area-inset-bottom));
@@ -70,22 +47,6 @@
 }
 
 #table-settings [data-friction-reset]:hover { background: #faf1da; }
-
-@media (max-width: 660px) {
-  .table-settings-trigger { top: max(9px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); min-height: 44px; }
-}
-
-@media (min-width: 421px) and (max-width: 660px) {
-  .table-header {
-    max-width: calc(100vw - max(9px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)) - 126px);
-  }
-  .table-header h1 { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-}
-
-@media (max-width: 420px) {
-  .table-settings-trigger span { display: none; }
-  .table-settings-trigger { padding-inline: 0; }
-}
 
 #table-languages { margin-block: 9px 13px; border-bottom: 1px solid #ad976e70; }
 #table-languages p { color: #5a4c37; margin: 3px 0 7px; font-size: .77rem; line-height: 1.4; }

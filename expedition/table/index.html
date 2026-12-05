@@ -7,46 +7,50 @@
   <title>Стол коллекционера · Nomad101</title>
   <style>
     html[data-table-startup="pending"], html[data-table-startup="pending"] body { background: #e8dbc0; }
-    html[data-table-startup="pending"] body > :not(.table-header) { opacity: 0; visibility: hidden; }
+    html[data-table-startup="pending"] body > * { opacity: 0; visibility: hidden; }
     html[data-table-startup="pending"] dialog::backdrop { visibility: hidden; }
   </style>
   <script>
     if (location.protocol !== 'file:') {
       const page = document.documentElement;
-      page.dataset.tableStartup = 'pending';
-      setTimeout(() => {
-        if (page.dataset.tableStartup !== 'pending') return;
-        page.dataset.tableStartup = 'flat';
-        dispatchEvent(new Event('nomad-table-startup-timeout'));
-      }, 2400);
+      const flat = new URLSearchParams(location.search).get('render') === 'flat';
+      if (flat) page.dataset.tableStartup = 'flat';
+      else {
+        page.dataset.tableStartup = 'pending';
+        window.nomadTableBootstrapTimer = setTimeout(() => {
+          if (page.dataset.tableStartup !== 'pending') return;
+          page.dataset.tableStartup = 'flat';
+        }, 12000);
+      }
     }
   </script>
   <link rel="icon" href="../../assets/design/app/icon-192.png">
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
   <link rel="stylesheet" href="../../assets/design/category-tokens.css?v=fauna1">
-  <link rel="stylesheet" href="table.css?v=unified-dock1-gesture1">
-  <link rel="stylesheet" href="object-tools.css?v=object-tools1">
-  <link rel="stylesheet" href="materials.css?v=tab-rest1">
+  <link rel="stylesheet" href="table.css?v=viewport-clip1">
+  <link rel="stylesheet" href="object-tools.css?v=object-contours1">
+  <link rel="stylesheet" href="scene-fold-handles.css?v=mesh1">
+  <link rel="stylesheet" href="materials.css?v=book-transfer1">
   <link rel="stylesheet" href="glass-overlay.css?v=unified-dock1">
-  <link rel="stylesheet" href="camera-controls.css?v=table-ui-hotfix1">
+  <link rel="stylesheet" href="camera-controls.css?v=plaque1">
   <link rel="stylesheet" href="board-map.css?v=map-cord1">
-  <link rel="stylesheet" href="collection-book.css?v=bookmark1">
+  <link rel="stylesheet" href="collection-book.css?v=folio-depth1">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=lang4-fold1-gesture1">
   <link rel="stylesheet" href="world-growth-continuations.css?v=growth2">
   <link rel="stylesheet" href="nacl-sheet.css?v=table-stations1">
-  <link rel="stylesheet" href="periodic-board.css?v=collection-light1">
+  <link rel="stylesheet" href="periodic-board.css?v=e01-elements">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
-  <link rel="stylesheet" href="table-settings.css?v=lang4">
-  <link rel="stylesheet" href="dock-layout.css?v=1">
-  <script defer src="locale-preferences.js?v=dock1"></script>
+  <link rel="stylesheet" href="table-settings.css?v=plaque1">
+  <link rel="stylesheet" href="dock-layout.css?v=dense1">
+  <script defer src="locale-preferences.js?v=book-recovery1"></script>
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
-  <link rel="stylesheet" href="build-label.css">
-  <script defer src="../../build-info.js"></script>
-  <script defer src="build-label.js"></script>
+  <link rel="stylesheet" href="build-label.css?v=plaque1">
+  <script defer src="../../build-info.js?v=book-recovery1"></script>
+  <script defer src="build-label.js?v=plaque2"></script>
   <script defer src="coconut-level0.js"></script>
   <script defer src="../../content.js"></script>
   <script defer src="../../assets/depth/maize.js?v=lang4"></script>
@@ -58,49 +62,41 @@
   <script defer src="../article-source.js"></script>
   <script defer src="board-map-layout.js?v=paper-specimens1"></script>
   <script defer src="map-pose.js?v=fold1"></script>
-  <script defer src="board-map-tiles.js"></script>
+  <script defer src="board-map-tiles.js?v=compact-cache1"></script>
   <script defer src="../../assets/map/card-maps/index.js?v=bird-ranges1"></script>
   <script defer src="board-map.js?v=bird-ranges1"></script>
   <script defer src="vegetation.js"></script>
   <script defer src="nacl-sheet.js?v=lang4"></script>
   <script defer src="element-specimens.js?v=paper-specimens1"></script>
-  <script defer src="periodic-board.js?v=station-pose1"></script>
-  <script defer src="papers.js?v=growth2"></script>
+  <script defer src="periodic-elements.js?v=educational-data1"></script>
+  <script defer src="periodic-board.js?v=educational-data1"></script>
+  <script defer src="papers.js?v=plaque1"></script>
   <script defer src="../contacts/contact.js?v=world-map-v2"></script>
   <script defer src="station-poses.js?v=station1"></script>
+  <script defer src="wood-cargo.js?v=1"></script>
   <script defer src="card-physics.js?v=stackcontact1"></script>
   <script defer src="drag-pose.js"></script>
   <script defer src="surface-orientation.js"></script>
-  <script defer src="table-settings.js?v=lang4"></script>
-  <script defer src="card-rest.js?v=world-print1"></script>
+  <script defer src="table-settings.js?v=plaque1"></script>
+  <script defer src="card-rest.js?v=covered-slide2"></script>
   <script defer src="camera.js?v=world-print1"></script>
   <script defer src="salt-table.js?v=lang4"></script>
-  <script defer src="navigation.js?v=collection-light1"></script>
+  <script defer src="navigation.js?v=book-stays1"></script>
   <script defer src="table-light.js?v=collection-light1"></script>
-  <script defer src="collection-book-layout.js?v=bookmark1"></script>
-  <script defer src="collection-book-tabs.js?v=bookmark1"></script>
-  <script defer src="collection-placements.js?v=collection-light1"></script>
-  <script defer src="collection-book.js?v=bookmark1"></script>
-  <script defer src="collection-book-controller.js?v=bookmark1"></script>
+  <script defer src="collection-book-layout.js?v=folio-depth1"></script>
+  <script defer src="collection-book-tabs.js?v=folio-depth1"></script>
+  <script defer src="collection-placements.js?v=book-detail1"></script>
+  <script defer src="collection-book.js?v=book-transfer1"></script>
+  <script defer src="collection-book-controller.js?v=book-transfer1"></script>
   <script defer src="../card-3d/card-print.js?v=fauna1"></script>
   <script defer src="planting.js?v=object-tools1"></script>
-  <script defer src="object-tools.js?v=station1"></script>
-  <script defer src="table.js?v=release1"></script>
-  <script defer src="dock-layout.js?v=1"></script>
+  <script defer src="object-tools.js?v=object-contours1"></script>
+  <script defer src="scene-fold-handles.js?v=mesh1"></script>
+  <script defer src="dock-layout.js?v=dense2"></script>
+  <script defer src="table.js?v=folio-depth1"></script>
 </head>
 <body>
-  <header class="table-header">
-    <a href="../../index.html" class="table-brand" data-table-home data-l10n-aria="table.homeLink" aria-label="Nomad101, к столу"><span class="table-compass" aria-hidden="true"></span>Nomad<b>101</b></a>
-    <h1 data-l10n="table.title">Стол коллекционера</h1>
-  </header>
-
-  <button type="button" class="table-settings-trigger" data-table-settings-open aria-haspopup="dialog" aria-controls="table-settings" aria-expanded="false" data-l10n-aria="settings.title" aria-label="Настройки">
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-      <path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/>
-      <circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>
-    </svg>
-    <span data-l10n="settings.title">Настройки</span>
-  </button>
+  <h1 class="screen-reader" data-l10n="table.title">Стол коллекционера</h1>
   <dialog id="table-settings" aria-labelledby="table-settings-title">
     <header>
       <h2 id="table-settings-title" data-l10n="settings.title">Настройки</h2>
@@ -133,13 +129,13 @@
       </div>
     </fieldset>
     <button type="button" data-friction-reset data-l10n="settings.resetFriction">Сбросить трение</button>
+    <button type="button" data-retry-webgl data-l10n="settings.retryWebGL" hidden>Включить 3D</button>
   </dialog>
 
   <main id="table-viewport" data-l10n-aria="table.viewport" tabindex="0" aria-label="Бесконечный стол с карточками и картой мира">
     <div id="table-world">
       <div class="board-ground" aria-hidden="true"></div>
       <section id="map-sheet" data-l10n-aria="map.world" aria-label="Карта мира"></section>
-      <span id="map-grip-progress" aria-hidden="true" hidden></span>
       <div id="vegetation-layer" aria-hidden="true"></div>
       <div id="card-layer"></div>
       <div id="paper-layer">
@@ -227,7 +223,7 @@
   </aside>
 
   <div id="stack-inspector" class="stack-inspector" aria-hidden="true" hidden></div>
-  <section class="toolbox glass-panel" id="table-toolbox" data-l10n-aria="table.toolbox" aria-label="Инструменты стола">
+  <section class="toolbox glass-panel" id="table-toolbox" data-context-layout data-l10n-aria="table.toolbox" aria-label="Инструменты стола">
     <button type="button" class="panel-handle dock-handle" data-panel-toggle="dock" aria-controls="book-context salt-context plant-context selection-bar map-tools dock-navigation" aria-expanded="true">
       <span class="tool-icon" data-icon="chevron" aria-hidden="true"></span>
     </button>
@@ -239,11 +235,7 @@
     </div>
     <div id="salt-context" class="salt-context" role="group" aria-label="Соляные пруды" hidden></div>
     <div id="map-object-actions" class="map-object-actions" role="group" data-l10n-aria="map.world" hidden>
-      <button type="button" data-map-fold data-map-word="fold"></button>
-      <button type="button" data-map-transform="move" data-map-word="move" hidden></button>
-      <button type="button" data-map-transform="rotate" data-map-word="rotate" hidden></button>
-      <button type="button" data-map-done data-map-word="done" hidden></button>
-      <button type="button" data-map-cancel data-map-word="cancel" hidden></button>
+      <button type="button" data-map-fold></button>
     </div>
     <div id="plant-context" class="plant-context" data-plant-context role="group" data-l10n-aria="plant.action" aria-label="Посадить растение" hidden>
       <div><strong data-plant-title></strong><span data-plant-hint role="status"></span></div>
@@ -266,6 +258,7 @@
       <button type="button" class="collapse-button" data-collapse title="Свернуть лист" hidden><span class="tool-icon" data-icon="glass-close" aria-hidden="true"></span><span class="tool-caption" data-l10n="reader.fold">Свернуть</span></button>
     </div>
     <nav class="toolbox-row" id="dock-navigation" data-l10n-aria="table.navigation" aria-label="Навигация по столу">
+      <div class="dock-d03-rail">
       <button type="button" data-flight="desk" aria-pressed="true" title="Стол"><span class="tool-icon" data-icon="desk" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.desk">Стол</span></button>
       <button type="button" data-flight="map" aria-pressed="false" title="Карта мира"><span class="tool-icon" data-icon="map" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.map">Карта мира</span></button>
       <button type="button" data-flight="book" aria-expanded="false" aria-controls="collection-book-spread" title="Коллекция"><span class="tool-icon" data-icon="glass-book" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.collection">Коллекция</span></button>
@@ -273,8 +266,15 @@
         <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 17V6h4v5h10V6h4v11zm4-6v6m5-6v6m5-6v6"/></svg><span class="tool-caption" data-l10n="periodicHeading">Периодическая таблица элементов</span>
       </button>
       <button type="button" data-catalog="search" title="Поиск"><span class="tool-icon" data-icon="search" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.search">Поиск</span></button>
-      <button type="button" data-catalog="mine" title="Моя коллекция"><span class="tool-icon" data-icon="mine" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.mine">Мои</span><strong id="my-count">0</strong></button>
+      <button type="button" data-catalog="mine" title="Моя коллекция"><span class="dock-mine-icon" aria-hidden="true"><span class="tool-icon" data-icon="mine"></span><strong id="my-count">0</strong></span><span class="tool-caption" data-l10n="table.mine">Мои</span></button>
       <button type="button" data-gesture-help aria-expanded="false" aria-controls="gesture-details" data-l10n-title="table.gestures" title="Жесты"><span class="tool-icon" data-icon="help" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.gestures">Жесты</span></button>
+      </div>
+      <button type="button" class="dock-d03-settings" data-table-settings-open aria-haspopup="dialog" aria-controls="table-settings" aria-expanded="false" data-l10n-aria="settings.title" aria-label="Настройки">
+        <span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 3h4l.6 2.2 1.7.9 2.2-.6 2 3.5-1.6 1.6v1.8l1.6 1.6-2 3.5-2.2-.6-1.7.9L14 21h-4l-.6-2.2-1.7-.9-2.2.6-2-3.5L5 12.4v-1.8L3.5 9l2-3.5 2.2.6 1.7-.9z"/>
+          <circle cx="12" cy="11.5" r="2.5"/>
+        </svg></span>
+      </button>
     </nav>
   </section>
 

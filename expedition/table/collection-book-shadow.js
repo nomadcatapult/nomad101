@@ -18,20 +18,22 @@ export function createCollectionBookShadow(THREE, scene, light) {
   shadow.visible = false;
   scene.add(shadow);
   let lastLayout;
+  let lastStrapPull;
   let lastLightX;
   let lastLightY;
 
-  function update(layout, visible) {
+  function update(layout, visible, strapPull = 0) {
     shadow.visible = visible;
     if (!visible) return;
     const lx=light.x/light.z, ly=light.y/light.z;
     if (lastLayout?.open===layout.open && lastLayout.x===layout.x && lastLayout.y===layout.y
       && lastLayout.scale===layout.scale && lastLayout.elevation===layout.elevation && lastLayout.yaw===layout.yaw
-      && lastLightX===lx && lastLightY===ly) return;
+      && lastLightX===lx && lastLightY===ly && lastStrapPull===strapPull) return;
     lastLayout = layout;
     lastLightX=lx;
     lastLightY=ly;
-    const surfaces = globalThis.NomadCollectionBookLayout.supportSurfaces(layout,layout.open);
+    lastStrapPull = strapPull;
+    const surfaces = globalThis.NomadCollectionBookLayout.supportSurfaces(layout,layout.open,strapPull);
     const yaw = (layout.yaw ?? 0)*Math.PI/180;
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     const patches = surfaces.map(({x,y,width,height,elevation,bottom,slopeX}) => {

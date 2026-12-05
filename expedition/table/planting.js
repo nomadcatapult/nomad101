@@ -45,8 +45,17 @@
     function pose(record, wood) {
       const base = record.surfaceId === 'table' ? {x:0,y:0,elevation:0} : wood;
       if (!base) return undefined;
-      return {id:record.id, cardId:record.cardId, surfaceId:record.surfaceId, x:base.x + record.x, y:base.y + record.y, z:base.elevation,
-        yaw:Number.isFinite(record.yaw) ? record.yaw : 360 * random(record.id,'yaw'), height:baseHeight(record.cardId) * (.9 + .2 * random(record.id,'height'))};
+      let x = base.x+record.x, y = base.y+record.y;
+      const yaw = base.angle ?? 0;
+      if (yaw) {
+        const angle = yaw*Math.PI/180;
+        const dx = record.x-base.width/2, dy = record.y-base.height/2;
+        x = base.x+base.width/2+dx*Math.cos(angle)-dy*Math.sin(angle);
+        y = base.y+base.height/2+dx*Math.sin(angle)+dy*Math.cos(angle);
+      }
+      return {id:record.id,cardId:record.cardId,surfaceId:record.surfaceId,x,y,z:base.elevation,
+        yaw:yaw+(Number.isFinite(record.yaw) ? record.yaw : 360 * random(record.id,'yaw')),
+        height:baseHeight(record.cardId) * (.9 + .2 * random(record.id,'height'))};
     }
 
     function commit(record) {

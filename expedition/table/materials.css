@@ -82,6 +82,12 @@
 .board-card.has-mesh > .board-card-face { opacity: 0; }
 /* The mesh's own print covers live journal text, while WebGL supplies the edge and shadow. */
 .board-card.has-mesh.is-on-paper[data-card-print='mesh'] > .board-card-face { opacity: 1; box-shadow: none; }
+.board-card[data-pocket-await-frame] > .board-card-face { visibility: hidden; }
+.board-card[data-pocket-transfer] > .board-card-face {
+  box-shadow: 0 2px 0 #98764c8f, 2px 7px 13px #3d2b1754;
+  transition: none;
+}
+.board-card[data-pocket-sleeve] > .board-card-face::after { opacity: 0; }
 .board-card.has-mesh.is-on-periodic > .board-card-face {
   box-shadow: 0 0 4px #3525123b,
     calc(5px * var(--table-light-shadow-x)) calc(5px * var(--table-light-shadow-y)) 5px #35251242;

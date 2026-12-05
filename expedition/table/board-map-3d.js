@@ -1,4 +1,5 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
+import { curlPaperCorner, mapCornerSpan, mapCornerSegments, mapCornerRestAngle, mapCornerPullAngle } from './webgl-fold-mesh.js';
 
 export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, note, amedWorld}, invalidate) {
   const group = new THREE.Group();
@@ -15,21 +16,39 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     invalidate();
   }
   print.decode().then(prepareTexture).catch(() => {});
-  const side = new THREE.MeshBasicMaterial({color:0xc4ad83, toneMapped:false});
+  const side = new THREE.MeshBasicMaterial({color:0xc4ad83, toneMapped:false, side:THREE.DoubleSide});
   const face = new THREE.MeshBasicMaterial({map:texture, alphaTest:.42, toneMapped:false});
   const thickness = rect.elevation - rect.bottom;
-  const mapGeometry = new THREE.PlaneGeometry(rect.width, rect.height);
+  const corner = { x: rect.width / 2, y: -rect.height / 2, span: mapCornerSpan(rect.height) };
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let gripProgress = 0;
+  const paper = makeCurlPlane(corner, rect.width, rect.height);
+  const mapGeometry = paper.geometry;
   const top = new THREE.Mesh(mapGeometry, face);
   top.position.z = rect.elevation;
-  // Set the stock inside the few transparent pixels around the scanned cut.
-  const stockGeometry = new THREE.BoxGeometry(rect.width - rect.stockInset * 2, rect.height - rect.stockInset * 2, thickness);
-  const topSide = stockGeometry.groups[4];
-  const indices = stockGeometry.index.array;
-  stockGeometry.setIndex([...indices.slice(0, topSide.start), ...indices.slice(topSide.start + topSide.count)]);
-  stockGeometry.clearGroups();
-  const stock = new THREE.Mesh(stockGeometry, side);
-  stock.position.z = rect.bottom + thickness / 2;
-  group.add(top, stock);
+  const stock = makeCurlStock(corner, rect.stockInset, thickness);
+  const stockMesh = new THREE.Mesh(stock.geometry, side);
+  stockMesh.position.z = rect.elevation;
+  const curlGeometry = new THREE.BufferGeometry();
+  curlGeometry.setAttribute('position', mapGeometry.getAttribute('position'));
+  curlGeometry.setAttribute('uv', mapGeometry.getAttribute('uv'));
+  curlGeometry.setIndex(paper.cornerIndices);
+  const depthMaterial = new THREE.MeshDepthMaterial({ depthPacking:THREE.RGBADepthPacking, map:texture,
+    alphaTest:.42, side:THREE.DoubleSide });
+  const caster = new THREE.Mesh(curlGeometry, new THREE.MeshBasicMaterial({map:texture, alphaTest:.42, colorWrite:false, depthWrite:false}));
+  caster.name = 'map-corner-shadow';
+  caster.material.shadowSide = THREE.DoubleSide;
+  caster.customDepthMaterial = depthMaterial;
+  caster.castShadow = true;
+  // The front is already printed by `top`; only the depth pass should draw this mesh.
+  caster.position.z = rect.elevation;
+  const back = new THREE.Mesh(curlGeometry, new THREE.MeshStandardMaterial({color:0xd6c298, roughness:.91, side:THREE.BackSide}));
+  back.name = 'map-corner-reverse';
+  back.geometry.setAttribute('normal', mapGeometry.getAttribute('normal'));
+  back.position.z = rect.elevation;
+  const rim = makeCurlRim(corner);
+  rim.mesh.position.z = rect.elevation;
+  group.add(top, stockMesh, caster, back, rim.mesh);
 
   // The paper's contact shadow is a static decal. It needs no shadow-map pass.
   const contactShade = makeContactShade(rect);
@@ -76,7 +95,10 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   pin.visible = false;
   group.add(pin);
 
-  const shadow = new THREE.Mesh(mapGeometry, new THREE.ShadowMaterial({opacity:.47, depthWrite:false}));
+  const shadowGeometry = new THREE.BufferGeometry();
+  shadowGeometry.setAttribute('position', mapGeometry.getAttribute('position'));
+  shadowGeometry.setIndex(paper.flatIndices);
+  const shadow = new THREE.Mesh(shadowGeometry, new THREE.ShadowMaterial({opacity:.47, depthWrite:false}));
   shadow.position.z = rect.elevation + .045;
   shadow.receiveShadow = true;
   shadow.renderOrder = 4;
@@ -88,6 +110,27 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   let currentClose = 0;
   let tileRevision = -1;
   let tileUploadPending = false;
+  const lastTile = makeCurlPlane(corner, tileWidth, tileHeight);
+
+  function applyCurl() {
+    const angle = mapCornerRestAngle + gripProgress * mapCornerPullAngle;
+    paper.set(angle);
+    lastTile.set(angle);
+    stock.set(angle);
+    rim.set(angle);
+    curlGeometry.computeBoundingSphere();
+    shadowGeometry.computeBoundingSphere();
+  }
+  applyCurl();
+
+  function cornerGripPoint() {
+    if (disposed) return null;
+    const worldPoint = curlPaperCorner(new THREE.Vector3(), corner.x, corner.y, rect.elevation,
+      corner.x, corner.y, corner.span, mapCornerRestAngle + gripProgress * mapCornerPullAngle);
+    group.localToWorld(worldPoint);
+    const direction = new THREE.Vector3(-1, 1, 0).transformDirection(group.matrixWorld);
+    return { x: worldPoint.x, y: -worldPoint.y, z: worldPoint.z, direction: { x: direction.x, y: -direction.y } };
+  }
 
   function removeTile(key, mesh) {
     group.remove(mesh);
@@ -121,9 +164,11 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       map.offset.set(gutter / (width + 2 * gutter), gutter / (height + 2 * gutter));
       map.repeat.set(width / (width + 2 * gutter), height / (height + 2 * gutter));
       map.needsUpdate = true;
-      const mesh = new THREE.Mesh(tileGeometry, new THREE.MeshBasicMaterial({map, alphaTest:.42, toneMapped:false}));
-      mesh.position.set((record.column + .5 - columns / 2) * tileWidth,
-        (rows / 2 - record.row - .5) * tileHeight, rect.elevation + .011);
+      const curled = record.column === columns - 1 && record.row === rows - 1;
+      const mesh = new THREE.Mesh(curled ? lastTile.geometry : tileGeometry,
+        new THREE.MeshBasicMaterial({map, alphaTest:.42, toneMapped:false}));
+      mesh.position.set(curled ? 0 : (record.column + .5 - columns / 2) * tileWidth,
+        curled ? 0 : (rows / 2 - record.row - .5) * tileHeight, rect.elevation + .011);
       tileMeshes.set(key, mesh);
       group.add(mesh);
       uploaded = true;
@@ -132,8 +177,17 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   }
 
   return {
-    group,
+    group, cornerGripPoint,
     get ready() { return ready; },
+    setCornerGrip({progress = 0, highlighted = false} = {}) {
+      if (disposed) return;
+      const next = !motion.matches && Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+      const light = Boolean(highlighted);
+      if (next === gripProgress && light === rim.mesh.visible) return;
+      rim.mesh.visible = light;
+      if (next !== gripProgress) { gripProgress = next; applyCurl(); }
+      invalidate();
+    },
     update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale}) {
       group.visible = visible && ready;
       contactShade.visible = groundVisible;
@@ -156,8 +210,16 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     },
     dispose() {
       disposed = true;
-      stockGeometry.dispose();
+      stock.geometry.dispose();
       mapGeometry.dispose();
+      curlGeometry.dispose();
+      shadowGeometry.dispose();
+      lastTile.geometry.dispose();
+      caster.material.dispose();
+      depthMaterial.dispose();
+      back.material.dispose();
+      rim.mesh.geometry.dispose();
+      rim.mesh.material.dispose();
       tileGeometry.dispose();
       label.geometry.dispose();
       label.material.dispose();
@@ -179,6 +241,97 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       detail.material.map.dispose();
     },
   };
+}
+
+// Use the same cuts for the full overview print and the last detail tile,
+// so the projected surfaces stay coincident at every point of the curl.
+function makeCurlPlane(corner, width, height) {
+  const { x, y, span } = corner;
+  const slices = Array.from({length:mapCornerSegments + 1}, (_, i) => span * (1 - i / mapCornerSegments));
+  const columns = [x - width, ...slices.map(distance => x - distance)];
+  const rows = [y + height, ...slices.map(distance => y + distance)];
+  const print = [];
+  const uv = [];
+  const flatIndices = [];
+  const cornerIndices = [];
+  for (const [row, v] of rows.entries()) {
+    for (const [column, u] of columns.entries()) {
+      print.push([u, v]);
+      uv.push(1 - (x - u) / width, (v - y) / height);
+      if (row === rows.length - 1 || column === columns.length - 1) continue;
+      const a = row * columns.length + column;
+      const b = a + columns.length;
+      // The diagonal that cuts off the corner connects the grid's upper-right
+      // and lower-left vertices along the first row of curled triangles.
+      const rest = row > 0 && column > 0 ? row + column - mapCornerSegments : 0;
+      (rest >= 2 ? cornerIndices : flatIndices).push(a,b,a+1);
+      (rest >= 1 ? cornerIndices : flatIndices).push(a+1,b,b+1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  const positions = new THREE.Float32BufferAttribute(new Float32Array(print.length * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', positions);
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex([...flatIndices, ...cornerIndices]);
+  const point = new THREE.Vector3();
+  function set(angle) {
+    for (const [index, [u,v]] of print.entries()) {
+      curlPaperCorner(point, u, v, 0, x, y, span, angle);
+      positions.setXYZ(index, point.x, point.y, point.z);
+    }
+    positions.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+  }
+  set(0);
+  return { geometry, flatIndices, cornerIndices, set };
+}
+
+function makeCurlStock({x,y,span}, inset, thickness) {
+  const right = x - inset, top = -y - inset, left = -right, bottom = -top;
+  const perimeter = [[left,top],[left,bottom]];
+  for (let i = 0; i <= mapCornerSegments; i++) perimeter.push([right - span * (1 - i / mapCornerSegments), bottom]);
+  for (let i = 1; i <= mapCornerSegments; i++) perimeter.push([right, bottom + span * i / mapCornerSegments]);
+  perimeter.push([right,top]);
+  const indices = [];
+  for (let i = 0; i < perimeter.length; i++) {
+    const a = 2 * i, b = 2 * ((i + 1) % perimeter.length);
+    indices.push(a,a+1,b,b,a+1,b+1);
+  }
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.Float32BufferAttribute(new Float32Array(perimeter.length * 6), 3).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', position);
+  geometry.setIndex(indices);
+  const point = new THREE.Vector3();
+  return {geometry, set(angle) {
+    for (const [i,[u,v]] of perimeter.entries()) {
+      curlPaperCorner(point, u, v, 0, x, y, span, angle);
+      position.setXYZ(2*i, point.x, point.y, point.z);
+      position.setXYZ(2*i + 1, point.x, point.y, point.z - thickness);
+    }
+    position.needsUpdate = true;
+    geometry.computeBoundingSphere();
+  }};
+}
+
+function makeCurlRim({x,y,span}) {
+  const border = [];
+  for (let i = mapCornerSegments; i >= 0; i--) border.push([x, y + span * i / mapCornerSegments]);
+  for (let i = 1; i <= mapCornerSegments; i++) border.push([x - span * i / mapCornerSegments, y]);
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.Float32BufferAttribute(new Float32Array(border.length * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', position);
+  const mesh = new THREE.Line(geometry, new THREE.LineBasicMaterial({color:0xffd58e, transparent:true, opacity:.86, depthWrite:false}));
+  mesh.visible = false;
+  const point = new THREE.Vector3();
+  return {mesh, set(angle) {
+    for (const [index,[u,v]] of border.entries()) {
+      curlPaperCorner(point, u, v, .4, x, y, span, angle);
+      position.setXYZ(index, point.x + .25, point.y - .25, point.z);
+    }
+    position.needsUpdate = true;
+    geometry.computeBoundingSphere();
+  }};
 }
 
 function createMapLettering(rect, {canvas, patches}) {
@@ -219,10 +372,22 @@ function makeContactShade({width, height, elevation, bottom}) {
   context.scale(canvas.width / fullWidth, canvas.height / fullHeight);
   context.filter = 'blur(1.6px)';
   const offset = globalThis.NomadTableLight.shadowOffset(elevation - bottom);
-  context.fillStyle = '#4a321e36';
-  context.fillRect(margin, margin, width, height);
-  context.fillStyle = '#4a321e30';
-  context.fillRect(margin + offset.x, margin + offset.y, width, height);
+  // Keep the contact wash underneath the remaining flat stock. The lifted
+  // corner receives its travelling shadow from the small physical caster.
+  function wash(x, y, color) {
+    const cut = mapCornerSpan(height) * .44;
+    context.fillStyle = color;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(x + width, y);
+    context.lineTo(x + width, y + height - cut);
+    context.lineTo(x + width - cut, y + height);
+    context.lineTo(x, y + height);
+    context.closePath();
+    context.fill();
+  }
+  wash(margin, margin, '#4a321e36');
+  wash(margin + offset.x, margin + offset.y, '#4a321e30');
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(fullWidth, fullHeight),

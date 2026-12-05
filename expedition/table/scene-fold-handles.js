@@ -1,0 +1,141 @@
+(() => {
+  'use strict';
+
+  const pullThreshold = 26;
+  const minimumHitSize = 44;
+  const maximumWorldHitSize = 440;
+  const probeLength = 24;
+
+  function projectedAxis(camera, {point, z, direction}) {
+    const project = ({x, y}) => camera.toScreen({x:point.x + x * probeLength, y:point.y + y * probeLength}, z);
+    const center = camera.toScreen(point, z);
+    const along = project(direction);
+    const across = project({x:-direction.y,y:direction.x});
+    const dx = along.x - center.x, dy = along.y - center.y;
+    const length = Math.hypot(dx,dy);
+    const crossLength = Math.hypot(across.x-center.x, across.y-center.y);
+    if (length < .01 || crossLength < .01 || !Number.isFinite(length + crossLength)) return;
+    return {x:dx/length, y:dy/length, along:length/probeLength, across:crossLength/probeLength};
+  }
+
+  function create({world,camera,motion,onClose,onFeedback}) {
+    const handles = new Map();
+    for (const id of ['map', 'book']) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.hidden = true;
+      button.className = 'scene-fold-handle';
+      button.dataset.sceneFold = id;
+      button.dataset.boardInteractive = '';
+      button.innerHTML = '<span class="scene-fold-anchor" aria-hidden="true"></span>';
+      const handle = {id,button,progress:0,hovered:false};
+      button.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'touch') return;
+        handle.hovered = true;
+        feedback(handle);
+      });
+      button.addEventListener('pointerleave', () => { handle.hovered = false; feedback(handle); });
+      button.addEventListener('focus', () => feedback(handle));
+      button.addEventListener('blur', () => feedback(handle));
+      button.addEventListener('click', event => {
+        if (event.detail !== 0 || !handle.pose || button.disabled) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose(id);
+      });
+      world.append(button);
+      handles.set(id,handle);
+    }
+
+    function feedback(handle) {
+      const {id,button,pose} = handle;
+      const enabled = Boolean(pose && !button.disabled);
+      const highlighted = enabled && (handle.hovered || handle.pulling || button.matches(':focus-visible'));
+      const progress = enabled && !motion.matches ? handle.progress : 0;
+      const key = `${Boolean(highlighted)}:${progress}`;
+      if (key === handle.feedbackKey) return;
+      handle.feedbackKey = key;
+      onFeedback?.(id,{progress,highlighted:Boolean(highlighted)});
+    }
+
+    function reset(handle, relax = false) {
+      cancelAnimationFrame(handle.frame);
+      handle.pulling = false;
+      handle.button.removeAttribute('data-fold-pulling');
+      handle.button.removeAttribute('data-fold-ready');
+      handle.button.style.removeProperty('--fold-progress');
+      const from = handle.progress;
+      if (!relax || motion.matches || from === 0 || !handle.pose) {
+        handle.progress = 0;
+        feedback(handle);
+        return;
+      }
+      const start = performance.now();
+      function animate(now) {
+        const t = Math.min(1,(now-start)/150);
+        handle.progress = from * (1-t)**3;
+        feedback(handle);
+        if (t < 1) handle.frame = requestAnimationFrame(animate);
+      }
+      handle.frame = requestAnimationFrame(animate);
+    }
+
+    function set(id, pose) {
+      const handle = handles.get(id);
+      if (!handle || !pose && !handle.pose) return;
+      const {button} = handle;
+      handle.pose = pose;
+      button.hidden = !pose;
+      if (!pose) { handle.hovered = false; reset(handle); return; }
+      const {point,z,direction,label,disabled} = pose;
+      const size = projectedAxis(camera,pose);
+      const hit = scale => Math.min(maximumWorldHitSize, Math.max(34,minimumHitSize / scale));
+      Object.assign(button.style,{
+        left:`${point.x}px`, top:`${point.y}px`,
+        width:`${hit(size?.along ?? 1)}px`, height:`${hit(size?.across ?? 1)}px`,
+        transform:`translate3d(-50%,-50%,${z}px) rotate(${Math.atan2(direction.y,direction.x)}rad)`,
+      });
+      button.disabled = Boolean(disabled);
+      if (button.getAttribute('aria-label') !== label) {
+        button.setAttribute('aria-label',label);
+      }
+      if (button.disabled) reset(handle);
+    }
+
+    function begin(button, point) {
+      const handle = handles.get(button?.dataset.sceneFold);
+      if (!handle?.pose || handle.button !== button || button.disabled) return;
+      const axis = projectedAxis(camera,handle.pose);
+      if (!axis) return;
+      reset(handle);
+      handle.pulling = true;
+      button.setAttribute('data-fold-pulling','');
+      feedback(handle);
+      return {handle,axis,start:point,ready:false};
+    }
+
+    function move(drag, point) {
+      const {handle,axis,start} = drag;
+      if (!handle.pose || handle.button.disabled) return;
+      const dx=point.x-start.x, dy=point.y-start.y;
+      const along=dx*axis.x+dy*axis.y, across=dx*axis.y-dy*axis.x;
+      const progress = along > Math.abs(across) ? Math.min(1,along/pullThreshold) : 0;
+      drag.ready = progress === 1;
+      handle.progress = progress;
+      handle.button.style.setProperty('--fold-progress', progress);
+      handle.button.toggleAttribute('data-fold-ready',drag.ready);
+      feedback(handle);
+    }
+
+    function end(drag, released) {
+      const {handle,ready} = drag;
+      const completed = released && ready && handle.pose && !handle.button.disabled;
+      if (completed) onClose(handle.id);
+      reset(handle,!completed);
+    }
+
+    return {set,begin,move,end};
+  }
+
+  window.NomadSceneFoldHandles = {create};
+})();

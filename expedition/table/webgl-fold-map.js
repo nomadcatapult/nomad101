@@ -1,4 +1,5 @@
-import { createFoldLeaf } from './webgl-fold-mesh.js';
+import { createFoldLeaf, mapCornerSpan, mapCornerRestAngle as cornerRestAngle,
+  mapCornerPullAngle as cornerPullAngle } from './webgl-fold-mesh.js';
 
 const printWidth = 2400;
 const printHeight = 1069;
@@ -416,6 +417,7 @@ export async function createFoldMap(THREE, {
       width, height, pivot, texture, backColor: 0xd6c298, planeOffset: -hinge[2],
       uv: { x: x / mapRect.width, y: y / mapRect.height, w: width / mapRect.width, h: height / mapRect.height },
       segments: flex ? (mobile ? 12 : 18) : (direction ? 4 : 1),
+      cornerSpan: id === 'south-east' ? mapCornerSpan(mapRect.height) : 0,
     });
     leaf.mesh.material.alphaTest = .42;
     leaf.group.name = id;
@@ -431,6 +433,10 @@ export async function createFoldMap(THREE, {
   let frame = 0;
   let finish;
   let dead = false;
+  let cornerProgress = 0;
+  let cornerHighlighted = false;
+  let departingCornerAngle = cornerRestAngle;
+  const cornerLeaf = nodes.get('south-east').leaf;
 
   function applyLeaves(value) {
     for (const { section, leaf } of nodes.values()) {
@@ -438,7 +444,13 @@ export async function createFoldMap(THREE, {
       const angle = (section.direction ?? 0) * halfTurn * (1 - deployed);
       // Fold the double-layer side packets as a unit. The loose lower row
       // carries the visible curl because its free edge can bend independently.
-      leaf.set({ angle, bend: section.flex ?? 0 });
+      const pose = { angle, bend: section.flex ?? 0 };
+      if (leaf === cornerLeaf) {
+        pose.curl = value === 0 ? cornerRestAngle + cornerProgress * cornerPullAngle :
+          departingCornerAngle * (1 - smooth(clamp(value * 2.5)));
+        pose.highlighted = value === 0 && cornerHighlighted;
+      }
+      leaf.set(pose);
     }
   }
 
@@ -477,6 +489,9 @@ export async function createFoldMap(THREE, {
     if (dead) return Promise.resolve(false);
     if (!Number.isInteger(stage) || stage < 0 || stage > stages) throw new RangeError('Unknown map fold stage');
     end(false);
+    if (depth === 0) departingCornerAngle = cornerRestAngle + cornerProgress * cornerPullAngle;
+    cornerProgress = 0;
+    cornerHighlighted = false;
     targetStage = stage;
     trim.highlight(false);
     trim.pull(0);
@@ -500,6 +515,7 @@ export async function createFoldMap(THREE, {
         applyPose(time === 1 ? stage : from + (stage - from) * time);
         if (time === 1) {
           settledStage = stage;
+          departingCornerAngle = cornerRestAngle;
           end(true);
         }
         else frame = requestAnimationFrame(advance);
@@ -553,13 +569,35 @@ export async function createFoldMap(THREE, {
     return { minX: min.x, minY: -max.y, minZ: min.z, maxX: max.x, maxY: -min.y, maxZ: max.z };
   }
 
+  function cornerGripPoint() {
+    if (dead || moving || depth !== 0) return null;
+    const anchor = cornerLeaf.cornerPoint(new THREE.Vector3());
+    cornerLeaf.group.updateWorldMatrix(true, false);
+    const worldPoint = anchor.applyMatrix4(cornerLeaf.group.matrixWorld);
+    const direction = new THREE.Vector3(-1, 1, 0).transformDirection(group.matrixWorld);
+    const length = Math.hypot(direction.x, direction.y);
+    return { x: worldPoint.x, y: -worldPoint.y, z: worldPoint.z,
+      direction: length ? { x: direction.x / length, y: -direction.y / length } : { x: -Math.SQRT1_2, y: -Math.SQRT1_2 } };
+  }
+
+  function setCornerGrip({ progress = 0, highlighted = false } = {}) {
+    if (dead || moving || depth !== 0) return;
+    const pull = !motion.matches && Number.isFinite(progress) ? clamp(progress) : 0;
+    const light = Boolean(highlighted);
+    if (cornerProgress === pull && cornerHighlighted === light) return;
+    cornerProgress = pull;
+    cornerHighlighted = light;
+    cornerLeaf.set({ angle: 0, curl: cornerRestAngle + pull * cornerPullAngle, highlighted: light });
+    invalidate();
+  }
+
   function reduceIfRequested() {
     if (motion.matches && moving) {
       applyPose(targetStage);
       settledStage = targetStage;
       end(true);
       invalidate();
-    }
+    } else if (motion.matches && cornerProgress) setCornerGrip({ highlighted: cornerHighlighted });
   }
   motion.addEventListener('change', reduceIfRequested);
 
@@ -588,7 +626,8 @@ export async function createFoldMap(THREE, {
   });
 
   return {
-    group, setOpen, setStage, getState, getSurface, getCordAnchor, getCordBounds, refreshPrint: inkMap, metrics,
+    group, setOpen, setStage, getState, getSurface, getCordAnchor, getCordBounds,
+    cornerGripPoint, setCornerGrip, refreshPrint: inkMap, metrics,
     setLanguage(language) { if (!dead && trim.setLanguage(language)) invalidate(); },
     setCordHighlight(enabled) { if (!dead && trim.highlight(Boolean(enabled && !moving && trim.group.visible))) invalidate(); },
     setCordPull(progress) {

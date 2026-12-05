@@ -7,12 +7,15 @@
   const pocket = (slot, lastPoint, userStored = true) => ({kind:'pocket', slot, lastPoint:[...lastPoint], userStored});
   const reject = reason => ({ok:false, reason});
 
-  function create({storage, positionKey, ids, slotCount = 8}) {
+  function create({storage, positionKey, ids, slotCount = 8,
+    slotsPerPage = window.NomadCollectionBookLayout?.slotsPerPage ?? 16}) {
     const validIds = new Set(ids);
-    const capacity = Math.max(validIds.size, slotCount);
-    const storageKey = `${positionKey}.placements.v3`;
+    const minimumCapacity = Math.max(validIds.size, slotCount);
+    const slotsPerSpread = 2 * slotsPerPage;
+    const storageKey = `${positionKey}.placements.v4`;
+    const fourRowKey = `${positionKey}.placements.v3`;
     const previousKey = `${positionKey}.placements.v2`;
-    const isSlot = slot => Number.isInteger(slot) && slot >= 0 && slot < capacity;
+    const isSlot = (slot, capacity) => Number.isInteger(slot) && slot >= 0 && slot < capacity;
     const isParkSource = source => source === 'held-release' || source === 'accessible-action';
     let memoryOnly = false;
     try { if (storage === undefined) storage = window.localStorage; }
@@ -24,15 +27,25 @@
     }
 
     function normalize(saved = {}) {
+      const oldSlotsPerPage = 16;
+      const slotNumber = slot => saved.version === 3 && Number.isInteger(slot) && slot >= 0
+        ? Math.floor(slot / oldSlotsPerPage) * slotsPerPage + slot % oldSlotsPerPage
+        : slot;
+      const savedSlots = Array.isArray(saved.slots) ? saved.slots : [];
+      const lastHome = savedSlots.findLastIndex(id => validIds.has(id));
+      // A saved card from a later spread keeps its page even when the new grid
+      // could fit the entire catalogue on fewer spreads.
+      const capacity = slotNumber(lastHome) < minimumCapacity ? minimumCapacity
+        : Math.ceil((slotNumber(lastHome) + 1) / slotsPerSpread) * slotsPerSpread;
       const slots = Array(capacity).fill(null);
       const assigned = new Map();
-      const savedSlots = saved.version === 3 && Array.isArray(saved.slots) ? saved.slots : [];
       const reserve = (id, slot) => {
         assigned.set(id, slot);
         slots[slot] = id;
       };
-      for (const [slot, id] of savedSlots.entries()) {
-        if (isSlot(slot) && validIds.has(id) && !assigned.has(id)) reserve(id, slot);
+      for (const [index, id] of savedSlots.entries()) {
+        const slot = slotNumber(index);
+        if (isSlot(slot, capacity) && validIds.has(id) && !assigned.has(id)) reserve(id, slot);
       }
 
       const placements = new Map();
@@ -41,9 +54,9 @@
         if (placement?.kind === 'desk' && isPoint(placement.point)) {
           placements.set(id, desk(placement.point));
         } else if (placement?.kind === 'pocket' && isPoint(placement.lastPoint)) {
-          const {slot} = placement;
+          const slot = slotNumber(placement.slot);
           const fixed = assigned.get(id);
-          if (isSlot(slot) && (fixed === slot || fixed === undefined && slots[slot] === null)) {
+          if (isSlot(slot, capacity) && (fixed === slot || fixed === undefined && slots[slot] === null)) {
             reserve(id, slot);
             placements.set(id, pocket(slot, placement.lastPoint, placement.userStored !== false));
           } else {
@@ -63,7 +76,7 @@
     function write(next) {
       state = next;
       if (memoryOnly) return;
-      try { storage?.setItem(storageKey, JSON.stringify({version:3,
+      try { storage?.setItem(storageKey, JSON.stringify({version:4,
         placements:Object.fromEntries(state.placements), slots:state.slots})); }
       catch { memoryOnly = true; }
     }
@@ -74,8 +87,9 @@
     }
 
     function migrate() {
-      const saved = readVersioned(previousKey, 2);
+      const saved = readVersioned(fourRowKey, 3) ?? readVersioned(previousKey, 2);
       const next = normalize(saved ?? {});
+      if (saved?.version === 3) return next;
       const legacy = read(positionKey);
       for (const [id, point] of Object.entries(isRecord(legacy) ? legacy : {})) {
         if (validIds.has(id) && isPoint(point) && !next.placements.has(id)) next.placements.set(id,desk(point));
@@ -83,21 +97,21 @@
       return next;
     }
 
-    const saved = readVersioned(storageKey, 3);
+    const saved = readVersioned(storageKey, 4);
     let state = saved ? normalize(saved) : migrate();
     if (!saved) write(state);
 
     function readLatest() {
       // Observe a storage update before a commit so a stale table save cannot
       // recreate a card that has just moved into a pocket in a different tab.
-      const updated = !memoryOnly && readVersioned(storageKey, 3);
+      const updated = !memoryOnly && readVersioned(storageKey, 4);
       if (updated) state = normalize(updated);
       return state;
     }
 
     function snapshot() {
       const positions = [];
-      const pockets = Array(capacity).fill(null);
+      const pockets = Array(state.slots.length).fill(null);
       for (const [id, placement] of state.placements) {
         if (placement.kind === 'pocket') pockets[placement.slot] = id;
         else positions.push([id, [...placement.point]]);
@@ -141,7 +155,7 @@
       if (!validIds.has(id)) return reject('unknown-card');
       if (state.placements.get(id)?.kind !== 'desk') return reject('not-on-desk');
       if (articleOpen) return reject('article-open');
-      if (!isSlot(slot)) return reject('invalid-slot');
+      if (!isSlot(slot, state.slots.length)) return reject('invalid-slot');
       if (state.assigned.get(id) !== slot) return reject('wrong-slot');
       return {ok:true};
     }

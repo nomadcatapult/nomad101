@@ -11,6 +11,7 @@
     element.className = 'board-map-tiles';
     element.setAttribute('aria-hidden', 'true');
     const records = new Map();
+    const compact = matchMedia('(max-width: 660px)');
     let windowKey;
     let revision = 0;
 
@@ -58,7 +59,7 @@
         firstRow = Math.max(0, Math.floor((footprint.top - layout.y) / stepY));
         lastRow = Math.min(rows, Math.ceil((footprint.bottom - layout.y) / stepY));
       }
-      const next = `${firstColumn}:${lastColumn}:${firstRow}:${lastRow}`;
+      const next = `${firstColumn}:${lastColumn}:${firstRow}:${lastRow}:${compact.matches}`;
       if (windowKey === next) return;
       windowKey = next;
       const wanted = new Map();
@@ -74,8 +75,10 @@
         records.delete(key);
         records.set(key, record);
       }
+      // On narrow displays keep one spare tile during pan, and release detailed maps when leaving them.
+      const cached = compact.matches ? wanted.size + Number(wanted.size > 0) : Math.max(8,wanted.size);
       for (const [key, record] of records) {
-        if (records.size <= Math.max(8, wanted.size)) break;
+        if (records.size <= cached) break;
         if (record.active) continue;
         record.cell.remove();
         records.delete(key);

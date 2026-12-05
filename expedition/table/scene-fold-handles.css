@@ -1,0 +1,40 @@
+.scene-fold-handle {
+  position: absolute;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+
+.scene-fold-handle[hidden] { display: none; }
+.scene-fold-handle:disabled { cursor: default; }
+.scene-fold-handle[data-fold-pulling] { cursor: grabbing; }
+
+.scene-fold-anchor {
+  width: 2px;
+  height: 2px;
+  pointer-events: none;
+}
+
+/* The fallback uses the open book's existing leather clasp. */
+.collection-book-spread > .collection-book-clasp::before {
+  position: absolute;
+  top: 50%;
+  right: 16%;
+  width: 29%;
+  height: 25%;
+  content: '';
+  background: #44301e;
+  clip-path: polygon(0 50%, 35% 0, 35% 38%, 100% 38%, 100% 62%, 35% 62%, 35% 100%);
+  transform: translateY(-50%);
+}
+
+#table-viewport[data-book-strap-highlight] .collection-book-spread > .collection-book-clasp::before {
+  background: #f3d6a3;
+}

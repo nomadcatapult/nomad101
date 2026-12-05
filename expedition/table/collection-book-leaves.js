@@ -1,10 +1,10 @@
 /* Millimetres, XY spread, positive Z towards the reader. The front carries the left half. */
 
-import './collection-book-layout.js?v=book-motion1';
-import {makeSticker} from './collection-book-stickers.js';
+import {makeSticker} from './collection-book-stickers.js?v=folio-depth1';
 
 export function create(THREE, materials, lowMemory = false) {
   const {pockets, miniatureScale, miniatureWidth, miniatureHeight, seatHeight} = globalThis.NomadCollectionBookLayout;
+  const {point:pagePoint, heightAt:paperHeightAt, roundedInset, folds, random} = globalThis.NomadCollectionBookLayout.paperStock;
   const left = new THREE.Group();
   const right = new THREE.Group();
   left.name = 'left-folio-block';
@@ -61,10 +61,6 @@ export function create(THREE, materials, lowMemory = false) {
     return t * t * (3 - 2 * t);
   };
   const bell = x => Math.exp(-x * x);
-  function random(seed) {
-    const s = Math.sin(seed * 128.975 + 237.21) * 34487.535;
-    return s - Math.floor(s);
-  }
   // Move points towards the ends of a grid, where the page corners turn.
   const eased = t => (1 - Math.cos(Math.PI * t)) * 0.5;
 
@@ -117,39 +113,6 @@ export function create(THREE, materials, lowMemory = false) {
     });
   }
   const cutEdge = makeCutStock();
-  function roundedInset(y, halfHeight, radius) {
-    const d = Math.max(0, Math.abs(y) - (halfHeight - radius));
-    return radius - Math.sqrt(Math.max(0, radius * radius - d * d));
-  }
-
-  // The fore-edge and the two end cuts follow the same perimeter as the face.
-  // Each folded section shares a slight trim offset. The leaves inside it have
-  // finer, independent variations. Groove depth is well below one millimetre.
-  function pagePoint(hand, u, v, height, leaf, bevel = 0) {
-    const y0 = (v - 0.5) * 192;
-    const near = 2.85 + roundedInset(y0, 96, 1.5);
-    const far = 137.15 - roundedInset(y0, 96, 4.4);
-    const packet = Math.floor(leaf / 5);
-    const k = leaf + (hand > 0 ? 71 : 7);
-    const swell = Math.sin(height * Math.PI);
-    const trim = (random(packet + hand * 18) - 0.45) * 0.62 + (random(k) - 0.5) * 0.48;
-    const wavex = 0.14 * Math.sin(y0 * 0.08 + k * 0.11) + 0.16 * Math.cos(y0 * 0.032 + packet);
-    const x0 = near + (far - near) * u;
-    const x = x0 + (trim + wavex + swell * 0.4) * u + bevel * (2 * u - 1);
-    const endTrim = (random(k + 55) - 0.45) * 0.32 + (random(packet * 7) - 0.5) * 0.68;
-    const rag = 0.22 * Math.sin(x0 * 0.13 + packet * 0.65) + 0.16 * Math.sin(x0 * 0.37 + k * 0.15);
-    const y = y0 + (endTrim + rag + bevel) * (2 * v - 1);
-    const lift = -0.75 * Math.exp(-(x0 - 2.8) / 2.6)
-      + 0.47 * bell((x0 - 9) / 5.0)
-      + 0.13 * Math.sin(v * 5.3 + hand) * (0.25 + u * u)
-      + 0.11 * Math.cos(u * 9 + v * 4) * u;
-    const cornerCurl = smooth(.62, 1, u) * smooth(.3, .5, Math.abs(v - .5));
-    const deckleWave = 0.46 * Math.sin(x0 * 0.073 + v * 5.1) + 0.28 * Math.sin(x0 * 0.182 + 1.7 * v)
-      + 0.14 * Math.cos(x0 * 0.31 + y0 * .12) + cornerCurl * 0.51 * Math.sin(x0 * .11 + hand);
-    const z = 4.32 + height * (6.66 + lift) + Math.sin(height * Math.PI) * deckleWave;
-    return [hand * x, y, z];
-  }
-
   const perimeter = [];
   const horizontal = lowMemory ? 20 : 34;
   const vertical = lowMemory ? 28 : 46;
@@ -162,18 +125,14 @@ export function create(THREE, materials, lowMemory = false) {
   function makePaperBlock(group, hand) {
     // Thirteen bifolia carry twenty-six leaves. Model their folded packets
     // at silhouette scale, leaving the individual leaf scores to the cut map.
-    const folds = 13, lastLeaf = folds * 2 - 1, rings = [], weights = [];
-    for (let i = 0; i < folds; i++) weights.push(0.68 + 0.65 * random(i + 4));
-    const total = weights.reduce((a, b) => a + b, 0);
-    let level = 0;
+    const lastLeaf = folds.length * 2 - 1, rings = [];
     const light = tint(0xfff3e1), shade = tint(0x917d66);
-    for (let i = 0; i < folds; i++) {
-      const thickness = weights[i] / total;
+    for (const [i,fold] of folds.entries()) {
+      const {bottom, top, thickness} = fold;
       const leaf = 2 * i + 1;
-      rings.push([level, leaf, -0.04, 0.79]);
-      rings.push([level + thickness * 0.34, leaf, 0.065, 1.0]);
-      level += thickness;
-      rings.push([level - (i === folds - 1 ? 0 : thickness * 0.05), leaf, 0.035, 0.98]);
+      rings.push([bottom, leaf, -0.04, 0.79]);
+      rings.push([bottom + thickness * 0.34, leaf, 0.065, 1.0]);
+      rings.push([top - (i === folds.length - 1 ? 0 : thickness * 0.05), leaf, 0.035, 0.98]);
     }
     const sampleEdge = (along, up, outline, layers) => {
       const [u, v] = outline[Math.round(along * (outline.length - 1))];
@@ -244,6 +203,10 @@ export function create(THREE, materials, lowMemory = false) {
   });
   const backFilm = film.clone();
   backFilm.opacity = 0.065;
+  const distantFilm = new THREE.MeshBasicMaterial({
+    color:0xd1dddc, opacity:.12, transparent:true, depthWrite:false,
+    side:THREE.DoubleSide, forceSinglePass:true,
+  });
   const weldStock = film.clone();
   weldStock.color.set(0xa9b6b2);
   weldStock.opacity = 0.22;
@@ -278,6 +241,7 @@ export function create(THREE, materials, lowMemory = false) {
     return [x, y, pocketZ(x, y)];
   }
   const frontGeometry = surface(12, 7, (u, v) => frontPoint(u, eased(v)));
+  const distantFront = surface(4, 3, frontPoint);
   const backingGeometry = surface(8, 8, (u, v) => {
     const y = bottom + eased(v) * 73.5;
     const inset = roundedInset(y - (bottom + 36.75), 36.75, 2.2);
@@ -418,6 +382,7 @@ export function create(THREE, materials, lowMemory = false) {
     plastic(group, 'punched-binding-flange', punched, [weldStock, cutPlastic], 2, matrices).userData.pocketDetail = 2;
     plastic(group, 'clear-sleeve-front', frontGeometry, film, 3, matrices).userData.pocketDetail = 2;
     plastic(group, 'embossed-weld-and-perforation-rims', edge, seamStock, 4, matrices).userData.pocketDetail = 2;
+    plastic(group, 'clear-sleeve-overview', distantFront, distantFilm, 3, matrices).userData.pocketDetail = 1;
     plastic(group, 'sleeve-rim-during-motion', turningRim, seamStock, 4, matrices).userData.pocketDetail = 1;
   }
   function addIndexSlips() {
@@ -425,9 +390,7 @@ export function create(THREE, materials, lowMemory = false) {
     for(const spec of layout.indexTabs) {
       const half=spec.side?right:left, hand=spec.side?1:-1;
       // Read the same resting sheet profile used for the printed endpaper.
-      const surfaceHeight=(x,y)=>pagePoint(hand,
-        Math.min(1,Math.max(0,(Math.abs(x)-2.85)/134.3)),
-        Math.min(1,Math.max(0,y/192+.5)),1,25,.035)[2];
+      const surfaceHeight = (x,y,fraction) => paperHeightAt(hand,x,y,fraction);
       const node=makeSticker(THREE,spec,materials.paper,surfaceHeight);
       half.add(node);
       globalThis.NomadCollectionBookTabs?.bindMesh(spec,node);

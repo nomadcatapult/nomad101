@@ -302,5 +302,38 @@
     return { ...anchor(elevation), elevation };
   }
 
-  globalThis.NomadCardRest = { rectangle, face, underside, overlapRise, rest, minimum, stack, carried };
+  function slideCovered(card, supports, depth, elevation, target) {
+    const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+    const clears = position => minimum({...card,...position},supports,depth,card.tiltX,card.tiltY) <= elevation + .005;
+    function advance(from,to) {
+      const steps = Math.min(64,Math.ceil(distance(from,to)/8));
+      const at = fraction => ({x:from.x+fraction*(to.x-from.x),y:from.y+fraction*(to.y-from.y)});
+      let safe = 0;
+      for (let step=1; step<=steps; step++) {
+        const fraction = step/steps;
+        if (clears(at(fraction))) {
+          safe = fraction;
+          continue;
+        }
+        // Stop at the first obstruction. Solving higher along the pointer ray can lift the whole stack.
+        let blocked = fraction;
+        for (let refinement=0; refinement<6; refinement++) {
+          const middle = (safe+blocked)/2;
+          if (clears(at(middle))) safe = middle;
+          else blocked = middle;
+        }
+        break;
+      }
+      return at(safe);
+    }
+    let placed = advance(card,target);
+    if (distance(placed,target) > .005) {
+      const alongX = advance(placed,{x:target.x,y:placed.y});
+      const alongY = advance(placed,{x:placed.x,y:target.y});
+      placed = distance(alongX,target) < distance(alongY,target) ? alongX : alongY;
+    }
+    return {...placed,elevation};
+  }
+
+  globalThis.NomadCardRest = { rectangle, face, underside, overlapRise, rest, minimum, stack, carried, slideCovered };
 })();

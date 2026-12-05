@@ -2,7 +2,7 @@
 
 (() => {
   const keyPrefix = 'nomad101.table.station-pose.v1.';
-  const kinds = new Set(['book','periodic']);
+  const kinds = new Set(['book','periodic','wood']);
   const radians = degrees => degrees * Math.PI / 180;
   const center = rect => ({x:rect.x+rect.width/2,y:rect.y+rect.height/2});
 

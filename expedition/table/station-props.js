@@ -203,7 +203,7 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
     group.add(anchor);
     const box = new THREE.Box3().setFromObject(anchor);
     const world = {x:box.min.x,y:-box.max.y,width:box.max.x-box.min.x,height:box.max.y-box.min.y,elevation:box.max.z};
-    anchor.userData.worldBounds = world;
+    anchor.userData.worldBounds = {...world};
     props.push({anchor,world,x,y,turn,periodic});
     anchor.visible = false;
   }
@@ -221,27 +221,37 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
 
   group.visible = false;
   const box = new THREE.Box3();
-  function setPeriodicPose(station,pose) {
+  function setPose(periodic, transform, pose) {
     for (const prop of props) {
-      if (!prop.periodic) continue;
+      if (prop.periodic !== periodic) continue;
       const {anchor,x,y,turn,world} = prop;
-      const point = station.point({x,y},pose);
+      const point = transform({x,y},pose);
+      const scale = anchor.scale.x;
       anchor.position.set(point.x,-point.y,0);
       anchor.rotation.z = turn - pose.yaw * Math.PI / 180;
+      anchor.scale.setScalar(1);
       box.setFromObject(anchor);
       Object.assign(world,{x:box.min.x,y:-box.max.y,width:box.max.x-box.min.x,
         height:box.max.y-box.min.y,elevation:box.max.z});
+      anchor.scale.setScalar(scale);
     }
   }
 
-  function update(rect) {
+  function update(rect, mapProgress) {
     let changed = false;
     let visible = false;
-    for (const {anchor,world} of props) {
-      const show = Boolean(rect && rect.x < world.x + world.width && rect.x + rect.width > world.x
-        && rect.y < world.y + world.height && rect.y + rect.height > world.y);
-      if (anchor.visible !== show) changed = true;
+    const mapScale = mapProgress * mapProgress * (3 - 2 * mapProgress);
+    for (const {anchor,world,periodic} of props) {
+      const scale = periodic ? 1 : mapScale;
+      const bounds = anchor.userData.worldBounds;
+      Object.assign(bounds,{x:anchor.position.x+(world.x-anchor.position.x)*scale,
+        y:-anchor.position.y+(world.y+anchor.position.y)*scale,
+        width:world.width*scale,height:world.height*scale,elevation:world.elevation*scale});
+      const show = Boolean(scale > .001 && rect && rect.x < bounds.x + bounds.width && rect.x + rect.width > bounds.x
+        && rect.y < bounds.y + bounds.height && rect.y + rect.height > bounds.y);
+      if (anchor.visible !== show || show && anchor.scale.x !== scale) changed = true;
       anchor.visible = show;
+      anchor.scale.setScalar(scale);
       visible ||= show;
     }
     group.visible = visible;
@@ -254,5 +264,7 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
     for (const material of materials) material.dispose();
   }
 
-  return {group,update,dispose,setPeriodicPose};
+  return {group,update,dispose,
+    setPeriodicPose:(station,pose)=>setPose(true,station.point,pose),
+    setMapPose:(map,pose)=>setPose(false,map.fromBase,pose)};
 }

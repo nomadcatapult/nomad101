@@ -1,14 +1,33 @@
-import { create as createBook } from './collection-book-model.js?v=book-motion1';
-import { createBookMaterials } from './collection-book-materials.js';
+import { create as createBook } from './collection-book-model.js?v=folio-depth1';
+import { createBookMaterials } from './collection-book-materials.js?v=book-recovery1';
 
-const {scale:unitsPerMillimetre, miniatureScale} = globalThis.NomadCollectionBookLayout;
+const {scale:unitsPerMillimetre, miniatureScale, columnsPerPage, rowsPerPage} = globalThis.NomadCollectionBookLayout;
 const tileWidth = 160;
 const tileHeight = 256;
+const compactDetail = {width:320, height:512, limit:12};
+const wideDetail = {width:475, height:760, limit:8};
+
+function drawPrint(context, picture, x, y, width, height, away) {
+  context.save();
+  context.clearRect(x,y,width,height);
+  context.imageSmoothingQuality = 'high';
+  const filter = 'filter' in context;
+  if (away && filter) context.filter = 'grayscale(1) contrast(.82)';
+  context.drawImage(picture,x,y,width,height);
+  context.restore();
+  if (!away || filter) return;
+  const tile = context.getImageData(x,y,width,height);
+  for (let i = 0; i < tile.data.length; i += 4) {
+    const gray = .2126 * tile.data[i] + .7152 * tile.data[i+1] + .0722 * tile.data[i+2];
+    tile.data[i] = tile.data[i+1] = tile.data[i+2] = 128 + (gray-128)*.82;
+  }
+  context.putImageData(tile,x,y);
+}
 
 function createPagePrints(THREE, seats, anisotropy, invalidate) {
   const canvas = document.createElement('canvas');
-  canvas.width = 4 * tileWidth;
-  canvas.height = 4 * tileHeight;
+  canvas.width = columnsPerPage * tileWidth;
+  canvas.height = rowsPerPage * tileHeight;
   const context = canvas.getContext('2d');
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -17,7 +36,7 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
   const positions = [], uvs = [];
   const indices = new THREE.BufferAttribute(new Uint16Array(seats.length * 6), 1).setUsage(THREE.DynamicDrawUsage);
   seats.forEach((seat, index) => {
-    const x = index % 4, y = index >> 2;
+    const x = index % columnsPerPage, y = Math.floor(index / columnsPerPage);
     const {width, height} = seat.userData;
     for (const [u,v] of [[0,0],[1,0],[1,1],[0,1]]) {
       positions.push(seat.position.x + (u - .5) * width, seat.position.y + (v - .5) * height,
@@ -37,7 +56,8 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
   prints.visible = false;
   seats[0].parent.add(prints);
   const entries = Array(seats.length).fill('');
-  const painted = Array(seats.length).fill(false);
+  const painted = Array(seats.length).fill(null);
+  const detailed = new Set();
   let open = false;
   let disposed = false;
   let paused = false;
@@ -57,28 +77,15 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
       const key = entry?.face ? JSON.stringify([entry.id,entry.face.key,entry.away]) : '';
       if (entries[index] === key) continue;
       entries[index] = key;
-      painted[index] = false;
+      painted[index] = null;
       changed = true;
       if (!key) continue;
       const redraw = picture => {
         if (!picture || disposed || entries[index] !== key) return;
-        const x = index % 4 * tileWidth;
-        const y = (index >> 2) * tileHeight;
-        context.save();
-        context.clearRect(x,y,tileWidth,tileHeight);
-        const filter = 'filter' in context;
-        if (entry.away && filter) context.filter = 'grayscale(1) contrast(.82)';
-        context.drawImage(picture,x,y,tileWidth,tileHeight);
-        context.restore();
-        if (entry.away && !filter) {
-          const tile = context.getImageData(x,y,tileWidth,tileHeight);
-          for (let i = 0; i < tile.data.length; i += 4) {
-            const gray = .2126 * tile.data[i] + .7152 * tile.data[i+1] + .0722 * tile.data[i+2];
-            tile.data[i] = tile.data[i+1] = tile.data[i+2] = 128 + (gray-128)*.82;
-          }
-          context.putImageData(tile,x,y);
-        }
-        painted[index] = true;
+        const x = index % columnsPerPage * tileWidth;
+        const y = Math.floor(index / columnsPerPage) * tileHeight;
+        drawPrint(context,picture,x,y,tileWidth,tileHeight,entry.away);
+        painted[index] = {id:entry.id,seat:seats[index],picture,key,away:entry.away,detail:entry.face.detail};
         refreshIndices();
         dirty = true;
         upload();
@@ -92,7 +99,7 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
   function refreshIndices() {
     let offset = 0;
     painted.forEach((visible, index) => {
-      if (!visible) return;
+      if (!visible || detailed.has(visible.seat)) return;
       const start = index * 4;
       indices.array.set([start, start + 1, start + 2, start, start + 2, start + 3], offset);
       offset += 6;
@@ -103,6 +110,14 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
   }
   return {
     set,
+    painted,
+    showDetails(seats) {
+      const next = painted.flatMap(print => print && seats.has(print.seat) ? [print.seat] : []);
+      if (next.length === detailed.size && next.every(seat => detailed.has(seat))) return;
+      detailed.clear();
+      for (const seat of next) detailed.add(seat);
+      refreshIndices();
+    },
     pauseUploads(value) {
       paused = value;
       upload();
@@ -123,6 +138,88 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
   };
 }
 
+function createDetailTile(THREE, geometry, anisotropy, profile) {
+  const {width,height} = profile;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  if (profile === wideDetail) {
+    // At close range the native print is only modestly minified. Keep its ink off the half-size mip level.
+    texture.minFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+  } else texture.anisotropy = anisotropy;
+  const material = new THREE.MeshBasicMaterial({map:texture});
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'Collection journal close-up print';
+  let key;
+  let complete = false;
+  let pending;
+  const tile = {
+    mesh,
+    canvas,
+    place(print) {
+      const {seat,picture,key:next,away} = print;
+      if (key !== next) {
+        drawPrint(context,picture,0,0,width,height,away);
+        texture.needsUpdate = true;
+        key = next;
+        complete = false;
+      }
+      tile.print = print;
+      mesh.scale.set(seat.userData.width,seat.userData.height,1);
+      mesh.position.copy(seat.position);
+      mesh.position.z += .62 * miniatureScale;
+      seat.parent.add(mesh);
+    },
+    refine(allowed, invalidate) {
+      const print = tile.print;
+      if (complete || pending || !print?.detail) return;
+      const job = pending = {};
+      const current = () => pending === job && tile.print === print && allowed();
+      print.detail(current).then(picture => {
+        if (pending !== job) return;
+        const accepted = current();
+        pending = undefined;
+        if (!accepted) return;
+        complete = true;
+        if (!picture) return;
+        drawPrint(context,picture,0,0,width,height,print.away);
+        texture.needsUpdate = true;
+        invalidate?.();
+      });
+    },
+    detach() {
+      pending = undefined;
+      tile.print = null;
+      mesh.removeFromParent();
+    },
+    dispose() {
+      tile.detach();
+      texture.dispose();
+      material.dispose();
+    },
+  };
+  return tile;
+}
+
+function screenArea(seat, camera, width, height, ratio, point, wasDetailed) {
+  const size = seat.userData;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const x of [-.5,.5]) for (const y of [-.5,.5]) {
+    point.set(x*size.width,y*size.height,.62*miniatureScale).applyMatrix4(seat.matrixWorld).project(camera);
+    const sx = (point.x+1)*width/2, sy = (1-point.y)*height/2;
+    left = Math.min(left,sx);
+    right = Math.max(right,sx);
+    top = Math.min(top,sy);
+    bottom = Math.max(bottom,sy);
+  }
+  if (Math.max((right-left)*ratio/tileWidth,(bottom-top)*ratio/tileHeight) < (wasDetailed ? .82 : .96)) return 0;
+  return Math.max(0,Math.min(right,width)-Math.max(left,0)) * Math.max(0,Math.min(bottom,height)-Math.max(top,0));
+}
+
 export async function createCollectionBook3D(THREE, renderer, scene, invalidate) {
   const {materials, textures, anisotropy} = await createBookMaterials(THREE, renderer);
   const model = createBook(THREE, materials);
@@ -137,15 +234,106 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   let currentEdition;
   let open = 0;
   let animating = false;
+  let reducedGeometry;
   let prepared;
   let disposed = false;
   let editionRevision;
   let editionRequest;
   let editionFrame = 0;
+  const detailTiles = [];
+  const detailGeometry = new THREE.PlaneGeometry(1,1);
+  const point = new THREE.Vector3();
+  let requested = [];
+  let detailFrame = 0;
+  let lastView;
+  let detailProfile;
+  let canPromoteDetail = false;
+  const allowPromotion = () => canPromoteDetail && !disposed && !editionRequest;
+
+  function publishDetails() {
+    const visible = new Set(detailTiles.filter(tile => tile.print).map(tile => tile.print.seat));
+    for (const page of pagePrints) page.showDetails(visible);
+  }
+
+  function clearDetails() {
+    if (!requested.length && !detailTiles.some(tile => tile.print)) return;
+    cancelAnimationFrame(detailFrame);
+    detailFrame = 0;
+    requested = [];
+    for (const tile of detailTiles) tile.detach();
+    publishDetails();
+  }
+
+  function refine(camera, width, height, ratio, pose, idle) {
+    if (root.visible && open >= .999 && !animating) {
+      globalThis.NomadCollectionBookTabs?.project(camera,renderer.domElement,pose,root,width,height);
+    }
+    canPromoteDetail = root.visible && open >= .999 && !animating && pose.zoom >= 1.55 && idle;
+    if (!root.visible || open < .999 || animating || pose.zoom < 1.55) {
+      clearDetails();
+      lastView = undefined;
+      return;
+    }
+    if (!idle || editionRequest) {
+      cancelAnimationFrame(detailFrame);
+      detailFrame = 0;
+      lastView = undefined;
+      return;
+    }
+    const profile = width > 660 && devicePixelRatio >= 1.75 ? wideDetail : compactDetail;
+    if (profile !== detailProfile) {
+      clearDetails();
+      for (const tile of detailTiles) tile.dispose();
+      detailTiles.length = 0;
+      detailProfile = profile;
+      lastView = undefined;
+    }
+    const prints = pagePrints.flatMap(page => page.painted.filter(Boolean));
+    const visible = detailTiles.filter(tile => tile.print).map(tile => tile.print);
+    if (lastView?.pose === pose && lastView.ratio === ratio && lastView.width === width && lastView.height === height
+      && lastView.prints.length === prints.length && lastView.prints.every((print,index) => print === prints[index])) return;
+    lastView = {pose,ratio,width,height,prints};
+    root.updateMatrixWorld(true);
+    requested = prints.map(print => ({print, area:screenArea(print.seat,camera,width,height,ratio,point,visible.includes(print))}))
+      .filter(item => item.area > 0).sort((a,b) => b.area-a.area).slice(0,profile.limit).map(item => item.print);
+    for (const tile of detailTiles) if (tile.print && !requested.includes(tile.print)) {
+      tile.detach();
+    }
+    for (const tile of detailTiles) tile.refine(allowPromotion,invalidate);
+    publishDetails();
+    function fill() {
+      detailFrame = 0;
+      const next = requested.find(print => !detailTiles.some(tile => tile.print === print));
+      if (!next) return;
+      const tile = detailTiles.find(item => !item.print) || createDetailTile(THREE,detailGeometry,anisotropy,profile);
+      if (!detailTiles.includes(tile)) detailTiles.push(tile);
+      tile.place(next);
+      tile.refine(allowPromotion,invalidate);
+      publishDetails();
+      invalidate?.();
+      detailFrame = requestAnimationFrame(fill);
+    }
+    if (!detailFrame) detailFrame = requestAnimationFrame(fill);
+  }
 
   function applyEdition(edition) {
+    if (currentEdition && currentEdition !== edition) {
+      // Filter/page turns fade both resolutions together; other changes only retire changed seats.
+      const kept = new Set();
+      for (const tile of detailTiles) if (tile.print) {
+        const index = tile.print.seat.userData.slot;
+        const before = currentEdition[index], after = edition[index];
+        if (before && after && before.id === after.id && before.away === after.away && before.face === after.face) {
+          kept.add(tile.print);
+        } else {
+          tile.detach();
+        }
+      }
+      requested = requested.filter(print => kept.has(print));
+    }
     currentEdition = edition;
     pagePrints.forEach((page, side) => page.set(edition, side * middle));
+    publishDetails();
   }
 
   function changeEdition(layout) {
@@ -160,6 +348,11 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
       cancelAnimationFrame(editionFrame);
       editionRequest = undefined;
       for (const page of pagePrints) page.opacity(1);
+      for (const tile of detailTiles) {
+        tile.mesh.material.transparent = false;
+        tile.mesh.material.opacity = 1;
+        tile.mesh.material.needsUpdate = true;
+      }
     }
     if (!transition) {
       editionRevision = revision;
@@ -181,6 +374,14 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
         }
         const opacity = Math.abs(1-2*progress);
         for (const page of pagePrints) page.opacity(opacity);
+        for (const {mesh} of detailTiles) {
+          const material = mesh.material;
+          if (material.transparent !== (opacity < 1)) {
+            material.transparent = opacity < 1;
+            material.needsUpdate = true;
+          }
+          material.opacity = opacity;
+        }
         invalidate?.();
         if (progress < 1) editionFrame = requestAnimationFrame(fade);
         else {
@@ -196,11 +397,13 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   function set(layout) {
     if (!layout) {
       root.visible = false;
+      clearDetails();
       return;
     }
     root.visible = layout.visible !== false;
     const progress = layout.open ?? 0;
     const moving = Boolean(layout.animating) && progress > .0001 && progress < .9999;
+    const reduceGeometry = moving || Boolean(layout.lowDetail);
     if (animating !== moving) {
       for (const page of pagePrints) page.pauseUploads(moving);
     }
@@ -209,10 +412,11 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
     root.position.set(layout.x, -layout.y, layout.elevation ?? 0);
     root.rotation.z = -(layout.yaw ?? 0) * Math.PI / 180;
     root.scale.setScalar(layout.scale ?? unitsPerMillimetre);
-    if (open !== progress || animating !== moving) {
+    if (open !== progress || animating !== moving || reducedGeometry !== reduceGeometry) {
       open = progress;
       animating = moving;
-      model.setOpen(open, animating);
+      reducedGeometry = reduceGeometry;
+      model.setOpen(open, reducedGeometry);
     }
     for (const page of pagePrints) page.show(open > .10);
   }
@@ -238,6 +442,9 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   function dispose() {
     disposed = true;
     cancelAnimationFrame(editionFrame);
+    cancelAnimationFrame(detailFrame);
+    for (const tile of detailTiles) tile.dispose();
+    detailGeometry.dispose();
     for (const page of pagePrints) page.retire();
     root.removeFromParent();
     const geometries = new Set();
@@ -255,5 +462,18 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
     for (const map of maps) map.dispose();
   }
 
-  return {root, set, prewarm, dispose};
+  function pocketPrint(id) {
+    return detailTiles.find(tile => tile.print?.id === id && !tile.print.away)?.canvas;
+  }
+
+  function setStrapGrip(state) {
+    if (model.setStrapGrip(state)) invalidate?.();
+  }
+
+  function strapGripPoint() {
+    const local = root.visible && !animating ? model.strapGripPoint() : undefined;
+    return local ? model.root.localToWorld(local) : undefined;
+  }
+
+  return {root, set, refine, prewarm, dispose, pocketPrint, setStrapGrip, strapGripPoint};
 }

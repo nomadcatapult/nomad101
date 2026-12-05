@@ -24,6 +24,36 @@
   transform: translateZ(var(--book-cover-rise, 0px));
 }
 .collection-book-cover:hover { box-shadow: inset 0 0 0 4px #cfab6d, 0 14px 0 #a79168, 0 20px 1px #343425, var(--book-cover-shadow); }
+.collection-book-clasp {
+  position: absolute;
+  right: -4%;
+  top: 43%;
+  width: 29%;
+  height: 14%;
+  border: 1px solid #443623;
+  border-radius: 28% 7% 7% 28% / 50%;
+  background: #765e3d url('../../assets/design/card-3d/tab-leather.webp') center / 100% auto;
+  background-blend-mode: multiply;
+  box-shadow: inset 0 1px 1px #dcc8a485, 0 4px 3px #211c205c;
+  transform: translateZ(1px);
+  pointer-events: none;
+}
+.collection-book-clasp::after {
+  content: '';
+  position: absolute;
+  inset: 32% auto auto 20%;
+  height: 34%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #d2b484, #776044 72%);
+  box-shadow: 0 1px 2px #3a2e20;
+}
+.collection-book-spread > .collection-book-clasp {
+  right: -4%;
+  width: 14%;
+}
+.collection-book[data-webgl='true'] .collection-book-clasp,
+.collection-book[data-book-moving] .collection-book-spread > .collection-book-clasp { display: none; }
 .collection-book-spread, .collection-book-stock {
   position: absolute;
   inset: 0;
@@ -91,7 +121,7 @@
 .collection-book:not([data-webgl='true']) .collection-book-pocket { transform-style: preserve-3d; }
 .collection-book-pocket::before {
   position: absolute;
-  inset: -4px;
+  inset: var(--book-hit-y, -4px) var(--book-hit-x, -4px);
   content: '';
 }
 .collection-book-pocket::after {
@@ -216,14 +246,12 @@
   border-radius: 4px;
 }
 .collection-book-details[data-card-on-desk] .collection-book-details-image { filter: grayscale(1); }
-.toolbox .collection-book-controls .collection-book-return,
-.toolbox .collection-book-controls .collection-book-store { padding-inline: 9px; }
-.toolbox .collection-book-controls :is(.collection-book-return, .collection-book-store) {
+.toolbox .collection-book-controls .collection-book-return {
+  padding-inline: 9px;
   white-space: normal;
   font-size: .78rem;
   line-height: 1.12;
 }
-.toolbox .collection-book-controls .collection-book-store { border: 1px solid var(--glass-line, #ac895f78); }
 .collection-book-hint {
   display: block;
   padding: 4px 6px;
@@ -281,14 +309,27 @@
   background: transparent;
   cursor: pointer;
   touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   color: #29271f;
   -webkit-tap-highlight-color: transparent;
   /* The hit plane preserves the positions used by both mouse and touch. */
-  --tab-level: calc(-4 * var(--book-mm));
+  --tab-level: var(--tab-flat-level);
   --hit-inset: calc(1.4 * var(--book-mm));
 }
-.collection-book-index-tab[aria-pressed="true"] {
-  --tab-level: calc(1.7 * var(--book-mm));
+.collection-book[data-webgl="true"] .collection-book-index-tab {
+  --tab-level: var(--tab-mesh-level);
+}
+.collection-book-index-corner {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.collection-book[data-webgl="true"] .collection-book-index[data-projected] .collection-book-index-tab {
+  --tab-level: 0px;
+  translate: var(--tab-correction-x, 0px) var(--tab-correction-y, 0px);
 }
 .collection-book-index-tab[data-edge="top"] {
   width: var(--tab-width);
@@ -301,7 +342,7 @@
 }
 .collection-book-index-tab[data-edge="right"] {
   width: calc(48.5 * var(--book-mm));
-  height: var(--tab-width);
+  height: var(--hit-length, var(--tab-width));
   transform: translate3d(calc(-1 * var(--hit-inset)), -50%, var(--tab-level));
 }
 .collection-book-index-tab[data-edge="right"][aria-pressed="true"] {
@@ -314,30 +355,57 @@
   pointer-events: none;
 }
 .collection-book-index-paper {
-  background: linear-gradient(115deg, #fffce348, transparent 20%, transparent 75%, #fff5d82b),
-    url('../../assets/design/paper-fiber.webp') center / 350px, var(--tab-paper);
-  background-blend-mode: normal, multiply, normal;
-  box-shadow: inset 0 calc(.35 * var(--book-mm)) #fffde0a6,
-    0 calc(.55 * var(--book-mm)) calc(.48 * var(--book-mm)) #44362459;
+  background: var(--tab-paper);
+  box-shadow: inset 0 calc(.24 * var(--book-mm)) #fff9dd69,
+    0 calc(.55 * var(--book-mm)) calc(.56 * var(--book-mm)) #44362445;
+}
+.collection-book-index-paper::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('../../assets/design/paper-fiber.webp') center / calc(42 * var(--book-mm));
+  mix-blend-mode: multiply;
+  opacity: .17;
+}
+/* The flat stock has a 5px cover rim and a 4px ochre paper edge.
+   End the tucked slip inside that edge, 4mm above its mount. */
+.collection-book[data-webgl="false"] .collection-book-index-tab[data-edge="top"][aria-pressed="false"] > .collection-book-index-paper {
+  --buried-tail: calc(var(--color-inset) + 4 * var(--book-mm) - 7px - .33 * var(--tab-flat-level));
+  /* Keep a narrow unprinted margin beneath the deepest cut of the stamp. */
+  clip-path: inset(-2px -2px min(var(--buried-tail), calc(var(--color-length) - 10.75 * var(--book-mm))));
 }
 .collection-book-index-tape {
-  background: linear-gradient(110deg, #e4d8aa6b, #fff3cc79 55%, #d9ceaa62);
-  box-shadow: inset 0 calc(.32 * var(--book-mm)) #fff7d5a8,
-    0 calc(.3 * var(--book-mm)) #6d604329;
+  background: linear-gradient(to bottom, #dfcfaa8c, #c6b187a3 6% 25%, #a18a64ad 31%,
+    #c6b187a3 37% 94%, #a58c65a6);
+  box-shadow: 0 calc(.18 * var(--book-mm)) calc(.25 * var(--book-mm)) #77604030;
 }
 .collection-book-index-tab[aria-pressed="false"] .collection-book-index-tape {
   display: none;
 }
 .collection-book-index-ink { overflow: visible; }
-.collection-book-index-ink text {
-  fill: #252a23;
+.collection-book-category-tooltip {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  max-width: calc(100vw - 12px);
+  box-sizing: border-box;
+  padding: 5px 9px;
+  border: 1px solid #857756;
+  border-radius: 4px;
+  background: #faf2db;
+  color: #30291d;
+  box-shadow: 0 2px 6px #34281426;
+  font: 500 14px/1.25 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .collection-book-index-tab[data-edge="top"] :is(.collection-book-index-paper, .collection-book-index-ink),
 .collection-book-index-tab[data-edge="top"]:focus-visible::after {
   width: var(--color-width);
   height: var(--color-length);
   bottom: calc(var(--hit-inset) - var(--color-inset));
-  left: 50%;
+  left: calc(50% + var(--paper-shift, 0px));
   transform: translateX(-50%);
 }
 .collection-book-index-tab[data-edge="right"] :is(.collection-book-index-paper, .collection-book-index-ink),
@@ -345,21 +413,21 @@
   width: var(--color-length);
   height: var(--color-width);
   left: calc(var(--hit-inset) - var(--color-inset));
-  top: 50%;
+  top: calc(50% + var(--paper-shift, 0px));
   transform: translateY(-50%);
 }
 .collection-book-index-tab[data-edge="top"] .collection-book-index-tape {
   width: var(--tape-width);
   height: var(--tape-length);
   bottom: calc(var(--hit-inset) - var(--tape-inset));
-  left: 50%;
+  left: calc(50% + var(--paper-shift, 0px));
   transform: translateX(-50%);
 }
 .collection-book-index-tab[data-edge="right"] .collection-book-index-tape {
   width: var(--tape-length);
   height: var(--tape-width);
   left: calc(var(--hit-inset) - var(--tape-inset));
-  top: calc(50% - var(--tape-across));
+  top: calc(50% + var(--paper-shift, 0px) - var(--tape-across));
   transform: translateY(-50%);
 }
 .collection-book[data-webgl="true"] .collection-book-index-tab > * {
@@ -411,13 +479,15 @@
 }
 .collection-book[data-book-moving] :is(.collection-book-index, .collection-book-folio-heading,
     .collection-book-folio-count, .collection-book-folio-rule) { visibility: hidden; }
+#table-viewport.has-table-webgl:has(.board-card[data-pocket-transfer]) .collection-book[data-webgl='true']
+  :is(.collection-book-folio-heading, .collection-book-folio-count, .collection-book-folio-rule) { opacity: 0; }
 .collection-book :is(.collection-book-index, .collection-book-index-tab, .collection-book-folio-heading,
     .collection-book-folio-count, .collection-book-folio-rule)[hidden] { display: none; }
 @media (max-width: 660px), (pointer: coarse) {
   .collection-book-index-tab[data-edge="top"][aria-pressed] { height: calc(55 * var(--book-mm)); }
   .collection-book-index-tab[data-edge="right"] {
     width: calc(50 * var(--book-mm));
-    height: calc(61 * var(--book-mm));
+    height: var(--hit-length, calc(61 * var(--book-mm)));
   }
   .collection-book-index-tab[data-edge="right"][aria-pressed="true"] {
     width: calc(54.3 * var(--book-mm));

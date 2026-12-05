@@ -3,37 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Контакты карточек · Nomad101</title>
+  <title>Стопка и доска · Nomad101</title>
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
-  <link rel="stylesheet" href="../table/table.css">
-  <link rel="stylesheet" href="../table/materials.css">
-  <link rel="stylesheet" href="contacts.css">
-  <script defer src="../../content.js"></script>
-  <script defer src="../table/camera.js"></script>
-  <script defer src="contact.js"></script>
-  <script defer src="pilot.js"></script>
 </head>
 <body>
-  <header><a href="../table/">← Стол</a><h1>Контакты карточек</h1></header>
-  <main id="table-viewport" aria-label="Стол для пробных бросков">
-    <div id="table-world"><div class="board-ground"></div><div id="contact-cards"></div></div>
+  <main>
+    <h1>Стопка и доска</h1>
+    <a id="contacts-table" href="../table/?layout=contacts">Открыть раскладку «Стопка и доска» на общем столе</a>
   </main>
-  <section class="pilot-tools" aria-label="Управление опытом">
-    <p>Потяни карточку и отпусти или выбери пробный бросок.</p>
-    <div class="pilot-buttons">
-      <button type="button" data-shot="table">На стол</button>
-      <button type="button" data-shot="paper">На стопку</button>
-      <button type="button" data-shot="side">В торец</button>
-      <button type="button" data-shot="block">В упор</button>
-      <button type="button" data-shot="above">Над упором</button>
-      <button type="button" data-reset>Сброс</button>
-    </div>
-    <details><summary>Торможение</summary><div class="pilot-friction">
-      <label>Стол <input type="range" data-friction="table" min="5" max="35" value="19"></label>
-      <label>Бумага <input type="range" data-friction="paper" min="5" max="35" value="10"></label>
-    </div></details>
-    <output id="contact-result" aria-live="polite">Положение карт сохранится до выхода со стенда.</output>
-  </section>
+  <script>
+    const link = document.querySelector('#contacts-table');
+    const table = new URL(link.href);
+    table.search = location.search;
+    table.searchParams.set('layout', 'contacts');
+    table.hash = location.hash;
+    link.href = table.href;
+    location.replace(table.href);
+  </script>
 </body>
 </html>

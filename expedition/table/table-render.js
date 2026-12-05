@@ -6,11 +6,11 @@ import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=grow
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
-import { createMapPaper } from './board-map-3d.js?v=collection-light1';
+import { createMapPaper } from './board-map-3d.js?v=curl-grip1';
 import { createStationProps } from './station-props.js';
-import { createBuildLabel } from './build-label-3d.js';
+import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
-import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-pose1';
+import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
@@ -68,8 +68,8 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  viewport, camera, tabs, woodRect, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardError, onCardPrintChanged,
-  onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onUnavailable,
+  viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardError, onCardPrintChanged, onPocketFrame,
+  onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onSceneGripFrame, onUnavailable,
 }) {
   const canvas = document.createElement('canvas');
   canvas.className = 'table-webgl';
@@ -116,9 +116,11 @@ export async function makeTableRenderer({
   let foldingMap;
   let pendingMap;
   let lastMapPose;
+  let mapGripHighlighted = false;
+  let strapPull = 0;
 
   function prepareMapFold() {
-    pendingMap ??= import('./webgl-fold-map.js?v=fold-cord1').then(async ({createFoldMap}) => {
+    pendingMap ??= import('./webgl-fold-map.js?v=curl-grip1').then(async ({createFoldMap}) => {
       const model = await createFoldMap(THREE, {
         mapRect, map, initialOpen:!getMapPose().folded,
         invalidate() { shadowsDirty = true; invalidate(); },
@@ -166,6 +168,28 @@ export async function makeTableRenderer({
     foldingMap?.setCordHighlight(highlight);
     foldingMap?.setCordPull(pull);
   }
+
+  function sceneGripPoint(id) {
+    if (id === 'map') {
+      positionMap();
+      return mapPaper.cornerGripPoint();
+    }
+    const point = bookLoaded?.strapGripPoint();
+    return point && {x:point.x,y:-point.y,z:point.z};
+  }
+
+  function setSceneGrip(id,state) {
+    if (id === 'map') {
+      mapGripHighlighted = state.highlighted;
+      mapPaper.setCornerGrip(state);
+      foldingMap?.setCornerGrip(state);
+    } else {
+      strapPull = state.progress;
+      bookLoaded?.setStrapGrip(state);
+    }
+    shadowsDirty = true;
+    invalidate();
+  }
   scene.add(mapPaper.group);
   const props = createStationProps(THREE, {mapRect, periodicRect});
   scene.add(props.group);
@@ -177,6 +201,7 @@ export async function makeTableRenderer({
   let planting = {plants:[], preview:null};
   const salt = createSaltScene();
   const wood = woodRect && makeWoodBoard(THREE, woodRect);
+  let visibleWoodBounds = woodFrame;
   scene.add(vegetation.group, worldPaper.group, salt.group);
   if (wood) scene.add(wood.mesh);
   let plants = [];
@@ -187,6 +212,7 @@ export async function makeTableRenderer({
   let nacl;
   let collectionBook;
   let renderedBook;
+  let bookLowDetail = false;
   let bookLoaded;
   let bookPending = false;
   let bookWarming = false;
@@ -223,13 +249,15 @@ export async function makeTableRenderer({
   let previousPose;
   let detailAfter = 0;
   let detailTimer;
+  // WebKit can stop presenting an otherwise valid WebGL frame after a density-only buffer resize.
+  const fixedCompactDensity = /AppleWebKit\//.test(navigator.userAgent) && !/(?:Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent);
 
   function invalidate() {
     if (!frame && !dead) frame = requestAnimationFrame(render);
   }
 
   function ensurePlantRenderer() {
-    plantRendererPromise ??= import('./planted-plants-3d.js?v=object-tools1').then(({createPlantedPlants3D}) => {
+    plantRendererPromise ??= import('./planted-plants-3d.js?v=auto-growth1').then(({createPlantedPlants3D}) => {
       if (dead) throw new Error('Table renderer is unavailable');
       plantRenderer = createPlantedPlants3D(THREE, invalidate);
       scene.add(plantRenderer.group);
@@ -253,19 +281,20 @@ export async function makeTableRenderer({
 
   function frameRatio(width, height, pose, now) {
     const compact = width <= 660;
-    if (compact && collectionBook?.animating) return Math.min(devicePixelRatio, 1.08);
+    if (compact && !fixedCompactDensity && collectionBook?.animating) return Math.min(devicePixelRatio, 1.08);
     const zoomShowsPrint = pose.zoom >= .6 && pose.zoom <= 1.55;
-    const usable = compact && devicePixelRatio > 1.3 && zoomShowsPrint;
+    const closeBookPrint = pose.zoom >= 1.55 && bookLoaded?.root.visible && collectionBook?.open >= .999;
+    const usable = compact && !fixedCompactDensity && devicePixelRatio > 1.3 && (zoomShowsPrint || closeBookPrint);
     const moving = pose !== previousPose || camera.flying || collectionBook?.animating
       || activePapers.some(({progress}) => progress > .001 && progress < .999)
       || [...cards.values()].some(entry => entry.snapshot.dynamic);
     previousPose = pose;
     if (moving) detailAfter = now + 220;
-    const pending = compact && pose.zoom >= .6 && now < detailAfter;
+    const pending = (compact && pose.zoom >= .6 || closeBookPrint) && now < detailAfter;
     if (pending && !detailTimer) {
       detailTimer = setTimeout(() => { detailTimer = undefined; invalidate(); }, Math.ceil(detailAfter - now + 5));
     }
-    const sharpen = usable && !pending && [...cards.values()].some(entry => cardOnScreen(entry, width, height));
+    const sharpen = usable && !pending && (closeBookPrint || [...cards.values()].some(entry => cardOnScreen(entry, width, height)));
     const limit = compact ? sharpen ? 1.72 : 1.3 : 1.65;
     const pixels = sharpen ? 980000 : 2700000;
     return Math.min(limit, Math.max(compact ? 1.15 : 1.2, devicePixelRatio), Math.sqrt(pixels / (width * height)));
@@ -350,7 +379,7 @@ export async function makeTableRenderer({
         || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       bookPending = true;
-      import('./collection-book-3d.js?v=book-pose1').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=folio-depth1').then(({createCollectionBook3D}) => {
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate);
       }).then(model => {
         if (dead) { model?.dispose(); return; }
@@ -363,10 +392,14 @@ export async function makeTableRenderer({
     }
     if (!bookLoaded) return;
     const show = visible && collectionBook.mesh;
-    if (bookLoaded.root.visible !== show || show && renderedBook !== collectionBook) {
-      bookLoaded.set({...collectionBook, visible:show});
+    const screenWidth = Math.max(...points.map(point=>point.x))-Math.min(...points.map(point=>point.x));
+    const lowDetail = width <= 660 && screenWidth < (bookLowDetail ? 600 : 530);
+    if (bookLoaded.root.visible !== show || show && (renderedBook !== collectionBook || bookLowDetail !== lowDetail)) {
+      bookLoaded.set({...collectionBook, visible:show, lowDetail});
       renderedBook = show ? collectionBook : undefined;
+      bookLowDetail = lowDetail;
       shadowsDirty = true;
+      onSceneGripFrame?.();
     }
     if ((show || nearby) && !collectionBook.animating && !bookWarming && !bookPrepared) {
       bookWarming = true;
@@ -633,11 +666,11 @@ export async function makeTableRenderer({
     model.board.scale.z = depth;
     model.print.color.copy(entry.printColor).multiplyScalar(data.dim ? .71 : 1);
     model.foil.position.z = .04;
-    updateFoil(entry, data.held && !data.dim, optics, elevation, now);
+    updateFoil(entry, data.held && !data.inSleeve && !data.dim, optics, elevation, now);
 
     const level = data.level ?? 0;
     const detail = deferPrint || data.held ? entry.scale : visibleDetail(data, zoom);
-    if (detail <= entry.scale && level === entry.level && data.illustration === entry.illustration) return;
+    if (data.pocketTransfer || detail <= entry.scale && level === entry.level && data.illustration === entry.illustration) return;
     entry.scale = Math.max(entry.scale, detail);
     entry.level = level;
     entry.illustration = data.illustration;
@@ -663,7 +696,7 @@ export async function makeTableRenderer({
       maxX = Math.max(maxX, pivot.position.x);
       maxY = Math.max(maxY, pivot.position.y);
     }
-    function includeRect({ x, y, width: wide, height: tall }, elevation) {
+    function includeRect({ x, y, width: wide, height: tall }, elevation, shadowTile = 0) {
       const region = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }]
         .map(point => camera.toWorld(point, elevation));
       const left = Math.max(x, Math.min(...region.map(point => point.x)));
@@ -671,22 +704,36 @@ export async function makeTableRenderer({
       const top = Math.max(y, Math.min(...region.map(point => point.y)));
       const bottom = Math.min(y + tall, Math.max(...region.map(point => point.y)));
       if (left < right && top < bottom) {
-        minX = Math.min(minX, left); maxX = Math.max(maxX, right);
-        minY = Math.min(minY, -bottom); maxY = Math.max(maxY, -top);
+        const start = (value, edge) => shadowTile ? Math.max(edge, Math.floor(value / shadowTile) * shadowTile) : value;
+        const end = (value, edge) => shadowTile ? Math.min(edge, Math.ceil(value / shadowTile) * shadowTile) : value;
+        minX = Math.min(minX, start(left, x)); maxX = Math.max(maxX, end(right, x + wide));
+        minY = Math.min(minY, -end(bottom, y + tall)); maxY = Math.max(maxY, -start(top, y));
       }
     }
     const packet = foldingMap?.state;
     if (packet && (packet.moving || !packet.open)) {
       const footprint = packet.moving ? mapRect : foldingMap.getSurface();
       includeRect(mapPose.bounds(footprint, getMapPose()), footprint.elevation);
+    } else if (mapPaper.ready) {
+      const corner = mapPaper.cornerGripPoint();
+      if (corner) includeRect({x:corner.x-120,y:corner.y-120,width:240,height:240},corner.z);
     }
     if (activeNacl) includeRect(activeNacl, activeNacl.elevation);
     if (activeSpecimen) includeRect({x:activeSpecimen.x - 92,y:activeSpecimen.y - 70,width:184,height:140}, 60);
     for (const object of props.group.children) {
       if (object.visible) includeRect(object.userData.worldBounds, object.userData.worldBounds.elevation);
     }
-    if (bookLoaded?.root.visible) includeRect(collectionBook.bounds, collectionBook.bounds.elevation);
-    if (woodRect) includeRect(woodRect, woodRect.elevation);
+    if (bookLoaded?.root.visible) {
+      const {x,y,width:wide,height:tall,elevation} = collectionBook.bounds;
+      if (width <= 660) {
+        // Use the whole bound so a camera pan does not refit the same stock edge on each frame.
+        minX = Math.min(minX,x); maxX = Math.max(maxX,x+wide);
+        minY = Math.min(minY,-y-tall); maxY = Math.max(maxY,-y);
+      } else includeRect(collectionBook.bounds,elevation);
+    }
+    // Keep the long worktop inside stable world-space shadow tiles while panning.
+    if (visibleWoodBounds) includeRect(visibleWoodBounds,woodRect.elevation,woodRect.width > 1000 ? 384 : 0);
+    if (versionLabel) includeRect(packageLabel,packageLabel.elevation);
     for (const sheet of activePapers) if (sheet.progress > .005) {
       const elevation = sheet.elevation ?? paperContactHeight;
       includeRect(sheet.sheetBounds, elevation);
@@ -725,8 +772,9 @@ export async function makeTableRenderer({
 
   function mapFraming(width, height) {
     const activePose = getMapPose();
-    const footprint = [{x:0,y:0}, {x:width,y:0}, {x:0,y:height}, {x:width,y:height}]
-      .map(point => mapPose.toBase(camera.toWorld(point, mapRect.elevation), activePose));
+    const world = [{x:0,y:0}, {x:width,y:0}, {x:0,y:height}, {x:width,y:height}]
+      .map(point => camera.toWorld(point,mapRect.elevation));
+    const footprint = world.map(point => mapPose.toBase(point,activePose));
     const left = Math.min(...footprint.map(point => point.x));
     const right = Math.max(...footprint.map(point => point.x));
     const top = Math.min(...footprint.map(point => point.y));
@@ -734,10 +782,15 @@ export async function makeTableRenderer({
     const east = mapRect.x + mapRect.width;
     const south = mapRect.y + mapRect.height;
     return {
-      left, right, top, bottom,
+      left, right, top, bottom, world:worldPaperFrame(world),
       visible: right > mapRect.x && left < east && bottom > mapRect.y && top < south,
       coversView: left > mapRect.x + 8 && right < east - 8 && top > mapRect.y + 8 && bottom < south - 8,
     };
+  }
+
+  function worldPaperFrame(points) {
+    const x = Math.min(...points.map(point=>point.x)), y = Math.min(...points.map(point=>point.y));
+    return {x,y,width:Math.max(...points.map(point=>point.x))-x,height:Math.max(...points.map(point=>point.y))-y};
   }
 
   function positionMap() {
@@ -748,6 +801,7 @@ export async function makeTableRenderer({
     const turn = -active.yaw * Math.PI / 180;
     mapPaper.group.position.set(middle.x,-middle.y,0);
     mapPaper.group.rotation.z = turn;
+    props.setMapPose(mapPose,active);
     if (foldingMap) {
       foldingMap.group.position.set(active.x,-active.y,mapRect.elevation);
       foldingMap.group.rotation.z = turn;
@@ -768,7 +822,7 @@ export async function makeTableRenderer({
     updateCollectionBook(width, height);
     let waiting = false;
     for (const entry of cards.values()) {
-      if ((!presented || collectionBook?.animating && !entry.loading) && !cardOnScreen(entry, width, height)) continue;
+      if ((!presented || !entry.loading) && !cardOnScreen(entry, width, height)) continue;
       if (!presented && entry.failed) { unavailable(); return; }
       loadCard(entry, pose.zoom);
       if (!entry.model) waiting = true;
@@ -780,14 +834,14 @@ export async function makeTableRenderer({
       renderWidth = width;
       renderHeight = height;
       renderRatio = ratio;
-      renderer.setPixelRatio(ratio);
-      renderer.setSize(width, height, false);
+      renderer.setDrawingBufferSize(width,height,ratio);
     }
     camera.paintWorld();
     updateCamera(width, height, pose, optics);
+    bookLoaded?.refine(view, width, height, ratio, pose, now >= detailAfter);
     positionMap();
     // Plant contact shadows render with their instances and do not enter the scene shadow map.
-    plantRenderer?.update({...planting,camera:view});
+    plantRenderer?.update({...planting,camera:view,reduced:reduceMotion.matches});
     if (worldPaper.layout(activePapers)) {
       for (const sheet of activePapers) sheet.paint();
       shadowsDirty = true;
@@ -815,13 +869,15 @@ export async function makeTableRenderer({
     layoutTabs();
     const bounds = mapFraming(width, height);
     const {visible, coversView} = bounds;
-    if (props.update({x:bounds.left, y:bounds.top, width:bounds.right - bounds.left, height:bounds.bottom - bounds.top})) {
+    const mapState = foldingMap?.state;
+    if (props.update(bounds.world,mapState?.progress ?? (getMapPose().folded ? 0 : 1))) {
       shadowsDirty = true;
     }
     const mapFlight = viewport.dataset.view === 'map' && camera.flying;
-    const folded = foldingMap && (foldingMap.state.moving || !foldingMap.state.open);
+    const folded = mapState && (mapState.moving || !mapState.open);
     const visiblePacket = Boolean(folded && visible);
-    const mapOverview = compact && !visiblePacket && (visible && pose.zoom < .31 || mapFlight)
+    const mapOverview = compact && !visiblePacket && !(mapGripHighlighted && pose.zoom > .22)
+      && (visible && pose.zoom < .31 || mapFlight)
       && ![...cards.values()].some(({snapshot}) => snapshot.held);
     const bookAnimating = collectionBook?.animating || viewport.dataset.view === 'book' && camera.flying;
     if (bookLoaded && useBookCasters !== !compact) {
@@ -847,7 +903,7 @@ export async function makeTableRenderer({
     floor.material = mapOverview || compact && bookAnimating ? overviewStock : paper.material;
     const liveBookShadow = Boolean(compact && bookLoaded?.root.visible && floor.visible);
     if (liveBookShadow) bookShadow ??= createCollectionBookShadow(THREE, scene, keyOffset);
-    bookShadow?.update(collectionBook, liveBookShadow);
+    bookShadow?.update(collectionBook, liveBookShadow, strapPull);
     if (map.wantsTiles) map.tiles.update(visible && !folded ? bounds : undefined);
     if (mapPaper.update({visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale})) invalidate();
@@ -870,6 +926,10 @@ export async function makeTableRenderer({
       if (!entry.pivot?.visible || entry.announced) continue;
       entry.announced = true;
       onCardReady?.(id);
+    }
+    for (const [id, entry] of cards) if (entry.snapshot.pocketTransfer && !entry.pocketPresented) {
+      entry.pocketPresented = true;
+      onPocketFrame?.(id);
     }
     if (!presented) {
       camera.useSharedFrame(true);
@@ -941,6 +1001,12 @@ export async function makeTableRenderer({
 
   canvas.addEventListener('webglcontextlost', contextLost);
   const cardPrint = id => cards.get(id)?.model?.print.map.image;
-  return {update, invalidate, cardPrint, setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
-    mapCordAt, setMapCordFeedback, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
+  function setWoodPose(rect,bounds) {
+    wood?.set(rect);
+    visibleWoodBounds = bounds;
+    shadowsDirty = true;
+    invalidate();
+  }
+  return {update, invalidate, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+    mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

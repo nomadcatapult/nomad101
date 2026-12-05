@@ -1,31 +1,65 @@
-#table-viewport { -webkit-touch-callout: none; user-select: none; }
-#table-viewport .table-paper {
+#table-viewport,
+#table-viewport :where(*) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#table-viewport :is(.table-paper, a, input, select, textarea, [contenteditable]),
+#table-viewport :is(.table-paper, a, input, select, textarea, [contenteditable]) :where(*) {
   -webkit-touch-callout: default;
   -webkit-user-select: text;
   user-select: text;
 }
-.world-object-ring {
-  position: absolute; width: 50px; height: 50px; border-radius: 50%;
-  background: conic-gradient(#413c2c var(--hold, 0%), #f5e9cfab 0);
-  box-shadow: 0 0 3px #291e17b0; mask: radial-gradient(transparent 58%, #000 62%);
+.world-object-contour {
+  position: absolute;
+  z-index: 5;
   pointer-events: none;
+  color: #50513a;
 }
-.world-object-actions:not([hidden]) {
-  display: flex; gap: 3px; position: absolute; white-space: nowrap;
-  background: #f4e6c9; border: 1px solid #927451; border-radius: 5px;
-  box-shadow: 0 2px 3px #3d2c1d61; padding: 5px;
+.world-object-contour > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-width: var(--object-stroke);
+  stroke-linecap: round;
 }
-.world-object-actions button {
-  padding: 5px 7px; min-height: 42px; border: 0; border-radius: 3px;
-  background: #e5d4af; color: #3c3429; font: 600 15px/1.2 system-ui;
+.world-object-track { stroke: #f8efcd; stroke-width: calc(var(--object-stroke) * 2.4); }
+.world-object-progress { stroke: currentColor; }
+.world-object-contour[data-phase='hold'] .world-object-progress {
+  stroke-dasharray: var(--object-progress,0) 1;
 }
-.world-object-dock:not([hidden]) {
-  display: flex; justify-content: center; align-items: center; flex-wrap: wrap;
-  gap: 4px; padding: 4px 8px;
+.world-object-contour[data-phase='hold'] .world-object-track { stroke: #77684c8c; }
+.world-object-contour[data-invalid] { color: #a04f36; }
+.world-object-contour button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: var(--object-hit);
+  height: var(--object-hit);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  transform: translate(-50%,-50%);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
 }
-.world-object-dock select {
-  min-width: 0; max-width: 100%; min-height: 36px; color: inherit;
-  background: #f1e7cf; border: 1px solid #a08d6a; border-radius: 5px;
+.world-object-contour button:active { cursor: grabbing; }
+.world-object-contour button:disabled { pointer-events: none; opacity: .53; }
+.world-object-contour button svg {
+  width: var(--object-glyph);
+  height: var(--object-glyph);
+  border-radius: 50%;
+  background: #eadbb9;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.world-object-dock[data-object-mode=''] select { font-size: .78rem; }
-.world-object-dock button { min-height: 42px; }
+.world-object-contour button:hover svg,
+.world-object-contour button:focus-visible svg { background: #fff2d0; }

@@ -2,124 +2,111 @@
 
 (() => {
   const labels = {
-    objects: ['Объекты стола','Table objects','Objek meja','Objetos de la mesa'],
-    choose: ['Выбрать объект','Select an object','Pilih objek','Seleccionar un objeto'],
     move: ['Переместить','Move','Pindahkan','Mover'],
     rotate: ['Повернуть','Rotate','Putar','Girar'],
-    done: ['Готово','Done','Selesai','Listo'],
-    cancel: ['Отмена','Cancel','Batal','Cancelar'],
-    moveHint: ['Выбери свободное место. Клавиши со стрелками двигают объект.','Pick a free spot. Arrow keys move the object.','Pilih tempat kosong. Gunakan tombol panah untuk menggeser objek.','Elige un espacio libre. Las flechas mueven el objeto.'],
-    rotateHint: ['Проведи вокруг объекта. Стрелки поворачивают его.','Trace around the object. Arrow keys turn it.','Geser mengelilingi objek. Gunakan tombol panah untuk memutarnya.','Desliza alrededor del objeto. Las flechas lo giran.'],
+    moveHint: ['Стрелки перемещают предмет. Enter сохраняет, Escape отменяет.','Arrow keys move the object. Enter saves, Escape cancels.','Tombol panah menggeser objek. Enter menyimpan, Escape membatalkan.','Las flechas mueven el objeto. Enter guarda, Escape cancela.'],
+    rotateHint: ['Стрелки поворачивают предмет. Enter сохраняет, Escape отменяет.','Arrow keys turn the object. Enter saves, Escape cancels.','Tombol panah memutar objek. Enter menyimpan, Escape membatalkan.','Las flechas giran el objeto. Enter guarda, Escape cancela.'],
     blocked: ['Здесь нет свободного места.','There is no free space here.','Tidak ada ruang kosong di sini.','No hay espacio libre aquí.'],
+    occupied: ['Сначала освободи поверхность.','Clear the surface first.','Kosongkan permukaannya dahulu.','Despeja primero la superficie.'],
+    closeBook: ['Сначала закрой журнал за ремешок.','Close the journal by its strap first.','Tutup jurnal dengan talinya dahulu.','Cierra primero el diario con su correa.'],
+    foldMap: ['Сначала сложи карту за уголок.','Fold the map by its corner first.','Lipat peta dari sudutnya dahulu.','Pliega primero el mapa por la esquina.'],
     notSaved: ['Положение изменилось только в этом сеансе.','The position changed for this session only.','Posisi hanya berubah untuk sesi ini.','La posición cambió solo para esta sesión.'],
   };
   const arrows = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
-  const bearing = (a,b) => Math.atan2(a.y-b.y,a.x-b.x)*180/Math.PI;
   const languages = ['ru','en','id','es'];
+  const bearing = (a,b) => Math.atan2(a.y-b.y,a.x-b.x)*180/Math.PI;
+  const glyphs = {
+    move:'M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3',
+    rotate:'M19 11a7 7 0 1 0-2 6m2-11v5h-5',
+  };
+  const outlineNS = 'http://www.w3.org/2000/svg';
 
-  function create({viewport,world,dock,camera,adapter,motion,language,notice,onChange}) {
+  function create({viewport,world,camera,adapter,motion,language,notice,onChange}) {
     const tr = key => labels[key][languages.indexOf(language())] ?? labels[key][0];
-    const panel = document.createElement('div');
-    panel.className = 'world-object-dock';
-    panel.id = 'world-object-dock';
-    panel.setAttribute('role','group');
-    panel.setAttribute('aria-label',tr('objects'));
-    const chooser = document.createElement('select');
-    chooser.setAttribute('aria-label',tr('choose'));
-    chooser.addEventListener('change',() => choose(chooser.value));
-    panel.append(chooser);
-    dock.prepend(panel);
-
-    const ring = document.createElement('span');
-    ring.className = 'world-object-ring';
-    ring.hidden = true;
-    ring.setAttribute('aria-hidden','true');
-    const actions = document.createElement('div');
-    actions.className = 'world-object-actions';
-    actions.hidden = true;
-    actions.setAttribute('aria-hidden','true');
-    actions.setAttribute('data-board-interactive','');
-    world.append(ring,actions);
-
-    const commands = {move:() => start('move'),rotate:() => start('rotate'),done:() => complete(),cancel:() => clear()};
-    const buttons = new Map();
-    for (const [key,run] of Object.entries(commands)) {
+    const contour = document.createElement('div');
+    contour.className = 'world-object-contour';
+    contour.hidden = true;
+    contour.innerHTML = '<svg aria-hidden="true"><path class="world-object-track"/><path class="world-object-progress" pathLength="1"/></svg>';
+    const svg = contour.querySelector('svg');
+    const paths = [...svg.querySelectorAll('path')];
+    const handles = new Map();
+    for (const [mode,shape] of Object.entries(glyphs)) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.dataset.objectAction = key;
-      button.addEventListener('click',event => dispatch(event,run));
-      panel.append(button);
-      buttons.set(key,button);
-      if (key === 'move' || key === 'rotate') {
-        const duplicate = document.createElement('button');
-        duplicate.type = 'button';
-        duplicate.tabIndex = -1;
-        duplicate.textContent = tr(key);
-        duplicate.addEventListener('click',event => dispatch(event,run));
-        actions.append(duplicate);
-      }
+      button.dataset.objectHandle = mode;
+      button.dataset.boardInteractive = '';
+      const icon = document.createElementNS(outlineNS,'svg');
+      icon.setAttribute('viewBox','0 0 24 24');
+      icon.setAttribute('aria-hidden','true');
+      const path = document.createElementNS(outlineNS,'path');
+      path.setAttribute('d',shape);
+      icon.append(path);
+      button.append(icon);
+      button.addEventListener('click',event => {
+        if (event.detail === 0) start(mode,false);
+      });
+      contour.append(button);
+      handles.set(mode,button);
     }
+    world.append(contour);
+    viewport.setAttribute('aria-keyshortcuts','O');
 
     let selected;
     let edit;
     let held;
     let blocked = false;
-    let listStamp;
-    let heldOrigin;
+    let armed = false;
 
-    function dispatch(event,run) {
-      // The synthetic click from the hold may land on a newly revealed button.
-      if (heldOrigin && event.detail && performance.now()-heldOrigin.at < 600 &&
-        Math.hypot(event.clientX-heldOrigin.x,event.clientY-heldOrigin.y) < 22) return;
-      run();
-    }
+    function current() { return selected && adapter.objects().find(item => item.id === selected); }
+
+    function footprint(pose) { return adapter.footprint(pose); }
 
     function paint(enabled = !blocked) {
       blocked = !enabled;
       if (blocked) cancelHold();
-      const records = enabled ? adapter.objects() : [];
-      const root = selected && records.find(item => item.id === selected);
-      if (!root) { selected = undefined; edit = undefined; }
-      const stamp = records.map(item => item.id).join('/');
-      if (stamp !== listStamp) {
-        const titles = new Map();
-        chooser.replaceChildren(new Option(tr('choose'),''),
-          ...records.map(item => {
-            const title = adapter.title(item);
-            const n = (titles.get(title) ?? 0)+1;
-            titles.set(title,n);
-            return new Option(n === 1 ? title : `${title} · ${n}`,item.id);
-          }));
-        listStamp = stamp;
-      }
-      chooser.value = selected ?? '';
-      panel.hidden = !records.length;
-      chooser.hidden = Boolean(edit);
-      actions.hidden = !root || Boolean(edit);
-      if (root) place(actions,root, Math.max(42,root.height*.45));
-      panel.dataset.objectMode = edit?.mode ?? (root ? 'selected' : '');
+      const root = !blocked && current();
+      if (!root) { selected = undefined; edit = undefined; armed = false; }
+      const display = held?.at || edit?.target || root;
+      contour.hidden = !display;
       viewport.toggleAttribute('data-object-editing',Boolean(edit));
-      for (const [key,button] of buttons) {
-        button.hidden = (key === 'move' || key === 'rotate') ? !root || Boolean(edit) : !root || key === 'done' && !edit;
-        button.textContent = tr(key);
-        if (key === 'done') button.disabled = Boolean(edit?.invalid);
+      if (!display) return;
+      const shape = footprint(display);
+      const unit = Math.max(.10,camera.pose.zoom);
+      const margin = Math.max(7,10/unit);
+      const width = shape.width+2*margin, height = shape.height+2*margin;
+      const radius = shape.round ? Math.min(width,height)/2 : Math.min(14,width/8,height/8);
+      const outline = `M${width/2} 0H${width-radius}Q${width} 0 ${width} ${radius}V${height-radius}Q${width} ${height} ${width-radius} ${height}H${radius}Q0 ${height} 0 ${height-radius}V${radius}Q0 0 ${radius} 0Z`;
+      const handleSize = 44/unit;
+      contour.dataset.object = display.id;
+      contour.dataset.phase = held ? 'hold' : edit ? edit.mode : 'selected';
+      contour.toggleAttribute('data-invalid',Boolean(edit?.invalid));
+      Object.assign(contour.style,{left:`${shape.x}px`,top:`${shape.y}px`,width:`${width}px`,height:`${height}px`,
+        transform:`translate3d(-50%,-50%,${shape.z ?? .2}px) rotate(${shape.yaw ?? 0}deg)`});
+      contour.style.setProperty('--object-stroke',`${1.5/unit}px`);
+      contour.style.setProperty('--object-hit',`${handleSize}px`);
+      contour.style.setProperty('--object-glyph',`${21/unit}px`);
+      contour.style.setProperty('--object-progress',held ? held.progress : 1);
+      svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
+      for (const path of paths) path.setAttribute('d',outline);
+      const limit = root && adapter.blockReason(root);
+      for (const [mode,button] of handles) {
+        button.hidden = !root || Boolean(held) || armed || Boolean(limit);
+        button.disabled = Boolean(edit && edit.mode !== mode);
+        button.setAttribute('aria-label',`${tr(mode)} · ${root ? adapter.title(root) : ''}`);
+        const screenGap = Math.hypot(width/2,height/2)*unit;
+        button.style.left = mode === 'move' ? '0%' : screenGap < 56 ? '100%' : '50%';
+        button.style.top = mode === 'move' ? '50%' : screenGap < 56 ? '50%' : '0%';
       }
-    }
-
-    function place(node,pose,offset=0) {
-      node.style.left = `${pose.x}px`;
-      node.style.top = `${pose.y+offset}px`;
-      node.style.transform = `translate3d(-50%, -50%, ${pose.z + .12}px)`;
     }
 
     function changed() { paint(); onChange(); }
 
-    function choose(id, focus = false) {
-      if (blocked || !adapter.objects().some(item => item.id === id)) { clear(); return; }
-      selected = id;
+    function choose(object) {
+      selected = object.id;
       edit = undefined;
       changed();
-      if (focus) buttons.get('move').focus({preventScroll:true});
+      const limit = adapter.blockReason(object);
+      notice(limit ? tr(limit) : adapter.title(object));
     }
 
     function clear() {
@@ -127,119 +114,158 @@
       if (!selected && !edit) return false;
       selected = undefined;
       edit = undefined;
+      armed = false;
       changed();
       return true;
     }
 
-    function beginHold(current) {
+    function clearOutside(screen) {
+      if (selected && adapter.pick(screen)?.id !== selected) return clear();
+      return false;
+    }
+
+    function beginHold(gesture) {
       if (blocked || edit) return false;
-      const object = adapter.pick(current.start);
-      if (!object || !adapter.objects().some(item => item.id === object.id)) return false;
+      const object = adapter.pick(gesture.start);
+      if (!object || !adapter.objects().some(item=>item.id===object.id)) return false;
       cancelHold();
       const start = performance.now();
-      held = {current,id:object.id,at:object,frame:0};
+      held = {gesture,at:object,progress:0,frame:0};
       function tick(now) {
-        if (held?.current !== current) return;
+        if (held?.gesture !== gesture) return;
         const progress = Math.max(0,Math.min(1,(now-start)/460));
         if (progress === 1) {
-          const id = held.id;
-          heldOrigin = {...current.start,at:performance.now()};
           cancelHold();
-          current.mode = 'object-held';
-          choose(id,true);
+          gesture.mode = 'object-held';
+          armed = true;
+          choose(object);
           return;
         }
-        ring.hidden = motion.matches || progress < .12;
-        place(ring,held.at);
-        ring.style.setProperty('--hold',`${progress*100}%`);
+        held.progress = motion.matches ? 0 : progress;
+        paint();
         held.frame = requestAnimationFrame(tick);
       }
       held.frame = requestAnimationFrame(tick);
       return true;
     }
 
-    function cancelHold(current) {
-      if (!held || (current && current !== held.current)) return;
+    function cancelHold(gesture) {
+      if (!held || gesture && gesture !== held.gesture) return;
       cancelAnimationFrame(held.frame);
       held = undefined;
-      ring.hidden = true;
+      if (!blocked) paint();
     }
 
-    function start(mode) {
-      const object = adapter.objects().find(item => item.id === selected);
-      if (!object) return;
-      if (adapter.canStart && !adapter.canStart(object)) { notice(tr('blocked')); return; }
-      edit = {mode,base:object, target:object};
+    function start(mode, direct) {
+      const object = current();
+      if (!object || edit) return false;
+      const limit = adapter.blockReason(object) ?? adapter.prepare?.(object);
+      if (limit) { notice(tr(limit)); return false; }
+      armed = false;
+      edit = {mode,base:object,target:object,direct};
       changed();
-      notice(tr(mode === 'move' ? 'moveHint' : 'rotateHint'));
-      viewport.focus({preventScroll:true});
+      if (!direct) {
+        notice(tr(mode==='move' ? 'moveHint' : 'rotateHint'));
+        viewport.focus({preventScroll:true});
+      }
+      return true;
     }
 
-    function beginPointer(point) {
-      if (!edit) return undefined;
-      const base = edit.target;
-      const at = camera.toWorld(point,base.z);
-      return {mode:'object-placement',base,bearing:bearing(at,base),...adapter.grip?.(point,base)};
+    function beginPointer(point, fromObject = false) {
+      const base = edit.base;
+      const z = fromObject ? base.z : footprint(base).z ?? .2;
+      const at = camera.toWorld(point,z);
+      return {mode:'object-placement',base,z,start:point,moved:false,bearing:bearing(at,base),
+        offset:{x:at.x-base.x,y:at.y-base.y}};
+    }
+
+    function beginHandle(button,point) {
+      const mode = button.dataset.objectHandle;
+      if (handles.get(mode) !== button || button.disabled || !start(mode,true)) return undefined;
+      return beginPointer(point);
+    }
+
+    function dragHeld(gesture,screen) {
+      if (gesture.dragRefused || Math.hypot(screen.x-gesture.start.x,screen.y-gesture.start.y)<6) return;
+      if (!start('move',true)) { gesture.dragRefused = true; return; }
+      Object.assign(gesture,beginPointer(gesture.start,true));
+      updatePointer(gesture,screen);
+    }
+
+    function releaseHeld(released) {
+      if (!armed) return;
+      armed = false;
+      if (released) paint();
+      else clear();
     }
 
     function updatePointer(gesture,screen) {
-      if (!edit || !screen) return;
-      if (edit.mode === 'move') {
-        const site = adapter.site(screen,edit.base,gesture);
-        edit.invalid = !site;
-        if (site) edit.target = site;
-      } else {
-        const at = camera.toWorld(screen,gesture.base.z);
-        if (Math.hypot(at.x-gesture.base.x,at.y-gesture.base.y) < 4) return;
-        const target = {...gesture.base,yaw:gesture.base.yaw + bearing(at,gesture.base)-gesture.bearing};
-        edit.invalid = adapter.valid?.(target) === false;
-        if (!edit.invalid) edit.target = target;
+      if (!edit?.direct || !screen || !gesture.moved && Math.hypot(screen.x-gesture.start.x,screen.y-gesture.start.y)<3) return;
+      gesture.moved = true;
+      let target;
+      if (edit.mode === 'move') target = adapter.site(screen,edit.base,gesture);
+      else {
+        const at = camera.toWorld(screen,gesture.z);
+        if (Math.hypot(at.x-gesture.base.x,at.y-gesture.base.y)<4) return;
+        const next = {...gesture.base,yaw:gesture.base.yaw + bearing(at,gesture.base)-gesture.bearing};
+        if (adapter.valid(next)) target = next;
       }
+      edit.invalid = !target;
+      if (target) edit.target = target;
       changed();
     }
 
-    function complete() {
+    function finish(commit) {
       if (!edit) return;
-      if (edit.invalid) { notice(tr('blocked')); return; }
-      const result = adapter.commit(edit.target);
-      if (!result) { notice(tr('blocked')); return; }
+      const {mode,direct,target,base,invalid} = edit;
+      if (commit && invalid) notice(tr('blocked'));
+      if (commit && !invalid && target !== base) {
+        const result = adapter.commit(target);
+        if (!result) notice(tr('blocked'));
+        else if (!result.saved) notice(tr('notSaved'));
+      }
       edit = undefined;
-      if (!result.saved) notice(tr('notSaved'));
       changed();
-      buttons.get('move').focus({preventScroll:true});
+      if (!direct) handles.get(mode).focus({preventScroll:true});
     }
 
     function endPointer(gesture,screen) {
-      if (!edit) return;
-      if (screen) {
-        updatePointer(gesture,screen);
-        complete();
-      } else {
-        // A second finger returns control to the existing camera router.
-        edit = undefined;
-        changed();
-      }
+      if (!edit?.direct) return;
+      if (screen) updatePointer(gesture,screen);
+      finish(Boolean(screen));
+    }
+
+    function onScreen(object) {
+      const {x,y,z,width,height} = footprint(object);
+      const corners = [-1,1].flatMap(dx=>[-1,1].map(dy=>camera.toScreen({x:x+dx*width/2,y:y+dy*height/2},z)));
+      return corners.some(point=>point.x>=0) && corners.some(point=>point.x<=viewport.clientWidth) &&
+        corners.some(point=>point.y>=0) && corners.some(point=>point.y<=viewport.clientHeight);
     }
 
     function key(event) {
-      if (event.key === 'Escape' && selected) {
-        if (edit) { edit = undefined; changed(); buttons.get('move').focus({preventScroll:true}); }
-        else { clear(); chooser.focus({preventScroll:true}); }
-      } else if (edit && event.target === viewport) {
-        if (event.key === 'Enter') complete();
+      if (!blocked && !edit && viewport.contains(event.target) && !event.target.closest('input,textarea,select,[contenteditable]') &&
+        (event.code === 'KeyO' || event.key.toLowerCase() === 'o')) {
+        const records = adapter.objects().filter(onScreen);
+        if (!records.length) return false;
+        choose(records[(records.findIndex(item=>item.id===selected)+1)%records.length]);
+      } else if (event.key === 'Escape' && selected) {
+        if (edit) finish(false);
+        else { clear(); viewport.focus({preventScroll:true}); }
+      } else if (edit && !edit.direct && event.target === viewport) {
+        if (event.key === 'Enter') finish(true);
         else if (Object.hasOwn(arrows,event.key)) {
           const [dx,dy] = arrows[event.key];
           const object = edit.target;
+          let target;
           if (edit.mode === 'rotate') {
-            const target = {...object,yaw:object.yaw+15*(dx+dy)};
-            if (adapter.valid?.(target) !== false) { edit.target = target; edit.invalid = false; }
-            else notice(tr('blocked'));
+            const next = {...object,yaw:object.yaw+15*(dx+dy)};
+            if (adapter.valid(next)) target = next;
+          } else {
+            const z = footprint(object).z ?? .2;
+            target = adapter.site(camera.toScreen({x:object.x+24*dx,y:object.y+24*dy},z),edit.base,{z});
           }
-          else {
-            const target = adapter.site(camera.toScreen({x:object.x+24*dx,y:object.y+24*dy},object.z),edit.base);
-            if (target) { edit.target = target; edit.invalid = false; }
-            else notice(tr('blocked'));
-          }
+          if (target) { edit.target = target; edit.invalid = false; }
+          else notice(tr('blocked'));
           changed();
         } else return false;
       } else return false;
@@ -247,10 +273,9 @@
       return true;
     }
 
-    paint(false);
     return { get active() { return Boolean(selected); },get editing() { return Boolean(edit); },
-      get preview() { return edit && (edit.target !== edit.base ? edit.target : undefined); },
-      paint, clear, beginHold, cancelHold, beginPointer, updatePointer, endPointer, key };
+      get preview() { return edit?.target !== edit?.base ? edit?.target : undefined; },
+      paint,clear,clearOutside,beginHold,cancelHold,beginHandle,dragHeld,releaseHeld,updatePointer,endPointer,key };
   }
 
   window.NomadWorldObjectTools = {create};

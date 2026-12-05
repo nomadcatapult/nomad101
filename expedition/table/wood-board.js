@@ -35,7 +35,11 @@ export function makeWoodBoard(THREE, rect) {
   const top = new THREE.MeshStandardMaterial({map: grain, roughness: .77});
   const depth = rect.elevation - .1;
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(rect.width, rect.height, depth), [end, end, edge, edge, top, end]);
-  mesh.position.set(rect.x + rect.width / 2, -rect.y - rect.height / 2, rect.elevation - depth / 2);
+  function set(next) {
+    mesh.position.set(next.x+next.width/2,-next.y-next.height/2,next.elevation-depth/2);
+    mesh.rotation.z = -(next.angle ?? 0)*Math.PI/180;
+  }
+  set(rect);
   mesh.castShadow = mesh.receiveShadow = true;
-  return { mesh, dispose() { grain.dispose(); edge.dispose(); end.dispose(); top.dispose(); mesh.geometry.dispose(); } };
+  return {mesh,set,dispose() { grain.dispose(); edge.dispose(); end.dispose(); top.dispose(); mesh.geometry.dispose(); }};
 }

@@ -25,35 +25,45 @@
     return document.execCommand?.('copy') === true;
   }
 
-  function mount(world, settings, bookOrigin) {
-    if (!build?.packageId || !bookOrigin) return undefined;
-    const language = window.NomadLocale.current().primary;
+  function mount(world, settings) {
+    const locale = window.NomadLocale;
+    const language = locale.current().primary;
     const t = strings[language] ?? strings.ru;
-    const short = build.packageId.slice(0,12);
-    const channel = t[build.channel];
-    const source = build.source;
+    const short = build?.packageId?.slice(0,12);
+    const version = build?.version ? `v${build.version}` : '';
+    const channel = t[build?.channel] ?? t.unknown;
+    const source = build?.source ?? {};
     const origin = source.revision
       ? [source.revision, source.kind === 'baseline' ? t.baseline : '', source.dirty ? t.dirty : ''].filter(Boolean).join(', ')
       : t.unknown;
-    const text = [app,`v${build.version}`,channel,`${t.build} ${short}`].join(' · ');
+    const text = [app,version,channel,short && `${t.build} ${short}`].filter(Boolean).join(' · ');
     const aboutLine = `${text} · ${t.source}: ${origin}`;
-    const rect = window.NomadCollectionBookLayout.motionFootprint(bookOrigin);
-    const label = {x:rect.x+96,y:rect.y-75,width:339,height:55,angle:-3,
-      title:app,version:`v${build.version}`,channel,short,public:build.channel === 'public'};
+    const label = {x:-185,y:-1320,width:370,height:118,angle:-2,bottom:.1,elevation:3.1,
+      title:'Nomad101',subtitle:locale.t('table.title'),line:[version,short].filter(Boolean).join(' · '),
+      channel,public:build?.channel === 'public'};
 
     const archive = document.createElement('div');
     archive.className = 'table-build-label';
     archive.setAttribute('aria-hidden','true');
     const title = document.createElement('strong');
+    const subtitle = document.createElement('span');
+    const edition = document.createElement('div');
     const marker = document.createElement('span');
     const line = document.createElement('span');
-    title.textContent = app;
+    title.textContent = label.title;
+    subtitle.textContent = label.subtitle;
+    subtitle.className = 'table-build-subtitle';
+    edition.className = 'table-build-edition';
     marker.className = 'table-build-channel';
     marker.textContent = channel;
-    line.textContent = `${label.version} · ${short}`;
-    archive.append(title,marker,line);
+    line.className = 'table-build-line';
+    line.textContent = label.line;
+    edition.append(line,marker);
+    archive.append(title,subtitle,edition);
+    archive.toggleAttribute('data-public',label.public);
     Object.assign(archive.style,{left:`${label.x}px`,top:`${label.y}px`,width:`${label.width}px`,height:`${label.height}px`,
-      transform:`translateZ(1.2px) rotate(${label.angle}deg)`});
+      transform:`translateZ(${label.elevation}px) rotate(${label.angle}deg)`});
+    window.NomadTableLight.applyPaperDirection(archive,label.angle);
     world.append(archive);
 
     const about = document.createElement('section');

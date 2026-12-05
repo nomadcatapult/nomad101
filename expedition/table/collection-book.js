@@ -93,6 +93,9 @@
     const cover = button('collection-book-cover', labels.open);
     cover.dataset.collectionCover = '';
     cover.setAttribute('aria-controls', 'collection-book-spread book-context');
+    const clasp = element('span','collection-book-clasp');
+    clasp.setAttribute('aria-hidden','true');
+    cover.append(clasp);
     assignRect(cover, closedRect ?? {x:155, y:0, width:rect.width / 2, height:rect.height});
     if (closedRect?.elevation !== undefined) {
       cover.style.setProperty('--book-cover-rise', `${closedRect.elevation - (rect.elevation ?? 20)}px`);
@@ -104,7 +107,7 @@
     spread.id = 'collection-book-spread';
     const stock = element('div', 'collection-book-stock');
     stock.setAttribute('aria-hidden', 'true');
-    spread.append(stock);
+    spread.append(stock,clasp.cloneNode());
     const spreadMarkers = corners(spread);
     const controls = element('section', 'collection-book-controls');
     controls.id = 'book-context';
@@ -126,8 +129,12 @@
     browse.setAttribute('aria-expanded', 'false');
     const withdraw = button('collection-book-return', labels.return, labels.return);
     withdraw.dataset.collectionWithdraw = '';
-    const store = button('collection-book-store', labels.put, labels.put);
+    const store = button('collection-book-store', labels.put);
     store.dataset.collectionStore = '';
+    store.title = labels.put;
+    store.hidden = true;
+    store.innerHTML = '<span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13v6h16v-6M12 4v11m-4-4 4 4 4-4"/></svg></span>';
+    dock.querySelector('#selection-actions').append(store);
     const details = element('div', 'collection-book-details');
     const preview = element('img', 'collection-book-details-image');
     preview.alt = '';
@@ -151,15 +158,14 @@
     });
     close.addEventListener('click', () => onToggle?.());
     row.append(heading, browse, back, count, next, close);
-    details.append(preview, detailTitle, withdraw, store);
+    details.append(preview, detailTitle, withdraw);
     controls.append(row, details, hint, list);
 
     let state = { open:false, ids:[], homes:[], visibleSlots:[], page:0, pageCount:1, selected:null };
     let progress = 0;
     let moving = false;
     let focused = 0;
-    const perPage = slots.length / 2;
-    const columns = Math.sqrt(perPage);
+    const {slotsPerPage:perPage, columnsPerPage:columns, rowsPerPage:rows} = window.NomadCollectionBookLayout;
     const entries = new Map();
     const slotData = (index, id, away = false) => {
       let item = entries.get(id);
@@ -184,14 +190,11 @@
     const liveSlots = slots.map((rect, index) => {
       const slot = button('collection-book-pocket', '');
       assignRect(slot, rect);
+      slot.style.setProperty('--book-hit-x', `${(rect.width - rect.hit.width) / 2}px`);
+      slot.style.setProperty('--book-hit-y', `${(rect.height - rect.hit.height) / 2}px`);
       slot.style.setProperty('--book-insert-level', `${rect.cardElevation - rect.elevation}px`);
       slot.setAttribute('aria-pressed', 'false');
       const art = element('span', 'collection-book-print');
-      const canvas = element('canvas', 'collection-book-image');
-      canvas.width = 160;
-      canvas.height = 256;
-      canvas.setAttribute('aria-hidden', 'true');
-      art.append(canvas);
       slot.append(art);
       const markers = corners(slot);
       spread.append(slot);
@@ -212,7 +215,7 @@
           ArrowLeft: col > 0 ? -1 : side ? -perPage + columns - 1 : 0,
           ArrowRight: col < columns - 1 ? 1 : side ? 0 : perPage - columns + 1,
           ArrowUp: row > 0 ? -columns : 0,
-          ArrowDown: row < columns - 1 ? columns : 0,
+          ArrowDown: row < rows - 1 ? columns : 0,
           Home: -index,
           End: liveSlots.findLastIndex(({slot}) => !slot.disabled) - index,
         };
@@ -221,7 +224,7 @@
         event.stopPropagation();
         liveSlots[index + offsets[event.key]]?.slot.focus({preventScroll:true});
       });
-      return {slot, art, canvas, markers, key:undefined};
+      return {slot, art, markers, key:undefined};
     });
     root.append(cover, spread);
     const bookTabs = window.NomadCollectionBookTabs?.mount({root,spread,rect,slots,language,onCategory});
@@ -340,7 +343,7 @@
         bookTabs?.render(nav,open);
       }
       dock.toggleAttribute('data-book-selected', open);
-      if (!open) { showList(false); return; }
+      if (!open) { store.hidden = true; showList(false); return; }
 
       back.disabled = page <= 0;
       next.disabled = page >= pageCount - 1;
@@ -349,8 +352,8 @@
       const inspected = homes[selected];
       const away = Boolean(inspected && !ids[selected]);
       const canStore = canPlace && !articleOpen && Number.isInteger(eligibleSlot) && homes[eligibleSlot] && !ids[eligibleSlot];
-      store.hidden = !canStore || Boolean(inspected && selected !== eligibleSlot);
-      details.hidden = !inspected && store.hidden;
+      store.hidden = !canStore || Boolean(inspected);
+      details.hidden = !inspected;
       preview.hidden = detailTitle.hidden = withdraw.hidden = !inspected;
       withdraw.disabled = selected === extracting || state.editionChanging;
       store.disabled = Boolean(state.editionChanging);
@@ -375,7 +378,7 @@
       if (!homes[address(focused)]) focused = Math.max(0,state.visibleSlots.findIndex(slot => homes[slot]));
       for (const [index, entry] of liveSlots.entries()) {
         const absolute = address(index);
-        const {slot, art, canvas} = entry;
+        const {slot, art} = entry;
         const id = homes[absolute];
         const away = Boolean(id && !ids[absolute]);
         const face = id && open && !webgl ? officialFace(id) : undefined;
@@ -383,13 +386,12 @@
         const {label} = slotData(absolute ?? index, id, away);
         if (entry.key !== key) {
           entry.key = key;
-          canvas.hidden = true;
-          const context = canvas.getContext('2d');
-          context.clearRect(0,0,canvas.width,canvas.height);
+          art.replaceChildren();
           face?.ready.then(print => {
             if (!print || entry.key !== key) return;
-            context.drawImage(print,0,0,canvas.width,canvas.height);
-            canvas.hidden = false;
+            print.classList.add('collection-book-image');
+            print.setAttribute('aria-hidden', 'true');
+            art.append(print);
           });
         }
         art.hidden = !id || webgl || extracting === absolute;

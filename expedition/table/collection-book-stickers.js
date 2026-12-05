@@ -1,190 +1,241 @@
-/* Thin, straight-cut paper flags. One printed canvas is reused when either
-   the language or the selected section changes. Dimensions are in millimetres. */
-export function makeSticker(THREE, spec, paper, surfaceHeight) {
-  const layout = globalThis.NomadCollectionBookLayout;
-  const side = spec.edge === 'right';
-  const root = new THREE.Group();
-  root.name = 'paper-index-' + spec.id;
-  root.userData.bookCategory = spec.id;
-  root.position.set(spec.x - layout.pivots[spec.side], -spec.y, 0);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 320;
-  const context = canvas.getContext('2d', {alpha: false});
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.name = 'Category printed on paper: ' + spec.id;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  const printed = new THREE.MeshStandardMaterial({name:'Dyed paper and ink', map:texture, roughness:.96});
-  const reverse = new THREE.MeshStandardMaterial({name:'Unprinted paper', roughness:.98});
-  const cut = new THREE.MeshStandardMaterial({name:'Fine paper edge', roughness:.94});
-  const adhesive = new THREE.MeshStandardMaterial({
-    name:'Translucent adhesive strip', vertexColors:true, roughness:.64, transparent:true,
-    depthWrite:false, side:THREE.DoubleSide, forceSinglePass:true
-  });
-  const contact = new THREE.MeshBasicMaterial({
-    name:'Soft paper contact', vertexColors:true, transparent:true,
-    depthWrite:false, side:THREE.DoubleSide, polygonOffset:true, polygonOffsetFactor:-1
-  });
-
-  function point(across, depth) {
-    return side ? [depth, across] : [across, depth];
+// All paper coordinates are in millimetres. Local X follows the top edge,
+// local Y points from the page seam towards the free end of the slip.
+let fibreTile;
+function paperFibres() {
+  if (fibreTile) return fibreTile;
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 192;
+  const ctx = tile.getContext('2d');
+  const grain = ctx.createImageData(tile.width,tile.height);
+  let seed = 1873;
+  function random() {
+    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
   }
-  function leafAt(across, depth) {
-    const [x, y] = point(across, depth);
-    return surfaceHeight(root.position.x + x, root.position.y + y);
+  for (let i=0; i<grain.data.length; i+=4) {
+    const sample = random() + random() - 1;
+    const value = sample > 0 ? 255 : 30;
+    grain.data[i] = grain.data[i+1] = grain.data[i+2] = value;
+    grain.data[i+3] = Math.abs(sample) * 36;
   }
-  function marker(parent, name, across, depth, height) {
-    const node = new THREE.Object3D();
-    node.name = name;
-    node.position.set(...point(across, depth), height);
-    parent.add(node);
+  ctx.putImageData(grain,0,0);
+  ctx.lineCap = 'round';
+  for (let i=0; i<600; i++) {
+    const x = random()*tile.width, y = random()*tile.height;
+    const angle = (random()-.5)*2.8, length = 1+random()*4;
+    ctx.strokeStyle = i%3 ? 'rgba(255,248,222,.10)' : 'rgba(71,57,38,.09)';
+    ctx.lineWidth = .35 + random()*.5;
+    ctx.beginPath();
+    ctx.moveTo(x,y);
+    ctx.lineTo(x+length*Math.cos(angle), y+length*Math.sin(angle));
+    ctx.stroke();
   }
+  fibreTile = tile;
+  return tile;
+}
 
-  // The tape crosses from the actual endpaper onto the upper face of the
-  // paper flag. Its clear centre and two narrow edge reflections share one mesh.
-  function overlay(parent, name, acrossValues, depths, material, sample) {
-    const positions = [], rgba = [], indices = [];
-    for (const [row, depth] of depths.entries()) {
-      for (const [col, across] of acrossValues.entries()) {
-        const [z, color, alpha] = sample(across, depth, col, row);
-        positions.push(...point(across, depth), z);
-        rgba.push(color.r, color.g, color.b, alpha);
-        if (row + 1 === depths.length || col + 1 === acrossValues.length) continue;
-        const a = row * acrossValues.length + col;
-        const b = a + 1, c = a + acrossValues.length, d = c + 1;
-        if (side) indices.push(a, d, b, a, c, d);
-        else indices.push(a, b, d, a, d, c);
-      }
+// A single material and draw range include the face, its fine bevel, the cut
+// stock and the back. Edge UVs sample an unprinted margin of the same sheet.
+function cutSheet(THREE, width, reach, inset, reliefAt) {
+  const positions=[], uv=[], colors=[], indices=[];
+  const half=width/2, length=reach+inset, mid=(reach-inset)/2;
+  function vertex(x,y,z,shade,front) {
+    positions.push(x,y,z+reliefAt(x,y));
+    colors.push(shade,shade,shade);
+    uv.push(front ? (x+half)/width : .018, (y+inset)/length);
+    return positions.length/3-1;
+  }
+  function rim(trim,z,shade,front) {
+    const x=half-trim, low=-inset+trim, high=reach-trim;
+    const r=.38-trim;
+    const outline=[[-x+r,low],[-x/2,low],[0,low],[x/2,low],[x-r,low],[x-.28*r,low+.28*r],[x,low+r],
+      [x,high-r],[x-.28*r,high-.28*r],[x-r,high],[x/2,high],[0,high],[-x/2,high],[-x+r,high],
+      [-x+.28*r,high-.28*r],[-x,high-r],[-x,low+r],[-x+.28*r,low+.28*r]];
+    return outline.map(([u,v])=>vertex(u,v,z,shade,front));
+  }
+  const front=rim(.11,0,1,true);
+  const shoulder=rim(0,-.075,1.075,false);
+  const body=rim(0,-.25,.84,false);
+  const back=rim(.055,-.31,.77,false);
+  const faceCenter=vertex(0,mid,0,1,true), backCenter=vertex(0,mid,-.31,.77,false);
+  for (let i=0;i<front.length;i++) {
+    const j=(i+1)%front.length;
+    indices.push(faceCenter,front[i],front[j],backCenter,back[j],back[i]);
+    for (const [upper,lower] of [[front,shoulder],[shoulder,body],[body,back]]) {
+      indices.push(upper[i],lower[i],lower[j], upper[i],lower[j],upper[j]);
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name;
-    parent.add(mesh);
-    return mesh;
   }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  g.setIndex(indices);
+  g.addGroup(0,indices.length,0);
+  g.computeVertexNormals();
+  return g;
+}
 
-  function attachTape(layer, profile, faceHeight) {
-    const glue = profile.glue;
-    const l = glue.across - glue.width / 2, r = glue.across + glue.width / 2;
-    const start = -glue.inset, seam = -profile.inset;
-    const shade = new THREE.Color(0x685b45);
-    const shadow = overlay(layer, 'Pasted edge contact',
-      [l - .7, l + .25, r - .25, r + .7], [start - .85, start + .25, -.7], contact,
-      (x, y, col, row) => [leafAt(x,y) + .035, shade, row && col > 0 && col < 3 ? .20 : 0]);
-    shadow.renderOrder = 1;
-
-    const field = new THREE.Color(0xb6bbab), glint = new THREE.Color(0xfff9e7);
-    const dark = new THREE.Color(0x999781);
-    const tapeHeight = (x, y) => {
-      const page = leafAt(x,y);
-      const mix = Math.min(1, Math.max(0, (y - seam + .65) / .65));
-      return page + (faceHeight - page) * mix + .075;
-    };
-    const tape = overlay(layer, 'Translucent adhesive strip',
-      [l, l + .32, r - .24, r], [start, start + .34, seam - .65, seam, glue.reach - .24, glue.reach],
-      adhesive, (x, y, col, row) => {
-        if (row === 0 || col === 0) return [tapeHeight(x,y), glint, .59];
-        if (row === 5 || col === 3) return [tapeHeight(x,y), dark, .34];
-        return [tapeHeight(x,y), field, .34];
-      });
-    tape.renderOrder = 2;
-    const middle = (start + glue.reach) / 2;
-    marker(layer, 'sticker-glue-center', glue.across, middle, tapeHeight(glue.across,middle));
-  }
-
-  function createProfile(active, p) {
-    const layer = new THREE.Group();
-    layer.name = active ? 'sticker-active' : 'sticker-inactive';
-    const length = p.reach + p.inset;
-    const width = side ? length : p.width;
-    const height = side ? p.width : length;
-    const thickness = active ? .34 : .27;
-    const support = Math.max(leafAt(-p.width/2,-p.inset), leafAt(0,-p.inset), leafAt(p.width/2,-p.inset),
-      leafAt(-p.width/2,0), leafAt(0,0), leafAt(p.width/2,0));
-    const seamHeight = layout.tabStockHeight + (side ? 0 : 1.5);
-    const faceHeight = active ? support + thickness + .04 : seamHeight + thickness;
-    const center = (p.reach - p.inset) / 2;
-    const geometry = new THREE.BoxGeometry(width,height,thickness);
-    for (const group of geometry.groups) {
-      // BoxGeometry assigns +Z to group 4, -Z to group 5.
-      group.materialIndex = group.materialIndex === 4 ? 0 : group.materialIndex === 5 ? 1 : 2;
+// The tape consists of one thin matte surface. It follows the actual leaf and
+// the step onto the dyed stock; its two torn cuts vary by fractions of a mm.
+function tapeGeometry(THREE, glue, inset, tapeAt) {
+  const positions=[], colors=[], uvs=[], indices=[];
+  const across=[0,.035,.18,.34,.51,.67,.83,.965,1];
+  const depths=[-glue.inset,-glue.inset+.38,-inset-.46,-inset-.12,-inset,
+    -inset+.16,glue.reach-.18,glue.reach];
+  const shade=new THREE.Color();
+  for (const [row,d] of depths.entries()) {
+    for (const [col,u] of across.entries()) {
+      const x=glue.across+(u-.5)*glue.width;
+      const nick=.14*Math.sin(17.9*u)+.09*Math.sin(48*u+.8);
+      const y=d+(row===0 ? nick : row===depths.length-1 ? -.72*nick : 0);
+      positions.push(x,y,tapeAt(x,y));
+      uvs.push(u,(y+glue.inset)/(glue.reach+glue.inset));
+      const foot=row===0, tip=row===depths.length-1;
+      const edge=col===0||col===across.length-1;
+      const seam=row===3;
+      // The cut on the leaf shows a little compacted fibre. The other edges
+      // stay near the colour of the linen, so the strip has no drawn outline.
+      shade.set(foot ? '#a58c65' : tip ? '#dfcfaa' : seam ? '#a18a64' : edge ? '#c1ab81' : '#c6b187');
+      shade.multiplyScalar(.99+.012*Math.sin(25*u+row*.8));
+      const alpha=foot ? .65 : tip ? .55 : seam ? .68 : edge ? .54 : .64+.025*Math.sin(col*1.9+row);
+      colors.push(shade.r,shade.g,shade.b,alpha);
+      if (row+1===depths.length||col+1===across.length) continue;
+      const a=row*across.length+col, b=a+1, c=a+across.length, e=c+1;
+      indices.push(a,b,e,a,e,c);
     }
-    const sheet = new THREE.Mesh(geometry,[printed,reverse,cut]);
-    sheet.name = 'Printed index slip';
-    sheet.position.set(...point(0,center), faceHeight - thickness/2);
-    sheet.castShadow = sheet.receiveShadow = true;
-    layer.add(sheet);
-    marker(layer, 'sticker-ink-center', 0, p.inkDepth, faceHeight);
-    marker(layer, 'sticker-tip', 0, p.reach, faceHeight);
-    if (p.glue) attachTape(layer,p,faceHeight);
-    else marker(layer, 'sticker-glue-center', 0, -p.inset, faceHeight);
-    root.add(layer);
-    return {layer, p, width, height};
   }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,4));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
 
-  function printLabel(state, active) {
-    const {p, width, height} = state;
-    context.setTransform(1,0,0,1,0,0);
-    context.fillStyle = p.color;
-    context.fillRect(0,0,canvas.width,canvas.height);
+export function makeSticker(THREE,spec,paper,surfaceHeight) {
+  const layout=globalThis.NomadCollectionBookLayout;
+  const symbol=new Path2D(layout.tabIconPaths[spec.id]);
+  const side=spec.edge==='right';
+  const root=new THREE.Group(), layer=new THREE.Group();
+  root.name='paper-index-'+spec.id;
+  root.userData.bookCategory=spec.id;
+  root.position.set(spec.x-layout.pivots[spec.side],-spec.y,0);
+  root.add(layer);
+  layer.rotation.z=side ? -Math.PI/2 : 0;
+
+  const canvas=document.createElement('canvas');
+  canvas.width=384;
+  canvas.height=288;
+  const ctx=canvas.getContext('2d',{alpha:false});
+  const fibres=ctx.createPattern(paperFibres(),'repeat');
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.name='Category symbol printed on paper: '+spec.id;
+  texture.colorSpace=THREE.SRGBColorSpace;
+  texture.anisotropy=4;
+  const stock=new THREE.MeshStandardMaterial({
+    name:'Dyed index paper and ink', map:texture, roughness:.98, vertexColors:true,
+  });
+  const tapeStock=new THREE.MeshStandardMaterial({
+    name:'Matte paper tape', roughness:1, vertexColors:true, transparent:true,
+    map:paper.map || null, normalMap:paper.normalMap || null, normalScale:new THREE.Vector2(.12,.12),
+    depthWrite:false, side:THREE.DoubleSide, forceSinglePass:true,
+  });
+  const sheet=new THREE.Mesh(new THREE.BufferGeometry(),[stock]);
+  sheet.name='Printed index slip';
+  sheet.castShadow=sheet.receiveShadow=true;
+  const tape=new THREE.Mesh(new THREE.BufferGeometry(),tapeStock);
+  tape.name='Translucent adhesive strip';
+  tape.renderOrder=2;
+  layer.add(sheet,tape);
+  function marker(name) {
+    const node=new THREE.Object3D();
+    node.name=name;
+    layer.add(node);
+    return node;
+  }
+  const inkMark=marker('sticker-ink-center');
+  const tipMark=marker('sticker-tip');
+  const glueMark=marker('sticker-glue-center');
+  function leafAt(x,y,fraction=1) {
+    const stockX=side ? y : x, stockY=side ? -x : y;
+    return surfaceHeight(root.position.x+layer.position.x+stockX,root.position.y+layer.position.y+stockY,fraction);
+  }
+  function replaceGeometry(mesh,geometry) {
+    mesh.geometry.dispose();
+    mesh.geometry=geometry;
+  }
+  function print(p) {
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.fillStyle=p.color;
+    ctx.fillRect(0,0,canvas.width,canvas.height);
     if (paper.map?.image) {
-      context.save();
-      context.globalCompositeOperation = 'multiply';
-      context.globalAlpha = active ? .16 : .23;
-      context.drawImage(paper.map.image,0,0,canvas.width,canvas.height);
-      context.restore();
+      ctx.save();
+      ctx.globalCompositeOperation='multiply';
+      ctx.globalAlpha=.16;
+      ctx.drawImage(paper.map.image,0,0,canvas.width,canvas.height);
+      ctx.restore();
     }
-    context.setTransform(canvas.width / width,0,0,canvas.height / height,0,0);
-    context.fillStyle = 'rgba(255,248,224,.37)';
-    if (side) context.fillRect(width - .28,0,.28,height);
-    else context.fillRect(0,0,width,.28);
-
-    const type = p.type;
-    context.font = type.weight + ' ' + type.size + 'px ' + type.family + ', "Arial Narrow", sans-serif';
-    context.fillStyle = active ? '#252c24' : '#293226';
-    context.textAlign = 'left';
-    context.textBaseline = 'alphabetic';
-    context.fillText(type.text,type.x,type.baseline);
-    texture.needsUpdate = true;
+    ctx.fillStyle=fibres;
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    const icon=p.icon;
+    ctx.setTransform(canvas.width/p.width,0,0,canvas.height/(p.reach+p.inset),0,0);
+    ctx.translate(icon.x,icon.y);
+    ctx.scale(icon.size/24,icon.size/24);
+    ctx.fillStyle=icon.color;
+    ctx.fill(symbol,'evenodd');
+    texture.needsUpdate=true;
   }
 
-  let profiles = [], lastShapeKey, lastKey;
-  root.userData.setStickerState = ({active=false,label='',language='',compact=false}={}) => {
-    const options = {label,language,compact};
-    const p = layout.stickerProfile(spec,active,options);
-    const shapeKey = JSON.stringify([p.type.text,language,compact,p.type.fontLoaded]);
-    const key = JSON.stringify([shapeKey,active]);
-    if (key === lastKey) return false;
-    if (shapeKey !== lastShapeKey) {
-      for (const {layer} of profiles) {
-        root.remove(layer);
-        layer.traverse(node => node.geometry?.dispose());
-      }
-      profiles = [false,true].map(selected =>
-        createProfile(selected, selected === active ? p : layout.stickerProfile(spec,selected,options)));
-      lastShapeKey = shapeKey;
+  let lastPrint,lastPlacement,lastTape;
+  root.userData.setStickerState=({active=false,label='',language='ru',compact=false,...options}={})=>{
+    const p=layout.stickerProfile(spec,active,{...options,label,language,compact});
+    const {icon}=p;
+    const printKey=JSON.stringify([p.color,p.width,p.reach,p.inset,icon.x,icon.y,icon.size,icon.color]);
+    const placementKey=JSON.stringify([p.width,p.reach,p.inset,p.paperFraction,p.faceZ,p.across,p.inkDepth,p.glue]);
+    root.userData.sticker={active,label,sourceLabel:label,language,compact,icon};
+    if (lastPrint===printKey && lastPlacement===placementKey) return false;
+    if (lastPlacement!==placementKey) {
+      const across=p.across||0;
+      layer.position.set(side?0:across,side?across:0,0);
+      const seamHeight=leafAt(0,-p.inset,p.paperFraction);
+      const reliefAt=(x,y)=>leafAt(x,y,p.paperFraction)-seamHeight;
+      const faceAt=(x,y)=>p.faceZ+reliefAt(x,y);
+      replaceGeometry(sheet,cutSheet(THREE,p.width,p.reach,p.inset,reliefAt));
+      layer.name=active?'sticker-active':'sticker-inactive';
+      sheet.position.z=p.faceZ;
+      inkMark.position.set(0,p.inkDepth,faceAt(0,p.inkDepth));
+      tipMark.position.set(0,p.reach,faceAt(0,p.reach));
+      tape.visible=Boolean(p.glue);
+      if (p.glue) {
+        const glue={...p.glue,across:side ? -p.glue.across : p.glue.across};
+        // Follow the page up to the actual cut and the fitted slip past it.
+        const tapeAt=(x,y)=>{
+          const t=Math.max(0,Math.min(1,(y+p.inset+.36)/.36));
+          const pageZ=leafAt(x,y);
+          return pageZ+(faceAt(x,y)-pageZ)*t+.04;
+        };
+        if (lastTape!==placementKey) {
+          replaceGeometry(tape,tapeGeometry(THREE,glue,p.inset,tapeAt));
+          lastTape=placementKey;
+        }
+        const middle=(glue.reach-glue.inset)/2;
+        glueMark.position.set(glue.across,middle,tapeAt(glue.across,middle));
+      } else glueMark.position.set(0,-p.inset,p.faceZ);
+      lastPlacement=placementKey;
     }
-    lastKey = key;
-    profiles[0].layer.visible = !active;
-    profiles[1].layer.visible = active;
-    const state = profiles[Number(active)];
-    printLabel(state,active);
-    reverse.color.set(state.p.color).multiplyScalar(.83);
-    cut.color.set(state.p.color).lerp(new THREE.Color(0xf2ddb8),.29);
-    root.userData.sticker = {active, label:p.type.text, sourceLabel:label, language, compact,
-      fontLoaded:p.type.fontLoaded, type:p.type};
+    if (lastPrint!==printKey) {
+      print(p);
+      lastPrint=printKey;
+    }
     return true;
   };
-  root.userData.disposeSticker = () => {
-    for (const material of [printed,reverse,cut,adhesive,contact]) material.dispose();
+  root.userData.disposeSticker=()=>{
+    sheet.geometry.dispose();
+    tape.geometry.dispose();
+    stock.dispose();
+    tapeStock.dispose();
     texture.dispose();
-    root.traverse(node => node.geometry?.dispose());
   };
   root.userData.setStickerState();
   return root;

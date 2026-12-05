@@ -302,7 +302,8 @@
   panel.addEventListener('close', () => {
     endDrag();
     trigger.setAttribute('aria-expanded', 'false');
-    trigger.focus({ preventScroll: true });
+    const target = trigger.getClientRects().length ? trigger : document.querySelector('[data-panel-toggle="dock"]');
+    target.focus({ preventScroll: true });
   });
   window.addEventListener('storage', event => {
     if (event.key !== null && event.key !== storageKey) return;
