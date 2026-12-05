@@ -63,7 +63,9 @@
     let blocked = false;
     let armed = false;
 
-    function current() { return selected && adapter.objects().find(item => item.id === selected); }
+    function current() {
+      return selected && (adapter.objects().find(item => item.id === selected) ?? adapter.retainedObject(selected));
+    }
 
     function footprint(pose) { return adapter.footprint(pose); }
 

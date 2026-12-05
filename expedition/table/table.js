@@ -295,6 +295,9 @@
         ...(tableRenderer && mapPacked && !mapChanging ? [mapObject()] : []),
         ...(woodPose ? [woodObject()] : []),
       ],
+      retainedObject(id) {
+        return id === mapId && tableRenderer ? mapObject() : undefined;
+      },
       title(item) {
         if (item.id === bookStationId) return t('book.title');
         if (item.id === periodicId) return $('[data-periodic-board] h2').textContent;
@@ -324,6 +327,7 @@
         if (tableRenderer && mapPacked && !mapChanging &&
           mapPose.hit(camera.toWorld(screen,mapFoot().elevation),mapFoot(),getMapPose())) return mapObject();
         if (woodPose?.hit(screen,camera,woodBase,woodDisplayPose)) return woodObject();
+        if (tableRenderer && mapPose.hit(camera.toWorld(screen,mapFoot().elevation),mapFoot(),getMapPose())) return mapObject();
       },
       blockReason(item) {
         if (item.id === bookStationId) {
@@ -332,7 +336,7 @@
         }
         if (item.id === periodicId && !periodicClear(periodicPose.pose)) return 'occupied';
         if (item.id === mapId) {
-          if (!mapPacked) return 'foldMap';
+          if (!mapPacked || mapChanging) return 'foldMap';
           if (!mapClear(true)) return 'occupied';
         }
         if (item.id === woodId && !woodCargo && (throwFlight || bookInsertion || collectionBook.snapshot.animating || mapChanging)) return 'occupied';
@@ -1838,8 +1842,7 @@
       && cardRest.overlapRise(resting.surface, pose.surface) > .08);
     if (selected && (!idle || covered)) tabBlocked = {id:selected.id, until:now + 75};
     const available = idle && !covered && sheet?.mode !== 'tree' && !isJournalFolding(selected.id)
-      && journalHandleId !== selected.id && !plantMode && !collectionBook.open && view !== 'periodic'
-      && (view !== 'map' || placements.mapReturn(selected.id));
+      && journalHandleId !== selected.id && !plantMode && !collectionBook.open && view !== 'periodic';
     const waiting = available && tabBlocked?.id === selected.id && now < tabBlocked.until;
     if (waiting) animateBodies();
     const open = Boolean(available && !waiting);
@@ -2790,7 +2793,7 @@
     const showPlant = canPlant(article.id);
     const showReturn = Boolean(placements.mapReturn(article.id) && !paperFor(article.id));
     const key = `${article.id}/${aligned}/${showPlant}/${showReturn}/${view}/${locale.current().primary}`;
-    const actions = view === 'map' ? ['map-return'] : ['article', ...(article.type === 'resource' && article.taxonomy?.family ? ['branch'] : []),
+    const actions = view === 'map' && showReturn ? ['map-return'] : ['article', ...(article.type === 'resource' && article.taxonomy?.family ? ['branch'] : []),
       ...(map.hasRange(article.id) ? ['map'] : []), 'align', ...(showPlant ? ['plant'] : []), ...(showReturn ? ['map-return'] : [])];
     const slots = actions.map(action => tabSlot(action, action === 'align' && aligned));
     if (key !== tabContent) {
