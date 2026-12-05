@@ -293,6 +293,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   border-radius: 18px;
 }
 .compare-navigation button {
+  touch-action: manipulation;
   min-height: 36px;
   padding: 4px 12px;
   border: 0;

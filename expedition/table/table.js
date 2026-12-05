@@ -524,6 +524,26 @@
         control.type = 'button';
         control.dataset.periodicCompare = lane.key;
         control.textContent = lane.title;
+        const open = () => navigation.go({view:'periodic',periodic:lane.key});
+        let touch;
+        let lastTouch = -Infinity;
+        control.addEventListener('pointerdown', event => {
+          if (event.pointerType === 'touch' && event.isPrimary) {
+            touch = {id:event.pointerId,x:event.clientX,y:event.clientY};
+          }
+        });
+        control.addEventListener('pointercancel', () => { touch = undefined; });
+        control.addEventListener('pointerup', event => {
+          if (event.pointerId !== touch?.id) return;
+          const moved = Math.hypot(event.clientX-touch.x,event.clientY-touch.y) > 10;
+          touch = undefined;
+          if (moved) return;
+          lastTouch = performance.now();
+          open();
+        });
+        control.addEventListener('click', event => {
+          if (!event.detail || performance.now()-lastTouch > 600) open();
+        });
         lane[type] = control;
         if (type === 'body') {
           control.id = `compare-periodic-parked-${lane.key}`;
@@ -4425,10 +4445,6 @@
     if (!button || button.disabled || (button.dataset.tab && (tabs.hidden || tabs.inert))) return;
     if (button.dataset.flight === 'book') { toggleCollectionBook(); return; }
     if (button.hasAttribute('data-map-fold')) { toggleMapFold(); return; }
-    if (button.dataset.periodicCompare) {
-      navigation.go({view:'periodic',periodic:button.dataset.periodicCompare});
-      return;
-    }
     if (event.detail && button.dataset.tab && handledPointer?.tab && performance.now() - handledPointer.time < 450
       && Math.hypot(event.clientX - handledPointer.x, event.clientY - handledPointer.y) < 14) return;
     if (button.hasAttribute('data-plant-start')) { beginPlanting(); return; }
