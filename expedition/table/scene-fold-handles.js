@@ -103,6 +103,10 @@
       if (button.getAttribute('aria-label') !== label) {
         button.setAttribute('aria-label',label);
       }
+      if (pose.controls) {
+        button.setAttribute('aria-controls',pose.controls);
+        if (pose.controls !== 'periodic-board-grid') button.id = `${pose.controls}-crystal`;
+      }
       if (typeof pose.expanded === 'boolean' && button.getAttribute('aria-expanded') !== String(pose.expanded)) {
         button.setAttribute('aria-expanded',String(pose.expanded));
       }

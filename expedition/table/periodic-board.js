@@ -38,7 +38,7 @@
     inSalt: ['В составе NaCl', 'In NaCl', 'Dalam NaCl', 'En el NaCl'],
   };
   const locales = ['ru', 'en', 'id', 'es'];
-  const storageKey = 'nomad101.table.periodic-sheet.v1';
+  const defaultStorageKey = 'nomad101.table.periodic-sheet.v1';
   const gripLabels = {
     close: ['Собрать таблицу. Потяни кристалл от водорода.', 'Stack the table. Pull the crystal away from hydrogen.',
       'Tumpuk tabel. Tarik kristal menjauhi hidrogen.', 'Apilar la tabla. Tira del cristal en sentido opuesto al hidrógeno.'],
@@ -115,15 +115,19 @@
     return result;
   }
 
-  function readState() {
+  function readState(storage,storageKey) {
     try {
-      const value = JSON.parse(localStorage.getItem(storageKey));
+      const value = JSON.parse(storage.getItem(storageKey));
       if (value?.version === 1) return value;
     } catch { /* Storage can be unavailable. */ }
     return {};
   }
 
-  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, onCrystal}) {
+  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, onCrystal,
+    storage = window.NomadTableCompare?.storage ?? {
+      getItem:key => localStorage.getItem(key), setItem:(key,value) => localStorage.setItem(key,value),
+    }, storageKey = defaultStorageKey,
+    prefix = 'periodic-board', variant}) {
     function label(key, fallback, params) {
       const translated = t?.(key, params);
       return translated && translated !== key ? translated : fallback;
@@ -138,13 +142,19 @@
 
     const board = node('article', 'periodic-board');
     board.dataset.periodicBoard = '';
-    board.setAttribute('aria-labelledby', 'periodic-board-title');
+    board.setAttribute('aria-labelledby', `${prefix}-title`);
+    if (variant) board.dataset.periodicVariant = variant;
+    const backing = variant === 'light' && world.style.zoom === '2' ? 2 : 1;
+    if (backing === 2) board.style.zoom = '.5';
     function paintRect() {
       const bottom = rect.bottom ?? 0;
       const elevation = rect.elevation ?? bottom;
+      const inset = (backing - 1) / 2;
+      const transform = `translateZ(${elevation * backing}px) rotate(${rect.angle ?? 0}deg)`;
       Object.assign(board.style, {
-        left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`,
-        transform: `translateZ(${elevation}px) rotate(${rect.angle ?? 0}deg)`,
+        left: `${rect.x * backing + rect.width * inset}px`, top: `${rect.y * backing + rect.height * inset}px`,
+        width: `${rect.width}px`, height: `${rect.height}px`,
+        transform: backing === 1 ? transform : `${transform} scale3d(${backing},${backing},${backing})`,
       });
       board.style.setProperty('--periodic-depth', `${Math.max(0, elevation - bottom)}px`);
     }
@@ -161,12 +171,12 @@
 
     const header = node('header', 'periodic-board-header');
     const title = node('h2', '', label('periodicHeading', 'Периодическая таблица элементов'));
-    title.id = 'periodic-board-title';
+    title.id = `${prefix}-title`;
     title.tabIndex = -1;
     header.append(title);
 
     const grid = node('div', 'periodic-board-grid');
-    grid.id = 'periodic-board-grid';
+    grid.id = `${prefix}-grid`;
     grid.setAttribute('role', 'group');
     grid.setAttribute('aria-label', label('periodicGrid', '18 групп и 7 периодов, лантаноиды и актиноиды вынесены вниз'));
     for (const group of sequence(1, 18)) {
@@ -180,14 +190,14 @@
     grid.append(place(node('span', 'periodic-board-series-name', seriesLabel(7)), 1, 11, 3));
 
     const fact = node('section', 'periodic-board-fact');
-    fact.id = 'periodic-board-fact';
-    fact.setAttribute('aria-labelledby', 'periodic-board-fact-title');
+    fact.id = `${prefix}-fact`;
+    fact.setAttribute('aria-labelledby', `${prefix}-fact-title`);
     const factBar = node('div', 'periodic-board-fact-bar');
     const factTitle = node('h3');
-    factTitle.id = 'periodic-board-fact-title';
+    factTitle.id = `${prefix}-fact-title`;
     factTitle.setAttribute('aria-live', 'polite');
     const factBody = node('div', 'periodic-board-fact-body');
-    factBody.id = 'periodic-board-fact-body';
+    factBody.id = `${prefix}-fact-body`;
     const controls = node('div', 'periodic-board-levels');
     controls.setAttribute('role', 'radiogroup');
     controls.setAttribute('aria-label', word('levels'));
@@ -222,7 +232,7 @@
 
     const buttons = new Map();
     const content = new Map();
-    const saved = readState();
+    const saved = readState(storage,storageKey);
     let current = Number.isInteger(saved.atomicNumber) && saved.atomicNumber > 0 && saved.atomicNumber <= elements.length
       ? saved.atomicNumber : undefined;
     let level = current && [1, 2, 3].includes(saved.level) ? saved.level : 1;
@@ -230,7 +240,7 @@
 
     function saveState() {
       try {
-        localStorage.setItem(storageKey, JSON.stringify({version:1, folded, atomicNumber:current ?? null, level}));
+        storage.setItem(storageKey, JSON.stringify({version:1, folded, atomicNumber:current ?? null, level}));
       } catch { /* Folding and selection remain available for this session. */ }
     }
 
@@ -438,9 +448,10 @@
 
     return {
       element: board,
+      dispose() { board.remove(); crystalPrint.remove(); crystalShadow.remove(); },
       get folded() { return folded; },
       stackRect,
-      grip: () => crystalPose(0),
+      grip: () => ({...crystalPose(0),controls:grid.id}),
       paintCrystal,
       setCrystalProgress(progress) {
         if (progress === crystalProgress) return;

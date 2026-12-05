@@ -7,6 +7,8 @@
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const locale = window.NomadLocale;
   const t = locale.t;
+  const comparison = window.NomadTableCompare;
+  const storage = comparison.storage;
   const categoryKeys = { resource: 'category.plant', bird: 'category.bird', animal:'category.animal',
     technology: 'category.technology', substance: 'category.substances' };
   const labelFor = type => t(categoryKeys[type]);
@@ -47,7 +49,7 @@
   let gesturePaper;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const mapRect = window.NomadMapLayout;
-  const mapPose = window.NomadTableMapPose.create(mapRect);
+  const mapPose = window.NomadTableMapPose.create(mapRect,storage);
   const mapId = 'world-map';
   let mapPacked = false;
   let mapChanging = false;
@@ -63,16 +65,31 @@
     const {x,y,width,height} = mapPose.bounds(frame,getMapPose());
     return {x, y:y-145, width, height:height+360};
   }
-  const periodicRect = {x:1440, y:1290, width:1620, height:920, bottom:.10, elevation:7.10, angle:-3};
-  const periodicPose = window.NomadTableStationPose.station('periodic', periodicRect);
+  const periodicBase = {x:1440, y:1290, width:1620, height:920, bottom:.10, elevation:7.10, angle:-3};
+  const periodicLanes = comparison.active ? new Map(['light','standard'].map((key,index) => {
+    const rect = {...periodicBase,x:periodicBase.x + index * 2510};
+    const pose = window.NomadTableStationPose.station('periodic',rect,{
+      storage:{
+        getItem:name => storage.getItem(`${name}.${key}`),
+        setItem:(name,value) => storage.setItem(`${name}.${key}`,value),
+      },
+    });
+    const title = key === 'light' ? 'Облегчённая' : 'Обычная';
+    return [key,{key,rect,pose,title}];
+  })) : null;
+  const periodicReference = periodicLanes?.get('light').pose ??
+    window.NomadTableStationPose.station('periodic',periodicBase,{storage});
+  let periodicLane = periodicLanes?.get(new URLSearchParams(location.search).get('periodic')) ?? periodicLanes?.get('light');
+  let periodicRect = periodicLane?.rect ?? periodicBase;
+  let periodicPose = periodicLane?.pose ?? periodicReference;
   const periodicId = 'periodic-station';
-  const periodicCenter = window.NomadTableStationPose.center(periodicRect);
-  const periodicFrame = {x:1384,y:periodicRect.y-60,width:1996,height:1040};
+  const periodicCenter = () => window.NomadTableStationPose.center(periodicRect);
+  const periodicFrame = () => ({x:periodicRect.x-56,y:periodicRect.y-60,width:1996,height:1040});
   let periodic;
   let periodicDisplayPose = periodicPose.pose;
   const periodicSurface = () => periodicPose.support(periodicRect,periodicDisplayPose);
   const periodicBounds = () => periodicPose.bounds(periodicRect,periodicDisplayPose);
-  const periodicStation = () => periodicPose.bounds(periodicFrame,periodicDisplayPose);
+  const periodicStation = () => periodicPose.bounds(periodicFrame(),periodicDisplayPose);
   const originalDesk = { x: -535, y: -278, width: 1077, height: 544 };
   const phoneDesk = { x: -301, y: -212, width: 545, height: 440 };
   const contactsDemo = new URLSearchParams(location.search).get('layout') === 'contacts';
@@ -80,7 +97,7 @@
     : {x:205,y:755,width:1900,height:460,elevation:24.1};
   const woodId = 'wood';
   const woodCenter = window.NomadTableStationPose.center(woodBase);
-  const woodPose = contactsDemo ? undefined : window.NomadTableStationPose.station('wood',woodCenter);
+  const woodPose = contactsDemo ? undefined : window.NomadTableStationPose.station('wood',woodCenter,{storage});
   let woodDisplayPose = woodPose?.pose;
   let woodRect = woodPose?.support(woodBase) ?? woodBase;
   let woodCargo;
@@ -96,7 +113,7 @@
   const bookOrigin = {x: -640, y: 460};
   const bookLayout = window.NomadCollectionBookLayout;
   const bookStationId = 'collection-station';
-  const bookPose = window.NomadTableStationPose.station('book',bookOrigin);
+  const bookPose = window.NomadTableStationPose.station('book',bookOrigin,{storage});
   const bookCover = {...bookLayout.closedBounds(bookOrigin),elevation:33.04*bookLayout.scale};
   const bookCentre = window.NomadTableStationPose.center(bookCover);
   const bookMotionFootprint = bookLayout.motionFootprint(bookOrigin);
@@ -105,7 +122,7 @@
   const packageLabel = window.NomadBuildLabel.mount(world,$('#table-settings'));
   const bookSlots = window.NomadCollectionBookLayout.slotCount;
   const placements = window.NomadCollectionPlacements.create({
-    positionKey, ids:byId.keys(), slotCount:Math.ceil(articles.length / bookSlots) * bookSlots,
+    positionKey, storage, ids:byId.keys(), slotCount:Math.ceil(articles.length / bookSlots) * bookSlots,
   });
   const progressKey = 'nomad101.collection.progress';
   const discoveryKey = 'nomad101.expedition.discovery';
@@ -243,13 +260,13 @@
 
   function readStore(key) {
     try {
-      const item = JSON.parse(localStorage.getItem(key));
+      const item = JSON.parse(storage.getItem(key));
       return item && typeof item === 'object' && !Array.isArray(item) ? item : {};
     } catch { return {}; }
   }
 
   function writeStore(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* The desk remains usable in this session. */ }
+    try { storage.setItem(key, JSON.stringify(value)); } catch { /* The desk remains usable in this session. */ }
   }
 
   const seen = readStore(progressKey);
@@ -257,7 +274,7 @@
   const plantSpecies = window.NOMAD_TABLE_PLANT_MODELS ?? {};
   const {create:createPlantings, storageKey:plantingKey} = window.NomadTablePlanting;
   const plantings = createPlantings(plantSpecies, readStore(plantingKey), state => {
-    try { localStorage.setItem(plantingKey, JSON.stringify(state)); return true; }
+    try { storage.setItem(plantingKey, JSON.stringify(state)); return true; }
     catch { return false; }
   });
   let plantedLayout = plantings.layout(woodRect);
@@ -418,22 +435,99 @@
     map:['Потяни уголок внутрь, чтобы сложить карту','Pull the corner inward to fold the map','Tarik sudut ke dalam untuk melipat peta','Tira de la esquina hacia dentro para plegar el mapa'],
     book:['Потяни язычок к середине, чтобы закрыть журнал','Pull the tab inward to close the journal','Tarik tab ke tengah untuk menutup jurnal','Tira de la pestaña hacia el centro para cerrar el diario'],
   };
-  const periodicSupport = () => ({ ...contactSurface(periodicContactSurface(), 'periodic'), walkable:true });
+  const periodicFootprints = () => [periodicContactSurface(),...inactivePeriodicFootprints()];
+  const periodicSupports = () => periodicFootprints().map((rect,index) =>
+    ({...contactSurface(rect,index ? 'periodic-inactive' : 'periodic'),walkable:true}));
+  function inactivePeriodicFootprints() {
+    if (!periodicLanes) return [];
+    return [...periodicLanes.values()].filter(lane => lane !== periodicLane)
+      .map(lane => lane.parked ?? lane.pose.support(lane.rect));
+  }
   let activeSpecimen;
   let broughtSpecimen;
   const elementSpecimens = window.NomadElementSpecimens.catalog(t);
-  periodic = window.NomadPeriodicBoard.create({world, rect:periodicSurface(), t,
-    language:() => locale.current().primary, specimens:elementSpecimens,
-    canBring:canBringPeriodicCard, onBring:bringPeriodicCard,
-    onCrystal:pose => tableRenderer?.setPeriodicCrystal(pose)});
-  light.applyPaperDirection(periodic.element, periodicSurface().angle);
   let periodicVisible = false;
-  periodic.element.inert = true;
-  new IntersectionObserver(([entry]) => {
+  const periodicObserver = new IntersectionObserver(([entry]) => {
+    if (entry.target !== periodic.element) return;
     periodicVisible = entry.isIntersecting;
     periodic.element.inert = !periodicVisible && view !== 'periodic';
+    if (comparison.active) periodic.element.classList.toggle('compare-offscreen-sheet',!periodicVisible && view !== 'periodic');
     updateDock();
-  }, {root:viewport}).observe(periodic.element);
+  }, {root:viewport});
+
+  function mountPeriodic() {
+    periodicVisible = false;
+    const key = periodicLane?.key;
+    periodic = window.NomadPeriodicBoard.create({world, rect:periodicSurface(), t,
+      language:() => locale.current().primary, specimens:elementSpecimens,
+      canBring:canBringPeriodicCard, onBring:bringPeriodicCard,
+      ...(key && {variant:key, prefix:`periodic-board-${key}`,storageKey:`nomad101.table.periodic-sheet.v1.${key}`}),
+      onCrystal:pose => tableRenderer?.setPeriodicCrystal(pose)});
+    if (periodicLane) {
+      periodic.element.id = `compare-periodic-${key}`;
+      $('h2',periodic.element).append(` · ${periodicLane.title}`);
+    }
+    light.applyPaperDirection(periodic.element, periodicSurface().angle);
+    periodic.element.inert = true;
+    periodicObserver.observe(periodic.element);
+  }
+  mountPeriodic();
+
+  function paintPeriodicComparison() {
+    for (const lane of periodicLanes.values()) {
+      const {x,y,width,height,angle,elevation} = lane.parked ?? lane.pose.support(lane.rect);
+      lane.body.hidden = lane === periodicLane;
+      Object.assign(lane.body.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,
+        transform:`translateZ(${elevation}px) rotate(${angle}deg)`});
+      lane.entry.setAttribute('aria-pressed',String(lane === periodicLane));
+    }
+  }
+
+  function choosePeriodicLane(key) {
+    const lane = periodicLanes?.get(key);
+    if (!lane || lane === periodicLane) return;
+    camera.stop();
+    openings.cancel(periodicId);
+    objectTools.clear();
+    sceneFoldHandles.set('periodic',undefined);
+    periodicLane.parked = periodicContactSurface();
+    periodicObserver.unobserve(periodic.element);
+    periodic.dispose();
+    periodicLane = lane;
+    periodicRect = lane.rect;
+    periodicPose = lane.pose;
+    periodicDisplayPose = lane.pose.pose;
+    activeSpecimen = undefined;
+    tableRenderer?.setElementSpecimen(undefined);
+    mountPeriodic();
+    tableRenderer?.setPeriodicPose(periodicDisplayPose);
+    paintPeriodicComparison();
+    drawCards();
+  }
+
+  function setupPeriodicComparison() {
+    if (!periodicLanes) return;
+    const menu = document.createElement('nav');
+    menu.className = 'compare-navigation';
+    menu.setAttribute('aria-label','Сравнение периодических таблиц');
+    for (const lane of periodicLanes.values()) {
+      for (const type of ['body','entry']) {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.dataset.periodicCompare = lane.key;
+        control.textContent = lane.title;
+        lane[type] = control;
+        if (type === 'body') {
+          control.id = `compare-periodic-parked-${lane.key}`;
+          control.dataset.boardInteractive = '';
+          control.className = 'compare-periodic-body';
+          world.append(control);
+        } else menu.append(control);
+      }
+    }
+    document.body.append(menu);
+    paintPeriodicComparison();
+  }
   const mapTools = $('#map-tools');
   const physics = window.NomadTablePhysics.create({ cards, fixed: card => hasOpenJournal(card.id),
     onChange: drawCards, onSettled: savePositions });
@@ -507,7 +601,7 @@
     location.reload();
   }
   document.addEventListener('nomad-languages-apply', applyLanguage);
-  window.addEventListener('storage', event => { if (event.key === 'nomad101.locale.v1') applyLanguage(); });
+  window.addEventListener('storage', event => { if (event.key === comparison.key('nomad101.locale.v1')) applyLanguage(); });
 
   function thumb(id) { return `../../assets/thumbs/${id}.jpg`; }
 
@@ -930,7 +1024,7 @@
       if (progress <= .001 || !sheetBounds.height) return settled;
       const width = hinged && tableRenderer ? sheetBounds.width * (progress < .999 ? .5 : 1) :
         sheetBounds.width * (compact ? 1 : progress);
-      return [{ ...sheetBounds, width, height: sheetBounds.height * (compact ? progress : 1), elevation },...settled];
+      return [{ ...sheetBounds, width, height: sheetBounds.height * (compact ? progress : 1), elevation, comparison:Boolean(panel.element.dataset.a07) },...settled];
     });
   }
 
@@ -1047,7 +1141,7 @@
   }
 
   function woodTarget(pose) {
-    const solidRects = [mapSurface(),periodicSurface(),collectionBook.snapshot.bounds,bookMotionBounds(),...paperFootprints(),
+    const solidRects = [mapSurface(),periodicSurface(),...inactivePeriodicFootprints(),collectionBook.snapshot.bounds,bookMotionBounds(),...paperFootprints(),
       ...plantedLayout.map(plant=>({x:plant.x-12,y:plant.y-12,width:24,height:24,elevation:plant.z}))];
     const obstacles = solidRects.map((rect,i)=>({id:`station-${i}`,points:cardRest.rectangle(rect).points}));
     for (const card of cards) if (!card.bookPull && !woodCargo.original.has(card.id)) {
@@ -1093,15 +1187,15 @@
   function persistWoodMove(pose,deck) {
     const record = {version:1,pose,deck};
     let written = false;
-    try { localStorage.setItem(woodMoveKey,JSON.stringify(record)); written = true; }
+    try { storage.setItem(woodMoveKey,JSON.stringify(record)); written = true; }
     catch { /* The movable scene remains usable when storage is disabled. */ }
     const result = woodPose.commit(pose);
     placements.syncDesk(deck);
     if (!written || !result?.saved) return false;
     try {
-      const saved = JSON.parse(localStorage.getItem(`${positionKey}.placements.v4`));
+      const saved = JSON.parse(storage.getItem(`${positionKey}.placements.v4`));
       if (!Object.entries(deck).every(([id,point])=>point.every((value,i)=>saved?.placements[id]?.point?.[i]===value))) return false;
-      localStorage.removeItem(woodMoveKey);
+      storage.removeItem(woodMoveKey);
       return true;
     } catch { return false; }
   }
@@ -1109,7 +1203,7 @@
   function recoverWoodMove() {
     if (!woodPose) return;
     let record;
-    try { record = JSON.parse(localStorage.getItem(woodMoveKey)); }
+    try { record = JSON.parse(storage.getItem(woodMoveKey)); }
     catch { return; }
     if (record?.version!==1 || ![record.pose?.x,record.pose?.y,record.pose?.yaw].every(Number.isFinite) ||
       !record.deck || Object.entries(record.deck).some(([id,point])=>!byId.has(id) || !Array.isArray(point) ||
@@ -1157,7 +1251,7 @@
   }
 
   function tableSurfaces(sheets) {
-    return [...(woodRect ? [woodRect] : []), packageLabel, mapSurface(), periodicContactSurface(), ...bookSupports(), ...sheets];
+    return [...(woodRect ? [woodRect] : []), packageLabel, mapSurface(), ...periodicFootprints(), ...bookSupports(), ...sheets];
   }
 
   function settleStack(entries, terrain) {
@@ -1221,7 +1315,7 @@
     const covered = new Set();
     const sheets = paperFootprints();
     const terrain = tableSurfaces(sheets);
-    const periodicContact = periodicSupport();
+    const periodicContact = periodicSupports();
     const surfaces = terrain.map(cardRest.rectangle);
     const dragging = gesture?.mode === 'card' ? gesture.card : undefined;
     const airborne = gesture?.mode === 'card' && gesture.raised ? gesture.card : undefined;
@@ -1251,7 +1345,7 @@
     for (const { card, depth, held, tossing, below, fixedPose } of entries) {
       const supports = [...surfaces, ...below.map(other => arrangement.get(other).surface)];
       const rest = targets.get(card)?.pose ?? cardRest.rest(card, supports, depth);
-      const periodicPaper = window.NomadTableContact.overlaps(card, periodicContact);
+      const periodicPaper = periodicContact.some(rect => window.NomadTableContact.overlaps(card,rect));
       const papers = periodicPaper || sheets.some(sheet => window.NomadTablePhysics.overlapsRect(card, sheet));
       let pose = rest;
       if (card.landing && !held) {
@@ -1304,7 +1398,7 @@
       .sort((a, b) => a.z - b.z);
     const arrangement = arrangeBoards(order, now, false);
     const solids = paperFootprints().map((sheet, i) => contactSurface(sheet, `paper-${i}`));
-    solids.push(contactSurface(packageLabel, 'nameplate'), {...contactSurface(mapSurface(), 'map'), walkable:true}, periodicSupport());
+    solids.push(contactSurface(packageLabel, 'nameplate'), {...contactSurface(mapSurface(), 'map'), walkable:true}, ...periodicSupports());
     solids.push(...bookSupports().map(surface => contactSurface(surface, `collection-book-${surface.id}`, 'block')));
     if (woodRect) solids.push(contactSurface(woodRect, 'wood', 'block'));
     const cardSolids = [];
@@ -1655,7 +1749,7 @@
   function syncAutoGrowth(physical) {
     if (!autoGrowth) return;
     const footprint = mapPose.bounds(mapFoot(),getMapPose());
-    const obstacles = [footprint,periodicBounds(),collectionBook.snapshot.bounds,woodBounds(),...paperFootprints()]
+    const obstacles = [footprint,periodicBounds(),...inactivePeriodicFootprints(),collectionBook.snapshot.bounds,woodBounds(),...paperFootprints()]
       .map(({x,y,width,height}) => ({x:x+width/2,y:y+height/2,width,height}));
     const rows = cards.filter(card => !card.bookPull).map(card => ({
       id:card.id, cardId:Object.hasOwn(plantSpecies,card.id) ? card.id : undefined,
@@ -1678,7 +1772,8 @@
     }
     const preview = objectTools.preview?.cardId ? objectTools.preview : undefined;
     const plants = [...visiblePlantings.filter(plant => plant.id !== preview?.id),
-      ...autoPlants.filter(plant => autoPlantClearsUI(plant,camera.toScreen,plantingHUD))];
+      ...autoPlants.filter(plant => autoPlantClearsUI(plant,camera.toScreen,plantingHUD) &&
+        !sheets.some(sheet=>sheet.comparison && inPlantRect(plant,sheet,plant.height*.65)))];
     if (plants.length !== renderedPlantings.length || plants.some((plant,index) => plant !== renderedPlantings[index])) {
       renderedPlantings = plants;
     }
@@ -1693,7 +1788,7 @@
     const footprint = mapFoot();
     const mapOverlap = mapPose.hit(point,{...footprint,x:footprint.x-12,y:footprint.y-12,
       width:footprint.width+24,height:footprint.height+24},getMapPose());
-    const free = !mapOverlap && [periodicBounds(), collectionBook.snapshot.bounds, ...paperFootprints()]
+    const free = !mapOverlap && [periodicBounds(), ...inactivePeriodicFootprints(), collectionBook.snapshot.bounds, ...paperFootprints()]
       .every(rect => !inPlantRect(point, rect, 12));
     if (!free || (!base && onWood(point))) return undefined;
     for (const card of cards) {
@@ -1919,7 +2014,8 @@
     const height = viewport.clientHeight;
     const margin = compact() ? 12 : 73;
     const safeTop = parseFloat(getComputedStyle(viewport).getPropertyValue('--table-safe-top')) || 0;
-    const top = safeTop + (compact() ? 14 : 28);
+    const menuBottom = comparison.active ? $('.compare-navigation')?.getBoundingClientRect().bottom ?? 0 : 0;
+    const top = Math.max(safeTop + (compact() ? 14 : 28),menuBottom + (menuBottom ? 6 : 0));
     const bottom = height - toolbox.getBoundingClientRect().top + (compact() ? 27 : 14);
     return { x: margin, y: top, width: Math.max(100, width - margin * 2), height: Math.max(100, height - top - bottom) };
   }
@@ -2017,7 +2113,7 @@
     }
     const cardsNearBook = cards.filter(card => !card.bookPull && touchesBookMotion(card));
     if (cardsNearBook.some(card => bookOpenPath.shapes.some(shape => window.NomadTableContact.overlaps(card,shape)))) return false;
-    return [mapSurface(),periodicContactSurface(),woodRect,...paperFootprints()].filter(Boolean)
+    return [mapSurface(),...periodicFootprints(),woodRect,...paperFootprints()].filter(Boolean)
       .every(rect => bookOpenPath.rects.every(footprint => !worldOverlap(footprint,rect)));
   }
 
@@ -2585,6 +2681,7 @@
     view = destination;
     viewport.dataset.view = view;
     periodic.element.inert = !periodicVisible && view !== 'periodic';
+    if (comparison.active) periodic.element.classList.toggle('compare-offscreen-sheet',periodic.element.inert);
     if (view !== 'paper' && hideZoomForPaper) { hideZoomForPaper = false; syncZoomPanel?.(); }
     if (hideZoomForMap && ['desk','paper','salt'].includes(view)) {
       hideZoomForMap = false;
@@ -2616,7 +2713,7 @@
     const surface = contactSurface(mapSurface(folded,next),'map');
     if (cards.some(card => window.NomadTableContact.overlaps(card,surface))) return false;
     const bounds = mapPose.bounds(mapFoot(folded),next);
-    return [periodicBounds(), collectionBook.snapshot.bounds, woodBounds(), ...paperFootprints()].filter(Boolean)
+    return [periodicBounds(), ...inactivePeriodicFootprints(), collectionBook.snapshot.bounds, woodBounds(), ...paperFootprints()].filter(Boolean)
       .every(rect => bounds.x + bounds.width <= rect.x || rect.x + rect.width <= bounds.x ||
         bounds.y + bounds.height <= rect.y || rect.y + rect.height <= bounds.y);
   }
@@ -2624,7 +2721,7 @@
   function mapUnfoldClear() {
     return [mapSurface(true),mapSurface(false)].every(footprint =>
       !cards.some(card => !card.bookPull && window.NomadTableContact.overlaps(card,contactSurface(footprint))) &&
-      [periodicContactSurface(),bookWorldFootprint(),woodRect,...paperFootprints()].filter(Boolean)
+      [...periodicFootprints(),bookWorldFootprint(),woodRect,...paperFootprints()].filter(Boolean)
         .every(rect => !worldOverlap(footprint,rect)));
   }
 
@@ -2793,19 +2890,19 @@
   }
 
   function periodicObject() {
-    return {...periodicPose.point(periodicCenter),id:periodicId,z:periodicRect.elevation,
+    return {...periodicPose.point(periodicCenter()),id:periodicId,z:periodicRect.elevation,
       height:periodicRect.height,yaw:periodicPose.pose.yaw};
   }
 
   function periodicCandidate(item) {
-    return periodicPose.around(periodicCenter,item,item.yaw);
+    return periodicPose.around(periodicCenter(),item,item.yaw);
   }
 
   function periodicClear(pose) {
     const plants = plantedLayout.map(plant => ({x:plant.x-12,y:plant.y-12,width:24,height:24}));
     return periodicPose.clear({
       surfaces:[periodicRect], pose, cards:cards.filter(card => !card.bookPull),
-      obstacles:[mapSurface(),woodRect,collectionBook.snapshot.bounds,...paperFootprints(),...plants].filter(Boolean),
+      obstacles:[mapSurface(),woodRect,collectionBook.snapshot.bounds,...inactivePeriodicFootprints(),...paperFootprints(),...plants].filter(Boolean),
     });
   }
 
@@ -2865,7 +2962,7 @@
   }
 
   function freeElementPosition(preferred) {
-    const surfaces = [periodicBounds(), mapPose.bounds(mapFoot(),getMapPose()), collectionBook.snapshot.bounds, woodBounds(), ...paperFootprints()].filter(Boolean);
+    const surfaces = [periodicBounds(), ...inactivePeriodicFootprints(), mapPose.bounds(mapFoot(),getMapPose()), collectionBook.snapshot.bounds, woodBounds(), ...paperFootprints()].filter(Boolean);
     const occupied = point => cards.some(card => !card.bookPull && window.NomadTablePhysics.overlaps(point, card, 12)) ||
       surfaces.some(rect => window.NomadTablePhysics.overlapsRect(point, rect));
     for (const dy of [0, 330, 660]) for (const dx of [0, 365, -365, 730, -730]) {
@@ -3203,7 +3300,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=deferred-unfold1').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=compare1').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -3234,10 +3331,10 @@
 
   function mountSheet(mode, article, origin) {
     let panel;
-    function growthObstacles() {
+    function growthObstacles(includeSourceCard = false) {
       const footprint = mapPose.bounds(mapFoot(),getMapPose());
-      return [footprint,periodicBounds(),woodBounds(),collectionBook.snapshot.bounds,
-        ...paperFootprints(),...cards.filter(card => card.id !== article.id && !card.bookPull).map(card => {
+      return [footprint,periodicBounds(),...inactivePeriodicFootprints(),woodBounds(),collectionBook.snapshot.bounds,
+        ...paperFootprints(),...cards.filter(card => (includeSourceCard || card.id !== article.id) && !card.bookPull).map(card => {
           const {left,right,top,bottom} = cardRest.face(card,displayedPose(card)).bounds;
           return {x:left,y:top,width:right-left,height:bottom-top};
         })].filter(Boolean);
@@ -3245,8 +3342,10 @@
     panel = window.NomadTablePapers.open(paperLayer, {
       article, mode, ...origin, compact: compact(), articles,
       growthModule, growthOccupied:growthObstacles,
-      growthCanPlace:rects => {
-        const obstacles = growthObstacles();
+      onGrowthPoint:(event,z) => camera.toWorld(scenePoint(event),z),
+      onGrowthPlace:size => findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size),
+      growthCanPlace:(rects,except) => {
+        const obstacles = growthObstacles(Boolean(except)).filter(rect => !except || rect.growthOwner !== except);
         return rects.every(rect => obstacles.every(other =>
           rect.x+rect.width <= other.x+.05 || rect.x >= other.x+other.width-.05 ||
           rect.y+rect.height <= other.y+.05 || rect.y >= other.y+other.height-.05));
@@ -3301,8 +3400,8 @@
     return panel;
   }
 
-  function findArticlePosition(article, mode, card) {
-    const dimensions = window.NomadTablePapers.dimensions?.(article, mode);
+  function findArticlePosition(article, mode, card, measured) {
+    const dimensions = measured ?? window.NomadTablePapers.dimensions?.(article, mode);
     if (!dimensions || mode !== 'article' || article.id === sodiumChloride) return undefined;
     const {width, height} = dimensions;
     const preferBelow = compact() && viewport.clientHeight >= viewport.clientWidth;
@@ -3314,7 +3413,7 @@
     ];
     if (preferBelow) directions.unshift(directions.splice(1, 1)[0]);
     const papers = tableSurfaces(paperFootprints());
-    const occupied = [...papers, ...cards.filter(other => other !== card && !other.bookPull).map(other =>
+    const occupied = [...papers, ...cards.filter(other => (measured ? other.id !== card.id : other !== card) && !other.bookPull).map(other =>
       ({x:other.x - 100, y:other.y - 158, width:200, height:316}))];
     const overlap = rect => occupied.reduce((area, item) => area
       + Math.max(0, Math.min(rect.x + width, item.x + item.width) - Math.max(rect.x, item.x))
@@ -3322,6 +3421,16 @@
     const candidates = [0, -90, 90, -180, 180, -270, 270].flatMap(shift => directions.map(({x, y, axis}) => ({
       x:x + (axis === 'x' ? shift : 0), y:y + (axis === 'y' ? shift : 0),
     })));
+    if(measured) {
+      const expanded=directions.flatMap(({x,y,axis}, index)=>[0,90,180,300,460,660,900].flatMap(distance=>
+        [0,-100,100,-220,220].map(slide=>({
+          x:x+(axis==='x'?slide:Math.sign(x-card.x)*distance),
+          y:y+(axis==='y'?slide:Math.sign(y-card.y)*distance),
+          rank:distance+Math.abs(slide)*1.1+index*5,
+        }))));
+      const available=expanded.filter(point=>overlap(point)===0).sort((a,b)=>a.rank-b.rank)[0];
+      if(available) return available;
+    }
     return candidates.map(point => ({point, area:overlap(point)})).sort((a, b) => a.area - b.area)[0].point;
   }
 
@@ -3375,6 +3484,7 @@
   function captureScene() {
     const flightTarget = stationFlight?.destination === view ? stationFlight.target : undefined;
     return {pose: {...(bookCamera?.pose || flightTarget || camera.pose)}, view:bookCamera?.view ?? view, flatView,
+      ...(periodicLane && {periodicVariant:periodicLane.key}),
       hideZoomForMap:bookCamera?.hideZoomForMap ?? hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id,
       bookPage:collectionBook.page, bookCategory:collectionBook.snapshot.navigation?.category, bookSelection:collectionBook.selectedSlot,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
@@ -3383,6 +3493,7 @@
   }
 
   function showRouteScene(route, saved, initial = false, preserveBookPose = false) {
+    if (periodicLanes) choosePeriodicLane(route.periodic || saved?.periodicVariant);
     const moveCardToMap = !initial && !saved && route.view === 'map' && mapTransferIntent === route.card;
     mapTransferIntent = undefined;
     if (preserveBookPose && collectionBook.open) {
@@ -4262,6 +4373,10 @@
     if (!button || button.disabled || (button.dataset.tab && (tabs.hidden || tabs.inert))) return;
     if (button.dataset.flight === 'book') { toggleCollectionBook(); return; }
     if (button.hasAttribute('data-map-fold')) { toggleMapFold(); return; }
+    if (button.dataset.periodicCompare) {
+      navigation.go({view:'periodic',periodic:button.dataset.periodicCompare});
+      return;
+    }
     if (event.detail && button.dataset.tab && handledPointer?.tab && performance.now() - handledPointer.time < 450
       && Math.hypot(event.clientX - handledPointer.x, event.clientY - handledPointer.y) < 14) return;
     if (button.hasAttribute('data-plant-start')) { beginPlanting(); return; }
@@ -4274,7 +4389,8 @@
     if (button.hasAttribute('data-map-return')) returnMapCard();
     else if (next) {
       if (next === 'map') mapTransferIntent = selected?.id;
-      navigation.go({view: next, card: next === 'map' ? selected?.id || mappedArticle : undefined});
+      navigation.go({view: next, card: next === 'map' ? selected?.id || mappedArticle : undefined,
+        periodic:next === 'periodic' ? periodicLane?.key : undefined});
     }
     else if (mode) {
       if (mode === 'article' && selected?.id === salt?.id && view === 'salt') returnToSalt = true;
@@ -4414,6 +4530,7 @@
   setupZoomRuler();
   setupMobilePanels();
   setupFullscreen();
+  setupPeriodicComparison();
   $('[data-map-amed]').addEventListener('click', () => {
     setView('map');
     const frame = visibleFrame();
@@ -4502,7 +4619,7 @@
     import('./table-render.js?v=plant-scale4-e06-crystal-station-flight1').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
-        viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel,
+        viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose:periodicReference, packageLabel,
         onUnavailable() { if (currentAttempt()) restoreFlatTable(); },
         onCollectionBookReady() {
           if (!currentAttempt()) return;

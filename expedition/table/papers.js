@@ -379,7 +379,7 @@
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
-    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,
+    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPoint,onGrowthPlace,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
@@ -405,17 +405,20 @@
     }
     // Specialist roots keep their interactive controls and tables.
     const growthRoot = sectionSet && !foldout && !sodiumChloride && !maize;
+    const comparison = growthRoot && window.NomadA07?.organize(original,sectionSet);
+    if (comparison) sectionSet=comparison.set;
     const hinged = !growthRoot && hasHinge(article, mode);
     const size = dimensions(article, mode);
     const width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
-    const top = sheetPosition?.y ?? (below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight);
-    const left = sheetPosition?.x ?? (below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13));
-    const elevation = Number.isFinite(savedElevation) && savedElevation >= stockElevation ? savedElevation
+    let top = sheetPosition?.y ?? (below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight);
+    let left = sheetPosition?.x ?? (below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13));
+    let elevation = Number.isFinite(savedElevation) && savedElevation >= stockElevation ? savedElevation
       : stockElevation + (elevationAt?.({x:left,y:top,width,height:branch ? 515 : size.height}) ?? 0);
-    const anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
+    let anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
     const paper = document.createElement('section');
     paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}${foldout ? ' table-paper--foldout' : ''}`;
     paper.classList.toggle('table-paper--growth-root',Boolean(growthRoot));
+    if (comparison) paper.dataset.a07=comparison.variant;
     paper.dataset.paperCard = article.id;
     paper.toggleAttribute('data-hinged',hinged);
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
@@ -461,7 +464,9 @@
       const overview = sectionSet.sections[0];
       const image = article.images?.[0];
       content.lang = sectionSet.locale;
-      content.innerHTML = `<header class="reader-heading">
+      if (comparison) window.NomadA07.mount(content,{overview,article,plan:comparison,category:t('category.plant'),
+        sourceLabel:ui('sources'),minimap:minimap(article.id,Boolean(onShowMap)),measurements:plantHeight(article)});
+      else content.innerHTML = `<header class="reader-heading">
         <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
@@ -504,6 +509,17 @@
       button.addEventListener('click', () => onOpenArticle?.(button.dataset.paperArticle));
     }
     layer.append(paper);
+    if (comparison && onGrowthPlace && !Number.isFinite(savedElevation)) {
+      const height=paper.offsetHeight;
+      const position=onGrowthPlace({width,height});
+      if(position) {
+        left=position.x; top=position.y;
+        anchor={x:left,y:top+cardHalfHeight};
+        elevation=stockElevation+(elevationAt?.({x:left,y:top,width,height})??0);
+        Object.assign(paper.style,{left:`${left}px`,top:`${top}px`});
+        paper.style.setProperty('--paper-elevation',`${elevation}px`);
+      }
+    }
 
     let height = 0;
     let controls = [];
@@ -520,7 +536,8 @@
       growth?.dispose();
       try {
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
-          frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
+          frameOverview:Boolean(!comparison && growthRoot && content.querySelector('.sheet-height-source')),
+          variant:comparison?.variant, onPoint:onGrowthPoint,
           card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
           onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,

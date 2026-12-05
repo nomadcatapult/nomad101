@@ -1,7 +1,8 @@
 'use strict';
 
 (() => {
-  const scenes = ['view', 'scene', 'card'];
+  const compare = window.NomadTableCompare?.active;
+  const scenes = ['view', 'scene', 'card', ...(compare ? ['periodic'] : [])];
   const overlay = ['panel', 'q', 'kind', 'group'];
   const fields = [...scenes, ...overlay];
   const panels = new Set(['search', 'mine', 'amed']);
@@ -16,7 +17,7 @@
 
   function create({captureScene, showScene, showOverlay}) {
     let route = read();
-    const stateKey = 'nomadTableNavigation';
+    const stateKey = compare ? 'nomadTableCompareNavigation' : 'nomadTableNavigation';
     const state = () => history.state?.[stateKey];
 
     function write(method, next, record) {

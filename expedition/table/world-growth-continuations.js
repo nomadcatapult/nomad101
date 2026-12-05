@@ -26,9 +26,10 @@ function contentFor(spec, legendTag = 'h3') {
   }
 }
 
-function makeMeasure(layer, locale) {
+function makeMeasure(layer, locale,variant) {
   const probe = document.createElement('div');
   probe.className = 'world-growth-measure';
+  if (variant) probe.dataset.a07=variant;
   probe.lang = locale;
   probe.inert = true;
   probe.setAttribute('aria-hidden', 'true');
@@ -46,12 +47,14 @@ function makeMeasure(layer, locale) {
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
   layer, articleId, sectionSet, root, card, occupied = [], canPlace, onLayout, onFocus, onBlocked, onCursor, onRequestOpen, onCancelOpen,
-  frameOverview = false,
+  frameOverview = false,variant,onPoint,
   motion = matchMedia('(prefers-reduced-motion: reduce)'),
 }) {
   if (sectionSet?.sections?.length < 2 || !sectionSet || !root?.height || !layer?.isConnected) return null;
   const { sections, locale } = sectionSet;
-  const probe = makeMeasure(layer, locale);
+  const design = variant && window.NomadA07;
+  const loose = variant === 'loose' && onPoint;
+  const probe = makeMeasure(layer, locale,variant);
   let plan;
   try {
     plan = planGrowth(sections, probe.measure, locale, {
@@ -67,6 +70,7 @@ export function createWorldGrowth({
     element.className = 'world-growth-edge';
     element.dataset.boardInteractive = '';
     element.dataset.growthStep = action;
+    if (variant) element.dataset.a07=variant;
     element.dataset.growthArticle = articleId;
     element.lang = locale;
     const stamp = document.createElement('span');
@@ -90,13 +94,15 @@ export function createWorldGrowth({
   let disposed = false;
   let snapshots = [];
 
-  const worldBounds = panel => ({x: root.x + panel.x, y: root.y + panel.y,
+  const natural = panel => ({x: root.x + panel.x, y: root.y + panel.y,
     width: panel.width, height: panel.height, elevation: root.elevation});
+  const worldBounds = panel => ({...natural(panel),...entries.get(panel.id)?.position});
   const panelsFor = stage => plan.panels.filter(panel => panel.stage === stage);
 
   function mount(panel) {
     const element = document.createElement('section');
     element.className = 'table-paper world-growth-page';
+    if (variant) element.dataset.a07=variant;
     element.dataset.paperCard = articleId;
     element.dataset.growthStage = String(panel.stage);
     element.lang = locale;
@@ -112,6 +118,10 @@ export function createWorldGrowth({
     const entry = { panel, element, heading, progress: 0 };
     element.classList.toggle('has-webgl-paper', graphics);
     entries.set(panel.id, entry);
+    if (loose) entry.loose = design.attach({element,layer,root,locale,
+      natural:()=>natural(panel), read:()=>worldBounds(panel),
+      place:(x,y)=>{entry.position={x,y};refresh();}, project:onPoint,
+      clear:rect=>!canPlace || canPlace([rect],`growth/${articleId}/${panel.id}`), focus:onFocus});
     return entry;
   }
 
@@ -158,7 +168,8 @@ export function createWorldGrowth({
     element.dataset.growthSide = side;
     Object.assign(element.style, {left:`${x}px`, top:`${y}px`});
     element.style.setProperty('--growth-elevation', `${root.elevation}px`);
-    stamp.textContent = glyph;
+    stamp.textContent = design ? (element.dataset.growthStep === 'next'
+      ? `${design.labels[locale][1]} ${glyph}` : `↩ ${design.labels[locale][2]}`) : glyph;
     element.setAttribute('aria-label', label);
   }
 
@@ -174,6 +185,7 @@ export function createWorldGrowth({
     element.classList.toggle('table-paper--compact', panel.direction === 'down');
     element.hidden = !rootReady;
     element.inert = moving || progress < .999;
+    entry.loose?.paint({x,y,width,height,elevation},rootReady && !moving && progress>=.999);
     const sheetBounds = { x, y, width, height };
     return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact:panel.direction === 'down',
       growthDirection:panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, controls:[], paint() {}};
@@ -214,6 +226,7 @@ export function createWorldGrowth({
     function finish() {
       frame = 0;
       if (!opening) for (const entry of moving) {
+        entry.loose?.dispose();
         entry.element.remove();
         entries.delete(entry.panel.id);
       }
@@ -228,7 +241,7 @@ export function createWorldGrowth({
         control.element.focus({preventScroll:true});
       }
     }
-    if (!animate || motion.matches) {
+    if (!animate || motion.matches || loose) {
       for (const entry of moving) entry.progress = Number(opening);
       finish();
       return true;
@@ -299,7 +312,7 @@ export function createWorldGrowth({
     },
     snapshots: () => snapshots,
     footprints: () => snapshots.filter(sheet => !sheet.moving && sheet.progress >= .999)
-      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation })),
+      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation,growthOwner:loose?sheet.id:undefined,comparison:Boolean(variant) })),
     get firstEdgeBounds() {
       return markerBounds(forward.element);
     },
@@ -331,7 +344,7 @@ export function createWorldGrowth({
       if (frame) cancelAnimationFrame(frame);
       forward.element.remove();
       back.element.remove();
-      for (const entry of entries.values()) entry.element.remove();
+      for (const entry of entries.values()) {entry.loose?.dispose();entry.element.remove();}
       entries.clear();
       snapshots = [];
     },

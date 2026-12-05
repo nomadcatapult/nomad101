@@ -19,7 +19,7 @@
 
   function readState() {
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey));
+      const saved = JSON.parse((window.NomadTableCompare?.storage ?? localStorage).getItem(storageKey));
       if (saved?.version === 1 && ['free', 'pinned', 'away'].includes(saved.mode) && validPoint(saved.anchor)) {
         return { mode: saved.mode, anchor: saved.anchor, selected: findStage(saved.selected)?.id ?? null };
       }
@@ -175,7 +175,7 @@
 
     function save(mode, anchor, selected = null) {
       state = { mode, anchor, selected };
-      try { localStorage.setItem(storageKey, JSON.stringify({version: 1, ...state})); } catch {}
+      try { (window.NomadTableCompare?.storage ?? localStorage).setItem(storageKey, JSON.stringify({version: 1, ...state})); } catch {}
       const target = Number(mode !== 'free');
       if (target !== amount || change) {
         if (motion.matches) {
