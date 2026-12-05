@@ -4376,9 +4376,6 @@
     if (event.touches.length === 1 && sceneObjectTouch() && !allowsNativeSelection(event.target)) event.preventDefault();
     if (event.touches.length > 1 && ['touch-camera', 'touch-roll'].includes(gesture?.mode)) event.preventDefault();
   }, {passive:false});
-  document.addEventListener('selectstart', event => {
-    if (sceneObjectTouch() && !allowsNativeSelection(event.target)) event.preventDefault();
-  }, {capture:true});
   viewport.addEventListener('contextmenu', event => {
     if (!allowsNativeSelection(event.target) && (sceneObjectTouch() || event.target.closest('[data-collection-cover], [data-scene-fold]')
       || !event.target.closest('button:not(.board-card)'))) event.preventDefault();

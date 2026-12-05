@@ -3,26 +3,29 @@
 
   const strings = {
     ru:{about:'О приложении',preview:'Тестовая',public:'Публичная',
-      copy:'Копировать версию',copied:'Версия скопирована',selected:'Строка выделена. Можно скопировать вручную.'},
+      copy:'Копировать версию',copied:'Версия скопирована',failed:'Не удалось скопировать версию.'},
     en:{about:'About the app',preview:'Test',public:'Public',
-      copy:'Copy version',copied:'Version copied',selected:'The text is selected for manual copying.'},
+      copy:'Copy version',copied:'Version copied',failed:'Could not copy the version.'},
     id:{about:'Tentang aplikasi',preview:'Uji coba',public:'Publik',
-      copy:'Salin versi',copied:'Versi disalin',selected:'Teks dipilih untuk disalin secara manual.'},
+      copy:'Salin versi',copied:'Versi disalin',failed:'Versi tidak dapat disalin.'},
     es:{about:'Acerca de la aplicación',preview:'Prueba',public:'Pública',
-      copy:'Copiar versión',copied:'Versión copiada',selected:'Texto seleccionado para copiar manualmente.'},
+      copy:'Copiar versión',copied:'Versión copiada',failed:'No se pudo copiar la versión.'},
   };
   const app = 'Nomad101 Web App';
   const build = window.NOMAD_BUILD;
 
-  function copyFallback(field) {
-    field.focus();
-    const selection = getSelection();
-    if (!selection) return false;
-    const range = document.createRange();
-    range.selectNodeContents(field);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return document.execCommand?.('copy') === true;
+  function copyFallback(text, container) {
+    const input = document.createElement('textarea');
+    input.value = text;
+    input.readOnly = true;
+    input.tabIndex = -1;
+    Object.assign(input.style,{position:'fixed',left:'0',top:'0',width:'1px',height:'1px',opacity:'0',pointerEvents:'none'});
+    container.append(input);
+    try {
+      input.focus({preventScroll:true});
+      input.select();
+      return document.execCommand?.('copy') === true;
+    } finally { input.remove(); }
   }
 
   function mount(world, settings) {
@@ -86,14 +89,11 @@
         }
       } catch {}
       if (!copied) {
-        try { copied = copyFallback(field); }
+        try { copied = copyFallback(aboutLine,settings); }
         catch {}
       }
-      status.textContent = copied ? t.copied : t.selected;
-      if (copied) {
-        getSelection()?.removeAllRanges();
-        copy.focus();
-      }
+      status.textContent = copied ? t.copied : t.failed;
+      copy.focus();
     });
     return label;
   }

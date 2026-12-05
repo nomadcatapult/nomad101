@@ -1,0 +1,12 @@
+:where(html, body, body *) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:is(input, select, textarea, [contenteditable]:not([contenteditable="false"])),
+[contenteditable]:not([contenteditable="false"]) :where(*) {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}

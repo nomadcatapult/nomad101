@@ -1,15 +1,3 @@
-#table-viewport,
-#table-viewport :where(*) {
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
-#table-viewport :is(.table-paper, a, input, select, textarea, [contenteditable]),
-#table-viewport :is(.table-paper, a, input, select, textarea, [contenteditable]) :where(*) {
-  -webkit-touch-callout: default;
-  -webkit-user-select: text;
-  user-select: text;
-}
 .world-object-contour {
   position: absolute;
   z-index: 5;
