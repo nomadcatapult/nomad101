@@ -5,6 +5,18 @@ const sideLimits = { left: -256, right: 1060 };
 const opposite = { right: 'left', left: 'right' };
 const continuation = { ru: 'Продолжение', en: 'Continued', id: 'Lanjutan', es: 'Continuación' };
 
+export const leafGrid = 'grid-1';
+export const leafFormats = Object.freeze([
+  {id:'note',width:220,height:200},
+  {id:'compact',width:320,height:200},
+  {id:'wide',width:380,height:240},
+  {id:'tall',width:240,height:380},
+  {id:'square',width:320,height:320},
+  {id:'large',width:520,height:320},
+].map(format=>Object.freeze(format)));
+
+const portraitFirst=[...leafFormats].sort((a,b)=>a.width*a.height-b.width*b.height || a.width-b.width);
+
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const bottom = panel => panel.y + panel.height;
 const right = panel => panel.x + panel.width;
@@ -70,6 +82,40 @@ function attachment(anchor, direction) {
     y: direction === 'down' ? bottom(anchor) : anchor.y,
     width, direction,
   };
+}
+
+/** Choose stock before positioning it, so moving an obstacle cannot reflow an article. */
+export function planLooseGrowth(sections, measure, locale) {
+  const panels=[];
+  let stage=0;
+  for (const section of sections.slice(1)) {
+    let remaining=chunks(section.paragraphs);
+    let part=0;
+    const side=section.directionHint!=='down';
+    const formats=side ? portraitFirst : leafFormats;
+    do {
+      const heading=part ? {...section,title:continuation[locale] ?? continuation.ru,artwork:false} : section;
+      const spec={...heading,paragraphs:paragraphsIn(remaining)};
+      const height=format=>format.height-6;
+      const full=formats.find(format=>measure(spec,format.width)<=height(format));
+      let winner=full && {format:full,spec,rest:[]};
+      if (!winner) {
+        for (const format of formats) {
+          if (measure({...heading,paragraphs:[]},format.width)>=height(format)) continue;
+          const page=takePage(section,remaining,format.width,height(format),part,measure,locale);
+          const length=page.spec.paragraphs.reduce((total,paragraph)=>total+paragraph.length,0);
+          if (!winner || length>winner.length) winner={format,length,...page};
+        }
+      }
+      if (!winner) throw new RangeError(`The heading of ${section.id} exceeds all leaf formats`);
+      const {id:format,width,height:stockHeight}=winner.format;
+      panels.push({id:`${section.id}-${part+1}`,sourceId:section.id,stage:++stage,format,
+        direction:section.directionHint,x:0,y:0,width,height:stockHeight,spec:winner.spec});
+      remaining=winner.rest;
+      part++;
+    } while (remaining.length);
+  }
+  return {stages:stage,panels};
 }
 
 export function planGrowth(sections, measure, locale = 'ru', { root, card = sourceCard, occupied = [] } = {}) {

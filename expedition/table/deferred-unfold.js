@@ -8,13 +8,22 @@
     es: ['Libera espacio para desplegar', 'Cancelar'],
   };
 
+  const blocked = {ru:'Не хватает места',en:'Not enough space',id:'Ruang tidak cukup',es:'No hay espacio'};
+
   function create({world, viewport, camera, language, busy, cards, visibleFrame}) {
     const waits = new Map();
+    const flashes = new Map();
     let running = false;
     let scheduled = false;
 
     function paint() {
-      if (!camera.optics || ![...waits.values()].some(entry => entry.label)) return;
+      if (!camera.optics) return;
+      const zoom=Math.max(.1,camera.pose.zoom);
+      for (const {outlines} of flashes.values()) for (const outline of outlines) {
+        outline.style.setProperty('--flash-stroke',`${1.3/zoom}px`);
+        outline.style.setProperty('--flash-size',`${Math.min(40,Math.max(21,12/zoom))}px`);
+      }
+      if (![...waits.values()].some(entry => entry.label)) return;
       const {clientHeight:height} = viewport;
       const avoid = cards();
       const frame = visibleFrame();
@@ -76,9 +85,38 @@
       paint();
     }
 
+    function flash(id, rects) {
+      cancel(id);
+      const message=blocked[language()] ?? blocked.ru;
+      const outlines=rects.map((rect,index)=>{
+        const outline=document.createElement('div');
+        outline.className='unfold-wait-outline unfold-space-flash';
+        outline.dataset.unfoldFlash=id;
+        Object.assign(outline.style,{left:`${rect.x}px`,top:`${rect.y}px`,width:`${rect.width}px`,height:`${rect.height}px`,
+          transform:`translateZ(${(rect.elevation ?? 2)+.6}px) rotate(${rect.angle ?? 0}deg)`});
+        if (!index) outline.setAttribute('role','status');
+        else outline.setAttribute('aria-hidden','true');
+        world.append(outline);
+        if (!index) {
+          const caption=document.createElement('span');
+          caption.textContent=message;
+          outline.append(caption);
+        }
+        return outline;
+      });
+      flashes.set(id,{outlines,timer:setTimeout(()=>cancel(id),1050)});
+      paint();
+    }
+
     function cancel(id) {
+      const brief=flashes.get(id);
+      if (brief) {
+        flashes.delete(id);
+        clearTimeout(brief.timer);
+        brief.outlines.forEach(outline=>outline.remove());
+      }
       const entry = waits.get(id);
-      if (!entry) return false;
+      if (!entry) return Boolean(brief);
       waits.delete(id);
       if (entry.label?.contains(document.activeElement)) viewport.focus({preventScroll:true});
       entry.label?.remove();
@@ -121,11 +159,11 @@
     function escape() {
       const id = [...waits.values()].find(entry => entry.label?.contains(document.activeElement))?.id;
       if (id) return cancel(id);
-      const last = [...waits.keys()].at(-1);
+      const last = [...waits.keys(),...flashes.keys()].at(-1);
       return last !== undefined && cancel(last);
     }
 
-    return {request,reconsider,paint,cancel,escape};
+    return {request,flash,reconsider,paint,cancel,escape};
   }
 
   window.NomadTableDeferredUnfold = {create};

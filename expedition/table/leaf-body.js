@@ -4,7 +4,7 @@
   const activeFlight={stop:null};
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
 
-  function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock}) {
+  function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin}) {
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');
@@ -28,8 +28,7 @@
     let drag, frame, flight;
     let magnet=dock;
     const pushed=new Set();
-    const physical=rect=>({x:rect.x+rect.width/2,y:rect.y+rect.height/2,halfX:rect.width/2,halfY:rect.height/2,
-      angle:0,depth:a08.depth});
+    const physical=a08.body;
     const place=(rect,dynamic=false)=>update(rect,dynamic);
     function settle(rect) {
       place({...rect,...world.rest(physical(rect),id,true)});
@@ -72,6 +71,8 @@
       if(drag?.pointer!==event.pointerId) return;
       const current=drag;
       drag=undefined;
+      delete grip.dataset.dragging;
+      if(document.activeElement===grip) grip.blur();
       preview.hidden=true;
       world.motion(false);
       if(cancelled || !current.moved){magnet=current.magnet;place(current.before);return;}
@@ -79,8 +80,13 @@
       const velocity=world.velocity(current.trail,current.elevation,performance.now());
       const grounded={...rect,...world.rest(physical(rect),id,true)};
       const join=current.preview;
-      // Proximity of the two faces is tested at the final support height.
-      if(join){
+      if(join && findJoin) {
+        const resting=findJoin(join.pose,anchors());
+        if(resting && resting.parent===join.parent && resting.side===join.side) {
+          magnet=resting;place(resting.pose);world.save();return;
+        }
+      } else if(join) {
+        // Proximity of the two faces is tested at the final support height.
         const support=world.rest(physical(join.pose),id,true);
         const parent=anchors().find(anchor=>anchor.id===join.parent);
         if (parent && Math.abs(support.elevation-parent.rect.elevation)<=2) {
@@ -100,6 +106,7 @@
       activeFlight.stop?.();
       const before=read(), time=performance.now(), elevation=before.elevation;
       drag={pointer:event.pointerId,before,elevation,magnet,start:world.toWorld(event,elevation),trail:[{...world.point(event),time}]};
+      grip.dataset.dragging='';
       world.motion(true);
       grip.focus({preventScroll:true});
       grip.setPointerCapture(event.pointerId);
@@ -118,8 +125,12 @@
       const ground=world.rest(physical(tentative),id);
       const pose=at(ground+3);
       magnet=undefined;
-      const candidate=a08.snap({...pose,elevation:ground},anchors());
-      drag.preview=candidate && world.canDock(candidate.pose,id) ? candidate : undefined;
+      const candidate={...pose,elevation:ground};
+      if (findJoin) drag.preview=findJoin(candidate,anchors());
+      else {
+        const nearby=a08.snap(candidate,anchors(),grid);
+        drag.preview=nearby && world.canDock(nearby.pose,id) ? nearby : undefined;
+      }
       preview.hidden=!drag.preview;
       if (drag.preview) {
         const {x,y,width,height,elevation}=drag.preview.pose;
@@ -138,16 +149,22 @@
       onGrip();
       activeFlight.stop?.();
       const [dx,dy]=arrow[event.key], rect=read();
+      const next={...rect,x:rect.x+(findJoin ? Math.sign(dx)*grid : dx),y:rect.y+(findJoin ? Math.sign(dy)*grid : dy)};
+      if(findJoin) {
+        const join=findJoin(next,anchors());
+        if(join) {magnet=join;place(join.pose);world.save();return;}
+      }
       magnet=undefined;
-      settle({...rect,x:rect.x+dx,y:rect.y+dy});
+      settle(next);
     });
 
     function paint(rect,visible) {
       grip.hidden=!visible;
+      link.hidden=true;
+      if(!visible) return;
       const parents=anchors();
       const anchor=(parents.find(row=>row.id===magnet?.parent)??parents[0])?.rect;
-      link.hidden=true;
-      if(!visible || !anchor) return;
+      if(!anchor) return;
       const ax=anchor.x+anchor.width/2, ay=anchor.y+anchor.height/2;
       const dx=rect.x+rect.width/2-ax,dy=rect.y+rect.height/2-ay;
       const a=Math.min(anchor.width/2/Math.abs(dx),anchor.height/2/Math.abs(dy));
@@ -160,6 +177,18 @@
     }
     return {paint,
       get movable(){return !magnet && !drag && !flight;},
+      detachFrom(parent) {
+        if(magnet?.parent===parent) magnet=undefined;
+        if(drag?.magnet?.parent===parent) drag.magnet=undefined;
+      },
+      freeze() {
+        if(drag) {
+          const {pointer}=drag;
+          release({pointerId:pointer},true);
+          if(grip.hasPointerCapture(pointer)) grip.releasePointerCapture(pointer);
+        }
+        stopFlight();
+      },
       nudge(next) {
         const rect=read();
         place({...rect,x:next.x-rect.width/2,y:next.y-rect.height/2});

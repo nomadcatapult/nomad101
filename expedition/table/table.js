@@ -8,6 +8,8 @@
   const locale = window.NomadLocale;
   const t = locale.t;
   const comparison = window.NomadTableCompare;
+  const moduleGridOption = new URLSearchParams(location.search).get('module-grid');
+  const moduleGrid = moduleGridOption === '1' || (!comparison.active && moduleGridOption !== '0');
   const storage = comparison.storage;
   const categoryKeys = { resource: 'category.plant', bird: 'category.bird', animal:'category.animal',
     technology: 'category.technology', substance: 'category.substances' };
@@ -1432,7 +1434,10 @@
       const supports = [...surfaces.filter(surface => supportsCard(surface,card)), ...below.map(other => arrangement.get(other).surface)];
       const rest = targets.get(card)?.pose ?? cardRest.rest(card, supports, depth);
       const periodicPaper = periodicContact.some(rect => window.NomadTableContact.overlaps(card,rect));
-      const papers = periodicPaper || sheets.some(sheet => window.NomadTablePhysics.overlapsRect(card, sheet));
+      const nearbySheets = sheets.filter(sheet => window.NomadTablePhysics.overlapsRect(card,sheet));
+      // The DOM face has no GPU depth test. Leave covered cards to their meshes.
+      const beneathLeaf = nearbySheets.some(sheet=>sheet.leafBody && !supportsCard(sheet,card));
+      const papers = !beneathLeaf && (periodicPaper || nearbySheets.length>0);
       let pose = rest;
       if (card.landing && !held) {
         const caught = gesture?.mode === 'pending' && gesture.card === card && gesture.caughtThrow;
@@ -1546,10 +1551,23 @@
     Object.assign(solid,{x:next.x,y:next.y});
   }
 
-  function a08World() {
+  function a08World(articleId) {
     const contactEnabled=()=>window.NomadTableSettings?.contactsEnabled()!==false;
     return {
       point:scenePoint,
+      place(rect,id,anchor) {
+        const body=window.NomadA08.body(rect);
+        const rest=this.rest(body,id,true);
+        const placed={...rect,...rest};
+        const plants=plantedLayout.map(plant=>({x:plant.x-12,y:plant.y-12,width:24,height:24}));
+        const moving=[
+          ...(mapChanging || mapTravel ? [mapSurface()] : []),
+          ...(collectionBook.snapshot.animating || bookSlide || bookDrag ? [bookWorldFootprint()] : []),
+        ];
+        const blocked=placed.elevation-anchor.elevation>30 || [...plants,...moving].some(other=>worldOverlap(placed,other));
+        return {rect:placed,blocked,docked:Math.abs(placed.elevation-anchor.elevation)<=10};
+      },
+      blocked:rects=>openings.flash(`article:${articleId}`,rects),
       stopCamera() { camera.stop(); stopThrow(); },
       covered:event=>Boolean(cardOverLeaf(event.target,scenePoint(event))),
       motion(active) { leafMotion=active || undefined; if (!active) openings.reconsider(); },
@@ -1560,7 +1578,7 @@
         const a=camera.toScreen(point,rect.elevation);
         const b=camera.toScreen({x:point.x+dx*40,y:point.y+dy*40},rect.elevation);
         const length=Math.hypot(b.x-a.x,b.y-a.y)||1;
-        return {x:(b.x-a.x)/length,y:(b.y-a.y)/length};
+        return {x:(b.x-a.x)/length,y:(b.y-a.y)/length,scale:length/40};
       },
       velocity:(trail,elevation,now)=>contactEnabled() && trail.length>1 && releaseVelocity({trail,elevation,card:{}},now),
       friction:()=>window.NomadTableSettings?.getFriction(),
@@ -3520,7 +3538,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=a08b').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=module-grid8').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -3549,7 +3567,7 @@
     });
   }
 
-  function mountSheet(mode, article, origin) {
+  function mountSheet(mode, article, origin, previousGrowth) {
     let panel;
     function growthObstacles(includeSourceCard = false) {
       const footprint = mapPose.bounds(mapFoot(),getMapPose());
@@ -3561,14 +3579,16 @@
     }
     const a08=window.NomadTablePapers.hasMovableGrowth(article,mode) && window.NomadA08 &&
       window.NomadTableCompare?.article(article.id)!=='hinge';
+    // A live spread keeps its existing sheet sizes until it is folded and reopened.
+    const keepPreviousLayout=previousGrowth?.sourceId && !['fibonacci-1','fibonacci-2'].includes(previousGrowth.layout);
     panel = window.NomadTablePapers.open(paperLayer, {
       article, mode, ...origin, compact: compact(), articles,
       growthModule, growthOccupied:growthObstacles,
-      a08:a08 ? {...a08World(),canDock:(rect,id)=>growthObstacles(true).every(other =>
+      a08:a08 ? {...a08World(article.id),moduleGrid:moduleGrid && !keepPreviousLayout,canDock:(rect,id)=>growthObstacles(true).every(other =>
         other.growthOwner === id || !worldOverlap(rect,other))} : undefined,
       onGrowthPlace:size => findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size),
       growthCanPlace:(rects,except) => {
-        const obstacles = growthObstacles(a08 || Boolean(except)).filter(rect => !except || rect.growthOwner !== except);
+        const obstacles = growthObstacles(Boolean(except)).filter(rect => !except || rect.growthOwner !== except);
         return rects.every(rect => obstacles.every(other =>
           rect.x+rect.width <= other.x+.05 || rect.x >= other.x+other.width-.05 ||
           rect.y+rect.height <= other.y+.05 || rect.y >= other.y+other.height-.05));
@@ -3619,7 +3639,12 @@
       },
       onFocus: paperFocus,
     });
-    if (panel) Object.assign(panel, { mode, id: article.id, origin:{...origin,elevation:panel.layout().elevation} });
+    if (panel) {
+      const layout=panel.layout();
+      const sheetPosition=panel.element.hasAttribute('data-module-grid') ?
+        {x:layout.sheetBounds.x,y:layout.sheetBounds.y} : origin.sheetPosition;
+      Object.assign(panel,{mode,id:article.id,origin:{...origin,sheetPosition,elevation:layout.elevation}});
+    }
     return panel;
   }
 
@@ -3752,7 +3777,7 @@
         Promise.all([Promise.all(entries),loadGrowth()]).then(([loaded]) => {
             for (const entry of loaded) {
               if (!entry || journals.has(entry.item.id)) continue;
-              const panel = mountSheet('article', entry.article, entry.item.origin);
+              const panel = mountSheet('article', entry.article, entry.item.origin, entry.item.growth);
               if (!panel) continue;
               panel.setProgress(1);
               panel.setInsertOpen?.(Boolean(entry.item.insertOpen), false);
@@ -3820,11 +3845,12 @@
     if (wasActive && view === 'paper') setView('free');
     if (focusCard) nodes.get(panel.id)?.focus({ preventScroll: true });
     if (panel.mode === 'article') navigation.persist();
-    animatePaper(panel, 0, () => {
+    const closeRoot=()=>animatePaper(panel, 0, () => {
       onEnd?.();
       updateDock();
       if (panel.mode === 'article') navigation.persist();
     });
+    if(!panel.growth?.foldAll(closeRoot)) closeRoot();
   }
 
   function closeStudyPaper(panel = paperFor(selected?.id) || openPaper, fromSwipe = false) {
@@ -3978,7 +4004,7 @@
     const foldHandle = event.button === 0 && event.target.closest('[data-scene-fold]');
     const objectHandle = event.button === 0 && event.target.closest('[data-object-handle]');
     const slideJournal = event.button === 0 && event.target.closest('[data-journal-slider]') && journals.get(journalHandleId);
-    const growthStep = event.button === 0 && event.target.closest('[data-growth-step]:not([hidden])');
+    const growthStep = !coveringCard && event.button === 0 && event.target.closest('[data-growth-step]:not([hidden])');
     if (touch) document.documentElement.dataset.touchInput = '';
     const control = !coveringCard && event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
     const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && touchOrbit && !control)));

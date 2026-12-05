@@ -233,6 +233,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline: 1px solid #fff4d077;
   pointer-events: none;
 }
+.unfold-space-flash {
+  border-width: var(--flash-stroke, 2px);
+  color: #3f2a17;
+  font: 700 var(--flash-size, 24px)/1.12 system-ui, sans-serif;
+  text-shadow: 0 1px 4px #fff3d7, 0 -1px 4px #fff3d7;
+}
+.unfold-space-flash span {
+  position: absolute;
+  inset: 12px 12px auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .unfold-wait-label {
   position: absolute;
   z-index: 6;

@@ -406,11 +406,12 @@
     }
     // Specialist roots keep their interactive controls and tables.
     const growthRoot = sectionSet && !foldout && !sodiumChloride && !maize;
+    const moduleOverview = Boolean(growthRoot && a08?.moduleGrid);
     const comparison = growthRoot && !a08 && window.NomadA07?.organize(original,sectionSet);
     if (comparison) sectionSet=comparison.set;
     const hinged = !growthRoot && hasHinge(article, mode);
     const size = dimensions(article, mode);
-    const width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
+    let width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
     let top = sheetPosition?.y ?? (below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight);
     let left = sheetPosition?.x ?? (below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13));
     let elevation = Number.isFinite(savedElevation) && savedElevation >= stockElevation ? savedElevation
@@ -419,6 +420,7 @@
     const paper = document.createElement('section');
     paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}${foldout ? ' table-paper--foldout' : ''}`;
     paper.classList.toggle('table-paper--growth-root',Boolean(growthRoot));
+    paper.classList.toggle('table-paper--module-overview',moduleOverview);
     if (comparison) paper.dataset.a07=comparison.variant;
     paper.dataset.paperCard = article.id;
     paper.toggleAttribute('data-hinged',hinged);
@@ -464,17 +466,23 @@
     } else if (growthRoot) {
       const overview = sectionSet.sections[0];
       const image = article.images?.[0];
+      const range = minimap(article.id,Boolean(onShowMap));
+      const summary = overview.paragraphs.map(line => `<p class="reader-summary">${escape(line)}</p>`).join('');
+      const illustration = image ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : '';
       content.lang = sectionSet.locale;
       if (comparison) window.NomadA07.mount(content,{overview,article,plan:comparison,category:t('category.plant'),
-        sourceLabel:ui('sources'),minimap:minimap(article.id,Boolean(onShowMap)),measurements:plantHeight(article)});
+        sourceLabel:ui('sources'),minimap:range,measurements:plantHeight(article)});
       else content.innerHTML = `<header class="reader-heading">
         <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
-        </header><div class="growth-root-intro"><div>${overview.paragraphs.map(text => `<p class="reader-summary">${escape(text)}</p>`).join('')}</div>
-        <div>${image ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : ''}
-        ${minimap(article.id,Boolean(onShowMap))}</div></div>
-        ${plantHeight(article)}`;
+      </header>
+      ${moduleOverview ?
+        `<div class="growth-root-intro${illustration ? ' has-artwork' : ''}"><div>${summary}</div>
+          ${illustration ? `<figure class="growth-root-art">${illustration}</figure>` : ''}</div>
+          ${range}` :
+        `<div class="growth-root-intro"><div>${summary}</div><div>${illustration}${range}</div></div>`}
+      ${plantHeight(article)}`;
     } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
       content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));
@@ -510,7 +518,18 @@
       button.addEventListener('click', () => onOpenArticle?.(button.dataset.paperArticle));
     }
     layer.append(paper);
-    if (comparison && onGrowthPlace && !Number.isFinite(savedElevation)) {
+    const moduleFormat=moduleOverview && growthModule.overviewFormat(value=>{
+      paper.style.width=`${value}px`;
+      return paper.offsetHeight;
+    });
+    if (moduleFormat) {
+      width=moduleFormat.width;
+      paper.dataset.paperFormat=moduleFormat.id;
+      paper.setAttribute('data-module-grid','');
+      paper.style.height=`${moduleFormat.height}px`;
+    }
+    paper.style.width=`${width}px`;
+    if ((comparison || moduleFormat) && onGrowthPlace && !Number.isFinite(savedElevation)) {
       const height=paper.offsetHeight;
       const position=onGrowthPlace({width,height});
       if(position) {
@@ -538,7 +557,7 @@
       try {
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
           frameOverview:Boolean(!comparison && growthRoot && content.querySelector('.sheet-height-source')),
-          variant:comparison?.variant,a08:growthRoot ? a08 : undefined,rootElement:paper,
+          variant:comparison?.variant,a08:growthRoot ? a08 : undefined,rootElement:paper,moduleFormat,
           card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
           onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,

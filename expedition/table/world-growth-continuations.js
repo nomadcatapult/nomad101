@@ -1,5 +1,8 @@
-import { planGrowth } from './webgl-growth-plan.js?v=narrow-hinge1';
+import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
 export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js';
+export { overviewFormat } from './module-paper-content.js?v=4';
+import { availableModuleRanges, moduleChoices, moduleLayout, modulePage } from './module-paper-content.js?v=4';
+import { nearestModuleJoin, occupiedSides, moduleStock, moduleUnit } from './module-paper-grid.js?v=3';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -9,6 +12,8 @@ const labels = {
 };
 const arrow = {left:'←', right:'→', down:'↓', top:'↑'};
 const opposite = {left:'right', right:'left', down:'top'};
+const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
+const stowTime = 125;
 
 function contentFor(spec, legendTag = 'h3') {
   const content = document.createElement('div');
@@ -26,6 +31,25 @@ function contentFor(spec, legendTag = 'h3') {
   }
 }
 
+function moduleContent(blocks,flow) {
+  const grid=document.createElement('div');
+  grid.className='world-growth-content module-sheet-content';
+  grid.dataset.moduleFlow=flow;
+  for(const block of blocks) {
+    const section=document.createElement('section');
+    section.className='module-content-block';
+    section.dataset.moduleSection=block.id;
+    const prose=document.createElement('div');
+    prose.className='module-prose';
+    for(const child of [...contentFor(block).children]) {
+      (child.matches('.world-growth-eyebrow,h3') ? section : prose).append(child);
+    }
+    section.append(prose);
+    grid.append(section);
+  }
+  return grid;
+}
+
 function makeMeasure(layer, locale,variant,a08) {
   const probe = document.createElement('div');
   probe.className = 'world-growth-measure';
@@ -41,6 +65,11 @@ function makeMeasure(layer, locale,variant,a08) {
       probe.replaceChildren(contentFor(spec));
       return probe.offsetHeight;
     },
+    measureModule(blocks,width,flow) {
+      probe.style.width=`${width}px`;
+      probe.replaceChildren(moduleContent(blocks,flow));
+      return probe.firstElementChild.offsetHeight;
+    },
     remove: () => probe.remove(),
   };
 }
@@ -48,21 +77,26 @@ function makeMeasure(layer, locale,variant,a08) {
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
   layer, articleId, sectionSet, root, card, occupied = [], canPlace, onLayout, onFocus, onBlocked, onCursor, onRequestOpen, onCancelOpen,
-  frameOverview = false,variant,a08,rootElement,
+  frameOverview = false,variant,a08,rootElement,moduleFormat,
   motion = matchMedia('(prefers-reduced-motion: reduce)'),
 }) {
   if (sectionSet?.sections?.length < 2 || !sectionSet || !root?.height || !layer?.isConnected) return null;
   const { sections, locale } = sectionSet;
   const design = variant && window.NomadA07;
   const model=a08 && window.NomadA08;
-  const probe = makeMeasure(layer, locale,variant,model);
-  let plan;
-  try {
-    plan = planGrowth(sections, probe.measure, locale, {
-      root, card: card && { ...card, x: card.x - root.x, y: card.y - root.y },
-      occupied: occupied.map(rect => ({...rect,x:rect.x-root.x,y:rect.y-root.y})),
-    });
-  } finally { probe.remove(); }
+  const modules=Boolean(model && moduleFormat);
+  function preparePlan(layout) {
+    const probe=makeMeasure(layer,locale,variant,model);
+    try {
+      return layout===leafGrid ? planLooseGrowth(sections,probe.measure,locale) : planGrowth(sections,probe.measure,locale,{
+        root,card:card && {...card,x:card.x-root.x,y:card.y-root.y},
+        occupied:occupied.map(rect=>({...rect,x:rect.x-root.x,y:rect.y-root.y})),
+      });
+    } finally { probe.remove(); }
+  }
+  let layoutVersion=modules ? moduleLayout : model ? leafGrid : 'legacy';
+  let plan=modules ? {stages:0,panels:[]} : preparePlan(layoutVersion);
+  const measuredModules = modules && new Map();
 
   const [nextLabel, previousLabel, blockedLabel] = labels[locale] ?? labels.ru;
   function makeMarker(action) {
@@ -83,6 +117,13 @@ export function createWorldGrowth({
   }
   const forward = makeMarker('next');
   const back = makeMarker('previous');
+  const pullOutline = modules && document.createElement('div');
+  if (pullOutline) {
+    pullOutline.className='a08-snap-preview a08-pull-preview';
+    pullOutline.hidden=true;
+    pullOutline.setAttribute('aria-hidden','true');
+    layer.insertBefore(pullOutline,forward.element);
+  }
 
   const entries = new Map();
   let cursor = 0;
@@ -92,6 +133,7 @@ export function createWorldGrowth({
   let frame = 0;
   let animating = false;
   let movingStage;
+  let openingEntry, closingEntry, closingModules, stowingModules, afterBranch;
   let disposed = false;
   let snapshots = [];
 
@@ -105,29 +147,98 @@ export function createWorldGrowth({
   }
   const panelsFor = stage => plan.panels.filter(panel => panel.stage === stage);
 
+  const available=()=>availableModuleRanges(sections,plan.panels);
+  const hasNext=()=>modules ? available().length>0 : cursor<plan.stages;
+  const rootAnchor={id:'root',rect:root};
+  const activeRows=()=>[rootAnchor,...[...entries.values()].map(({panel})=>({id:panel.id,rect:worldBounds(panel)}))];
+  const anchorFor=id=>id==='root' ? rootAnchor : entries.has(id) && {id,rect:worldBounds(entries.get(id).panel)};
+  function freeSides(id,rows=activeRows()) {
+    const anchor=anchorFor(id);
+    if (!anchor) return [];
+    const occupiedEdges=occupiedSides(anchor,rows);
+    return model.sides.filter(side=>!occupiedEdges.has(side));
+  }
+
+  const sameRect=(a,b)=>['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<.02);
+  const overlaps=(a,b)=>a.x+.02<b.x+b.width && b.x+.02<a.x+a.width && a.y+.02<b.y+b.height && b.y+.02<a.y+a.height;
+  function currentReserves(rows) {
+    return [...entries.values()].flatMap(entry=>{
+      const source=anchorFor(entry.parent);
+      if(!entry.reserveOrigin || !source || !sameRect(source.rect,entry.reserveOrigin.parent) ||
+          !sameRect(worldBounds(entry.panel),entry.reserveOrigin.sheet)) return [];
+      return entry.reserves.filter(slot=>!rows.some(row=>sameRect(row.rect,slot.rect)));
+    });
+  }
+
+  function proposeModule(anchor,side,stage) {
+    const probe=makeMeasure(layer,locale,variant,model);
+    try {
+      const rows=activeRows();
+      const reserves=currentReserves(rows);
+      const measure=(blocks,width,flow)=>{
+        const key=JSON.stringify([width,flow,blocks.map(({id,from,to})=>[id,from,to])]);
+        if(!measuredModules.has(key)) measuredModules.set(key,probe.measureModule(blocks,width,flow));
+        return measuredModules.get(key);
+      };
+      const input={anchor,side,rows,sections,available:available(),locale,stage,measure};
+      const viable=({rect,reserves:future})=>reserves.every(slot=>{
+          const fits=!overlaps(rect,slot.rect) || sameRect(rect,slot.rect);
+          return fits && future.every(row=>!overlaps(row.rect,slot.rect) || sameRect(row.rect,slot.rect));
+        });
+      let blocked;
+      for(const partials of [false,true]) for(const {rect,page,reserves:reserved} of moduleChoices({...input,partials}).filter(viable)) {
+        if(card && overlaps(rect,card)) {blocked ??= rect;continue;}
+        const support=a08.place(rect,`growth/${articleId}/${page.id}`,anchor.rect);
+        if(!support.blocked) return {page,placement:{parent:anchor.id,side,...support,reserves:reserved,
+          reserveOrigin:{parent:anchor.rect,sheet:rect}}};
+        blocked ??= support.rect;
+      }
+      if (!blocked) blocked=model.nextTo(anchor.rect,{width:anchor.rect.width,height:anchor.rect.height,elevation:anchor.rect.elevation},side);
+      return {blocked};
+    } finally { probe.remove(); }
+  }
+
   let rootRail;
   function openingFrom(anchor,side,next) {
     let start=anchor;
     return new Map(next.map(panel=>{
       const parent=start.id;
-      const rect=model.nextTo(start.rect,natural(panel),side);
+      const rect=model.nextTo(start.rect,natural(panel),side,0,layoutVersion===leafGrid ? model.gridStep : undefined);
       start={id:panel.id,rect};
       return [panel.id,{parent,side,rect,docked:true}];
     }));
   }
 
   function currentAnchor() {
-    const panel=cursor && panelsFor(cursor).at(-1);
-    return panel ? {id:panel.id,rect:worldBounds(panel)} : {id:'root',rect:root};
+    const panel=modules ? plan.panels.findLast(panel=>entries.has(panel.id)) : cursor && panelsFor(cursor).at(-1);
+    return panel ? {id:panel.id,rect:worldBounds(panel)} : rootAnchor;
   }
 
   function rail(element,read,which) {
-    const enabled=()=>!disposed && rootReady && controlsReady && !animating &&
-      !entries.get(which)?.dynamic && currentAnchor().id===which && cursor<plan.stages;
-    return model.rail(element,locale,{enabled,covered:a08.covered,axis:side=>a08.axis(read(),side),pull(side,keyboard){
+    const enabled=side=>!disposed && rootReady && controlsReady && !animating && hasNext() &&
+      !entries.get(which)?.dynamic && (modules ? freeSides(which).includes(side) : currentAnchor().id===which);
+    let planned;
+    return model.rail(element,locale,{moduleGrid:modules,enabled,covered:a08.covered,axis:side=>a08.axis(read(),side),
+      preview:modules ? (side,visible)=>{
+        if(!visible) {pullOutline.hidden=true;planned=undefined;return;}
+        if(planned) return;
+        const anchor=anchorFor(which);
+        if(!anchor || !enabled(side)) return;
+        planned=proposeModule(anchor,side,plan.stages+1);
+        const pose=planned.placement?.rect;
+        if(!pose) return;
+        const {x,y,width,height,elevation}=pose;
+        Object.assign(pullOutline.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,
+          transform:`translateZ(${elevation+.3}px)`});
+        pullOutline.hidden=false;
+      } : undefined,
+      pull(side,keyboard,pullGesture){
       onCancelOpen?.();
-      const placement=openingFrom(currentAnchor(),side,panelsFor(cursor+1));
-      change(1,{focus:true,placement,keyboard,anchor:read()});
+      if(modules) change(1,{focus:true,keyboard,which,side,pullGesture});
+      else {
+        const placement=openingFrom(currentAnchor(),side,panelsFor(cursor+1));
+        change(1,{focus:true,placement,keyboard,anchor:read()});
+      }
     }});
   }
 
@@ -136,27 +247,50 @@ export function createWorldGrowth({
     element.className = 'table-paper world-growth-page';
     if (variant) element.dataset.a07=variant;
     if (model) element.dataset.a08='';
+    if (modules) element.setAttribute('data-module-grid','');
+    if (panel.format) element.dataset.paperFormat=panel.format;
     element.dataset.paperCard = articleId;
     element.dataset.growthStage = String(panel.stage);
     element.lang = locale;
     const surface = document.createElement('div');
     surface.className = 'table-paper-surface';
-    surface.append(contentFor(panel.spec));
-    const heading = surface.querySelector('h3');
-    heading.id = `growth-${articleId}-${panel.id}`;
-    element.setAttribute('aria-labelledby', heading.id);
+    surface.append(modules ? moduleContent(panel.blocks,panel.flow) : contentFor(panel.spec));
+    const headings=[...surface.querySelectorAll('h3')];
+    const heading=headings[0];
+    headings.forEach((title,index)=>{title.id=`growth-${articleId}-${panel.id}${index ? `-${index+1}` : ''}`;});
+    element.setAttribute('aria-labelledby',headings.map(title=>title.id).join(' '));
     heading.tabIndex = -1;
     element.append(surface);
     layer.insertBefore(element, forward.element);
     const entry = { panel, element, heading, surface, progress: 0 };
     element.classList.toggle('has-webgl-paper', graphics);
-    if(initial) Object.assign(entry,{position:initial.rect,parent:initial.parent,side:initial.side});
+    if(initial) Object.assign(entry,{position:initial.rect,parent:initial.branchParent ?? initial.parent,side:initial.side,
+      reserves:initial.reserves??[],reserveOrigin:initial.reserveOrigin});
     entries.set(panel.id, entry);
+    if (modules) {
+      const marker=entry.fold=makeMarker('previous');
+      marker.element.classList.add('module-fold-tab');
+      marker.element.dataset.moduleFold=panel.id;
+      marker.element.setAttribute('aria-label',`${foldLabels[locale] ?? foldLabels.ru}. ${panel.blocks.map(block=>block.title).join(' · ')}`);
+      marker.stamp.textContent='‹';
+      marker.element.hidden=true;
+      element.append(marker.element);
+      marker.element.addEventListener('nomad-paper-pull',()=>foldModules(panel.id));
+      marker.element.addEventListener('click',event=>{
+        if (!event.detail) foldModules(panel.id,{keyboard:true});
+      });
+    }
     if (model) {
       const read=()=>worldBounds(panel);
       entry.rail=rail(element,read,panel.id);
       const dock=initial?.docked===false ? undefined : {parent:initial?.parent ?? 'root',side:initial?.side ?? panel.direction};
-      entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,onGrip:onCancelOpen??(()=>{}),
+      entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,
+        grid:modules ? moduleUnit : layoutVersion===leafGrid ? model.gridStep : undefined,onGrip:onCancelOpen??(()=>{}),
+        findJoin:modules ? (rect,anchors)=>nearestModuleJoin(rect,anchors,moduleStock.find(format=>format.id===panel.format),(pose,parent)=>{
+          if(card && overlaps(pose,card)) return;
+          const resting=a08.place(pose,`growth/${articleId}/${panel.id}`,parent);
+          if(!resting.blocked && resting.docked) return resting.rect;
+        }) : undefined,
         update:(rect,dynamic)=>{entry.position=rect;entry.dynamic=dynamic;refresh();},
         anchors:()=>{
           const nodes=[{id:'root',rect:root},...[...entries.values()].filter(other=>other!==entry && !other.dynamic)
@@ -175,7 +309,20 @@ export function createWorldGrowth({
     const hidden = !rootReady || !controlsReady || animating;
     forward.element.hidden = Boolean(model) || hidden || !next;
     back.element.hidden = hidden || !current;
-    if(model){
+    if(modules){
+      back.element.hidden=true;
+      if(stowingModules) return;
+      const rows=activeRows();
+      const show=!hidden && hasNext();
+      rootRail?.showSides(show ? freeSides('root',rows) : []);
+      for(const entry of entries.values()) {
+        const settled=!hidden && !entry.dynamic && entry.progress>=.999;
+        entry.rail.showSides(show && settled ? freeSides(entry.panel.id,rows) : []);
+        entry.fold.element.hidden=!settled;
+        if(settled) placeModuleFold(entry,rows);
+      }
+      return;
+    } else if(model){
       const selected=current?.id;
       rootRail?.hide(hidden || !next || Boolean(selected));
       for(const entry of entries.values()) entry.rail?.hide(hidden || !next || entry.dynamic || selected!==entry.panel.id);
@@ -215,6 +362,38 @@ export function createWorldGrowth({
     }
   }
 
+  function outerSide(rect) {
+    const x=(2*(rect.x-root.x)+rect.width-root.width)/(rect.width+root.width);
+    const y=(2*(rect.y-root.y)+rect.height-root.height)/(rect.height+root.height);
+    return model.sides.map(side=>{
+      const {dx,dy}=model.edges[side];
+      return {side,score:x*dx+y*dy};
+    }).sort((a,b)=>b.score-a.score).map(({side})=>side);
+  }
+
+  function placeModuleFold(entry,rows) {
+    const rect=worldBounds(entry.panel);
+    const options=outerSide(rect).flatMap(side=>{
+      const {dx,dy}=model.edges[side];
+      const span=dx ? rect.height : rect.width;
+      const margin=Math.min(35,span*.12);
+      const corners=side==='left' ? [margin,span-margin] : [span-margin,margin];
+      return corners.map(corner=>({side,x:dx ? (dx>0 ? rect.width : 0) : corner,
+        y:dy ? (dy>0 ? rect.height : 0) : corner,dx,dy,tangent:Math.min(72,span*.3)}));
+    });
+    const slot=options.find(({x,y,dx,dy})=>!rows.some(row=>{
+      if(row.id===entry.panel.id) return false;
+      const point={x:rect.x+x+14*dx,y:rect.y+y+14*dy};
+      const box=row.rect;
+      return point.x>box.x && point.x<box.x+box.width && point.y>box.y && point.y<box.y+box.height;
+    })) ?? options[0];
+    const {element}=entry.fold;
+    entry.element.dataset.moduleReturnSide=slot.side;
+    element.dataset.growthSide=slot.side;
+    Object.assign(element.style,{left:`${slot.x}px`,top:`${slot.y}px`});
+    element.style.setProperty('--fold-tangent',`${slot.tangent}px`);
+  }
+
   function placeMarker({element,stamp}, side, x, y, glyph, label) {
     element.dataset.growthSide = side;
     Object.assign(element.style, {left:`${x}px`, top:`${y}px`});
@@ -232,15 +411,17 @@ export function createWorldGrowth({
     element.style.setProperty('--paper-elevation', `${elevation}px`);
     element.style.setProperty('--paper-progress', String(progress));
     const moving = panel.stage === movingStage;
+    const compact = entry.foldSide ? entry.foldSide==='top' || entry.foldSide==='down' : panel.direction==='down';
     if(model) element.dataset.a08Dock=entry.loose?.dock?.side??'';
+    if(modules) element.toggleAttribute('data-module-folding',entry===closingEntry);
     element.dataset.unfolding = String(moving || progress < .999);
     element.dataset.growthDirection = panel.direction;
-    element.classList.toggle('table-paper--compact', panel.direction === 'down');
+    element.classList.toggle('table-paper--compact',compact);
     element.hidden = !rootReady;
-    element.inert = moving || progress < .999;
-    entry.loose?.paint({x,y,width,height,elevation},rootReady && !moving && progress>=.999);
+    element.inert = closingModules || moving || progress < .999;
+    entry.loose?.paint({x,y,width,height,elevation},rootReady && !closingModules && !moving && progress>=.999);
     const sheetBounds = { x, y, width, height };
-    return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact:panel.direction === 'down',
+    return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact,
       growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
       beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint() {}};
   }
@@ -256,14 +437,184 @@ export function createWorldGrowth({
     onFocus?.(entry ? worldBounds(entry.panel) : root);
   }
 
-  function change(delta, { focus = false, animate = true, keyboard = false, persist = true, confirmed = false, placement, anchor, restored = false } = {}) {
+  function openModule({focus=false,animate=true,keyboard=false,persist=true,which,side,pullGesture,savedModule}) {
+    if(!savedModule && !hasNext()) return false;
+    const parent=anchorFor(which) || currentAnchor();
+    const edge=side ?? freeSides(parent.id)[0];
+    if(!savedModule && !edge) return false;
+    if(!savedModule && !freeSides(parent.id).includes(edge)) return false;
+    const proposal=savedModule ?? proposeModule(parent,edge,plan.stages+1);
+    if(proposal.blocked) {
+      if(persist) a08.blocked([proposal.blocked]);
+      return false;
+    }
+    const {page,placement}=proposal;
+    plan.panels.push(page);
+    cursor=plan.stages=plan.panels.at(-1).stage;
+    const entry=mount(page,placement);
+    entry.progress=1;
+    function finish() {
+      frame=0;
+      entry.offset=undefined;
+      openingEntry=undefined;
+      movingStage=undefined;
+      animating=false;
+      refresh();
+      if(persist) onCursor?.(cursorSource());
+      if(focus) onFocus?.(frameForStage(page.stage));
+      if(keyboard) {
+        if(hasNext()) entry.rail.focus(freeSides(page.id)[0]);
+        else entry.fold.element.focus({preventScroll:true});
+      }
+    }
+    if(!animate || motion.matches) finish();
+    else {
+      openingEntry=entry;
+      movingStage=page.stage;
+      animating=true;
+      const {dx,dy}=model.edges[placement.side];
+      const distance=Math.min(92,Math.max(56,pullGesture?.worldTravel ?? 0));
+      const start=performance.now();
+      function slide(now) {
+        const t=Math.min(1,(now-start)/290);
+        if(t===1 || motion.matches) {finish();return;}
+        const travel=-distance*(1-t)**3;
+        entry.offset={x:travel*dx,y:travel*dy};
+        refresh();
+        frame=requestAnimationFrame(slide);
+      }
+      slide(start);
+    }
+    return true;
+  }
+
+  function foldModules(id,{keyboard=false,animate=true,persist=true,complete}={}) {
+    const selected=entries.get(id);
+    if(disposed || animating || (id && (!rootReady || !controlsReady || !selected || selected.dynamic))) return false;
+    const branch=[...entries.values()].map(entry=>{
+      const ancestors=new Set();
+      for(let parent=entry.parent; entries.has(parent) && !ancestors.has(parent);parent=entries.get(parent).parent) {
+        ancestors.add(parent);
+      }
+      const rect=worldBounds(entry.panel);
+      const distance=Math.hypot(rect.x+rect.width/2-root.x-root.width/2,rect.y+rect.height/2-root.y-root.height/2);
+      return {entry,ancestors,distance};
+    }).filter(({entry,ancestors})=>!id || entry===selected || ancestors.has(id))
+      .sort((a,b)=>b.ancestors.size-a.ancestors.size || b.distance-a.distance || b.entry.panel.stage-a.entry.panel.stage);
+    if(!branch.length) return false;
+    const focusParent=selected?.parent;
+    let index=0;
+    closingModules=true;
+    animating=true;
+    const stowSheets=[rootElement,...[...entries.values()].map(entry=>entry.element)];
+    const stowDuration=animate && !motion.matches ? stowTime : 0;
+    stowingModules=stowDuration>0;
+    if(stowingModules) for(const sheet of stowSheets) sheet.dataset.moduleStowing='';
+    onCancelOpen?.();
+    rootRail.cancelPull();
+    for(const entry of entries.values()) entry.rail.cancelPull();
+    pullOutline.hidden=true;
+    for(const {entry} of branch) entry.loose.freeze();
+    const duration=Math.max(95,Math.min(205,1320/branch.length));
+    function remove(entry) {
+      entry.rail.dispose();
+      entry.loose.dispose();
+      entry.element.remove();
+      entries.delete(entry.panel.id);
+      for(const remaining of entries.values()) remaining.loose.detachFrom(entry.panel.id);
+    }
+    function finish() {
+      frame=0;
+      closingEntry=undefined;
+      movingStage=undefined;
+      closingModules=false;
+      animating=false;
+      plan.panels=plan.panels.filter(panel=>entries.has(panel.id));
+      cursor=plan.stages=plan.panels.at(-1)?.stage ?? 0;
+      refresh();
+      if(persist) onCursor?.(cursorSource());
+      if(keyboard) {
+        const parent=entries.get(focusParent);
+        const button=parent?.fold.element ?? rootElement.querySelector('[data-paper-close]');
+        button?.focus({preventScroll:true});
+      }
+      if(afterBranch) {
+        const done=afterBranch;
+        afterBranch=undefined;
+        if(!foldAll(done)) done();
+      }
+      complete?.();
+    }
+    const start=performance.now();
+    function step(now) {
+      const elapsed=!animate || motion.matches ? Infinity : now-start-stowDuration;
+      if(elapsed<0) {
+        frame=requestAnimationFrame(step);
+        return;
+      }
+      if(stowingModules) {
+        stowingModules=false;
+        for(const sheet of stowSheets) delete sheet.dataset.moduleStowing;
+        positionMarker();
+      }
+      while(index<branch.length && elapsed >= (index+1)*duration) remove(branch[index++].entry);
+      if(index===branch.length) {finish();return;}
+      const entry=branch[index].entry;
+      if(closingEntry!==entry) {
+        closingEntry=entry;
+        movingStage=entry.panel.stage;
+        entry.foldSide=outerSide(worldBounds(entry.panel))[0];
+      }
+      const t=(elapsed-index*duration)/duration;
+      const folded=t*t;
+      entry.progress=1-folded;
+      entry.offset={x:entry.foldSide==='left' ? entry.panel.width*folded : 0,
+        y:entry.foldSide==='top' ? entry.panel.height*folded : 0};
+      refresh();
+      frame=requestAnimationFrame(step);
+    }
+    refresh();
+    step(start);
+    return true;
+  }
+
+  function foldAll(complete) {
+    if(!modules || disposed || !entries.size) return false;
+    if(closingModules) {afterBranch=complete;return true;}
+    if(openingEntry) {
+      cancelAnimationFrame(frame);
+      openingEntry.offset=undefined;
+      openingEntry=undefined;
+      movingStage=undefined;
+      animating=false;
+    }
+    return foldModules(undefined,{persist:false,complete});
+  }
+
+  function change(delta, { focus = false, animate = true, keyboard = false, persist = true, confirmed = false, placement, anchor, restored = false, which, side, pullGesture, savedModule } = {}) {
     if (disposed || animating || !rootReady || !controlsReady) return false;
     const opening = delta > 0;
+    if(modules) return opening ? openModule({focus,animate,keyboard,persist,which,side,pullGesture,savedModule}) :
+      foldModules(which ?? currentAnchor().id,{keyboard,animate,persist});
     const target = cursor + delta;
-    if (target < 0 || target > plan.stages) return false;
+    if(target<0 || target>plan.stages) return false;
     const stage = panelsFor(opening ? target : cursor);
+    if (opening && model && !restored) {
+      const parent=currentAnchor();
+      placement ??= openingFrom(parent,stage[0].direction,stage);
+      const proposed = stage.map(panel=>{
+        const entry=placement.get(panel.id);
+        const result=a08.place(entry.rect,`growth/${articleId}/${panel.id}`,parent.rect);
+        return [panel.id,{...entry,...result}];
+      });
+      if (proposed.some(([,entry])=>entry.blocked)) {
+        if (persist) a08.blocked(proposed.map(([,entry])=>entry.rect));
+        return false;
+      }
+      placement=new Map(proposed);
+    }
     const rects = opening ? stage.map(panel=>placement?.get(panel.id)?.rect??worldBounds(panel)) : [];
-    if (opening && onRequestOpen && persist && !confirmed) {
+    if (opening && !model && onRequestOpen && persist && !confirmed) {
       const valid = () => {
         const rect=currentAnchor().rect;
         return !disposed && rootReady && controlsReady && !animating && cursor + 1 === target &&
@@ -274,7 +625,7 @@ export function createWorldGrowth({
       return true;
     }
     if (!opening) onCancelOpen?.();
-    if (opening && !restored && canPlace && !canPlace(rects)) {
+    if (opening && !model && !restored && canPlace && !canPlace(rects)) {
       onBlocked?.(blockedLabel);
       return false;
     }
@@ -296,9 +647,11 @@ export function createWorldGrowth({
       if (persist) onCursor?.(cursorSource());
       if (focus) onFocus?.(frameForStage(cursor));
       if (keyboard) {
-        if(model && cursor<plan.stages){
-          const nextRail=entries.get(currentAnchor().id)?.rail??rootRail;
-          nextRail?.focus(moving[0]?.side??'right');
+        if(model && hasNext()){
+          const active=currentAnchor();
+          const nextRail=entries.get(active.id)?.rail??rootRail;
+          const preferred=moving[0]?.side ?? 'right';
+          nextRail?.focus(preferred);
         } else {
           const control = opening ? (forward.element.hidden ? back : forward) : forward;
           control.element.focus({preventScroll:true});
@@ -308,11 +661,12 @@ export function createWorldGrowth({
     if(model && placement && animate && !motion.matches){
       const start=performance.now();
       const {dx,dy}=model.edges[moving[0].side];
-      for(const entry of moving){entry.progress=1;entry.offset={x:-28*dx,y:-28*dy};}
+      const distance=28;
+      for(const entry of moving){entry.progress=1;entry.offset={x:-distance*dx,y:-distance*dy};}
       refresh();
       function slide(now){
         const t=Math.min(1,(now-start)/155);
-        const travel=-28*(1-t)**2;
+        const travel=-distance*(1-t)**3;
         for(const entry of moving) entry.offset=t===1?undefined:{x:travel*dx,y:travel*dy};
         if(t===1) finish();
         else {refresh();frame=requestAnimationFrame(slide);}
@@ -355,10 +709,16 @@ export function createWorldGrowth({
   function frameForStage(at) {
     const bounds = at ? panelsFor(at).map(worldBounds) : [root];
     if (model) {
-      const rect=currentAnchor().rect;
+      const panel=modules && panelsFor(at).at(-1);
+      const rect=panel ? worldBounds(panel) : currentAnchor().rect;
       bounds.push({x:rect.x-45,y:rect.y-45,width:rect.width+90,height:rect.height+90});
     }
     if (at === 1 && frameOverview) bounds.push(root);
+    if(modules && at) {
+      const panel=panelsFor(at)[0];
+      const parent=anchorFor(entries.get(panel?.id)?.parent);
+      if(parent) bounds.push(parent.rect);
+    }
     for (const {element} of [forward,back]) {
       const edge = !element.hidden && markerBounds(element);
       if (edge) bounds.push(edge);
@@ -381,12 +741,39 @@ export function createWorldGrowth({
   return {
     next,
     previous,
+    foldAll,
     focusCurrent() {
       const entry = [...entries.values()].at(-1);
       if (rootReady && !animating && entry) focusEntry(entry);
     },
     restore(position) {
+      if(modules) {
+        if(![moduleLayout,'fibonacci-1'].includes(position?.layout) || position.locale!==locale || !Array.isArray(position.pages)) return false;
+        for(const info of position.pages) {
+          if(info?.closed===true) continue;
+          const page=modulePage(sections,locale,info,cursor+1,available());
+          if(!page) return false;
+          const row=position.sheets?.[page.id];
+          if(!row || ![row.x,row.y,row.elevation].every(Number.isFinite) || !model.sides.includes(row.side)
+              || Math.max(Math.abs(row.x-root.x),Math.abs(row.y-root.y))>20000 || row.elevation<0 || row.elevation>300) return false;
+          const placement={parent:anchorFor(row.parent)?.id ?? (Object.hasOwn(position.sheets,row.parent) ? row.parent : 'root'),
+            branchParent:row.branchParent ?? row.parent ?? 'root',side:row.side,docked:Boolean(row.docked),
+            rect:{...natural(page),x:row.x,y:row.y,elevation:row.elevation,beneath:row.beneath}};
+          const parent=anchorFor(placement.branchParent);
+          if(parent && Array.isArray(row.reserves) && row.reserveOrigin){
+            const finite=box=>box && ['x','y','width','height'].every(key=>Number.isFinite(box[key]));
+            placement.reserves=row.reserves.filter(slot=>finite(slot?.rect));
+            if(finite(row.reserveOrigin.parent) && finite(row.reserveOrigin.sheet)) placement.reserveOrigin=row.reserveOrigin;
+          }
+          if(!next({animate:false,persist:false,restored:true,savedModule:{page,placement}})) return false;
+        }
+        return true;
+      }
       const sourceId = typeof position === 'string' ? position : position?.sourceId;
+      if (!cursor && sourceId && model && (!position?.layout || position.layout==='legacy')) {
+        layoutVersion='legacy';
+        plan=preparePlan(layoutVersion);
+      }
       const steps = [...new Set(plan.panels.filter(panel => panel.sourceId === sourceId).map(panel => panel.stage))];
       const index = Number.isInteger(position?.part) ? Math.max(0, Math.min(position.part,steps.length-1)) : steps.length-1;
       const stage = steps[index];
@@ -394,7 +781,8 @@ export function createWorldGrowth({
       while (restored && cursor < stage) {
         const panels=panelsFor(cursor+1);
         const recorded=model && panels.map(panel=>position?.sheets?.[panel.id]);
-        const safe=recorded && recorded.every(row=>row && [row.x,row.y,row.elevation].every(Number.isFinite) &&
+        const safe=recorded && recorded.every((row,index)=>row && (layoutVersion==='legacy' || row.format===panels[index].format) &&
+          [row.x,row.y,row.elevation].every(Number.isFinite) &&
           Math.max(Math.abs(row.x-root.x),Math.abs(row.y-root.y))<20000 && row.elevation>=0 && row.elevation<300);
         const placement=safe ? new Map(panels.map((panel,index)=>{
           const {x,y,elevation,beneath,parent,side,docked}=recorded[index];
@@ -423,12 +811,20 @@ export function createWorldGrowth({
     get position() {
       const sourceId = this.cursor;
       const steps = [...new Set(plan.panels.filter(panel => panel.sourceId === sourceId).map(panel => panel.stage))];
-      const result={sourceId,part:steps.indexOf(cursor)};
+      const result={sourceId,part:steps.indexOf(cursor),layout:layoutVersion};
+      if(modules){
+        result.locale=locale;
+        result.pages=plan.panels.filter(panel=>panel.stage<=cursor)
+          .map(({ranges,flow,format})=>({ranges,flow,format}));
+      }
       if (model) result.sheets=Object.fromEntries([...entries.values()].filter(entry=>!entry.dynamic && entry.panel.stage<=cursor)
         .map(entry=>{
-          const {x,y,elevation,beneath}=worldBounds(entry.panel);
+          const {x,y,elevation,beneath}={...natural(entry.panel),...entry.position};
           const dock=entry.loose.dock;
-          return [entry.panel.id,{x,y,elevation,beneath,parent:dock?.parent ?? entry.parent,side:dock?.side ?? entry.side,docked:Boolean(dock)}];
+          return [entry.panel.id,{x,y,elevation,beneath,format:entry.panel.format,
+            parent:dock?.parent ?? entry.parent,side:dock?.side ?? entry.side,docked:Boolean(dock),
+            ...(modules && {branchParent:entry.parent}),
+            ...(entry.reserves?.length && {reserves:entry.reserves,reserveOrigin:entry.reserveOrigin})}];
         }));
       return result;
     },
@@ -451,7 +847,9 @@ export function createWorldGrowth({
       disposed = true;
       onCancelOpen?.();
       if (frame) cancelAnimationFrame(frame);
+      delete rootElement?.dataset.moduleStowing;
       rootRail?.dispose();
+      if (pullOutline) pullOutline.remove();
       forward.element.remove();
       back.element.remove();
       for (const entry of entries.values()) {entry.rail?.dispose();entry.loose?.dispose();entry.element.remove();}
