@@ -45,7 +45,7 @@ function makeMeasure(layer, locale) {
 
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
-  layer, articleId, sectionSet, root, card, occupied = [], canPlace, onLayout, onFocus, onBlocked, onCursor,
+  layer, articleId, sectionSet, root, card, occupied = [], canPlace, onLayout, onFocus, onBlocked, onCursor, onRequestOpen, onCancelOpen,
   frameOverview = false,
   motion = matchMedia('(prefers-reduced-motion: reduce)'),
 }) {
@@ -190,13 +190,21 @@ export function createWorldGrowth({
     onFocus?.(entry ? worldBounds(entry.panel) : root);
   }
 
-  function change(delta, { focus = false, animate = true, keyboard = false, persist = true } = {}) {
+  function change(delta, { focus = false, animate = true, keyboard = false, persist = true, confirmed = false } = {}) {
     if (disposed || animating || !rootReady || !controlsReady) return false;
     const opening = delta > 0;
     const target = cursor + delta;
     if (target < 0 || target > plan.stages) return false;
     const stage = panelsFor(opening ? target : cursor);
-    if (opening && canPlace && !canPlace(stage.map(worldBounds))) {
+    const rects = opening ? stage.map(worldBounds) : [];
+    if (opening && onRequestOpen && persist && !confirmed) {
+      const valid = () => !disposed && rootReady && controlsReady && !animating && cursor + 1 === target;
+      onRequestOpen({rects,valid,clear:() => !canPlace || canPlace(rects),
+        open:() => { if (valid()) change(delta,{focus,animate,keyboard,persist,confirmed:true}); }});
+      return true;
+    }
+    if (!opening) onCancelOpen?.();
+    if (opening && canPlace && !canPlace(rects)) {
       onBlocked?.(blockedLabel);
       return false;
     }
@@ -295,6 +303,7 @@ export function createWorldGrowth({
     get firstEdgeBounds() {
       return markerBounds(forward.element);
     },
+    get animating() { return animating; },
     get cursor() { return cursorSource(); },
     get position() {
       const sourceId = this.cursor;
@@ -318,6 +327,7 @@ export function createWorldGrowth({
     dispose() {
       if (disposed) return;
       disposed = true;
+      onCancelOpen?.();
       if (frame) cancelAnimationFrame(frame);
       forward.element.remove();
       back.element.remove();

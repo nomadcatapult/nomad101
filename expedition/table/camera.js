@@ -193,11 +193,12 @@
       return true;
     }
 
-    function fly(next, duration = 620, zoomDip = true, observer) {
+    function fly(next, duration = 620, zoomDip = true, observer, onSettled) {
       stop();
       if (reducedMotion.matches || !duration) {
         observer?.(1,1,false);
         set(next);
+        onSettled?.();
         return;
       }
       flightObserver = observer;
@@ -210,7 +211,14 @@
       function tick(time) {
         const progress = Math.min(1, (time - started) / duration);
         const ease = smooth(progress);
-        if (progress === 1) flightObserver = undefined;
+        if (progress === 1) {
+          flight = 0;
+          flightObserver = undefined;
+          observer?.(1,1,false);
+          set(next);
+          onSettled?.();
+          return;
+        }
         observer?.(progress,ease,false);
         const dip = longFlight && zoomDip ? Math.sin(Math.PI * progress) * .16 : 0;
         const zoom = limitZoom((start.zoom + (next.zoom - start.zoom) * ease) * (1 - dip));
@@ -221,8 +229,7 @@
             manualPitch: start.manualPitch + (next.manualPitch - start.manualPitch) * ease,
             roll: start.roll + (next.roll - start.roll) * ease,
           }));
-        if (progress < 1) flight = requestAnimationFrame(tick);
-        else flight = 0;
+        flight = requestAnimationFrame(tick);
       }
       flight = requestAnimationFrame(tick);
     }

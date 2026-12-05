@@ -379,7 +379,7 @@
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
-    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor,
+    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
@@ -523,7 +523,8 @@
           frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
           card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
-          onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor});
+          onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,
+          onRequestOpen:onGrowthRequest,onCancelOpen:onGrowthCancel});
         growth?.setRootReady(progress >= .999);
         growth?.setWebGL(paper.classList.contains('has-webgl-paper'));
         if (position && progress >= .999) growth?.restore(position);

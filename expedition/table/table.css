@@ -224,3 +224,45 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .sheet-language-fallback { margin: 0 4px; flex: 1; font: 600 13px/1.15 system-ui, sans-serif; }
+
+
+.unfold-wait-outline {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed #725031;
+  outline: 1px solid #fff4d077;
+  pointer-events: none;
+}
+.unfold-wait-label {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  top: 0;
+  display: grid;
+  gap: 3px;
+  width: min(222px, calc(100vw - 20px));
+  color: #2d2014;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 650;
+  text-align: center;
+  text-shadow: 0 0 2px #fff4d0, 0 0 5px #fff4d0, 0 0 8px #fff4d0;
+  pointer-events: none;
+}
+.unfold-wait-label[hidden] { display: none; }
+.unfold-wait-label button {
+  justify-self: center;
+  min-height: 44px;
+  min-width: 54px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-shadow: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  pointer-events: auto;
+}

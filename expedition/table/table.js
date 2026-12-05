@@ -68,6 +68,7 @@
   const periodicId = 'periodic-station';
   const periodicCenter = window.NomadTableStationPose.center(periodicRect);
   const periodicFrame = {x:1384,y:periodicRect.y-60,width:1996,height:1040};
+  let periodic;
   let periodicDisplayPose = periodicPose.pose;
   const periodicSurface = () => periodicPose.support(periodicRect,periodicDisplayPose);
   const periodicBounds = () => periodicPose.bounds(periodicRect,periodicDisplayPose);
@@ -268,12 +269,17 @@
   let plantMode;
   let plantPreview = null;
   const camera = window.NomadTableCamera.create(world, ground, viewport, motion, showZoom);
-  const sceneFoldHandles = window.NomadSceneFoldHandles.create({world,camera,motion,
+  const sceneFoldHandles = window.NomadSceneFoldHandles.create({world,camera,motion,ids:['map','book','periodic'],
     onClose(id) {
+      if (id === 'periodic') return togglePeriodicFold(!periodic.folded);
       if (id === 'map' && !mapPacked) toggleMapFold();
       if (id === 'book' && collectionBook.open && !collectionBook.snapshot.animating) toggleCollectionBook();
     },
     onFeedback(id,state) {
+      if (id === 'periodic') {
+        periodic?.setCrystalProgress(state.progress);
+        return;
+      }
       if (id === 'book') viewport.toggleAttribute('data-book-strap-highlight',state.highlighted);
       tableRenderer?.setSceneGrip(id,state);
       syncSceneFoldHandles();
@@ -290,7 +296,7 @@
     adapter: {
       objects:() => [
         ...(tableRenderer ? visiblePlantings : []),
-        periodicObject(),
+        ...(periodic?.folded ? [] : [periodicObject()]),
         ...(canSelectBook() ? [bookObject()] : []),
         ...(tableRenderer && mapPacked && !mapChanging ? [mapObject()] : []),
         ...(woodPose ? [woodObject()] : []),
@@ -323,7 +329,7 @@
         if (bookAt(screen)) return bookObject();
         const plant = tableRenderer?.pickPlant(screen);
         if (plant && visiblePlantings.some(item=>item.id===plant.id)) return plant;
-        if (periodicPose.hit(screen,camera,periodicRect,periodicDisplayPose)) return periodicObject();
+        if (!periodic?.folded && periodicPose.hit(screen,camera,periodicRect,periodicDisplayPose)) return periodicObject();
         if (tableRenderer && mapPacked && !mapChanging &&
           mapPose.hit(camera.toWorld(screen,mapFoot().elevation),mapFoot(),getMapPose())) return mapObject();
         if (woodPose?.hit(screen,camera,woodBase,woodDisplayPose)) return woodObject();
@@ -412,13 +418,14 @@
     map:['Потяни уголок внутрь, чтобы сложить карту','Pull the corner inward to fold the map','Tarik sudut ke dalam untuk melipat peta','Tira de la esquina hacia dentro para plegar el mapa'],
     book:['Потяни язычок к середине, чтобы закрыть журнал','Pull the tab inward to close the journal','Tarik tab ke tengah untuk menutup jurnal','Tira de la pestaña hacia el centro para cerrar el diario'],
   };
-  const periodicSupport = () => ({ ...contactSurface(periodicSurface(), 'periodic'), walkable:true });
+  const periodicSupport = () => ({ ...contactSurface(periodicContactSurface(), 'periodic'), walkable:true });
   let activeSpecimen;
   let broughtSpecimen;
   const elementSpecimens = window.NomadElementSpecimens.catalog(t);
-  const periodic = window.NomadPeriodicBoard.create({world, rect:periodicSurface(), t,
+  periodic = window.NomadPeriodicBoard.create({world, rect:periodicSurface(), t,
     language:() => locale.current().primary, specimens:elementSpecimens,
-    canBring:canBringPeriodicCard, onBring:bringPeriodicCard});
+    canBring:canBringPeriodicCard, onBring:bringPeriodicCard,
+    onCrystal:pose => tableRenderer?.setPeriodicCrystal(pose)});
   light.applyPaperDirection(periodic.element, periodicSurface().angle);
   let periodicVisible = false;
   periodic.element.inert = true;
@@ -464,12 +471,31 @@
     locate:id => goToCard(id, undefined, {keepBook:true}),
     paint(snapshot) {
       tableRenderer?.setCollectionBook(snapshot);
-      if (snapshot.open !== lastBookProgress) queueMicrotask(syncSceneFoldHandles);
+      if (snapshot.open !== lastBookProgress) queueMicrotask(() => {
+        syncSceneFoldHandles();
+        openings.reconsider();
+      });
       if (snapshot.open === lastBookProgress) return;
       lastBookProgress = snapshot.open;
       if (throwFlight || cards.some(card => touchesBookMotion(card))) drawCards();
     },
   });
+  const openings = window.NomadTableDeferredUnfold.create({
+    world, viewport, camera, language:() => locale.current().primary,
+    cards:() => [...nodes.values()].map(node => node.getBoundingClientRect()),
+    visibleFrame:articleFrame,
+    busy:openingSceneBusy,
+  });
+  function openingSceneBusy() {
+    return Boolean(gesture || pointers.size || objectTools.editing || catalog.open || plantMode ||
+      mapChanging || mapTravel || bookSlide || bookBatch || bookInsertion || collectionBook.snapshot.animating ||
+      throwFlight || paperFrames.size || cards.some(card => card.landing || card.bookPull) ||
+      visiblePapers().some(panel => panel.growth?.animating));
+  }
+  const sameAnchor = (a,b) => a.x === b.x && a.y === b.y && a.yaw === b.yaw;
+  const worldOverlap = (a,b) => window.NomadTableContact.overlaps(contactSurface(a),contactSurface(b));
+  const bookWorldFootprint = () => bookPose.support(collectionBook.open ? bookMotionFootprint : bookCover,bookDisplayPose);
+
   const bookActions = window.NomadCollectionActions.mount({
     dock:toolbox, run:startBookBatch, cancel:cancelBookBatch, t,
   });
@@ -631,6 +657,9 @@
     if (!tableRenderer && map.wantsTiles) map.tiles.update(mapFootprint());
     updateMapTools();
     objectTools.paint(!plantMode && !catalog.open);
+    syncPeriodicGrip();
+    openings.paint();
+    openings.reconsider();
     if (selected) updateOcclusionOutline();
     salt?.place();
     if (autoPlants.length) syncPlanting();
@@ -1128,7 +1157,7 @@
   }
 
   function tableSurfaces(sheets) {
-    return [...(woodRect ? [woodRect] : []), packageLabel, mapSurface(), periodicSurface(), ...bookSupports(), ...sheets];
+    return [...(woodRect ? [woodRect] : []), packageLabel, mapSurface(), periodicContactSurface(), ...bookSupports(), ...sheets];
   }
 
   function settleStack(entries, terrain) {
@@ -1470,6 +1499,8 @@
     syncPlanting();
     scheduleArtwork();
     scheduleFlatPrints();
+    openings.paint();
+    openings.reconsider();
   }
 
   function paperFor(id) {
@@ -1552,7 +1583,6 @@
       paintMapTravel(travel.card);
       drawCards();
       updateDock();
-    navigation.persist();
       return;
     }
     const {from,to} = travel;
@@ -1975,10 +2005,38 @@
     }
   }
 
-  function openCollectionBook(slot, cleared = false) {
-    if (!collectionBook.open) objectTools.clear();
-    if (!collectionBook.open && !cleared && moveCardsClearOfBook(() => openCollectionBook(slot, true))) return;
+  let bookOpenPath;
+  function bookOpenClear() {
+    const anchor = bookDisplayPose;
+    if (bookOpenPath?.anchor !== anchor) {
+      const rects = [0,.16,.24,.34,.44,.54,.64,.74,.84,.94,1].flatMap(progress =>
+        bookLayout.supportSurfaces(bookOrigin,progress)
+          .filter(rect => progress === 1 || /^(front|strap|binding)-/.test(rect.id))
+          .map(rect => bookPose.support(rect,anchor)));
+      bookOpenPath = {anchor,rects,shapes:rects.map(rect => contactSurface(rect))};
+    }
+    const cardsNearBook = cards.filter(card => !card.bookPull && touchesBookMotion(card));
+    if (cardsNearBook.some(card => bookOpenPath.shapes.some(shape => window.NomadTableContact.overlaps(card,shape)))) return false;
+    return [mapSurface(),periodicContactSurface(),woodRect,...paperFootprints()].filter(Boolean)
+      .every(rect => bookOpenPath.rects.every(footprint => !worldOverlap(footprint,rect)));
+  }
+
+  function requestBookOpen(open) {
+    const anchor = bookDisplayPose;
+    openings.request({id:bookStationId,rects:[bookPose.support(bookLayout.openBounds(bookOrigin),anchor)],
+      valid:() => !collectionBook.open && sameAnchor(anchor,bookDisplayPose),
+      clear:bookOpenClear,open});
+  }
+
+  let openingBookFromDock = false;
+  function openCollectionBook(slot, queue = true) {
+    if (collectionBook.open || openingBookFromDock || (!queue && bookOpenClear())) showCollectionBook(slot);
+    else if (queue) requestBookOpen(() => showCollectionBook(slot));
+  }
+
+  function showCollectionBook(slot) {
     if (!collectionBook.open) {
+      objectTools.clear();
       if (gesturePaper && !gestureHelp.hidden) {
         gestureHelpButton.setAttribute('aria-expanded', 'false');
         hideZoomForHelp = false;
@@ -2047,7 +2105,11 @@
   }
 
   function toggleCollectionBook() {
-    if (!collectionBook.open) navigation.go({view:'book'});
+    if (!collectionBook.open) requestBookOpen(() => {
+      openingBookFromDock = true;
+      try { navigation.go({view:'book'}); }
+      finally { openingBookFromDock = false; }
+    });
     else {
       camera.stop();
       if (!navigation.closeBook()) closeCollectionBook();
@@ -2559,15 +2621,32 @@
         bounds.y + bounds.height <= rect.y || rect.y + rect.height <= bounds.y);
   }
 
-  async function toggleMapFold() {
+  function mapUnfoldClear() {
+    return [mapSurface(true),mapSurface(false)].every(footprint =>
+      !cards.some(card => !card.bookPull && window.NomadTableContact.overlaps(card,contactSurface(footprint))) &&
+      [periodicContactSurface(),bookWorldFootprint(),woodRect,...paperFootprints()].filter(Boolean)
+        .every(rect => !worldOverlap(footprint,rect)));
+  }
+
+  function requestMapUnfold() {
+    const anchor = getMapPose();
+    const renderer = tableRenderer;
+    openings.request({id:mapId,rects:[mapSurface(false,anchor)],
+      valid:() => mapPacked && tableRenderer === renderer && sameAnchor(anchor,getMapPose()),
+      clear:mapUnfoldClear,open:() => toggleMapFold(true,anchor)});
+  }
+
+  async function toggleMapFold(confirmed = false, anchor) {
     if (!tableRenderer || mapChanging || objectTools.editing) return;
     const renderer = tableRenderer;
     renderer.setMapCordFeedback(false);
-    if (!mapClear(mapPacked) || (mapPacked && !mapClear(false))) { notice(mapText('blocked')); return; }
+    if (mapPacked && !confirmed) { requestMapUnfold(); return; }
+    if (!mapPacked && !mapClear(false)) { notice(mapText('blocked')); return; }
     const next = !mapPacked;
     try {
       await renderer.prepareMapFold();
-      if (tableRenderer !== renderer || mapChanging) return;
+      if (tableRenderer !== renderer || mapChanging || (anchor && !sameAnchor(anchor,getMapPose()))) return;
+      if (anchor && (openingSceneBusy() || !mapUnfoldClear())) { requestMapUnfold(); return; }
       mapChanging = true;
       objectTools.paint(!plantMode && !catalog.open);
       paintMapPose();
@@ -2619,12 +2698,25 @@
       if (grip) tab = {point:grip,z:grip.z,direction:bookPose.offset({x:-1,y:0},bookDisplayPose),label:label('book')};
     }
     sceneFoldHandles.set('book',tab);
+    syncPeriodicGrip();
+  }
+
+  function syncPeriodicGrip() {
+    let grip;
+    if (periodic && camera.optics && ['periodic','free'].includes(view) && !objectTools.editing && !catalog.open && !plantMode
+      && ['webgl','flat'].includes(document.documentElement.dataset.tableStartup)) {
+      const pose = periodic.grip();
+      const screen = camera.toScreen(pose.point,pose.z);
+      if (screen.x >= 0 && screen.x <= viewport.clientWidth && screen.y >= 35 && screen.y <= viewport.clientHeight - 45) grip = pose;
+    }
+    sceneFoldHandles.set('periodic',grip);
   }
 
   function updateDock() {
     updateMapTools();
     const objectPreview = objectTools.preview;
     objectTools.paint(!plantMode && !catalog.open);
+    syncPeriodicGrip();
     if (objectPreview && !objectTools.preview) {
       if (syncObjectPoses()) drawCards();
       else syncPlanting();
@@ -2655,6 +2747,19 @@
     $('[data-salt-open]').hidden = article.id !== salt?.id;
   }
 
+  let stationFlight;
+
+  function stationCameraPose(destination, berth) {
+    let station = destination === 'map' ? mapStation() : periodicStation();
+    if (berth) {
+      const {x,y} = berth;
+      const left = Math.min(station.x,x-182), top = Math.min(station.y,y-182);
+      station = {x:left,y:top,width:Math.max(station.x+station.width,x+182)-left,
+        height:Math.max(station.y+station.height,y+182)-top};
+    }
+    return camera.fit(station, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0});
+  }
+
   function flight(destination, duration, travel) {
     finishPlanting();
     closeCollectionBook(false);
@@ -2667,17 +2772,23 @@
     if (destination === 'map' || destination === 'periodic') {
       hideZoomForMap = compact();
       syncZoomPanel();
-      let station = destination === 'map' ? mapStation() : periodicStation();
-      if (travel) {
-        const {x,y} = travel.to;
-        const left = Math.min(station.x,x-182), top = Math.min(station.y,y-182);
-        station = {x:left,y:top,width:Math.max(station.x+station.width,x+182)-left,
-          height:Math.max(station.y+station.height,y+182)-top};
-      }
       if (travel?.clearance > 320) frameMapTravel(travel,1,1);
-      camera.fly(camera.fit(station, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0}), duration,true,
-        travel && ((progress,ease) => frameMapTravel(travel,progress,ease)));
-      if (destination === 'periodic' && duration !== 0) periodic.focus();
+      camera.stop();
+      const berth = travel?.to;
+      const target = stationCameraPose(destination,berth);
+      const trip = stationFlight = {destination,berth,target};
+      camera.fly(target, duration,true,(progress,ease,cancelled) => {
+        if (travel) frameMapTravel(travel,progress,ease);
+        if (cancelled && stationFlight === trip) stationFlight = undefined;
+      },() => {
+        if (stationFlight !== trip) return;
+        stationFlight = undefined;
+        navigation.persist();
+      });
+      if (destination === 'periodic' && duration !== 0) {
+        if (periodic.folded) sceneFoldHandles.focus('periodic');
+        else periodic.focus();
+      }
     } else aim(contactsDemo ? contactDesk : compact() ? phoneDesk : originalDesk, compact() ? .88 : 1.15, duration);
   }
 
@@ -2696,6 +2807,42 @@
       surfaces:[periodicRect], pose, cards:cards.filter(card => !card.bookPull),
       obstacles:[mapSurface(),woodRect,collectionBook.snapshot.bounds,...paperFootprints(),...plants].filter(Boolean),
     });
+  }
+
+  function periodicContactSurface() {
+    const sheet = periodicSurface();
+    if (!periodic?.folded) return sheet;
+    const {x,y,width,height,depth} = periodic.stackRect;
+    const centre = window.NomadTableStationPose.pointOnRect(sheet,{x:x+width/2,y:y+height/2});
+    return {...sheet, x:centre.x-width/2, y:centre.y-height/2, width, height, elevation:sheet.elevation+depth};
+  }
+
+  function togglePeriodicFold(folded) {
+    if (periodic.folded === folded || objectTools.editing) return false;
+    if (!folded) {
+      const anchor = periodicDisplayPose;
+      openings.request({id:periodicId,rects:[periodicSurface()],
+        valid:() => periodic.folded && sameAnchor(anchor,periodicDisplayPose),
+        clear:() => periodicClear(anchor),open:() => applyPeriodicFold(false)});
+      return false;
+    }
+    if (!periodicClear(periodicPose.pose)) {
+      const reason = {
+        ru:'Освободи место периодической таблицы.', en:'Clear the periodic table’s space.',
+        id:'Kosongkan area tabel periodik.', es:'Despeja el espacio de la tabla periódica.',
+      };
+      notice(reason[locale.current().primary] ?? reason.ru);
+      return false;
+    }
+    return applyPeriodicFold(folded);
+  }
+
+  function applyPeriodicFold(folded) {
+    objectTools.clear();
+    sceneFoldHandles.clearFeedback('periodic');
+    if (!periodic.setFolded(folded)) return false;
+    drawCards();
+    return true;
   }
 
   function syncPeriodic() {
@@ -2840,11 +2987,11 @@
     return card;
   }
 
-  function goToCard(id, duration = 460, {keepBook = false} = {}) {
+  function goToCard(id, duration = 460, {keepBook = false, queueBook = true} = {}) {
     const card = getCard(id);
     if (!card) {
       const location = placements.location(id);
-      if (location?.kind === 'pocket') openCollectionBook(location.slot);
+      if (location?.kind === 'pocket') openCollectionBook(location.slot,queueBook);
       return;
     }
     if (!keepBook) closeCollectionBook(false);
@@ -2862,12 +3009,12 @@
     savePositions();
   }
 
-  function openSalt(pin = false, duration = 460, focus = true) {
+  function openSalt(pin = false, duration = 460, focus = true, queueBook = true) {
     const card = salt && getCard(salt.id);
     if (!card) {
       const location = placements.location(salt?.id);
       if (location?.kind === 'pocket') {
-        openCollectionBook(location.slot);
+        openCollectionBook(location.slot,queueBook);
         notice(t('book.returnForScene'));
       }
       return;
@@ -3056,7 +3203,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=narrow-hinge1').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=deferred-unfold1').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -3109,6 +3256,8 @@
         camera.fly(camera.fit(bounds,articleFrame(),compact()?1.18:1.04),motion.matches?0:280);
       },
       onGrowthBlocked:notice,
+      onGrowthRequest:({rects,valid,clear,open}) => openings.request({id:`article:${article.id}`,rects,valid,clear,open}),
+      onGrowthCancel:() => openings.cancel(`article:${article.id}`),
       onGrowthCursor:() => navigation.persist(),
       elevationAt: rect => {
         const mapBounds = {...mapPose.bounds(mapFoot(),getMapPose()),elevation:mapSurface().elevation};
@@ -3134,12 +3283,16 @@
       },
       onShowMap: map.hasRange(article.id) ? id => navigation.go({view:'map',card:id}) : undefined,
       onShowPonds: () => navigation.go({scene:'sea-salt'}),
-      onShowPeriodic: () => navigation.go({view:'periodic'}),
+      onShowPeriodic: () => {
+        togglePeriodicFold(false);
+        navigation.go({view:'periodic'});
+      },
       onInsertChange: () => navigation.persist(),
       onLowerChange: () => navigation.persist(),
       onClose: () => closeStudyPaper(panel),
       onLayout: () => {
         syncPaper();
+        openings.reconsider();
         if (panel?.layout().foldout) animateBodies();
       },
       onFocus: paperFocus,
@@ -3220,7 +3373,8 @@
   }
 
   function captureScene() {
-    return {pose: {...(bookCamera?.pose || camera.pose)}, view:bookCamera?.view ?? view, flatView,
+    const flightTarget = stationFlight?.destination === view ? stationFlight.target : undefined;
+    return {pose: {...(bookCamera?.pose || flightTarget || camera.pose)}, view:bookCamera?.view ?? view, flatView,
       hideZoomForMap:bookCamera?.hideZoomForMap ?? hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id,
       bookPage:collectionBook.page, bookCategory:collectionBook.snapshot.navigation?.category, bookSelection:collectionBook.selectedSlot,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
@@ -3257,7 +3411,7 @@
       hideZoomForMap = Boolean(saved.hideZoomForMap);
       syncZoomPanel();
       setView(saved.view);
-      if (openingBook) openCollectionBook(bookSlot);
+      if (openingBook) openCollectionBook(bookSlot,!initial);
       if (initial && Array.isArray(saved.journals)) {
         const entries = saved.journals.filter(item => byId.has(item.id) && [item.origin?.x, item.origin?.y].every(Number.isFinite))
           .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null));
@@ -3282,8 +3436,8 @@
     }
     if (openingBook) {
       if (initial) flight('desk', 0);
-      openCollectionBook(bookSlot);
-    } else if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial);
+      openCollectionBook(bookSlot,!initial);
+    } else if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial,!initial);
     else if (route.view === 'periodic') flight('periodic', initial ? 0 : undefined);
     else if (route.view === 'map') {
       let travel;
@@ -3304,7 +3458,7 @@
       updateDock();
     } else if (byId.has(route.card)) {
       if (initial) flight('desk', 0);
-      goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined);
+      goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined,{queueBook:!initial});
       if (initial && selected?.id === route.card &&
         new URLSearchParams(location.search).get('article') === '1') requestPaper('article');
     } else if (initial && !contactsDemo && !route.view && !route.scene && !route.card) {
@@ -4020,7 +4174,7 @@
 
   viewport.addEventListener('pointerup', endPointer);
   viewport.addEventListener('click', event => {
-    if (!event.detail || event.target.closest('[data-object-handle], [data-scene-fold]')) return;
+    if (!event.detail || event.target.closest('[data-object-handle], [data-scene-fold], [data-unfold-wait] button')) return;
     if (handledPointer && performance.now()-handledPointer.time<450 &&
       Math.hypot(event.clientX-handledPointer.x,event.clientY-handledPointer.y)<14) return;
     objectTools.clearOutside(scenePoint(event));
@@ -4080,6 +4234,7 @@
     if (!route.panel) {
       if (catalog.open) {
         catalog.close();
+        openings.reconsider();
         if (document.activeElement === document.body) viewport.focus({preventScroll: true});
       }
       return;
@@ -4158,6 +4313,13 @@
       toggleGestureSheet(false);
       return;
     }
+    if (event.key === 'Escape' && gesture?.mode === 'scene-fold' && gesture.drag.handle.id === 'periodic') {
+      event.preventDefault();
+      sceneFoldHandles.end(gesture.drag,false);
+      gesture.mode = 'wait-release';
+      return;
+    }
+    if (event.key === 'Escape' && openings.escape()) { event.preventDefault(); return; }
     if (!event.altKey && !event.ctrlKey && !event.metaKey && objectTools.key(event)) return;
     if (event.key === 'Escape') {
       if (plantMode) {
@@ -4284,9 +4446,11 @@
     node.addEventListener('transitionend',refreshPlantingHUD);
   }
   new ResizeObserver(() => {
-    if (camera.resize() && ['map', 'periodic'].includes(view) && camera.pose.zoom < .23 && !camera.flying) {
-      camera.set(camera.fit(view === 'map' ? mapStation() : periodicStation(), mapOverviewFrame(), 1.3,
-        {side:0, manualPitch:0, roll:0}));
+    const interrupted = stationFlight?.destination === view ? stationFlight : undefined;
+    if (!camera.resize() || !['map', 'periodic'].includes(view)) return;
+    if (interrupted || camera.pose.zoom < .23) {
+      camera.set(stationCameraPose(view,interrupted?.berth));
+      if (interrupted) navigation.persist();
     }
   }).observe(viewport);
 
@@ -4335,7 +4499,7 @@
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=plant-scale4').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=plant-scale4-e06-crystal-station-flight1').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel,
@@ -4378,6 +4542,7 @@
       });
       if (!currentAttempt()) { renderer.destroy(); return; }
       tableRenderer = renderer;
+      periodic.paintCrystal();
       import('./auto-growth.js?v=auto-growth1').then(module => {
         if (tableRenderer !== renderer) return;
         autoPlantClearsUI = module.autoPlantClearsUI;

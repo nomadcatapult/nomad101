@@ -38,6 +38,17 @@
     inSalt: ['В составе NaCl', 'In NaCl', 'Dalam NaCl', 'En el NaCl'],
   };
   const locales = ['ru', 'en', 'id', 'es'];
+  const storageKey = 'nomad101.table.periodic-sheet.v1';
+  const gripLabels = {
+    close: ['Собрать таблицу. Потяни кристалл от водорода.', 'Stack the table. Pull the crystal away from hydrogen.',
+      'Tumpuk tabel. Tarik kristal menjauhi hidrogen.', 'Apilar la tabla. Tira del cristal en sentido opuesto al hidrógeno.'],
+    open: ['Развернуть таблицу. Потяни кристалл к водороду.', 'Unfold the table. Pull the crystal towards hydrogen.',
+      'Bentangkan tabel. Tarik kristal ke arah hidrogen.', 'Desplegar la tabla. Tira del cristal hacia el hidrógeno.'],
+  };
+  const edges = ['top', 'bottom', 'left', 'right'];
+  const stackDepth = 23;
+  const crystalRadius = 22;
+  const crystalApothem = crystalRadius * Math.sqrt(3) / 2;
   const featureKeys = new Map([[11, 'periodicSodium'], [17, 'periodicChlorine'], [80, 'periodicMercury']]);
 
   const summaries = new Map([
@@ -104,7 +115,15 @@
     return result;
   }
 
-  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring}) {
+  function readState() {
+    try {
+      const value = JSON.parse(localStorage.getItem(storageKey));
+      if (value?.version === 1) return value;
+    } catch { /* Storage can be unavailable. */ }
+    return {};
+  }
+
+  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, onCrystal}) {
     function label(key, fallback, params) {
       const translated = t?.(key, params);
       return translated && translated !== key ? translated : fallback;
@@ -130,12 +149,15 @@
       board.style.setProperty('--periodic-depth', `${Math.max(0, elevation - bottom)}px`);
     }
     paintRect();
-    for (const side of ['top', 'bottom', 'left', 'right']) {
-      const edge = node('span', 'periodic-board-edge');
-      edge.dataset.side = side;
-      edge.setAttribute('aria-hidden', 'true');
-      board.append(edge);
+    function addEdges(parent) {
+      for (const side of edges) {
+        const edge = node('span', 'periodic-board-edge');
+        edge.dataset.side = side;
+        edge.setAttribute('aria-hidden', 'true');
+        parent.append(edge);
+      }
     }
+    addEdges(board);
 
     const header = node('header', 'periodic-board-header');
     const title = node('h2', '', label('periodicHeading', 'Периодическая таблица элементов'));
@@ -144,6 +166,7 @@
     header.append(title);
 
     const grid = node('div', 'periodic-board-grid');
+    grid.id = 'periodic-board-grid';
     grid.setAttribute('role', 'group');
     grid.setAttribute('aria-label', label('periodicGrid', '18 групп и 7 периодов, лантаноиды и актиноиды вынесены вниз'));
     for (const group of sequence(1, 18)) {
@@ -199,12 +222,22 @@
 
     const buttons = new Map();
     const content = new Map();
-    let current;
-    let level = 1;
+    const saved = readState();
+    let current = Number.isInteger(saved.atomicNumber) && saved.atomicNumber > 0 && saved.atomicNumber <= elements.length
+      ? saved.atomicNumber : undefined;
+    let level = current && [1, 2, 3].includes(saved.level) ? saved.level : 1;
+    let folded = saved.folded === true;
+
+    function saveState() {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({version:1, folded, atomicNumber:current ?? null, level}));
+      } catch { /* Folding and selection remain available for this session. */ }
+    }
 
     function changeLevel(index, moveFocus = false) {
       level = index + 1;
       showFact();
+      saveState();
       if (moveFocus) modes[index].focus({preventScroll:true});
     }
 
@@ -279,6 +312,7 @@
       selected.setAttribute('aria-pressed', 'true');
       if (moveFocus) selected.focus({preventScroll: true});
       showFact();
+      saveState();
     }
 
     function navigateCell(event, row, column) {
@@ -323,8 +357,8 @@
         cell.dataset.atomicNumber = String(value);
         cell.dataset.periodicElement = data.symbol;
         if (row >= 7) cell.dataset.periodicSeries = row === 7 ? 'lanthanides' : 'actinides';
-        cell.tabIndex = value === 1 ? 0 : -1;
-        cell.setAttribute('aria-pressed', 'false');
+        cell.tabIndex = value === (current ?? 1) ? 0 : -1;
+        cell.setAttribute('aria-pressed', String(value === current));
         cell.setAttribute('aria-controls', fact.id);
         cell.setAttribute('aria-label', label('periodicElementLabel', `${name} (${data.symbol}), Z ${value}`, {...data, name}));
         cell.append(node('span', 'periodic-board-number', String(value)),
@@ -338,14 +372,93 @@
 
     grid.append(fact);
     showFact();
-    board.append(header, grid);
+    const stack = node('div', 'periodic-stack');
+    stack.dataset.periodicStack = '';
+    stack.setAttribute('aria-hidden', 'true');
+    const packet = node('div', 'periodic-stack-packet');
+    packet.append(node('span', 'periodic-stack-number', '1'), node('span', 'periodic-stack-symbol', 'H'));
+    addEdges(packet);
+    stack.append(packet);
+    board.append(header, grid, stack);
     world.append(board);
+
+    // Measure the existing H cell once, before hiding the print. The sheet and stack then share the same world pose.
+    const hydrogen = buttons.get(1);
+    const stackRect = {x:hydrogen.offsetLeft - 9, y:hydrogen.offsetTop - 9,
+      width:hydrogen.offsetWidth + 18, height:hydrogen.offsetHeight + 18, depth:stackDepth};
+    Object.assign(stack.style, {left:`${stackRect.x}px`, top:`${stackRect.y}px`,
+      width:`${stackRect.width}px`, height:`${stackRect.height}px`});
+    stack.style.setProperty('--periodic-stack-rise', `${stackDepth}px`);
+
+    const crystalPrint = node('div', 'periodic-crystal-print');
+    crystalPrint.setAttribute('aria-hidden', 'true');
+    const crystalShadow = node('div', 'periodic-crystal-shadow');
+    crystalShadow.setAttribute('aria-hidden', 'true');
+    world.append(crystalShadow, crystalPrint);
+    let crystalProgress = 0;
+
+    function crystalPose(progress) {
+      const phase = folded ? progress : 1 - progress;
+      const turn = phase * Math.PI / 3;
+      // Roll the hexagonal section around the edge touching the paper.
+      const radiusHalf = crystalRadius / 2;
+      const advance = radiusHalf * (1 - Math.cos(turn)) + crystalApothem * Math.sin(turn);
+      const height = radiusHalf * Math.sin(turn) + crystalApothem * Math.cos(turn);
+      const pointOnRect = window.NomadTableStationPose.pointOnRect;
+      const x = stackRect.x + stackRect.width / 2 - 14;
+      const y = -50 + advance;
+      const step = 16;
+      const point = pointOnRect(rect, {x,y});
+      const ahead = pointOnRect(rect, {x,y:y + (folded ? step : -step)});
+      const base = 0.2;
+      return {point, z:base + height, ground:base, yaw:rect.angle ?? 0, turn, phase, radius:crystalRadius, expanded:!folded,
+        direction:{x:(ahead.x-point.x)/step, y:(ahead.y-point.y)/step},
+        label:localized(folded ? gripLabels.open : gripLabels.close)};
+    }
+
+    function paintCrystal() {
+      const pose = crystalPose(crystalProgress);
+      const {point,z,ground,turn,yaw,phase} = pose;
+      const move = `translate3d(-50%,-50%,`;
+      Object.assign(crystalShadow.style,{left:`${point.x}px`,top:`${point.y}px`,
+        transform:`${move}${ground+.05}px) rotate(${yaw}deg)`});
+      Object.assign(crystalPrint.style,{left:`${point.x}px`,top:`${point.y}px`,
+        transform:`${move}${z}px) rotate(${yaw}deg) rotateX(${-turn}rad)`});
+      crystalPrint.dataset.periodicRoll = String(phase);
+      onCrystal(pose);
+    }
+
+    function paintFold() {
+      board.dataset.folded = String(folded);
+      grid.inert = folded;
+      crystalProgress = 0;
+      paintCrystal();
+    }
+    paintFold();
+
     return {
       element: board,
-      focus: () => title.focus({preventScroll: true}),
+      get folded() { return folded; },
+      stackRect,
+      grip: () => crystalPose(0),
+      paintCrystal,
+      setCrystalProgress(progress) {
+        if (progress === crystalProgress) return;
+        crystalProgress = progress;
+        paintCrystal();
+      },
+      focus: () => title.focus({preventScroll:true}),
+      setFolded(next) {
+        if (folded === next) return false;
+        folded = next;
+        paintFold();
+        saveState();
+        return true;
+      },
       setRect(next) {
         rect = next;
         paintRect();
+        paintCrystal();
       },
     };
   }

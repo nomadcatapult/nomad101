@@ -29,6 +29,33 @@ const cardCorners = [
   {x: -boardWidth / 2, y: boardHeight / 2}, {x: boardWidth / 2, y: boardHeight / 2},
 ];
 
+function makePeriodicCrystal(radius) {
+  const shade = [0x435e55,0x688775,0xa7b89b,0x7c9b82,0x536f65,0x30483e];
+  const ring = x => shade.map((_,i) => {
+    const a = i * Math.PI / 3;
+    return [x,-radius*Math.cos(a),radius*Math.sin(a)];
+  });
+  const left = ring(-22), right = ring(22);
+  const positions = [], colors = [];
+  const color = new THREE.Color();
+  function face(a,b,c,tint,light = 1) {
+    positions.push(...a,...b,...c);
+    color.setHex(tint).multiplyScalar(light);
+    for (let point = 0; point < 3; point++) colors.push(color.r,color.g,color.b);
+  }
+  for (const [i,tint] of shade.entries()) {
+    const next = (i+1) % shade.length;
+    face(left[i],right[i],right[next],tint);
+    face(left[i],right[next],left[next],tint);
+    face([-41,0,0],left[i],left[next],tint,.85);
+    face([41,0,0],right[next],right[i],tint,1.12);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  return new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));
+}
+
 function setupLighting(renderer, scene, mobile) {
   scene.add(new THREE.HemisphereLight(0xfffaf1, 0xc9c6c3, 1.29));
   const key = new THREE.DirectionalLight(0xfff3e3, 2.02);
@@ -236,6 +263,18 @@ export async function makeTableRenderer({
   scene.add(mapPaper.group);
   const props = createStationProps(THREE, {mapRect, periodicRect});
   scene.add(props.group);
+  let periodicCrystal;
+
+  function setPeriodicCrystal({point,z,turn,yaw,radius}) {
+    if (!periodicCrystal) {
+      periodicCrystal = makePeriodicCrystal(radius);
+      periodicCrystal.name = 'Periodic crystal grip';
+      scene.add(periodicCrystal);
+    }
+    periodicCrystal.position.set(point.x,-point.y,z);
+    periodicCrystal.rotation.set(turn,0,-yaw*Math.PI/180,'ZYX');
+    invalidate();
+  }
   const specimen = createElementSpecimen(THREE);
   scene.add(specimen.group);
   const vegetation = createVegetation3D(THREE,{linearScale:window.NomadTablePlanting.linearScale});
@@ -871,16 +910,23 @@ export async function makeTableRenderer({
     const optics = camera.optics;
     if (!optics || !pose.zoom) return;
     if (context.isContextLost()) { unavailable(); return; }
+    const compact = width <= 660;
+    const destination = viewport.dataset.view;
+    const compactStationFlight = compact && camera.flying && (destination === 'map' || destination === 'periodic');
     updateCollectionBook(width, height);
+    let newPrints = presented && compactStationFlight ? 2 : Infinity;
     let waiting = false;
     for (const entry of cards.values()) {
       if ((!presented || !entry.loading) && !cardOnScreen(entry, width, height)) continue;
       if (!presented && entry.failed) { unavailable(); return; }
-      loadCard(entry, pose.zoom);
+      if (!entry.loading && !entry.failed) {
+        if (newPrints === 0) { invalidate(); continue; }
+        newPrints--;
+        loadCard(entry, pose.zoom);
+      }
       if (!entry.model) waiting = true;
     }
     if (!presented && waiting) return;
-    const compact = width <= 660;
     const ratio = frameRatio(width, height, pose, now);
     if (width !== renderWidth || height !== renderHeight || ratio !== renderRatio) {
       renderWidth = width;
@@ -947,7 +993,8 @@ export async function makeTableRenderer({
     }
     const liveDesktopBook = !compact && collectionBook?.animating && bookLoaded?.root.visible;
     const reuseShadow = bookAnimating && !visiblePacket && !liveDesktopBook;
-    const shadows = !mapOverview && (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
+    const shadows = !compactStationFlight && !mapOverview &&
+      (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
     // A book or map flight can precede the first depth pass.
     key.castShadow = shadows;
     if (shadows && !key.shadow.map) renderer.shadowMap.needsUpdate = true;
@@ -1042,6 +1089,7 @@ export async function makeTableRenderer({
     mapPaper.dispose();
     foldingMap?.dispose();
     props.dispose();
+    if (periodicCrystal) disposeMesh(periodicCrystal);
     specimen.dispose();
     vegetation.dispose();
     plantRenderer?.dispose();
@@ -1063,6 +1111,6 @@ export async function makeTableRenderer({
     shadowsDirty = true;
     invalidate();
   }
-  return {update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+  return {update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
     mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, setObjectContour, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

@@ -18,14 +18,18 @@
     return {x:dx/length, y:dy/length, along:length/probeLength, across:crossLength/probeLength};
   }
 
-  function create({world,camera,motion,onClose,onFeedback}) {
+  function create({world,camera,motion,onClose,onFeedback,ids = ['map', 'book']}) {
     const handles = new Map();
-    for (const id of ['map', 'book']) {
+    for (const id of ids) {
       const button = document.createElement('button');
       button.type = 'button';
       button.hidden = true;
       button.className = 'scene-fold-handle';
       button.dataset.sceneFold = id;
+      if (id === 'periodic') {
+        button.dataset.periodicCrystal = '';
+        button.setAttribute('aria-controls','periodic-board-grid');
+      }
       button.dataset.boardInteractive = '';
       button.innerHTML = '<span class="scene-fold-anchor" aria-hidden="true"></span>';
       const handle = {id,button,progress:0,hovered:false};
@@ -99,7 +103,21 @@
       if (button.getAttribute('aria-label') !== label) {
         button.setAttribute('aria-label',label);
       }
+      if (typeof pose.expanded === 'boolean' && button.getAttribute('aria-expanded') !== String(pose.expanded)) {
+        button.setAttribute('aria-expanded',String(pose.expanded));
+      }
       if (button.disabled) reset(handle);
+      if (handle.focusRequested && !button.disabled) {
+        handle.focusRequested = false;
+        button.focus({preventScroll:true});
+      }
+    }
+
+    function focus(id) {
+      const handle = handles.get(id);
+      if (!handle) return;
+      if (!handle.pose || handle.button.disabled) handle.focusRequested = true;
+      else handle.button.focus({preventScroll:true});
     }
 
     function begin(button, point) {
@@ -130,11 +148,16 @@
     function end(drag, released) {
       const {handle,ready} = drag;
       const completed = released && ready && handle.pose && !handle.button.disabled;
-      if (completed) onClose(handle.id);
-      reset(handle,!completed);
+      const accepted = completed && onClose(handle.id) !== false;
+      reset(handle,!accepted);
     }
 
-    return {set,begin,move,end};
+    function clearFeedback(id) {
+      const handle = handles.get(id);
+      if (handle) reset(handle);
+    }
+
+    return {set,begin,move,end,focus,clearFeedback};
   }
 
   window.NomadSceneFoldHandles = {create};

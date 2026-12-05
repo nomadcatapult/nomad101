@@ -15,6 +15,11 @@
 .scene-fold-handle[hidden] { display: none; }
 .scene-fold-handle:disabled { cursor: default; }
 .scene-fold-handle[data-fold-pulling] { cursor: grabbing; }
+.scene-fold-handle[data-periodic-crystal]:focus-visible {
+  outline: max(2px, var(--periodic-crystal-focus, 2px)) solid #934727;
+  outline-offset: -2px;
+  border-radius: 25%;
+}
 
 .scene-fold-anchor {
   width: 2px;
