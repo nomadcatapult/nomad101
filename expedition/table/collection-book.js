@@ -54,6 +54,39 @@
     return node;
   }
 
+  function mountActions({dock, run, cancel, t}) {
+    const command = button('collection-book-batch', '');
+    command.hidden = true;
+    dock.querySelector('#book-context .collection-book-browse').before(command);
+    command.addEventListener('click', () => {
+      const action = command.dataset.bookAction;
+      if (action === 'cancel') cancel();
+      else run(action);
+    });
+
+    function refresh({open, busy, saved, count}) {
+      const action = busy ? 'cancel' : saved ? 'restore' : 'collect';
+      const label = t('book.' + action);
+      command.hidden = !open;
+      command.disabled = action === 'collect' && !count;
+      if (action !== command.dataset.bookAction || command.textContent !== label) {
+        command.dataset.bookAction = action;
+        command.textContent = label;
+        command.setAttribute('aria-label', label);
+      }
+      command.title = command.disabled ? t('book.empty-desk') : label;
+    }
+
+    function message(reason, title) {
+      if (reason === 'salt-attached') return t('book.detachSalt');
+      const key = 'book.' + reason;
+      const card = title ? ' ' + t('book.cardName', {title}) : '';
+      const text = t(key, {card});
+      return text === key ? t('book.failed') : text;
+    }
+    return {refresh, message};
+  }
+
   const assignRect = (node, box) => Object.assign(node.style, {
     left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px`,
   });
@@ -179,7 +212,7 @@
     };
     const address = index => state.visibleSlots[index] ?? null;
     function activate(index, fromKeyboard) {
-      if (state.editionChanging) return;
+      if (state.editionChanging || state.batchMask) return;
       const absolute = address(index);
       const id = state.homes[absolute];
       if (id && absolute !== state.extracting) {
@@ -199,7 +232,7 @@
       const markers = corners(slot);
       spread.append(slot);
       slot.addEventListener('pointerdown', event => {
-        if (event.pointerType === 'touch' || state.editionChanging) return;
+        if (event.pointerType === 'touch' || slot.disabled) return;
         const absolute = address(index);
         const id = state.ids[absolute];
         if (id && absolute !== state.extracting) onPocketPointerDown?.(event, absolute, id);
@@ -303,12 +336,13 @@
     });
 
     function presentPose() {
-      const {open, webgl} = state;
-      cover.hidden = webgl ? open || moving : progress === 1 && !moving;
-      spread.hidden = webgl ? !open : progress === 0 && !moving;
+      const {open, webgl, awaitingMesh} = state;
+      cover.hidden = !awaitingMesh && (webgl ? open || moving : progress === 1 && !moving);
+      spread.hidden = awaitingMesh || (webgl ? !open : progress === 0 && !moving);
       cover.inert = moving || open;
-      spread.inert = moving || !open;
+      spread.inert = moving || !open || Boolean(state.batchMask);
       root.toggleAttribute('data-book-moving', moving);
+      root.toggleAttribute('data-book-awaiting-mesh', Boolean(awaitingMesh));
       if (!webgl && moving) {
         const opening = Math.max(0, (progress - .12) / .88);
         root.style.setProperty('--book-fold-angle', `${-180 * opening}deg`);
@@ -345,8 +379,12 @@
       dock.toggleAttribute('data-book-selected', open);
       if (!open) { store.hidden = true; showList(false); return; }
 
-      back.disabled = page <= 0;
-      next.disabled = page >= pageCount - 1;
+      const inFlight = Boolean(state.batchMask);
+      const pocketsLocked = inFlight || state.editionChanging;
+      if (inFlight && !list.hidden) showList(false);
+      browse.disabled = close.disabled = inFlight;
+      back.disabled = inFlight || page <= 0;
+      next.disabled = inFlight || page >= pageCount - 1;
       back.hidden = next.hidden = count.hidden = pageCount <= 1;
       count.textContent = `${page + 1} ${labels.of} ${pageCount}`;
       const inspected = homes[selected];
@@ -355,8 +393,8 @@
       store.hidden = !canStore || Boolean(inspected);
       details.hidden = !inspected;
       preview.hidden = detailTitle.hidden = withdraw.hidden = !inspected;
-      withdraw.disabled = selected === extracting || state.editionChanging;
-      store.disabled = Boolean(state.editionChanging);
+      withdraw.disabled = selected === extracting || pocketsLocked;
+      store.disabled = Boolean(pocketsLocked);
       withdraw.toggleAttribute('data-collection-withdraw', !away);
       withdraw.toggleAttribute('data-collection-locate', away);
       const action = away ? labels.locate : labels.return;
@@ -394,8 +432,8 @@
             art.append(print);
           });
         }
-        art.hidden = !id || webgl || extracting === absolute;
-        slot.disabled = !id || state.editionChanging;
+        art.hidden = !id || webgl || extracting === absolute || Boolean(state.batchMask?.[index]);
+        slot.disabled = !id || pocketsLocked;
         slot.tabIndex = id && focused === index ? 0 : -1;
         if (Number.isInteger(absolute)) slot.dataset.collectionSlot = String(absolute);
         else delete slot.dataset.collectionSlot;
@@ -423,7 +461,7 @@
     }
 
     function slotAt(clientX, clientY) {
-      if (!state.open || state.editionChanging || !hit(spreadMarkers, clientX, clientY)) return null;
+      if (!state.open || state.editionChanging || state.batchMask || !hit(spreadMarkers, clientX, clientY)) return null;
       const index = liveSlots.findIndex(entry => hit(entry.markers, clientX, clientY));
       return index < 0 ? null : address(index);
     }
@@ -460,4 +498,5 @@
   }
 
   window.NomadCollectionBook = {mount,labelsFor};
+  window.NomadCollectionActions = {mount:mountActions};
 })();

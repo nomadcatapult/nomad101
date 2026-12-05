@@ -74,7 +74,7 @@ function foldedGrass(THREE, variation) {
   return geometry;
 }
 
-export function createVegetation3D(THREE, {motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')} = {}) {
+export function createVegetation3D(THREE, {motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)'),linearScale = 1} = {}) {
   const group = new THREE.Group();
   group.name = 'Table paper vegetation';
   const variants = new Map();
@@ -119,7 +119,7 @@ export function createVegetation3D(THREE, {motion = globalThis.matchMedia?.('(pr
         if (piece.type === 'palm') disposePalm(piece.model);
       }
       piece.model = makePiece(spot.id, spot.type);
-      piece.restScale = piece.model.scale.x;
+      piece.restScale = piece.model.scale.x * linearScale;
       piece.type = spot.type;
     }
     piece.root = spot;

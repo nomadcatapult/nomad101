@@ -69,9 +69,24 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     return map;
   }
 
+  const revealPhase = {value:1};
+
   function inkPlane(canvas, offset, order) {
-    const mesh = new THREE.Mesh(mapGeometry,
-      new THREE.MeshBasicMaterial({map:createInkTexture(canvas), transparent:true, depthWrite:false, toneMapped:false}));
+    const material = new THREE.MeshBasicMaterial({map:createInkTexture(canvas), transparent:true, depthWrite:false, toneMapped:false});
+    material.customProgramCacheKey = () => 'nomad-map-ink-reveal';
+    material.onBeforeCompile = shader => {
+      shader.uniforms.inkRevealPhase = revealPhase;
+      shader.fragmentShader = 'uniform float inkRevealPhase;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+        #include <map_fragment>
+        if (inkRevealPhase < 1.0) {
+          float start = inkRevealPhase * 1.42;
+          float front = 1.0 - smoothstep(start - .42, start, vMapUv.x);
+          float fade = inkRevealPhase * inkRevealPhase * (3.0 - 2.0 * inkRevealPhase);
+          diffuseColor.a *= mix(fade, front, .55);
+        }
+      `);
+    };
+    const mesh = new THREE.Mesh(mapGeometry, material);
     mesh.position.z = rect.elevation + offset;
     mesh.renderOrder = order;
     group.add(mesh);
@@ -188,8 +203,9 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       if (next !== gripProgress) { gripProgress = next; applyCurl(); }
       invalidate();
     },
-    update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale}) {
+    update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale, inkReveal}) {
       group.visible = visible && ready;
+      revealPhase.value = inkReveal;
       contactShade.visible = groundVisible;
       overview.visible = blend < 1;
       detail.visible = blend > 0;

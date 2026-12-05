@@ -96,7 +96,7 @@
 
 .periodic-board-cell {
   display: grid;
-  grid-template-rows: 18px 1fr;
+  grid-template-rows: 20px 1fr;
   min-width: 0;
   padding: 5px 7px 3px;
   border: 1px solid #8e7d5cb0;
@@ -111,14 +111,14 @@
 
 .periodic-board-number {
   color: var(--periodic-muted);
-  font: 600 17px/1 'Segoe UI', sans-serif;
+  font: 600 20px/1 'Segoe UI', sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
 .periodic-board-symbol {
   align-self: center;
   justify-self: center;
-  font: 600 33px/1 Oswald, 'Segoe UI', sans-serif;
+  font: 600 38px/1 Oswald, 'Segoe UI', sans-serif;
 }
 
 .periodic-board-series {
@@ -126,7 +126,7 @@
   grid-template-rows: auto;
   background: #d3bf92;
   color: #4f472f;
-  font: 600 17px/1 'Segoe UI', sans-serif;
+  font: 600 20px/1 'Segoe UI', sans-serif;
 }
 
 .periodic-board-cell[data-periodic-series='lanthanides'] { background: #e2e7cc; }
@@ -156,30 +156,66 @@
   gap: 9px;
   flex-wrap: wrap;
 }
-.periodic-board-fact h3 { flex: 1 1 auto; margin: 0 6px 0 0; font-size: 31px; line-height: 1.05; }
+.periodic-board-fact h3 { flex: 1 1 auto; margin: 0 6px 0 0; font-size: 39px; line-height: 1.05; }
 .periodic-board-fact-body { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.periodic-board-fact p { margin: 0; font: 500 22px/1.18 'Segoe UI', sans-serif; }
-.periodic-board-fact p.periodic-board-comment { margin-top: 3px; font-size: 17px; }
-.periodic-board-levels { display: flex; gap: 4px; }
-.periodic-board-level, .periodic-board-bring {
-  min-height: 44px;
+.periodic-board-fact p { margin: 0; font: 500 28px/1.18 'Segoe UI', sans-serif; }
+.periodic-board-fact p.periodic-board-comment { margin-top: 3px; font-size: 22px; }
+.periodic-board-fact p.periodic-board-relation {
+  margin-top: 7px;
+  padding: 4px 0 0;
+  border-top: 1px solid #a58d6580;
+  color: #4e533f;
+  font-size: 22px;
+}
+.periodic-board-levels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  inline-size: 414px;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  padding: 3px;
   border: 1px solid #9c8864;
-  border-radius: 3px;
-  background: #f5e6c1;
+  border-radius: 9px;
+  background: #e8d9b8;
+}
+.periodic-board-levels[hidden] { display: none; }
+.periodic-board-level, .periodic-board-bring {
+  min-height: 62px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   padding: 3px 8px;
   color: inherit;
   white-space: nowrap;
-  font: 650 18px/1.1 'Segoe UI', sans-serif;
+  font: 650 25px/1.1 'Segoe UI', sans-serif;
   pointer-events: auto;
   touch-action: manipulation;
   cursor: pointer;
 }
-.periodic-board-level[aria-pressed='true'], .periodic-board-bring { background: #365b4d; color: #fff8e0; }
-.periodic-board-metrics { margin: 1px 0 0; display: flex; flex-wrap: wrap; gap: 3px 16px; font: 500 18px/1.12 'Segoe UI', sans-serif; }
+.periodic-board-level { position: relative; }
+@media (pointer: coarse) and (min-width: 700px) {
+  .periodic-board-level::after {
+    position: absolute;
+    inset: -32px 0;
+    content: '';
+  }
+}
+.periodic-board-level:not(:first-child):not([aria-checked='true'])::before {
+  position: absolute;
+  inset: 22% auto 22% -1px;
+  width: 1px;
+  background: #a58d65;
+  content: '';
+  pointer-events: none;
+}
+.periodic-board-level[aria-checked='true'] + .periodic-board-level::before { display: none; }
+.periodic-board-level[aria-checked='true'], .periodic-board-bring { background: #365b4d; color: #fff8e0; }
+.periodic-board-metrics { margin: 1px 0 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font: 500 23px/1.15 'Segoe UI', sans-serif; }
 .periodic-board-metrics div { display: flex; gap: 5px; align-items: baseline; flex-wrap: wrap; }
 .periodic-board-metrics dd { margin: 0; color: #203f3b; font-weight: 750; }
 .periodic-board-sources { display: flex; gap: 8px 14px; flex-wrap: wrap; margin-top: 3px; }
 .periodic-board-sources a {
-  color: #34534b; font: 600 17px/1.1 'Segoe UI', sans-serif; min-height: 28px;
+  color: #34534b; font: 650 19px/1.1 'Segoe UI', sans-serif; min-height: 28px;
   display: inline-flex; align-items: center; pointer-events: auto; touch-action: manipulation;
 }

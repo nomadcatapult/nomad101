@@ -32,27 +32,37 @@
 }
 .world-object-contour[data-phase='hold'] .world-object-track { stroke: #77684c8c; }
 .world-object-contour[data-invalid] { color: #a04f36; }
-.world-object-contour button {
+.has-table-webgl .world-object-contour:not([data-phase='hold']) > svg { visibility: hidden; }
+.world-object-handles {
   position: absolute;
+  z-index: 6;
+  display: flex;
+  gap: 4px;
+  transform: translate(-50%, 2px);
+  color: #50513a;
+  pointer-events: none;
+}
+.world-object-handles[hidden] { display: none; }
+.world-object-handles[data-invalid] { color: #a04f36; }
+.world-object-handles button {
   display: grid;
   place-items: center;
-  width: var(--object-hit);
-  height: var(--object-hit);
+  width: 48px;
+  height: 48px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: transparent;
   color: inherit;
-  transform: translate(-50%,-50%);
   pointer-events: auto;
   touch-action: none;
   cursor: grab;
 }
-.world-object-contour button:active { cursor: grabbing; }
-.world-object-contour button:disabled { pointer-events: none; opacity: .53; }
-.world-object-contour button svg {
-  width: var(--object-glyph);
-  height: var(--object-glyph);
+.world-object-handles button:active { cursor: grabbing; }
+.world-object-handles button:disabled { pointer-events: none; opacity: .53; }
+.world-object-handles button svg {
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: #eadbb9;
   fill: none;
@@ -61,5 +71,5 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.world-object-contour button:hover svg,
-.world-object-contour button:focus-visible svg { background: #fff2d0; }
+.world-object-handles button:hover svg,
+.world-object-handles button:focus-visible svg { background: #fff2d0; }

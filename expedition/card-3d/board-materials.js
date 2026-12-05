@@ -2,6 +2,7 @@ import { makeBoard } from './card-geometry.js';
 import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=fauna1';
 
 const tabStamps = {
+  'map-return': 'M10 6l-6 6 6 6M4 12h11a5 5 0 0 0 0-10',
   article: 'M3 5c4-2 7-1 9 1v15c-2-2-5-3-9-1V5zm9 1c2-2 5-3 9-1v15c-4-2-7-1-9 1',
   branch: 'M7 16l5-5m2-2 4-4m-4 5 4 3M7 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm8-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm6-6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
   imprint: 'M5 3h14v18H5zM10 16h4m-3 0v-7l-2 1.5',

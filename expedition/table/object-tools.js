@@ -20,8 +20,10 @@
     rotate:'M19 11a7 7 0 1 0-2 6m2-11v5h-5',
   };
   const outlineNS = 'http://www.w3.org/2000/svg';
+  const holdPreviewDelay = 300;
+  const holdDuration = 460;
 
-  function create({viewport,world,camera,adapter,motion,language,notice,onChange}) {
+  function create({viewport,world,camera,adapter,motion,language,notice,onChange,onContour}) {
     const tr = key => labels[key][languages.indexOf(language())] ?? labels[key][0];
     const contour = document.createElement('div');
     contour.className = 'world-object-contour';
@@ -29,6 +31,9 @@
     contour.innerHTML = '<svg aria-hidden="true"><path class="world-object-track"/><path class="world-object-progress" pathLength="1"/></svg>';
     const svg = contour.querySelector('svg');
     const paths = [...svg.querySelectorAll('path')];
+    const controls = document.createElement('div');
+    controls.className = 'world-object-handles';
+    controls.hidden = true;
     const handles = new Map();
     for (const [mode,shape] of Object.entries(glyphs)) {
       const button = document.createElement('button');
@@ -45,10 +50,11 @@
       button.addEventListener('click',event => {
         if (event.detail === 0) start(mode,false);
       });
-      contour.append(button);
+      controls.append(button);
       handles.set(mode,button);
     }
     world.append(contour);
+    viewport.append(controls);
     viewport.setAttribute('aria-keyshortcuts','O');
 
     let selected;
@@ -66,36 +72,36 @@
       if (blocked) cancelHold();
       const root = !blocked && current();
       if (!root) { selected = undefined; edit = undefined; armed = false; }
-      const display = held?.at || edit?.target || root;
+      const visibleHold = held?.visible;
+      const display = visibleHold && held.at || edit?.target || root;
       contour.hidden = !display;
+      controls.hidden = !root || visibleHold || armed || Boolean(root && adapter.blockReason(root));
       viewport.toggleAttribute('data-object-editing',Boolean(edit));
-      if (!display) return;
+      if (!display) { onContour(); return; }
       const shape = footprint(display);
       const unit = Math.max(.10,camera.pose.zoom);
-      const margin = Math.max(7,10/unit);
-      const width = shape.width+2*margin, height = shape.height+2*margin;
-      const radius = shape.round ? Math.min(width,height)/2 : Math.min(14,width/8,height/8);
-      const outline = `M${width/2} 0H${width-radius}Q${width} 0 ${width} ${radius}V${height-radius}Q${width} ${height} ${width-radius} ${height}H${radius}Q0 ${height} 0 ${height-radius}V${radius}Q0 0 ${radius} 0Z`;
-      const handleSize = 44/unit;
+      const radius = (shape.round ? Math.max(shape.width,shape.height) : Math.hypot(shape.width,shape.height))/2 + 12;
+      const width = radius*2, height = width;
+      const outline = `M${radius} 0A${radius} ${radius} 0 1 1 ${radius} ${height}A${radius} ${radius} 0 1 1 ${radius} 0Z`;
       contour.dataset.object = display.id;
-      contour.dataset.phase = held ? 'hold' : edit ? edit.mode : 'selected';
+      contour.dataset.phase = visibleHold ? 'hold' : edit ? edit.mode : 'selected';
       contour.toggleAttribute('data-invalid',Boolean(edit?.invalid));
       Object.assign(contour.style,{left:`${shape.x}px`,top:`${shape.y}px`,width:`${width}px`,height:`${height}px`,
-        transform:`translate3d(-50%,-50%,${shape.z ?? .2}px) rotate(${shape.yaw ?? 0}deg)`});
+        transform:`translate3d(-50%,-50%,${shape.z ?? .2}px)`});
       contour.style.setProperty('--object-stroke',`${1.5/unit}px`);
-      contour.style.setProperty('--object-hit',`${handleSize}px`);
-      contour.style.setProperty('--object-glyph',`${21/unit}px`);
-      contour.style.setProperty('--object-progress',held ? held.progress : 1);
+      contour.style.setProperty('--object-progress',visibleHold ? held.progress : 1);
       svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
       for (const path of paths) path.setAttribute('d',outline);
-      const limit = root && adapter.blockReason(root);
+      onContour(visibleHold ? undefined : {...shape,yaw:0,width,height,radius,invalid:Boolean(edit?.invalid)});
+      if (!controls.hidden) {
+        const center = camera.toScreen(shape,shape.z ?? .2);
+        controls.style.left = `${center.x}px`;
+        controls.style.top = `${center.y + 48}px`;
+        controls.toggleAttribute('data-invalid',Boolean(edit?.invalid));
+      }
       for (const [mode,button] of handles) {
-        button.hidden = !root || Boolean(held) || armed || Boolean(limit);
         button.disabled = Boolean(edit && edit.mode !== mode);
         button.setAttribute('aria-label',`${tr(mode)} · ${root ? adapter.title(root) : ''}`);
-        const screenGap = Math.hypot(width/2,height/2)*unit;
-        button.style.left = mode === 'move' ? '0%' : screenGap < 56 ? '100%' : '50%';
-        button.style.top = mode === 'move' ? '50%' : screenGap < 56 ? '50%' : '0%';
       }
     }
 
@@ -130,19 +136,22 @@
       if (!object || !adapter.objects().some(item=>item.id===object.id)) return false;
       cancelHold();
       const start = performance.now();
-      held = {gesture,at:object,progress:0,frame:0};
+      held = {gesture,at:object,visible:false,progress:0,frame:0};
       function tick(now) {
         if (held?.gesture !== gesture) return;
-        const progress = Math.max(0,Math.min(1,(now-start)/460));
-        if (progress === 1) {
+        const elapsed = now - start;
+        if (elapsed >= holdDuration) {
           cancelHold();
           gesture.mode = 'object-held';
           armed = true;
           choose(object);
           return;
         }
-        held.progress = motion.matches ? 0 : progress;
-        paint();
+        if (elapsed >= holdPreviewDelay) {
+          held.visible = true;
+          held.progress = motion.matches ? 0 : (elapsed-holdPreviewDelay)/(holdDuration-holdPreviewDelay);
+          paint();
+        }
         held.frame = requestAnimationFrame(tick);
       }
       held.frame = requestAnimationFrame(tick);

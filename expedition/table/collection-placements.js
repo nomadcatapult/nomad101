@@ -2,10 +2,14 @@
 
 (() => {
   const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-  const isPoint = value => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
+  const isPoint = value => Array.isArray(value) && value.length === 4 && [0,1,2,3].every(i => Number.isFinite(value[i]));
+  const isPose = pose => isRecord(pose) && [pose.x,pose.y,pose.yaw].every(Number.isFinite);
+  const isStationList = list => Array.isArray(list) && list.every(value => typeof value === 'string');
+  const samePoint = (a,b) => isPoint(a) && isPoint(b) && a.every((value,index) => value === b[index]);
+  const copyPose = ({x,y,yaw}) => ({x,y,yaw});
   const desk = point => ({kind:'desk', point:[...point]});
   const pocket = (slot, lastPoint, userStored = true) => ({kind:'pocket', slot, lastPoint:[...lastPoint], userStored});
-  const reject = reason => ({ok:false, reason});
+  const reject = (reason,id) => id === undefined ? {ok:false, reason} : {ok:false, reason, id};
 
   function create({storage, positionKey, ids, slotCount = 8,
     slotsPerPage = window.NomadCollectionBookLayout?.slotsPerPage ?? 16}) {
@@ -17,12 +21,16 @@
     const previousKey = `${positionKey}.placements.v2`;
     const isSlot = (slot, capacity) => Number.isInteger(slot) && slot >= 0 && slot < capacity;
     const isParkSource = source => source === 'held-release' || source === 'accessible-action';
+    const pendingPlans = new WeakMap();
     let memoryOnly = false;
     try { if (storage === undefined) storage = window.localStorage; }
     catch { memoryOnly = true; }
 
     function read(key) {
-      try { return JSON.parse(storage?.getItem(key) ?? 'null'); }
+      let text;
+      try { text = storage?.getItem(key); }
+      catch { memoryOnly = true; return null; }
+      try { return JSON.parse(text ?? 'null'); }
       catch { return null; }
     }
 
@@ -70,14 +78,22 @@
       for (const [slot, id] of slots.entries()) if (id === null) free.push(slot);
       let nextFree = 0;
       for (const id of validIds) if (!assigned.has(id)) reserve(id, free[nextFree++]);
-      return {placements, slots, assigned};
+      const mapReturns = Object.fromEntries(Object.entries(isRecord(saved.mapReturns) ? saved.mapReturns : {})
+        .filter(([id,anchor]) => validIds.has(id) && isPoint(anchor?.point))
+        .map(([id,anchor]) => [id,{point:[...anchor.point],support:anchor.support}]));
+      return {placements, slots, assigned, batch:saved.batch,
+        mapReturns:Object.keys(mapReturns).length ? mapReturns : undefined};
+    }
+
+    function encode(next) {
+      return JSON.stringify({version:4, placements:Object.fromEntries(next.placements),
+        slots:next.slots, batch:next.batch, mapReturns:next.mapReturns});
     }
 
     function write(next) {
       state = next;
       if (memoryOnly) return;
-      try { storage?.setItem(storageKey, JSON.stringify({version:4,
-        placements:Object.fromEntries(state.placements), slots:state.slots})); }
+      try { storage?.setItem(storageKey, encode(next)); }
       catch { memoryOnly = true; }
     }
 
@@ -100,6 +116,8 @@
     const saved = readVersioned(storageKey, 4);
     let state = saved ? normalize(saved) : migrate();
     if (!saved) write(state);
+    const sceneDesk = new Map([...state.placements].flatMap(([id,place]) =>
+      place.kind === 'desk' ? [[id,place.point]] : []));
 
     function readLatest() {
       // Observe a storage update before a commit so a stale table save cannot
@@ -134,8 +152,13 @@
       for (const [id, point] of Object.entries(entries)) {
         if (!validIds.has(id) || !isPoint(point)) continue;
         const previous = current.placements.get(id);
-        if (previous?.kind === 'pocket' || previous?.point.every((value, index) => value === point[index])) continue;
+        if (previous?.kind === 'pocket' || samePoint(point,sceneDesk.get(id))) continue;
+        if (samePoint(point,previous?.point)) { sceneDesk.set(id,[...point]); continue; }
+        // A later interaction in an old tab must not write a stale desk pose
+        // over an independently committed map move.
+        if (previous && !samePoint(previous.point,sceneDesk.get(id))) continue;
         next.set(id, desk(point));
+        sceneDesk.set(id,[...point]);
         changed = true;
       }
       if (changed) write({...current, placements:next});
@@ -173,6 +196,7 @@
       const next = new Map(current.placements);
       next.set(id,pocket(slot,previous));
       write({...current, placements:next});
+      sceneDesk.delete(id);
       return {ok:true};
     }
 
@@ -184,10 +208,163 @@
       const next = new Map(current.placements);
       next.set(id,desk(point));
       write({...current, placements:next});
+      sceneDesk.set(id,[...point]);
       return {ok:true, point:[...point]};
     }
 
-    return {snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take};
+    const mapReturn = id => id && state.mapReturns && Object.hasOwn(state.mapReturns,id) ? state.mapReturns[id] : undefined;
+
+    function moveMapCard(id, from, destination, {returning = false, support, canLand}) {
+      if (!validIds.has(id) || !isPoint(from) || !isPoint(destination)) return reject('invalid-point',id);
+      if (!storage || memoryOnly) return reject('storage',id);
+      try {
+        const source = storage.getItem(storageKey);
+        const record = JSON.parse(source);
+        if (record?.version !== 4 || !isRecord(record.placements)) return reject('stale',id);
+        const next = normalize(record);
+        const current = next.placements.get(id);
+        if (current?.kind !== 'desk' || !samePoint(current.point,from)) return reject('stale',id);
+        const anchors = next.mapReturns ??= {};
+        const anchor = Object.hasOwn(anchors,id) ? anchors[id] : undefined;
+        if (returning && !samePoint(anchor?.point,destination)) return reject('stale',id);
+        if (!returning && samePoint(from,destination)) return reject('already-there',id);
+        if (!canLand(destination,next.placements,anchor?.support)) return reject('occupied',id);
+        next.placements.set(id,desk(destination));
+        if (returning) delete anchors[id];
+        else if (!anchor) anchors[id] = {point:[...from],support};
+        if (storage.getItem(storageKey) !== source) return reject('stale',id);
+        storage.setItem(storageKey,encode(next));
+        state = next;
+        sceneDesk.set(id,[...destination]);
+        return {ok:true};
+      } catch { return reject('storage',id); }
+    }
+
+    function batchSnapshot() {
+      if (state.batch == null) return null;
+      const entries = state.batch.entries;
+      const snapshot = {entries:Array.isArray(entries)
+        ? entries.filter(entry => isPoint(entry?.point)).map(({id,slot,point}) => ({id,slot,point:[...point]}))
+        : []};
+      if (isPose(state.batch.bookPose)) snapshot.bookPose = copyPose(state.batch.bookPose);
+      return snapshot;
+    }
+
+    // A regular load can repair old reservations. For a batch, examine the
+    // original claims first so a repair cannot disguise a conflicting pocket.
+    function checkHomes(record, entries) {
+      const reservations = new Set();
+      for (const id of record.slots) {
+        if (id == null) continue;
+        if (reservations.has(id)) return reject('slot-conflict',id);
+        reservations.add(id);
+      }
+      for (const {id,slot} of entries) {
+        if (record.slots[slot] !== id || state.assigned.get(id) !== slot) return reject('slot-conflict',id);
+      }
+      for (const [id,place] of Object.entries(record.placements)) {
+        if (place?.kind === 'pocket' && (!isSlot(place.slot,record.slots.length) ||
+            record.slots[place.slot] !== id || !isPoint(place.lastPoint))) return reject('slot-conflict',id);
+      }
+      return null;
+    }
+
+    function prepareBatch(kind, expectedDesk, bookPose, stationContacts) {
+      if ((kind !== 'collect' && kind !== 'restore') || !isRecord(expectedDesk)) return reject('invalid-plan');
+      if (memoryOnly || !storage) return reject('storage');
+      let source, record;
+      try {
+        source = storage.getItem(storageKey);
+        record = JSON.parse(source);
+      } catch { return reject('storage'); }
+      if (record?.version !== 4 || !isRecord(record.placements) || !Array.isArray(record.slots)) return reject('stale');
+      const onDesk = Object.entries(record.placements).filter(([,place]) => place?.kind === 'desk');
+      const entries = [];
+      if (kind === 'collect') {
+        if (record.batch != null) return reject('restore-pending');
+        if (bookPose !== undefined && !isPose(bookPose)) return reject('invalid-plan');
+        // UI insertion order matters when two cards have equal elevation.
+        for (const [id,point] of Object.entries(expectedDesk)) {
+          const current = record.placements[id];
+          if (!validIds.has(id) || !isPoint(point) || current?.kind !== 'desk' ||
+              !isPoint(current.point) || point.some((n,i) => n !== current.point[i])) return reject('stale',id);
+          const stations = stationContacts?.(point);
+          entries.push({id,slot:slotFor(id),point:[...point],...(isStationList(stations) && {stations})});
+        }
+        for (const [id] of onDesk) if (!Object.hasOwn(expectedDesk,id)) return reject('stale',id);
+        if (!entries.length) return reject('empty-desk');
+      } else {
+        if (record.batch == null) return reject('no-snapshot');
+        if (!Array.isArray(record.batch.entries) || !record.batch.entries.length) return reject('invalid-snapshot');
+        if (record.batch.bookPose !== undefined && !isPose(record.batch.bookPose)) return reject('invalid-snapshot');
+        const issued = onDesk[0]?.[0] ?? Object.keys(expectedDesk)[0];
+        if (issued !== undefined) return reject('card-on-desk',issued);
+        const seen = new Set();
+        for (const entry of record.batch.entries) {
+          const {id,slot,point,stations} = entry ?? {};
+          if (!validIds.has(id) || seen.has(id) || !isPoint(point) || !isSlot(slot,record.slots.length)) {
+            return reject('invalid-snapshot',id);
+          }
+          seen.add(id);
+          const current = record.placements[id];
+          if (current?.kind !== 'pocket' || current.slot !== slot) return reject('slot-conflict',id);
+          if (isStationList(stations) && stationContacts &&
+            JSON.stringify(stations) !== JSON.stringify(stationContacts(point))) return reject('book-blocked',id);
+          entries.push({id,slot,point:[...point]});
+        }
+        // The table checks obstacles against the pose in batchSnapshot().
+        // A different browser tab may have replaced that whole arrangement.
+        if (JSON.stringify(record.batch) !== JSON.stringify(state.batch)) return reject('stale');
+      }
+      const conflict = checkHomes(record,entries);
+      if (conflict) return conflict;
+      const next = normalize(record);
+      for (const {id,slot,point} of entries) {
+        // Reinsertion makes the saved order the DOM order on reload as well.
+        next.placements.delete(id);
+        next.placements.set(id,kind === 'collect' ? pocket(slot,point) : desk(point));
+      }
+      next.batch = kind === 'collect' ? {entries} : undefined;
+      if (kind === 'collect' && bookPose !== undefined) next.batch.bookPose = copyPose(bookPose);
+      for (const entry of entries) {
+        Object.freeze(entry.point);
+        Object.freeze(entry);
+      }
+      const plan = Object.freeze({ok:true,kind,entries:Object.freeze(entries)});
+      pendingPlans.set(plan,{source,next});
+      return plan;
+    }
+
+    function commitBatch(plan) {
+      const pending = pendingPlans.get(plan);
+      if (!pending) return reject('invalid-plan');
+      if (memoryOnly || !storage) return reject('storage');
+      const value = encode(pending.next);
+      try {
+        // Include the snapshot, reservations and map returns in the stale
+        // check. Nothing in memory moves until the one durable write succeeds.
+        const latest = storage.getItem(storageKey);
+        if (latest !== pending.source) {
+          if (plan.kind === 'restore') {
+            const places = JSON.parse(latest)?.placements;
+            const issued = Object.keys(places ?? {}).find(id => places[id]?.kind === 'desk');
+            if (issued !== undefined) return reject('card-on-desk',issued);
+          }
+          return reject('stale');
+        }
+        storage.setItem(storageKey,value);
+      } catch { return reject('storage'); }
+      state = pending.next;
+      for (const {id,point} of plan.entries) {
+        if (plan.kind === 'collect') sceneDesk.delete(id);
+        else sceneDesk.set(id,[...point]);
+      }
+      pendingPlans.delete(plan);
+      return {ok:true};
+    }
+
+    return {snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
+      batchSnapshot, prepareBatch, commitBatch};
   }
 
   window.NomadCollectionPlacements = Object.freeze({create});

@@ -5,6 +5,7 @@
   const idPattern = /^[a-z0-9-]{1,80}$/;
   const smallest = 304 * .045;
   const tallest = 304 / (3 * 1.1);
+  const linearScale = 4;
 
   function random(id, channel) {
     let seed = 2166136261;
@@ -18,7 +19,7 @@
   function create(species, saved, save) {
     const baseHeight = id => {
       const meters = Math.min(25, species[id]?.scaleMeters ?? 0);
-      return smallest + (tallest - smallest) * Math.log1p(meters / 2) / Math.log1p(25 / 2);
+      return linearScale * (smallest + (tallest - smallest) * Math.log1p(meters / 2) / Math.log1p(25 / 2));
     };
     const ids = new Set();
     const plants = [];
@@ -73,5 +74,5 @@
     return {createId, pose, baseHeight, commit, move, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
   }
 
-  window.NomadTablePlanting = {create, storageKey};
+  window.NomadTablePlanting = {create, storageKey, linearScale};
 })();

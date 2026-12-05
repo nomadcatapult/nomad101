@@ -39,6 +39,7 @@
     let carrySlot = null;
     let webgl = false;
     let extracting = null;
+    let batchFlight = null;
     let animating = false;
     let cardEligibility = {};
     let uiKey;
@@ -153,7 +154,9 @@
       pageCount = Math.max(1, Math.ceil(activeSlots.length / slotsPerSpread));
       page = Math.min(page, pageCount-1);
       visibleSlots = Array.from({length:slotsPerSpread}, (_, index) => activeSlots[page*slotsPerSpread+index] ?? null);
-      const keyNavigation = [category, page, revision].join('/');
+      const batchMask = batchFlight && visibleSlots.map(slot =>
+        Number.isInteger(slot) && batchFlight.ids.has(slots[slot]));
+      const keyNavigation = [category, page, revision, Boolean(batchFlight)].join('/');
       if (navigationKey !== keyNavigation) {
         navigationKey = keyNavigation;
         if (navigation && navigation.revision !== revision) {
@@ -163,19 +166,19 @@
         }
         const section = categories.find(item => item.id === category);
         navigation = {category, categories, title:category === 'all' ? window.NomadCollectionBook.labelsFor(languageFor()).allTitle : section.label,
-          count:section.count, page, pageCount, revision};
+          count:section.count, page, pageCount, revision, instant:Boolean(batchFlight)};
       }
       if (selected !== null && !visibleSlots.includes(selected)) selected = null;
       const domState = {open:opened, ids, homes:slots, page, pageCount, visibleSlots, navigation, hovered, selected, webgl, carrying, carrySlot,
-        extracting, editionChanging:lockedEdition !== null, ...eligibility};
+        awaitingMesh:transition?.clock === 'waiting', extracting, batchMask, editionChanging:lockedEdition !== null, ...eligibility};
       const nextUIKey = JSON.stringify(domState);
       if (uiKey !== nextUIKey) {
         uiKey = nextUIKey;
         view.render(domState);
       }
-      const visible = visibleSlots.map(slot => {
+      const visible = visibleSlots.map((slot, index) => {
         const id = slots[slot];
-        if (!id || slot === extracting) return null;
+        if (!id || slot === extracting || batchMask?.[index]) return null;
         return {id, away:!ids[slot], face:opened || progress > .002 ? officialFace(id) : undefined};
       });
       const key = JSON.stringify(visible.map(item => item && [item.id,item.away,item.face?.key]));
@@ -198,7 +201,7 @@
     }
 
     function select(slot) {
-      if (!Number.isInteger(slot)) return;
+      if (batchFlight || !Number.isInteger(slot)) return;
       const {pockets, slots = pockets} = placements.snapshot();
       if (!slots[slot]) return;
       const type = articleFor(slots[slot])?.type;
@@ -222,7 +225,7 @@
     }
 
     function setPage(value) {
-      if (!Number.isInteger(value) || extracting !== null) return;
+      if (batchFlight || !Number.isInteger(value) || extracting !== null) return;
       const next = Math.max(0, Math.min(pageCount - 1, value));
       if (page === next) return;
       page = next;
@@ -232,7 +235,7 @@
     }
 
     function setCategory(value) {
-      if (!members.has(value) || category === value || extracting !== null) return;
+      if (batchFlight || !members.has(value) || category === value || extracting !== null) return;
       category = value;
       page = 0;
       revision++;
@@ -240,6 +243,26 @@
       refresh();
     }
 
+    // A flight borrows the permanent shelf addresses without turning a user
+    // page or changing placements. Only the first portion saves the selection.
+    function setBatchFlight(pageNumber, idsArray = []) {
+      if (pageNumber === null) {
+        if (!batchFlight) return;
+        ({category, page, selected} = batchFlight.previous);
+        if (!members.has(category)) category = 'all';
+        batchFlight = null;
+      } else {
+        if (!Number.isInteger(pageNumber) || pageNumber < 0) return;
+        const previous = batchFlight?.previous ?? {category, page, selected};
+        batchFlight = {previous, ids:new Set(idsArray)};
+        category = 'all';
+        page = pageNumber;
+        selected = null;
+      }
+      hovered = carrySlot = lockedEdition = focusAfterEdition = null;
+      carrying = false;
+      refresh();
+    }
 
     function clearClock() {
       if (turn) cancelAnimationFrame(turn);
@@ -258,7 +281,7 @@
       clearClock();
       transition.clock = 'flat';
       transition.last = undefined;
-      publish();
+      refresh();
       turn = requestAnimationFrame(flatStep);
     }
 
@@ -330,7 +353,7 @@
       get snapshot() { return snapshot; },
       get surface() { return surface(progress >= 1 ? pages : cover); },
       get frame() { return footprint(openBounds); },
-      refresh, select, clearSelection, setOpen, setPage, setCategory, officialFace,
+      refresh, select, clearSelection, setOpen, setPage, setCategory, setBatchFlight, officialFace,
       setWorldPose(next) {
         if (!next || next === worldPose) return;
         worldPose = next;
@@ -365,9 +388,9 @@
         }
       },
       afterWebGLFrame(now) { advance(now, 'webgl'); },
-      tapSlot(slot) { if (opened && !animating && lockedEdition === null) view.tapSlot(slot); },
+      tapSlot(slot) { if (!batchFlight && opened && !animating && lockedEdition === null) view.tapSlot(slot); },
       hit(point) {
-        if (!opened || animating || lockedEdition !== null) return null;
+        if (batchFlight || !opened || animating || lockedEdition !== null) return null;
         if (unproject) {
           const local = localPoint(unproject(point, pages.elevation));
           const index = pockets.findIndex(rect => inside(local, rect.hit));

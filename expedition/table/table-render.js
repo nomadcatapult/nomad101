@@ -1,12 +1,12 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=book-pocket1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=map-return1';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
-import { createVegetation3D } from './vegetation-3d.js';
+import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=growth1';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
-import { createMapPaper } from './board-map-3d.js?v=curl-grip1';
+import { createMapPaper } from './board-map-3d.js?v=ink-reveal1';
 import { createStationProps } from './station-props.js';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
@@ -83,6 +83,49 @@ export async function makeTableRenderer({
   const mobile = viewport.clientWidth <= 660;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe8dbc0);
+  const contour = new THREE.Group();
+  contour.visible = false;
+  const contourPoints = new THREE.BufferGeometry();
+  const nearEdge = new THREE.LineBasicMaterial({color:0x50513a,depthWrite:false});
+  const behindEdge = new THREE.LineDashedMaterial({
+    color:0x50513a,depthFunc:THREE.GreaterDepth,depthWrite:false,transparent:true,opacity:.26,dashSize:5,gapSize:4,
+  });
+  const solidContour = new THREE.Line(contourPoints, nearEdge);
+  const dashedContour = new THREE.Line(contourPoints, behindEdge);
+  solidContour.renderOrder = 5;
+  dashedContour.renderOrder = 5;
+  contour.add(solidContour,dashedContour);
+  scene.add(contour);
+  let contourState;
+
+  function setObjectContour(next) {
+    const old = contourState;
+    if (!next && !old) return;
+    contourState = next;
+    contour.visible = Boolean(next);
+    if (next) {
+      const {x,y,z=.2,yaw=0,width,height,radius,invalid} = next;
+      const changed = width !== old?.width || height !== old.height || radius !== old.radius;
+      if (changed) {
+        const left = radius-width/2, right = -left, top = height/2-radius, bottom = -top;
+        const corners = [[right,top,0],[left,top,90],[left,bottom,180],[right,bottom,270]];
+        const points = corners.flatMap(([cx,cy,start]) => Array.from({length:9},(_,step)=>{
+          const angle = (start+step*90/8)*Math.PI/180;
+          return new THREE.Vector3(cx+radius*Math.cos(angle),cy+radius*Math.sin(angle),0);
+        }));
+        points.push(points[0]);
+        contourPoints.setFromPoints(points);
+        contourPoints.computeBoundingSphere();
+        dashedContour.computeLineDistances();
+      }
+      contour.position.set(x,-y,z);
+      contour.rotation.z = -yaw*Math.PI/180;
+      nearEdge.color.setHex(invalid ? 0xa04f36 : 0x50513a);
+      behindEdge.color.copy(nearEdge.color);
+      if (!changed && x === old.x && y === old.y && z === old.z && yaw === old.yaw && invalid === old.invalid) return;
+    }
+    invalidate();
+  }
   const view = new THREE.PerspectiveCamera();
   const key = setupLighting(renderer, scene, mobile);
   const floorStock = {width: floorSize, height: floorSize, grid: boardHeight / .66};
@@ -195,7 +238,7 @@ export async function makeTableRenderer({
   scene.add(props.group);
   const specimen = createElementSpecimen(THREE);
   scene.add(specimen.group);
-  const vegetation = createVegetation3D(THREE);
+  const vegetation = createVegetation3D(THREE,{linearScale:window.NomadTablePlanting.linearScale});
   let plantRenderer;
   let plantRendererPromise;
   let planting = {plants:[], preview:null};
@@ -633,8 +676,17 @@ export async function makeTableRenderer({
     foil.visible = foil.material.opacity > .003;
   }
 
+  let travelingCard;
+  function setTravelCard(id,pose) {
+    if (!pose && travelingCard) shadowsDirty = true;
+    travelingCard = pose && {id,pose};
+    invalidate();
+  }
+
   function updateCard(entry, zoom, optics, now, deferPrint) {
-    const {snapshot: data, model, pivot, surface} = entry;
+    const {snapshot, model, pivot, surface} = entry;
+    const transit = travelingCard?.id === snapshot.id ? travelingCard.pose : undefined;
+    const data = transit ? {...snapshot,...transit} : snapshot;
     if (!model) return;
     const visible = !data.dom;
     if (pivot.visible !== visible) shadowsDirty = true;
@@ -655,9 +707,9 @@ export async function makeTableRenderer({
     const x = data.x + (data.lockTugX ?? 0);
     const y = -data.y - (data.lockTugY ?? 0);
     const rotation = -yaw - (data.lockTugTurn ?? 0) * Math.PI / 180;
-    if (pivot.position.x !== x || pivot.position.y !== y || pivot.position.z !== elevation ||
+    if (!transit && (pivot.position.x !== x || pivot.position.y !== y || pivot.position.z !== elevation ||
       pivot.rotation.z !== rotation || surface.rotation.x !== -tiltX || surface.rotation.y !== tiltY
-      || model.board.scale.z !== depth || pivot.scale.x !== scale) shadowsDirty = true;
+      || model.board.scale.z !== depth || pivot.scale.x !== scale)) shadowsDirty = true;
     pivot.position.set(x, y, elevation);
     pivot.rotation.z = rotation;
     pivot.scale.set(scale, scale, 1);
@@ -669,7 +721,7 @@ export async function makeTableRenderer({
     updateFoil(entry, data.held && !data.inSleeve && !data.dim, optics, elevation, now);
 
     const level = data.level ?? 0;
-    const detail = deferPrint || data.held ? entry.scale : visibleDetail(data, zoom);
+    const detail = deferPrint || data.held || transit ? entry.scale : visibleDetail(data, zoom);
     if (data.pocketTransfer || detail <= entry.scale && level === entry.level && data.illustration === entry.illustration) return;
     entry.scale = Math.max(entry.scale, detail);
     entry.level = level;
@@ -905,8 +957,9 @@ export async function makeTableRenderer({
     if (liveBookShadow) bookShadow ??= createCollectionBookShadow(THREE, scene, keyOffset);
     bookShadow?.update(collectionBook, liveBookShadow, strapPull);
     if (map.wantsTiles) map.tiles.update(visible && !folded ? bounds : undefined);
+    const inkReveal = map.inkReveal(now, visible && !folded && mapPaper.ready);
     if (mapPaper.update({visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
-      closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale})) invalidate();
+      closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
     try {
       renderer.render(scene, view);
     } catch {
@@ -980,6 +1033,9 @@ export async function makeTableRenderer({
     paper.material.map.dispose();
     paper.material.bumpMap.dispose();
     floor.geometry.dispose();
+    contourPoints.dispose();
+    nearEdge.dispose();
+    behindEdge.dispose();
     bookShadow?.dispose();
     paper.material.dispose();
     overviewStock.dispose();
@@ -1007,6 +1063,6 @@ export async function makeTableRenderer({
     shadowsDirty = true;
     invalidate();
   }
-  return {update, invalidate, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
-    mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
+  return {update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+    mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, setObjectContour, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

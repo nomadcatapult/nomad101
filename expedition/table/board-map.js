@@ -17,6 +17,8 @@
   const printURL = new URL('board-map-print.webp', document.currentScript.src).href;
   const overviewWidth = 720;
   const detailWidth = 2048;
+  const revealMs = 260;
+  const revealWaitMs = 650;
   const attributionTexts = {
     'map.closeSources': ['Закрыть', 'Close', 'Tutup', 'Cerrar'],
     'map.retry': ['Повторить загрузку', 'Retry', 'Coba lagi', 'Reintentar'],
@@ -236,6 +238,35 @@
     let blend = 0;
     let wantsTiles = false;
     let noteScale = 1;
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    let revealRequested = false;
+    let revealUntil = 0;
+    let revealStart;
+
+    function finishReveal() {
+      revealUntil = 0;
+      revealStart = undefined;
+    }
+
+    function inkReveal(now, visible) {
+      if (!revealUntil) return 1;
+      if (reduceMotion.matches || (!visible && revealStart !== undefined) || (revealStart === undefined && now > revealUntil)) {
+        finishReveal();
+        return 1;
+      }
+      if (!visible) return 1;
+      revealStart ??= now;
+      const phase = Math.min(1, (now - revealStart) / revealMs);
+      if (phase === 1) finishReveal();
+      return phase;
+    }
+
+    function startReveal() {
+      // Keep the immediate Canvas presentation in the HTML fallback. Animating
+      // canvas opacity can make WebKit recomposite the full 3D-transformed sheet.
+      if (reduceMotion.matches || document.documentElement.dataset.tableStartup === 'flat') return;
+      revealUntil = performance.now() + revealWaitMs;
+    }
 
     function updateMarker() {
       const visible = detailed || articleId === 'amed';
@@ -361,6 +392,10 @@
         changed = true;
       }
       if (changed) {
+        if (revealRequested && element.dataset.range) {
+          revealRequested = false;
+          startReveal();
+        }
         element.dataset.inkRevision = String(++revision);
         onUpdate?.();
       }
@@ -404,6 +439,8 @@
 
     function setLayer(layer, visible) {
       if (!Object.hasOwn(layers, layer) || layers[layer] === visible) return;
+      revealRequested = false;
+      finishReveal();
       layers[layer] = visible;
       if (layer === 'modeled' && visible) requestModel();
       dirtyOverview = dirtyClose = true;
@@ -417,7 +454,7 @@
     updateLegend(false);
 
     return {
-      print, ink, closeInk, lettering, tiles, note, amedWorld, setZoom, hasRange, hasEntry, updateLegend, setLayer,
+      print, ink, closeInk, lettering, tiles, note, amedWorld, setZoom, hasRange, hasEntry, updateLegend, setLayer, inkReveal,
       get detailed() { return detailed; },
       get markerVisible() { return detailed || articleId === 'amed'; },
       get wantsTiles() { return wantsTiles; },
@@ -428,6 +465,8 @@
       select(next) {
         const id = typeof next === 'string' ? next : next?.id;
         if (articleId === id) return;
+        finishReveal();
+        revealRequested = hasRange(id);
         const article = typeof next === 'object' ? next : undefined;
         articleId = id;
         loadSelection++;

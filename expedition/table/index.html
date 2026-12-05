@@ -28,24 +28,24 @@
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
   <link rel="stylesheet" href="../../assets/design/category-tokens.css?v=fauna1">
-  <link rel="stylesheet" href="table.css?v=viewport-clip1">
-  <link rel="stylesheet" href="object-tools.css?v=object-contours1">
+  <link rel="stylesheet" href="table.css?v=map-return1">
+  <link rel="stylesheet" href="object-tools.css?v=object-depth1">
   <link rel="stylesheet" href="scene-fold-handles.css?v=mesh1">
   <link rel="stylesheet" href="materials.css?v=book-transfer1">
   <link rel="stylesheet" href="glass-overlay.css?v=unified-dock1">
   <link rel="stylesheet" href="camera-controls.css?v=plaque1">
   <link rel="stylesheet" href="board-map.css?v=map-cord1">
-  <link rel="stylesheet" href="collection-book.css?v=folio-depth1">
+  <link rel="stylesheet" href="collection-book.css?v=book-batch1">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=lang4-fold1-gesture1">
   <link rel="stylesheet" href="world-growth-continuations.css?v=growth2">
   <link rel="stylesheet" href="nacl-sheet.css?v=table-stations1">
-  <link rel="stylesheet" href="periodic-board.css?v=e01-elements">
+  <link rel="stylesheet" href="periodic-board.css?v=e04-reader">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <link rel="stylesheet" href="table-settings.css?v=plaque1">
   <link rel="stylesheet" href="dock-layout.css?v=dense1">
-  <script defer src="locale-preferences.js?v=book-recovery1"></script>
+  <script defer src="locale-preferences.js?v=book-batch1"></script>
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=plaque1">
@@ -64,12 +64,12 @@
   <script defer src="map-pose.js?v=fold1"></script>
   <script defer src="board-map-tiles.js?v=compact-cache1"></script>
   <script defer src="../../assets/map/card-maps/index.js?v=bird-ranges1"></script>
-  <script defer src="board-map.js?v=bird-ranges1"></script>
+  <script defer src="board-map.js?v=ink-reveal1"></script>
   <script defer src="vegetation.js"></script>
   <script defer src="nacl-sheet.js?v=lang4"></script>
   <script defer src="element-specimens.js?v=paper-specimens1"></script>
   <script defer src="periodic-elements.js?v=educational-data1"></script>
-  <script defer src="periodic-board.js?v=educational-data1"></script>
+  <script defer src="periodic-board.js?v=e04-reader"></script>
   <script defer src="papers.js?v=plaque1"></script>
   <script defer src="../contacts/contact.js?v=world-map-v2"></script>
   <script defer src="station-poses.js?v=station1"></script>
@@ -79,21 +79,21 @@
   <script defer src="surface-orientation.js"></script>
   <script defer src="table-settings.js?v=plaque1"></script>
   <script defer src="card-rest.js?v=covered-slide2"></script>
-  <script defer src="camera.js?v=world-print1"></script>
+  <script defer src="camera.js?v=map-return1"></script>
   <script defer src="salt-table.js?v=lang4"></script>
   <script defer src="navigation.js?v=book-stays1"></script>
   <script defer src="table-light.js?v=collection-light1"></script>
   <script defer src="collection-book-layout.js?v=folio-depth1"></script>
   <script defer src="collection-book-tabs.js?v=folio-depth1"></script>
-  <script defer src="collection-placements.js?v=book-detail1"></script>
-  <script defer src="collection-book.js?v=book-transfer1"></script>
-  <script defer src="collection-book-controller.js?v=book-transfer1"></script>
+  <script defer src="collection-placements.js?v=map-return1"></script>
+  <script defer src="collection-book.js?v=book-batch1"></script>
+  <script defer src="collection-book-controller.js?v=book-batch1"></script>
   <script defer src="../card-3d/card-print.js?v=fauna1"></script>
-  <script defer src="planting.js?v=object-tools1"></script>
-  <script defer src="object-tools.js?v=object-contours1"></script>
+  <script defer src="planting.js?v=plant-scale4"></script>
+  <script defer src="object-tools.js?v=stable-footprint1"></script>
   <script defer src="scene-fold-handles.js?v=mesh1"></script>
   <script defer src="dock-layout.js?v=dense2"></script>
-  <script defer src="table.js?v=folio-depth1"></script>
+  <script defer src="table.js?v=plant-scale4"></script>
 </head>
 <body>
   <h1 class="screen-reader" data-l10n="table.title">Стол коллекционера</h1>
@@ -245,6 +245,7 @@
       <img id="selected-image" alt="" width="50" height="62">
       <div class="selection-label"><strong id="selected-name"></strong><i id="selected-species"></i></div>
       <div id="selection-actions" class="selection-actions">
+        <button type="button" data-map-return hidden><span class="tool-icon" data-icon="glass-close" aria-hidden="true"></span><span class="tool-caption"></span></button>
         <button type="button" data-paper="article" title="Статья"><span class="tool-icon" data-icon="glass-book" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.article">Статья</span></button>
         <button type="button" data-paper="tree" title="Ветка" hidden><span class="tool-icon" data-icon="glass-branch" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.branch">Ветка</span></button>
         <button type="button" data-plant-start data-l10n-aria="plant.action" data-l10n-title="plant.action" aria-label="Посадить растение" hidden><span class="tool-icon" data-icon="plant" aria-hidden="true"></span><span class="tool-caption" data-l10n="plant.button">Посадить</span></button>

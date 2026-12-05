@@ -18,13 +18,12 @@
     ciaaw: 'https://ciaaw.org/atomic-weights.htm',
     nist: 'https://www.nist.gov/pml/atomic-spectra-database',
     notation: 'https://physics.nist.gov/PhysRefData/ASD/Html/iehelp.html',
-    mercury: 'https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439976&Mask=4',
   };
   const words = {
     start: ['Выберите элемент. Диапазоны 57–71 и 89–103 ведут к нижним рядам.', 'Select an element. The 57–71 and 89–103 ranges lead to the bottom rows.', 'Pilih unsur. Rentang 57–71 dan 89–103 menuju baris bawah.', 'Elige un elemento. Los intervalos 57–71 y 89–103 llevan a las filas inferiores.'],
     heading: ['Сведения об элементе', 'Element details', 'Rincian unsur', 'Datos del elemento'],
     levels: ['Глубина объяснения', 'Level of detail', 'Tingkat detail', 'Nivel de detalle'],
-    summary: ['Кратко', 'Overview', 'Ringkasan', 'Resumen'],
+    summary: ['Обзор', 'Overview', 'Ringkasan', 'Resumen'],
     atom: ['Атом', 'Atom', 'Atom', 'Átomo'],
     deeper: ['Электроны', 'Electrons', 'Elektron', 'Electrones'],
     period: ['Период', 'Period', 'Periode', 'Período'],
@@ -36,10 +35,45 @@
     spectra: ['Конфигурацию основного состояния и первую энергию ионизации можно сверить в справочнике NIST. Первая энергия ионизации показывает, сколько энергии нужно, чтобы удалить электрон из нейтрального атома.', 'See the NIST reference for ground-state configurations and first ionization energies. The first ionization energy is the energy needed to remove an electron from a neutral atom.', 'Lihat rujukan NIST untuk konfigurasi keadaan dasar dan energi ionisasi pertama. Energi ionisasi pertama adalah energi yang diperlukan untuk melepaskan satu elektron dari atom netral.', 'Consulta la referencia del NIST para las configuraciones del estado fundamental y las primeras energías de ionización. La primera energía de ionización es la energía necesaria para extraer un electrón de un átomo neutro.'],
     notation: ['Обозначения', 'Notation', 'Notasi', 'Notación'],
     bring: ['Принести карточку', 'Bring card', 'Bawa kartu', 'Traer tarjeta'],
-    mercury: ['Серебристый металл. При 20 °C и 1 бар ртуть жидкая.', 'A silvery metal. Mercury is liquid at 20 °C and 1 bar.', 'Logam keperakan. Raksa cair pada 20 °C dan 1 bar.', 'Metal plateado. El mercurio es líquido a 20 °C y 1 bar.'],
+    inSalt: ['В составе NaCl', 'In NaCl', 'Dalam NaCl', 'En el NaCl'],
   };
   const locales = ['ru', 'en', 'id', 'es'];
   const featureKeys = new Map([[11, 'periodicSodium'], [17, 'periodicChlorine'], [80, 'periodicMercury']]);
+
+  const summaries = new Map([
+    [11, {
+      body: [
+        'Натрий — мягкий щелочной металл. При 20 °C и 1 бар он твёрдый. Плавится примерно при 98 °C.',
+        'Sodium is a soft alkali metal. It is solid at 20 °C and 1 bar and melts at about 98 °C.',
+        'Natrium adalah logam alkali yang lunak. Pada 20 °C dan 1 bar, natrium padat. Titik leburnya sekitar 98 °C.',
+        'El sodio es un metal alcalino blando. Es sólido a 20 °C y 1 bar y se funde a unos 98 °C.',
+      ],
+      relation: ['ион Na⁺', 'Na⁺ ion', 'ion Na⁺', 'ion Na⁺'],
+      references: [['NIST WebBook', 'https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440235&Mask=4'],
+        ['RSC', 'https://periodic-table.rsc.org/element/11/sodium']],
+    }],
+    [17, {
+      body: [
+        'В молекуле Cl₂ два атома хлора. При 20 °C и 1 бар простое вещество хлор — жёлто-зелёный газ.',
+        'A Cl₂ molecule contains two chlorine atoms. At 20 °C and 1 bar, elemental chlorine is a yellow-green gas.',
+        'Molekul Cl₂ terdiri atas dua atom klorin. Pada 20 °C dan 1 bar, klorin murni berupa gas kuning kehijauan.',
+        'Una molécula de Cl₂ contiene dos átomos de cloro. A 20 °C y 1 bar, el cloro elemental es un gas amarillo verdoso.',
+      ],
+      relation: ['хлорид-ион Cl⁻', 'chloride ion Cl⁻', 'ion klorida Cl⁻', 'ion cloruro Cl⁻'],
+      references: [['NIST WebBook', 'https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782505&Mask=4'],
+        ['RSC', 'https://periodic-table.rsc.org/element/17/chlorine']],
+    }],
+    [80, {
+      body: [
+        'Ртуть — серебристый металл. При 20 °C и 1 бар она жидкая. Затвердевает примерно при −39 °C.',
+        'Mercury is a silvery metal. It is liquid at 20 °C and 1 bar and freezes at about −39 °C.',
+        'Raksa adalah logam keperakan. Pada 20 °C dan 1 bar, raksa cair. Titik bekunya sekitar −39 °C.',
+        'El mercurio es un metal plateado. Es líquido a 20 °C y 1 bar y se solidifica a unos −39 °C.',
+      ],
+      references: [['NIST WebBook', 'https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439976&Mask=4'],
+        ['RSC', 'https://periodic-table.rsc.org/element/80/mercury']],
+    }],
+  ]);
 
   function node(tag, className, content) {
     const result = document.createElement(tag);
@@ -75,7 +109,8 @@
       const translated = t?.(key, params);
       return translated && translated !== key ? translated : fallback;
     }
-    const word = key => words[key][locales.indexOf(language())] ?? words[key][0];
+    const localized = values => values[locales.indexOf(language())] ?? values[0];
+    const word = key => localized(words[key]);
     function displayName(number) {
       const data = elements[number - 1];
       const name = language() === 'ru' ? data.ru : data.en;
@@ -129,18 +164,28 @@
     factTitle.id = 'periodic-board-fact-title';
     factTitle.setAttribute('aria-live', 'polite');
     const factBody = node('div', 'periodic-board-fact-body');
+    factBody.id = 'periodic-board-fact-body';
     const controls = node('div', 'periodic-board-levels');
-    controls.setAttribute('role', 'group');
+    controls.setAttribute('role', 'radiogroup');
     controls.setAttribute('aria-label', word('levels'));
     const modes = ['summary', 'atom', 'deeper'].map((key, index) => {
-      const control = button('periodic-board-level', `${index + 1} · ${word(key)}`);
+      const control = button('periodic-board-level', word(key));
       control.dataset.periodicLevel = String(index + 1);
-      control.addEventListener('click', () => {
-        level = index + 1;
-        showFact();
-      });
+      control.setAttribute('role', 'radio');
+      control.setAttribute('aria-controls', factBody.id);
+      control.addEventListener('click', () => changeLevel(index));
       controls.append(control);
       return control;
+    });
+    controls.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const step = {ArrowLeft:-1, ArrowUp:-1, ArrowRight:1, ArrowDown:1}[event.key];
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? modes.length - 1 :
+        step ? (level - 1 + step + modes.length) % modes.length : undefined;
+      if (index === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      changeLevel(index, true);
     });
     factBar.append(factTitle, controls);
     const bring = button('periodic-board-bring', word('bring'));
@@ -156,7 +201,12 @@
     const content = new Map();
     let current;
     let level = 1;
-    let descriptions = new Map();
+
+    function changeLevel(index, moveFocus = false) {
+      level = index + 1;
+      showFact();
+      if (moveFocus) modes[index].focus({preventScroll:true});
+    }
 
     function addSources(...items) {
       const line = node('div', 'periodic-board-sources');
@@ -182,21 +232,32 @@
       const sample = specimens.get(current);
       bring.hidden = !sample || !canBring?.(sample, data);
       fact.dataset.element = data?.symbol ?? '';
-      factTitle.textContent = data ? `${displayName(current)} · ${data.symbol}` : word('heading');
-      for (const [index, control] of modes.entries()) control.setAttribute('aria-pressed', String(index + 1 === level));
+      const titleText = data ? `${displayName(current)} · ${data.symbol}` : word('heading');
+      if (factTitle.textContent !== titleText) factTitle.textContent = titleText;
+      for (const [index, control] of modes.entries()) {
+        const checked = index + 1 === level;
+        control.setAttribute('aria-checked', String(checked));
+        control.tabIndex = checked ? 0 : -1;
+      }
       factBody.replaceChildren();
       if (!data) {
         factBody.append(node('p', '', word('start')));
         return;
       }
       if (level === 1) {
-        const detail = descriptions.get(current)?.description;
-        const text = node('p', '', detail || (current === 80 ? word('mercury') : null) ||
+        const summary = summaries.get(current);
+        const text = node('p', '', summary ? localized(summary.body) :
           (data.group ? label('periodicElementFacts', `${data.symbol} · ${word('group')} ${data.group} · ${word('period')} ${data.period}`, data)
             : `${data.symbol} · Z ${current} · ${seriesLabel(data.period)} · ${word('period')} ${data.period}`));
-        if (detail) text.lang = 'ru';
+        text.dataset.periodicSummary = '';
         factBody.append(text);
-        if (current === 80) addSources(['NIST WebBook', sources.mercury]);
+        if (summary?.relation) {
+          const relation = node('p', 'periodic-board-relation');
+          relation.dataset.periodicRelation = 'sodium-chloride';
+          relation.append(node('strong', '', word('inSalt')), ` · ${localized(summary.relation)}`);
+          factBody.append(relation);
+        }
+        if (summary) addSources(...summary.references);
       } else if (level === 2) {
         addSources(['Standard Atomic Weights 2024 · © CIAAW / IUPAC', sources.ciaaw]);
         metrics([[word('protons'), current], [word('electrons'), current], [word('period'), data.period],
@@ -282,10 +343,6 @@
     return {
       element: board,
       focus: () => title.focus({preventScroll: true}),
-      setElements(data) {
-        if (Array.isArray(data)) descriptions = new Map(data.map(element => [element.atomicNumber, element]));
-        showFact();
-      },
       setRect(next) {
         rect = next;
         paintRect();

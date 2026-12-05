@@ -169,9 +169,13 @@
       ground.style.setProperty('--floor-grain-y', `${-top}px`);
     }
 
+    let flightObserver;
     function stop() {
       if (flight) cancelAnimationFrame(flight);
       flight = 0;
+      const observer = flightObserver;
+      flightObserver = undefined;
+      observer?.(1,1,true);
     }
 
     function set(next) {
@@ -189,12 +193,14 @@
       return true;
     }
 
-    function fly(next, duration = 620, zoomDip = true) {
+    function fly(next, duration = 620, zoomDip = true, observer) {
       stop();
       if (reducedMotion.matches || !duration) {
+        observer?.(1,1,false);
         set(next);
         return;
       }
+      flightObserver = observer;
       const start = pose;
       const started = performance.now();
       const longFlight = Math.hypot(next.x - start.x, next.y - start.y) > size.width * .75;
@@ -204,6 +210,8 @@
       function tick(time) {
         const progress = Math.min(1, (time - started) / duration);
         const ease = smooth(progress);
+        if (progress === 1) flightObserver = undefined;
+        observer?.(progress,ease,false);
         const dip = longFlight && zoomDip ? Math.sin(Math.PI * progress) * .16 : 0;
         const zoom = limitZoom((start.zoom + (next.zoom - start.zoom) * ease) * (1 - dip));
         set(anchored({ x: first.x + (last.x - first.x) * ease, y: first.y + (last.y - first.y) * ease },

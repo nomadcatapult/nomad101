@@ -178,6 +178,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .plant-context div { display: grid; min-width: 0; gap: 2px; }
 .plant-context [data-plant-hint] { font-size: .78rem; }
 .plant-context button { flex: none; min-height: 44px; padding-inline: 9px; }
+.board-card[data-map-travel] { pointer-events: none; }
 #table-viewport[data-planting='active'], #table-viewport[data-planting='active'] .board-card { cursor: crosshair; }
 .selection-bar .collapse-button { grid-column: 3; }
 .range-buttons { grid-column: 2 / -1; display: flex; align-items: stretch; gap: 6px; }
