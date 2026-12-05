@@ -4,7 +4,7 @@
   const activeFlight={stop:null};
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
 
-  function attach({element,layer,id,locale,read,update,anchors,world,onGrip}) {
+  function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock}) {
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');
@@ -25,7 +25,9 @@
     preview.hidden=true;
     layer.insertBefore(preview,element);
 
-    let drag, frame, flight, magnet;
+    let drag, frame, flight;
+    let magnet=dock;
+    const pushed=new Set();
     const physical=rect=>({x:rect.x+rect.width/2,y:rect.y+rect.height/2,halfX:rect.width/2,halfY:rect.height/2,
       angle:0,depth:a08.depth});
     const place=(rect,dynamic=false)=>update(rect,dynamic);
@@ -38,7 +40,11 @@
       cancelAnimationFrame(frame);
       flight=undefined;
       if(activeFlight.stop===stopFlight) activeFlight.stop=null;
+      const movedNeighbors=pushed.size>0;
+      for (const finalize of pushed) finalize();
+      pushed.clear();
       if(land) settle(read());
+      else if(movedNeighbors) world.save();
       world.motion(false);
     }
     function throwLeaf(rect,velocity) {
@@ -46,7 +52,7 @@
       let previous=performance.now(), solids=world.solids(id,previous);
       const shot=window.NomadTableContact.create({...physical(rect),bottom:rect.elevation-a08.depth,
         vx:velocity.x*1000,vy:velocity.y*1000,friction:world.friction(),getSolids:()=>solids,
-        moveCard:(key,point)=>world.nudgeCard(key,point,solids)});
+        moveCard:(key,point)=>world.nudgeBody(key,point,solids,pushed)});
       flight=shot;
       activeFlight.stop=stopFlight;
       world.motion(true);
@@ -153,6 +159,16 @@
         transform:`translateZ(${Math.min(rect.elevation,anchor.elevation)-.5}px) rotate(${Math.atan2(dy,dx)}rad)`});
     }
     return {paint,
+      get movable(){return !magnet && !drag && !flight;},
+      nudge(next) {
+        const rect=read();
+        place({...rect,x:next.x-rect.width/2,y:next.y-rect.height/2});
+      },
+      landAfterNudge() {
+        if (!element.isConnected || magnet || drag || flight) return;
+        const rect=read();
+        place({...rect,...world.rest(physical(rect),id,true,rect.beneath ?? {})});
+      },
       refreshSupport() {
         const rect=read();
         if (!drag && !flight && rect.beneath && world.supportChanged(rect.beneath)) {
@@ -163,4 +179,5 @@
       dispose(){if(drag)world.motion(false);stopFlight(false);link.remove();preview.remove();grip.remove();},get dock(){return magnet&&{parent:magnet.parent,side:magnet.side};}};
   }
   a08.attach=attach;
+  a08.stopFlight=()=>activeFlight.stop?.();
 })();

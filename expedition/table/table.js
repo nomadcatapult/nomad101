@@ -1483,8 +1483,12 @@
     const order = cards.filter(card => card !== movingCard && !card.bookPull && !(gesture?.mode === 'card' && gesture.card === card))
       .sort((a, b) => a.z - b.z);
     const arrangement = arrangeBoards(order, now, false, exceptLeaf);
-    const solids = paperFootprints().filter(sheet=>!exceptLeaf || sheet.growthOwner!==exceptLeaf)
-      .map((sheet,i)=>contactSurface(sheet,sheet.depth ? sheet.growthOwner : `paper-${i}`));
+    const sheets=paperFootprints().filter(sheet=>!exceptLeaf || sheet.growthOwner!==exceptLeaf);
+    const solids=sheets.map((sheet,index)=>({
+      ...contactSurface(sheet,sheet.growthOwner ?? `paper-${index}`),leafBody:sheet.leafBody,beneath:sheet.beneath,
+      ...(sheet.leafBody && {face:cardRest.rectangle(sheet), underside:cardRest.rectangle({...sheet,elevation:sheet.bottom,clearance:0})}),
+    }));
+    const solidLeaves=solids.filter(solid=>solid.leafBody);
     solids.push(contactSurface(packageLabel, 'nameplate'), {...contactSurface(mapSurface(), 'map'), walkable:true}, ...periodicSupports());
     solids.push(...bookSupports().map(surface => contactSurface(surface, `collection-book-${surface.id}`, 'block')));
     if (woodRect) solids.push(contactSurface(woodRect, 'wood', 'block'));
@@ -1495,24 +1499,58 @@
       const bottom = Math.min(...[[-95, -152], [95, -152], [95, 152], [-95, 152]].map(([x, y]) =>
         surfacePoint({ ...card, elevation: top, tiltX, tiltY }, { x, y, z: -depth }).z));
       const solid = { id: card.id, x: card.x, y: card.y, angle: card.angle, bottom,
-        top: Math.max(...surface.points.map(surface.heightAt)), kind: 'paper' };
-      solid.under = solids.filter(support => Math.abs(solid.bottom - support.top) <= .12
-        && window.NomadTableContact.overlaps(solid, support));
+        top: Math.max(...surface.points.map(surface.heightAt)), kind: 'paper',
+        ...(solidLeaves.length && {face:surface, underside:cardRest.underside(card,{elevation:top,tiltX,tiltY},depth)}),
+      };
+      solid.under = solids.filter(support => supportsCard(support,card) && touchesSolid(solid,support));
       solids.push(solid);
       cardSolids.push({card, solid});
     }
+    const floor=window.NomadTableContact.floor;
+    for(const sheet of solidLeaves){
+      sheet.under=solids.filter(solid=>solid!==sheet && touchesSolid(sheet,solid));
+      sheet.onFloor=Math.abs(sheet.bottom-floor)<=.12;
+    }
+    const unladen=solid=>!solids.some(other=>other.under?.includes(solid));
+    for(const sheet of solidLeaves){
+      sheet.movable=sheet.leafBody.movable && (sheet.onFloor || sheet.under.length>0) && unladen(sheet);
+    }
     for (const {card, solid} of cardSolids) {
+      // A leaf can transfer an impulse to loose cards lying directly on the table.
+      solid.onFloor=Boolean(exceptLeaf && Math.abs(solid.bottom-floor)<=.12);
       solid.movable = Boolean(!hasOpenJournal(card.id) && !(card.id === salt?.id && salt.state?.mode === 'pinned')
-        && solid.under.length && !solids.some(other => other.under?.includes(solid)));
+        && (solid.onFloor || solid.under.length) && unladen(solid));
     }
     return solids;
+  }
+
+  function touchesSolid(body,support) {
+    if ((body.leafBody || support.leafBody) && body.underside && support.face) {
+      const rise=cardRest.overlapRise(body.underside,support.face);
+      return rise!==undefined && Math.abs(rise)<=.12;
+    }
+    return Math.abs(body.bottom-support.top)<=.12 && window.NomadTableContact.overlaps(body,support);
+  }
+
+  function nudgeBody(id,next,solids,pushed) {
+    const solid=solids.find(item=>item.id===id);
+    if (!solid) return;
+    if (solid.leafBody) {
+      solid.leafBody.nudge(next);
+      pushed.add(solid.leafBody.landAfterNudge);
+    } else {
+      const card=cards.find(item=>item.id===id);
+      if (!card) return;
+      Object.assign(card,{x:next.x,y:next.y});
+    }
+    Object.assign(solid,{x:next.x,y:next.y});
   }
 
   function a08World() {
     const contactEnabled=()=>window.NomadTableSettings?.contactsEnabled()!==false;
     return {
       point:scenePoint,
-      stopCamera:() => camera.stop(),
+      stopCamera() { camera.stop(); stopThrow(); },
       covered:event=>Boolean(cardOverLeaf(event.target,scenePoint(event))),
       motion(active) { leafMotion=active || undefined; if (!active) openings.reconsider(); },
       toWorld:(event,z)=>camera.toWorld(scenePoint(event),z),
@@ -1546,21 +1584,17 @@
           return !card || supportsCard({beneath},card);
         });
       },
-      nudgeCard(id,next,solids){
-        const card=cards.find(item=>item.id===id);
-        if(!card) return;
-        Object.assign(card,{x:next.x,y:next.y});
-        const solid=solids.find(item=>item.id===id);
-        if (solid) Object.assign(solid,{x:next.x,y:next.y});
-      },
+      nudgeBody,
       save() { savePositions(); navigation.persist(); },
     };
   }
 
   function stopThrow(now = performance.now(), land = true) {
     if (!throwFlight) return;
-    const { card, simulation, turn } = throwFlight;
+    const { card, simulation, turn, pushed } = throwFlight;
     throwFlight = undefined;
+    for (const finalize of pushed) finalize();
+    if (pushed.size) navigation.persist();
     if (land) card.landing = { ...displayedPose(card), elevation: simulation.body.bottom + cardDepth, start: now };
     card.turn = turn && { ...turn, start: now };
     savePositions();
@@ -1569,18 +1603,12 @@
   function startThrow(card, velocity, bottom, turn, now) {
     stopThrow(now);
     card.landing = undefined;
-    const flight = { card, turn, time: now, solids: contactSolids(card, now) };
+    window.NomadA08?.stopFlight();
+    const flight = { card, turn, time: now, solids: contactSolids(card, now), pushed:new Set() };
     flight.simulation = window.NomadTableContact.create({ x: card.x, y: card.y, angle: card.angle, bottom,
       friction: window.NomadTableSettings?.getFriction(),
       vx: velocity.x * 1000, vy: velocity.y * 1000, getSolids: () => flight.solids,
-      moveCard(id, next) {
-        const neighbor = cards.find(item => item.id === id);
-        if (!neighbor) return;
-        neighbor.x = next.x;
-        neighbor.y = next.y;
-        const solid = flight.solids.find(item => item.id === id);
-        Object.assign(solid, {x: next.x, y: next.y});
-      } });
+      moveCard:(id,next)=>nudgeBody(id,next,flight.solids,flight.pushed) });
     throwFlight = flight;
     animateBodies();
   }
@@ -3492,7 +3520,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=a08').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=a08b').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }

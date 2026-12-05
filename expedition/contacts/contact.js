@@ -157,7 +157,7 @@
   }
 
   function validNudge(target, next, solids) {
-    return target.under.some(s => overlaps(next, s))
+    return (target.onFloor || target.under.some(s => overlaps(next, s)))
       && !solids.some(s => s.id !== target.id && s.bottom < target.top - tolerance
         && s.top > target.bottom + tolerance && overlaps(next, s));
   }

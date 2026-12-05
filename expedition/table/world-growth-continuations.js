@@ -112,7 +112,7 @@ export function createWorldGrowth({
       const parent=start.id;
       const rect=model.nextTo(start.rect,natural(panel),side);
       start={id:panel.id,rect};
-      return [panel.id,{parent,side,rect}];
+      return [panel.id,{parent,side,rect,docked:true}];
     }));
   }
 
@@ -155,7 +155,8 @@ export function createWorldGrowth({
     if (model) {
       const read=()=>worldBounds(panel);
       entry.rail=rail(element,read,panel.id);
-      entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,onGrip:onCancelOpen??(()=>{}),
+      const dock=initial?.docked===false ? undefined : {parent:initial?.parent ?? 'root',side:initial?.side ?? panel.direction};
+      entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,onGrip:onCancelOpen??(()=>{}),
         update:(rect,dynamic)=>{entry.position=rect;entry.dynamic=dynamic;refresh();},
         anchors:()=>{
           const nodes=[{id:'root',rect:root},...[...entries.values()].filter(other=>other!==entry && !other.dynamic)
@@ -241,7 +242,7 @@ export function createWorldGrowth({
     const sheetBounds = { x, y, width, height };
     return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact:panel.direction === 'down',
       growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
-      beneath:entry.position?.beneath, looseLeaf:Boolean(model), ink:entry.surface, controls:[], paint() {}};
+      beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint() {}};
   }
 
   function refresh() {
@@ -396,8 +397,12 @@ export function createWorldGrowth({
         const safe=recorded && recorded.every(row=>row && [row.x,row.y,row.elevation].every(Number.isFinite) &&
           Math.max(Math.abs(row.x-root.x),Math.abs(row.y-root.y))<20000 && row.elevation>=0 && row.elevation<300);
         const placement=safe ? new Map(panels.map((panel,index)=>{
-          const {x,y,elevation,beneath,parent,side}=recorded[index];
-          return [panel.id,{parent,side,rect:{...natural(panel),x,y,elevation,beneath}}];
+          const {x,y,elevation,beneath,parent,side,docked}=recorded[index];
+          const rect={...natural(panel),x,y,elevation,beneath};
+          const prior=entries.get(parent)?.panel;
+          const anchor=parent==='root' ? root : prior && worldBounds(prior);
+          const join=anchor && model.snap(rect,[{id:parent,rect:anchor}]);
+          return [panel.id,{parent,side,rect,docked:docked ?? Boolean(join?.side===side && join?.distance<.3)}];
         })) : undefined;
         restored = next({animate:false,persist:false,placement,restored:Boolean(safe)});
       }
@@ -409,7 +414,7 @@ export function createWorldGrowth({
     snapshots: () => snapshots,
     footprints: () => snapshots.filter(sheet => !sheet.moving && !sheet.dynamic && sheet.progress >= .999)
       .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation,growthOwner:model?sheet.id:undefined,comparison:Boolean(variant),
-        ...(model?{depth:model.depth,bottom:sheet.elevation-model.depth,beneath:sheet.beneath}:{}) })),
+        ...(model?{depth:model.depth,bottom:sheet.elevation-model.depth,beneath:sheet.beneath,leafBody:sheet.leafBody}:{}) })),
     get firstEdgeBounds() {
       return model ? {x:root.x-45,y:root.y-45,width:root.width+90,height:root.height+90} : markerBounds(forward.element);
     },
@@ -422,7 +427,8 @@ export function createWorldGrowth({
       if (model) result.sheets=Object.fromEntries([...entries.values()].filter(entry=>!entry.dynamic && entry.panel.stage<=cursor)
         .map(entry=>{
           const {x,y,elevation,beneath}=worldBounds(entry.panel);
-          return [entry.panel.id,{x,y,elevation,beneath,parent:entry.parent,side:entry.side}];
+          const dock=entry.loose.dock;
+          return [entry.panel.id,{x,y,elevation,beneath,parent:dock?.parent ?? entry.parent,side:dock?.side ?? entry.side,docked:Boolean(dock)}];
         }));
       return result;
     },
