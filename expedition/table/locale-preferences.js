@@ -273,11 +273,11 @@
 
   function readPreference(migrate = false) {
     try {
-      const saved = normalize(parse((window.NomadTableCompare?.storage ?? localStorage).getItem(storageKey)));
+      const saved = normalize(parse(localStorage.getItem(storageKey)));
       if (saved) return saved;
-      const legacy = fromLegacy(parse((window.NomadTableCompare?.storage ?? localStorage).getItem(legacyKey)));
+      const legacy = fromLegacy(parse(localStorage.getItem(legacyKey)));
       if (migrate && legacy) {
-        try { (window.NomadTableCompare?.storage ?? localStorage).setItem(storageKey, JSON.stringify(legacy)); }
+        try { localStorage.setItem(storageKey, JSON.stringify(legacy)); }
         catch { /* A readable legacy preference still works when saving is disabled. */ }
       }
       return legacy ?? defaults;
@@ -301,10 +301,10 @@
     const next = normalize(value);
     if (!next) return current();
     try {
-      (window.NomadTableCompare?.storage ?? localStorage).setItem(storageKey, JSON.stringify(next));
+      localStorage.setItem(storageKey, JSON.stringify(next));
       const enabled = [next.primary, ...next.secondary].filter(code => legacyCodes.includes(code));
       const padded = legacyCodes.map((_, index) => enabled[index] ?? '');
-      (window.NomadTableCompare?.storage ?? localStorage).setItem(legacyKey, JSON.stringify(padded));
+      localStorage.setItem(legacyKey, JSON.stringify(padded));
     } catch {
       // The current tab still uses the requested languages when storage is unavailable.
     }
@@ -340,7 +340,7 @@
   }
 
   window.addEventListener('storage', event => {
-    if (event.key === (window.NomadTableCompare?.key(storageKey) ?? storageKey) || event.key === null) apply(readPreference());
+    if (event.key === storageKey || event.key === null) apply(readPreference());
   });
 
   window.NomadLocale = Object.freeze({languages, current, set, name, secondaryNames, t, subscribe});

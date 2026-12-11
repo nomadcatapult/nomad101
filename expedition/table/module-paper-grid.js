@@ -1,13 +1,16 @@
-export const moduleUnit = 38;
+export const moduleUnit = 34;
 export const moduleSeam = 4;
 
-export const moduleStock = Object.freeze([[3, 5], [5, 8], [8, 13], [13, 21], [21, 34]]
+function makeStock(unit) { return Object.freeze([[3, 5], [5, 8], [8, 13], [13, 21], [21, 34]]
   .flatMap(([short, long]) => [[short, long], [long, short]])
   .map(([columns, rows]) => Object.freeze({
     id: `${columns}x${rows}`, columns, rows,
-    width: columns * moduleUnit - moduleSeam,
-    height: rows * moduleUnit - moduleSeam,
-  })));
+    width: columns * unit - moduleSeam,
+    height: rows * unit - moduleSeam,
+  }))); }
+
+const compactStock = makeStock(34), legacyStock = makeStock(38);
+export const stockFor = unit => unit === 38 ? legacyStock : compactStock;
 
 const sides = ['top', 'down', 'left', 'right'];
 const epsilon = .02;
@@ -77,14 +80,14 @@ function span(format, side) {
   return side === 'left' || side === 'right' ? format.height : format.width;
 }
 
-function reserveInterval(rect, side, start, end, neighbors) {
+function reserveInterval(rect, side, start, end, neighbors, unit) {
   // Reserve an actual module along the unsupported part of the new seam.
   const reverse = { top: 'down', down: 'top', left: 'right', right: 'left' }[side];
   const candidate = axes(rect, reverse);
   const adjacent = side === 'left' || side === 'right' ? ['top', 'down'] : ['left', 'right'];
   let best = null;
   let bestContact = epsilon;
-  for (const format of moduleStock) {
+  for (const format of stockFor(unit)) {
     if (Math.abs(span(format, side) - (end - start)) > epsilon) continue;
     const reserve = atSeam(candidate.edge, start, reverse, format);
     if (neighbors.some(row => intersects(row.rect, reserve))) continue;
@@ -100,18 +103,18 @@ function reserveInterval(rect, side, start, end, neighbors) {
   return best;
 }
 
-export function candidates(anchor, side, rows = [], stock = moduleStock) {
+export function candidates(anchor, side, rows = [], stock, unit = moduleUnit) {
   if (!sides.includes(side)) return [];
   const neighbors = others(anchor, rows);
   const existing = [anchor, ...neighbors];
   const { edge, run } = supportAt(anchor, side, neighbors);
   const choices = [];
-  for (const format of stock) {
+  for (const format of stock ?? stockFor(unit)) {
     const size = span(format, side);
     const edgeSize = edge.end - edge.start;
     if (size < edgeSize - epsilon) {
       // A narrow leaf can join along its own full edge at any whole module of the parent.
-      for (let start = edge.start; start + size <= edge.end + epsilon; start += moduleUnit) {
+      for (let start = edge.start; start + size <= edge.end + epsilon; start += unit) {
         const rect = atSeam(edge.edge, start, side, format);
         if (!existing.some(row => intersects(row.rect, rect))) choices.push({ rect, format, fit: 'shorter', reserves: [] });
       }
@@ -119,7 +122,7 @@ export function candidates(anchor, side, rows = [], stock = moduleStock) {
     }
     const starts = new Set([edge.start, edge.end - size, run.start, run.end - size]);
     // Move the seam along the module grid while keeping contact with the anchor.
-    for (let offset = moduleUnit; offset < size; offset += moduleUnit) starts.add(edge.start - offset);
+    for (let offset = unit; offset < size; offset += unit) starts.add(edge.start - offset);
     for (const start of starts) {
       const end = start + size;
       if (start > edge.start + epsilon || end < edge.end - epsilon) continue;
@@ -129,15 +132,15 @@ export function candidates(anchor, side, rows = [], stock = moduleStock) {
       const reserves = [];
       // An existing interactive spread can have a non-modular outer edge.
       // Align at a corner instead of reserving a fractional module.
-      const customEdge = Math.abs((edgeSize+moduleSeam)/moduleUnit-Math.round((edgeSize+moduleSeam)/moduleUnit))>epsilon/moduleUnit;
+      const customEdge = Math.abs((edgeSize+moduleSeam)/unit-Math.round((edgeSize+moduleSeam)/unit))>epsilon/unit;
       if (customEdge && !same(start,edge.start) && !same(end,edge.end)) continue;
       if (!customEdge && start < run.start - epsilon) {
-        const reserve = reserveInterval(rect, side, start, run.start - moduleSeam, existing);
+        const reserve = reserveInterval(rect, side, start, run.start - moduleSeam, existing, unit);
         if (!reserve) continue;
         reserves.push(reserve);
       }
       if (!customEdge && end > run.end + epsilon) {
-        const reserve = reserveInterval(rect, side, run.end + moduleSeam, end, existing);
+        const reserve = reserveInterval(rect, side, run.end + moduleSeam, end, existing, unit);
         if (!reserve) continue;
         reserves.push(reserve);
       }
@@ -179,12 +182,12 @@ export function moduleParents(rows) {
   return result;
 }
 
-export function nearestModuleJoin(rect, anchors, format, available) {
+export function nearestModuleJoin(rect, anchors, format, available, unit = moduleUnit) {
   let best;
-  const capture = moduleUnit * .85;
+  const capture = unit * .85;
   for (const anchor of anchors) for (const side of sides) {
     const normal = side === 'left' || side === 'right' ? 'x' : 'y';
-    for (const {rect:position} of candidates(anchor, side, anchors, [format])) {
+    for (const {rect:position} of candidates(anchor, side, anchors, [format], unit)) {
       if (Math.abs(rect[normal] - position[normal]) > capture) continue;
       const distance = Math.hypot(rect.x - position.x, rect.y - position.y);
       if (distance > capture || distance >= (best?.distance ?? Infinity)) continue;

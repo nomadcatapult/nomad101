@@ -26,6 +26,10 @@
       button.hidden = true;
       button.className = 'scene-fold-handle';
       button.dataset.sceneFold = id;
+      if (id === 'book') {
+        button.tabIndex = -1;
+        button.setAttribute('aria-hidden','true');
+      }
       if (id === 'periodic') {
         button.dataset.periodicCrystal = '';
         button.setAttribute('aria-controls','periodic-board-grid');
@@ -45,7 +49,7 @@
         if (event.detail !== 0 || !handle.pose || button.disabled) return;
         event.preventDefault();
         event.stopPropagation();
-        onClose(id);
+        if (id !== 'book') onClose(id);
       });
       world.append(button);
       handles.set(id,handle);

@@ -1,8 +1,8 @@
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
 export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=4';
-export { overviewFormat } from './module-paper-content.js?v=topic-ink3';
-import { availableModuleRanges, compactTopicFormats, moduleChoices, moduleLayout, modulePage } from './module-paper-content.js?v=topic-ink3';
-import { moduleSeam, moduleParents, nearestModuleJoin, occupiedSides, moduleStock, moduleUnit } from './module-paper-grid.js?v=4';
+export { overviewFormat } from './module-paper-content.js?v=compact-release1';
+import { availableModuleRanges, compactTopicFormats, moduleChoices, layoutFor, modulePage } from './module-paper-content.js?v=compact-release1';
+import { moduleSeam, moduleParents, nearestModuleJoin, occupiedSides, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -80,10 +80,10 @@ function moduleContent(blocks,flow) {
   return grid;
 }
 
-function makeMeasure(layer, locale,variant,a08) {
+function makeMeasure(layer, locale,a08,stockUnit) {
   const probe = document.createElement('div');
+  probe.toggleAttribute('data-compact-stock', stockUnit !== 38);
   probe.className = 'world-growth-measure';
-  if (variant) probe.dataset.a07=variant;
   if (a08) probe.dataset.a08='';
   probe.lang = locale;
   probe.inert = true;
@@ -107,17 +107,15 @@ function makeMeasure(layer, locale,variant,a08) {
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
   layer, articleId, sectionSet, root, card, occupied = [], canPlace, onLayout, onFocus, onBlocked, onCursor, onRequestOpen, onCancelOpen,
-  frameOverview = false,variant,a08,rootElement,moduleFormat,
+  frameOverview = false,a08,rootElement,moduleFormat,stockUnit=moduleUnit,
   motion = matchMedia('(prefers-reduced-motion: reduce)'),
 }) {
   if (sectionSet?.sections?.length < 2 || !sectionSet || !root?.height || !layer?.isConnected) return null;
   const { sections, locale } = sectionSet;
-  const design = variant && window.NomadA07;
   const model=a08 && window.NomadA08;
   const modules=Boolean(model && moduleFormat);
-  const topicTrial=modules && a08.topicTrial;
   function preparePlan(layout) {
-    const probe=makeMeasure(layer,locale,variant,model);
+    const probe=makeMeasure(layer,locale,model,stockUnit);
     try {
       return layout===leafGrid ? planLooseGrowth(sections,probe.measure,locale) : planGrowth(sections,probe.measure,locale,{
         root,card:card && {...card,x:card.x-root.x,y:card.y-root.y},
@@ -125,6 +123,7 @@ export function createWorldGrowth({
       });
     } finally { probe.remove(); }
   }
+  const moduleLayout=layoutFor(stockUnit);
   let layoutVersion=modules ? moduleLayout : model ? leafGrid : 'legacy';
   let plan=modules ? {stages:0,panels:[]} : preparePlan(layoutVersion);
   const measuredModules = modules && new Map();
@@ -136,7 +135,6 @@ export function createWorldGrowth({
     element.className = 'world-growth-edge';
     element.dataset.boardInteractive = '';
     element.dataset.growthStep = action;
-    if (variant) element.dataset.a07=variant;
     element.dataset.growthArticle = articleId;
     element.lang = locale;
     const stamp = document.createElement('span');
@@ -153,10 +151,9 @@ export function createWorldGrowth({
     pullOutline.className='a08-snap-preview a08-pull-preview';
     pullOutline.hidden=true;
     pullOutline.setAttribute('aria-hidden','true');
-    if (topicTrial) layer.parentElement.append(pullOutline);
-    else layer.insertBefore(pullOutline,forward.element);
+    layer.parentElement.append(pullOutline);
   }
-  const topicStrip=topicTrial && document.createElement('div');
+  const topicStrip=modules && document.createElement('div');
   if(topicStrip) {
     topicStrip.className='topic-pull-strip';
     topicStrip.hidden=true;
@@ -279,7 +276,7 @@ export function createWorldGrowth({
   }
 
   function proposeModule(anchor,side,stage,topics=false) {
-    const probe=makeMeasure(layer,locale,variant,model);
+    const probe=makeMeasure(layer,locale,model,stockUnit);
     try {
       const rows=activeRows();
       const reserves=currentReserves(rows);
@@ -293,12 +290,18 @@ export function createWorldGrowth({
           const fits=!overlaps(rect,slot.rect) || sameRect(rect,slot.rect);
           return fits && future.every(row=>!overlaps(row.rect,slot.rect) || sameRect(row.rect,slot.rect));
         });
+      const reservedSlot = anchor.id==='root' && !plan.panels.length && a08.initialReserve;
+      function reservePreference(a,b) {
+        if(!reservedSlot) return 0;
+        const score=rect=>Number(!overlaps(rect,reservedSlot));
+        return score(a.rect)-score(b.rect);
+      }
       let blocked;
       const formats=new Map();
       for(const partials of [false,true]) {
         if(topics && partials && formats.size) break;
         for(const {rect,page,format,options,reserves:reserved} of
-          moduleChoices({...input,partials,topics}).filter(viable)) {
+          moduleChoices({...input,partials,topics,unit:stockUnit}).filter(viable).sort(reservePreference)) {
           if(formats.has(format.id)) continue;
           if(card && overlaps(rect,card)) {blocked ??= rect;continue;}
           const support=a08.place(rect,`growth/${articleId}/${page.id}`,anchor.rect);
@@ -460,19 +463,8 @@ export function createWorldGrowth({
   function rail(element,read,which) {
     const enabled=side=>!disposed && rootReady && controlsReady && !animating && hasNext() &&
       !entries.get(which)?.dynamic && (modules ? freeSides(which).includes(side) : currentAnchor().id===which);
-    let planned;
     return model.rail(element,locale,{moduleGrid:modules,enabled,covered:a08.covered,axis:side=>a08.axis(read(),side),
-      choose:topicStrip ? topicGesture(which,enabled) : undefined,
-      preview:modules && !topicStrip ? (side,visible)=>{
-        if(!visible) {pullOutline.hidden=true;planned=undefined;return;}
-        if(planned) return;
-        const anchor=anchorFor(which);
-        if(!anchor || !enabled(side)) return;
-        planned=proposeModule(anchor,side,plan.stages+1);
-        const pose=planned.placement?.rect;
-        if(!pose) return;
-        showOutline(pose);
-      } : undefined,
+      choose:modules ? topicGesture(which,enabled) : undefined,
       pull(side,keyboard,pullGesture){
       onCancelOpen?.();
       if(modules) change(1,{focus:true,keyboard,which,side,pullGesture});
@@ -486,7 +478,7 @@ export function createWorldGrowth({
   function mount(panel,initial) {
     const element = document.createElement('section');
     element.className = 'table-paper world-growth-page';
-    if (variant) element.dataset.a07=variant;
+    element.toggleAttribute('data-compact-stock', stockUnit !== 38);
     if (model) element.dataset.a08='';
     if (modules) element.setAttribute('data-module-grid','');
     if (panel.format) element.dataset.paperFormat=panel.format;
@@ -526,12 +518,12 @@ export function createWorldGrowth({
       entry.rail=rail(element,read,panel.id);
       const dock=initial?.docked===false ? undefined : {parent:initial?.parent ?? 'root',side:initial?.side ?? panel.direction};
       entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,
-        grid:modules ? moduleUnit : layoutVersion===leafGrid ? model.gridStep : undefined,onGrip:onCancelOpen??(()=>{}),
-        findJoin:modules ? (rect,anchors)=>nearestModuleJoin(rect,anchors,moduleStock.find(format=>format.id===panel.format),(pose,parent)=>{
+        grid:modules ? stockUnit : layoutVersion===leafGrid ? model.gridStep : undefined,onGrip:onCancelOpen??(()=>{}),
+        findJoin:modules ? (rect,anchors)=>nearestModuleJoin(rect,anchors,stockFor(stockUnit).find(format=>format.id===panel.format),(pose,parent)=>{
           if(card && overlaps(pose,card)) return;
           const resting=a08.place(pose,`growth/${articleId}/${panel.id}`,parent);
           if(!resting.blocked && resting.docked) return resting.rect;
-        }) : undefined,
+        },stockUnit) : undefined,
         update:(rect,dynamic)=>{entry.position=rect;entry.dynamic=dynamic;if(!dynamic) reconnect();refresh();},
         anchors:()=>{
           const nodes=[{id:'root',rect:root},...[...entries.values()].filter(other=>other!==entry && !other.dynamic)
@@ -638,8 +630,7 @@ export function createWorldGrowth({
     Object.assign(element.style, {left:`${x}px`, top:`${y}px`});
     const z=model && cursor ? worldBounds(panelsFor(cursor).at(-1)).elevation : root.elevation;
     element.style.setProperty('--growth-elevation', `${z}px`);
-    stamp.textContent = design && !model ? (element.dataset.growthStep === 'next'
-      ? `${design.labels[locale][1]} ${glyph}` : `↩ ${design.labels[locale][2]}`) : glyph;
+    stamp.textContent = glyph;
     element.setAttribute('aria-label', label);
   }
 
@@ -1000,7 +991,7 @@ export function createWorldGrowth({
     },
     restore(position,offset) {
       if(modules) {
-        if(![moduleLayout,'fibonacci-1'].includes(position?.layout) || position.locale!==locale || !Array.isArray(position.pages)) return false;
+        if(!(position?.layout===moduleLayout || moduleLayout==='fibonacci-2' && position?.layout==='fibonacci-1') || position.locale!==locale || !Array.isArray(position.pages)) return false;
         const shifted=new Set(['root']);
         const align=offset && [offset.x,offset.y].every(Number.isFinite) && (offset.x || offset.y);
         if(align) {
@@ -1014,7 +1005,7 @@ export function createWorldGrowth({
         }
         for(const info of position.pages) {
           if(info?.closed===true) continue;
-          const page=modulePage(sections,locale,info,cursor+1,available());
+          const page=modulePage(sections,locale,info,cursor+1,available(),stockUnit);
           if(!page) return false;
           const row=position.sheets?.[page.id];
           if(!row || ![row.x,row.y,row.elevation].every(Number.isFinite) || !model.sides.includes(row.side)
@@ -1078,7 +1069,7 @@ export function createWorldGrowth({
     },
     snapshots: () => snapshots,
     footprints: () => snapshots.filter(sheet => !sheet.moving && !sheet.dynamic && sheet.progress >= .999)
-      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation,growthOwner:model?sheet.id:undefined,comparison:Boolean(variant),
+      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation,growthOwner:model?sheet.id:undefined,
         ...(model?{depth:model.depth,bottom:sheet.elevation-model.depth,beneath:sheet.beneath,leafBody:sheet.leafBody}:{}) })),
     get firstEdgeBounds() {
       return model ? {x:root.x-45,y:root.y-45,width:root.width+90,height:root.height+90} : markerBounds(forward.element);

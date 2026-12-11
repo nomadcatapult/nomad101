@@ -6,8 +6,10 @@
   const {ui, localized, contentLanguage, extra, heightContext, coconut:coconutText} = window.NomadArticleLanguage;
   const articleWidth = 560;
   const articleHeight = 350;
-  const foldoutWidth = 570;
-  const foldoutHalf = 304;
+  const grid = window.NomadCompactGrid;
+  const compactSize = value => grid?.enabled ? Math.round(value*grid.scale) : value;
+  const foldoutWidth = compactSize(570);
+  const foldoutDefaultHalf = compactSize(304);
   const branchWidth = 680;
   const compactWidth = 360;
   const cardHalfWidth = 95;
@@ -21,7 +23,7 @@
   const hasHinge = (article, mode) => mode === 'article' && article.id === 'butterfly-pea';
 
   function dimensions(article, mode) {
-    if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutHalf * 2 };
+    if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutDefaultHalf * 2 };
     if (hasHinge(article, mode)) return {width:456,height:320};
     return { width: article.id === 'sodium-chloride' ? 404 : articleWidth, height: articleHeight };
   }
@@ -384,7 +386,7 @@
     return { x, y, width: element.offsetWidth, height: element.offsetHeight };
   }
 
-  function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, elevation:savedElevation, elevationAt,
+  function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
     growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
@@ -415,10 +417,9 @@
     const modular=Boolean(sectionSet && a08?.moduleGrid);
     const moduleOverview = modular && growthRoot;
     const specialist=modular && !growthRoot;
-    const comparison = growthRoot && !a08 && window.NomadA07?.organize(original,sectionSet);
-    if (comparison) sectionSet=comparison.set;
-    const hinged = !growthRoot && hasHinge(article, mode);
-    const size = dimensions(article, mode);
+    const hinged = Boolean(growthRoot || hasHinge(article, mode));
+    const size = stockUnit === 38 && foldout ? {width:570,height:608} : dimensions(article, mode);
+    let foldoutHalf = stockUnit === 38 ? 304 : foldoutDefaultHalf;
     let width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
     let top = sheetPosition?.y ?? (below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight);
     let left = sheetPosition?.x ?? (below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13));
@@ -432,10 +433,10 @@
     if (specialist) {
       paper.dataset.moduleGrid='';
       paper.dataset.moduleSpecial='';
-      if (!foldout) width=sodiumChloride ? 794 : 680;
+      if (!foldout) width=stockUnit === 38 ? (sodiumChloride ? 794 : 680) : compactSize(sodiumChloride ? 794 : 680);
     }
-    if (comparison) paper.dataset.a07=comparison.variant;
     paper.dataset.paperCard = article.id;
+    paper.toggleAttribute('data-compact-stock', stockUnit !== 38);
     paper.toggleAttribute('data-hinged',hinged);
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
@@ -483,9 +484,7 @@
       const summary = overview.paragraphs.map(line => `<p class="reader-summary">${escape(line)}</p>`).join('');
       const illustration = image ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : '';
       content.lang = sectionSet.locale;
-      if (comparison) window.NomadA07.mount(content,{overview,article,plan:comparison,category:t('category.plant'),
-        sourceLabel:ui('sources'),minimap:range,measurements:plantHeight(article)});
-      else content.innerHTML = `<header class="reader-heading">
+      content.innerHTML = `<header class="reader-heading">
         <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
@@ -530,11 +529,17 @@
     for (const button of paper.querySelectorAll('[data-paper-article]')) {
       button.addEventListener('click', () => onOpenArticle?.(button.dataset.paperArticle));
     }
+    if (measureOnly) paper.classList.add("grid-paper-measure");
     layer.append(paper);
+    if (foldout && stockUnit !== 38) {
+      const lowerInk=paper.querySelector('.foldout-lower-ink');
+      foldoutHalf=Math.max(foldoutHalf,lowerInk.offsetHeight+9);
+      paper.style.setProperty('--foldout-half',`${foldoutHalf}px`);
+    }
     const moduleFormat=moduleOverview && growthModule.overviewFormat(value=>{
       paper.style.width=`${value}px`;
       return paper.offsetHeight;
-    });
+    },stockUnit);
     if (moduleFormat) {
       width=moduleFormat.width;
       paper.dataset.paperFormat=moduleFormat.id;
@@ -543,10 +548,24 @@
     }
     paper.style.width=`${width}px`;
     const growsDown=Boolean(maize);
-    if ((comparison || moduleFormat || growsDown) && onGrowthPlace && (growsDown || !Number.isFinite(savedElevation))) {
-      const height=paper.offsetHeight;
-      const position=onGrowthPlace({width,height,growsDown,
+    const measured = {width,height:foldout ? foldoutHalf*2 : paper.offsetHeight,growsDown};
+    if (measureOnly) {
+      paper.remove();
+      return measured;
+    }
+    if (gridPosition || (moduleFormat || growsDown || grid?.enabled && modular) && onGrowthPlace &&
+      (growsDown || !Number.isFinite(savedElevation))) {
+      const height=measured.height;
+      const position=gridPosition ?? onGrowthPlace({...measured,
         savedPosition:Number.isFinite(savedElevation) ? {x:left,y:top} : undefined});
+      if (!position && grid?.enabled && !Number.isFinite(savedElevation)) {
+        paper.remove();
+        return null;
+      }
+      if (position?.reserve && a08) {
+        a08.initialReserve=position.reserve;
+        paper.gridReserve=position.reserve;
+      }
       if(position) {
         left=position.x; top=position.y;
         anchor={x:left,y:top+cardHalfHeight};
@@ -571,8 +590,8 @@
       growth?.dispose();
       try {
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
-          frameOverview:Boolean(!comparison && growthRoot && content.querySelector('.sheet-height-source')),
-          variant:comparison?.variant,a08:growthRoot || specialist ? a08 : undefined,rootElement:paper,moduleFormat:moduleFormat || specialist,
+          frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
+          stockUnit,a08:growthRoot || specialist ? a08 : undefined,rootElement:paper,moduleFormat:moduleFormat || specialist,
           card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
           onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,
@@ -616,7 +635,7 @@
     }
 
     function measure() {
-      height = foldout ? size.height : paper.offsetHeight;
+      height = foldout ? foldoutHalf*2 : paper.offsetHeight;
       if(specialist && !foldout && elevationAt) {
         elevation=stockElevation+elevationAt(sheetBounds());
         paper.style.setProperty('--paper-elevation',elevation+'px');

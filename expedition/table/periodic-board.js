@@ -124,10 +124,8 @@
   }
 
   function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, onCrystal,
-    storage = window.NomadTableCompare?.storage ?? {
-      getItem:key => localStorage.getItem(key), setItem:(key,value) => localStorage.setItem(key,value),
-    }, storageKey = defaultStorageKey,
-    prefix = 'periodic-board', variant}) {
+    storage = window.localStorage}) {
+    const prefix = 'periodic-board';
     function label(key, fallback, params) {
       const translated = t?.(key, params);
       return translated && translated !== key ? translated : fallback;
@@ -143,9 +141,8 @@
     const board = node('article', 'periodic-board');
     board.dataset.periodicBoard = '';
     board.setAttribute('aria-labelledby', `${prefix}-title`);
-    if (variant) board.dataset.periodicVariant = variant;
-    const light = variant === 'light' || !variant && /\b(?:iPhone|iPod)\b/.test(navigator.userAgent);
-    const backing = light && world.style.zoom === '2' ? 2 : 1;
+    // Keep the print at 1× inside the 2× world without changing its world-space footprint.
+    const backing = world.style.zoom === '2' ? 2 : 1;
     if (backing === 2) board.style.zoom = '.5';
     function paintRect() {
       const bottom = rect.bottom ?? 0;
@@ -233,7 +230,7 @@
 
     const buttons = new Map();
     const content = new Map();
-    const saved = readState(storage,storageKey);
+    const saved = readState(storage,defaultStorageKey);
     let current = Number.isInteger(saved.atomicNumber) && saved.atomicNumber > 0 && saved.atomicNumber <= elements.length
       ? saved.atomicNumber : undefined;
     let level = current && [1, 2, 3].includes(saved.level) ? saved.level : 1;
@@ -241,7 +238,7 @@
 
     function saveState() {
       try {
-        storage.setItem(storageKey, JSON.stringify({version:1, folded, atomicNumber:current ?? null, level}));
+        storage.setItem(defaultStorageKey, JSON.stringify({version:1, folded, atomicNumber:current ?? null, level}));
       } catch { /* Folding and selection remain available for this session. */ }
     }
 

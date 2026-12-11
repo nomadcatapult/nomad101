@@ -43,6 +43,10 @@
 .has-table-webgl .table-paper.has-webgl-paper[data-hinged] .table-paper-surface { transform: none; }
 .has-table-webgl .table-paper.has-webgl-paper[data-hinged][data-unfolding='true'] .table-paper-surface { visibility: hidden; }
 .table-paper[data-hinged] .table-paper-surface { min-height:320px; }
+.table-paper--growth-root[data-hinged]:not(.has-webgl-paper) > .table-paper-surface {
+  transform: rotateY(calc(-84deg * (1 - var(--paper-progress))));
+  transform-origin: left top;
+}
 
 .table-paper[data-unfolding='true'] {
   pointer-events: none;

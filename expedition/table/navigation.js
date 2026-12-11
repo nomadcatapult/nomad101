@@ -1,8 +1,7 @@
 'use strict';
 
 (() => {
-  const compare = window.NomadTableCompare?.active;
-  const scenes = ['view', 'scene', 'card', ...(compare ? ['periodic'] : [])];
+  const scenes = ['view', 'scene', 'card'];
   const overlay = ['panel', 'q', 'kind', 'group'];
   const fields = [...scenes, ...overlay];
   const panels = new Set(['search', 'mine', 'amed']);
@@ -17,7 +16,8 @@
 
   function create({captureScene, showScene, showOverlay}) {
     let route = read();
-    const stateKey = compare ? 'nomadTableCompareNavigation' : 'nomadTableNavigation';
+    let returningFromClosedBook = false;
+    const stateKey = 'nomadTableNavigation';
     const state = () => history.state?.[stateKey];
 
     function write(method, next, record) {
@@ -37,11 +37,11 @@
       write('replaceState', route, { parent: state()?.parent ?? false, scene: captureScene() });
     }
 
-    function transition(next, saved, changeScene, preserveBookPose = false) {
+    function transition(next, saved, changeScene, preserveBookPose = false, historyTraversal = false) {
       const changed = scenes.some(key => next[key] !== route[key]);
       route = next;
       if (!next.panel) showOverlay(next);
-      if (changeScene || changed) showScene(next, saved, false, preserveBookPose);
+      if (changeScene || changed) showScene(next, saved, false, preserveBookPose, historyTraversal);
       if (next.panel) showOverlay(next);
     }
 
@@ -66,8 +66,9 @@
       showOverlay(route);
       addEventListener('popstate', () => {
         const next = read();
-        const closingBook = route.view === 'book' && next.view !== 'book' && !route.panel && !next.panel;
-        transition(next, state()?.scene, false, closingBook);
+        const preserveBookPose = returningFromClosedBook;
+        returningFromClosedBook = false;
+        transition(next, state()?.scene, false, preserveBookPose, true);
       });
       addEventListener('pagehide', persist);
     }
@@ -98,7 +99,10 @@
       },
       closeBook() {
         if (route.view !== 'book' || route.panel) return false;
-        if (state()?.parent) history.back();
+        if (state()?.parent) {
+          returningFromClosedBook = true;
+          history.back();
+        }
         else move(withScene({view:'desk'}), 'replaceState', false, true, true);
         return true;
       },

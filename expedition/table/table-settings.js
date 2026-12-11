@@ -10,7 +10,7 @@
 
   function restore() {
     try {
-      const saved = JSON.parse((window.NomadTableCompare?.storage ?? localStorage).getItem(storageKey));
+      const saved = JSON.parse(localStorage.getItem(storageKey));
       return { enabled: saved?.enabled !== false, table: valid(saved?.table, defaults.table), paper: valid(saved?.paper, defaults.paper) };
     } catch {
       return { enabled: true, ...defaults };
@@ -40,7 +40,7 @@
 
   function save() {
     try {
-      (window.NomadTableCompare?.storage ?? localStorage).setItem(storageKey, JSON.stringify(friction));
+      localStorage.setItem(storageKey, JSON.stringify(friction));
     } catch {
       // The settings still apply in the current tab if storage is unavailable.
     }
@@ -263,7 +263,7 @@
     const next = locale.set({primary:order[0], secondary:secondaryChoices(), order});
     if (JSON.stringify(previous) === JSON.stringify(next)) { panel.close(); return; }
     try {
-      if (JSON.stringify(JSON.parse((window.NomadTableCompare?.storage ?? localStorage).getItem('nomad101.locale.v1'))) !== JSON.stringify(next)) throw new Error();
+      if (JSON.stringify(JSON.parse(localStorage.getItem('nomad101.locale.v1'))) !== JSON.stringify(next)) throw new Error();
     } catch {
       locale.set(previous);
       preference = previous;

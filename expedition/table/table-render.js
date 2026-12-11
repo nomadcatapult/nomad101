@@ -96,7 +96,7 @@ function disposeMesh(root) {
 
 export async function makeTableRenderer({
   viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardError, onCardPrintChanged, onPocketFrame,
-  onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onSceneGripFrame, onUnavailable,
+  onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
   const canvas = document.createElement('canvas');
   canvas.className = 'table-webgl';
@@ -456,6 +456,11 @@ export async function makeTableRenderer({
     const visible = !(points.every(point => point.x < -22)
       || points.every(point => point.x > width + 22) || points.every(point => point.y < -22)
       || points.every(point => point.y > height + 22));
+    // Offscreen bindings are loaded lazily. Only wait when the initial shot needs the mesh.
+    if (onStartupBookFrame) {
+      const approaching = camera.flying && viewport.dataset.view === 'book';
+      if (onStartupBookFrame(visible || approaching)) onStartupBookFrame = undefined;
+    }
     const nearby = !camera.flying && viewport.dataset.view !== 'map'
       && !(points.every(point => point.x < -340) || points.every(point => point.x > width + 340)
         || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
@@ -472,7 +477,7 @@ export async function makeTableRenderer({
         invalidate();
       }).catch(() => { if (!dead) onCollectionBookError?.(); });
     }
-    if (!bookLoaded) return;
+    if (!bookLoaded) return visible;
     const show = visible && collectionBook.mesh;
     const screenWidth = Math.max(...points.map(point=>point.x))-Math.min(...points.map(point=>point.x));
     const lowDetail = width <= 660 && screenWidth < (bookLowDetail ? 600 : 530);
@@ -494,6 +499,7 @@ export async function makeTableRenderer({
         invalidate();
       }, 0);
     }
+    return visible;
   }
 
   function showTabs(visible) {
@@ -913,7 +919,7 @@ export async function makeTableRenderer({
     const compact = width <= 660;
     const destination = viewport.dataset.view;
     const compactStationFlight = compact && camera.flying && (destination === 'map' || destination === 'periodic');
-    updateCollectionBook(width, height);
+    const bookInFrame = updateCollectionBook(width, height);
     let newPrints = presented && compactStationFlight ? 2 : Infinity;
     let waiting = false;
     for (const entry of cards.values()) {
@@ -1018,8 +1024,8 @@ export async function makeTableRenderer({
       bookAnnounced = true;
       onCollectionBookReady?.();
     }
-    if (bookAnnounced && collectionBook?.animating && (bookLoaded.root.visible || !collectionBook.target)) {
-      onCollectionBookFrame?.(now);
+    if (collectionBook?.animating && (bookAnnounced || !bookInFrame)) {
+      onCollectionBookFrame?.(now, bookInFrame);
     }
 
     for (const [id, entry] of cards) {

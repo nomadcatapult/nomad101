@@ -4,8 +4,8 @@
   const geometry = window.NomadCollectionBookLayout;
   const catalogueRoot = new URL('../../',document.currentScript.src);
 
-  function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor,
-    onToggle, onActivate, onPocketPointerDown, onSelect, place, withdraw, locate, paint, unproject, station}) {
+  function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor, onBindingChange,
+    onOpen, onClose, onActivate, onPocketPointerDown, onSelect, place, withdraw, locate, paint, unproject, station}) {
     const slotsPerSpread = geometry.slotCount;
     const languageFor = () => window.NomadLocale?.current().primary || 'ru';
     const language = languageFor();
@@ -107,7 +107,7 @@
       world, dock, rect: pages, closedRect: relative({...cover, elevation:geometry.closedCaseElevation * scale}),
       slots: pockets.map(rect => ({...relative(rect), hit:relative(rect.hit)})),
       articleFor, thumb, titleFor, officialFace, language,
-      onToggle,
+      onOpen, onClose,
       onWithdraw: withdraw,
       onPlace(slot) {
         if (place?.(slot)) onActivate?.();
@@ -215,6 +215,10 @@
       paint(snapshot);
     }
 
+    function bindingChanged() {
+      onBindingChange?.({open:opened, category, page, slot:selected});
+    }
+
     function select(slot) {
       if (batchFlight || !Number.isInteger(slot)) return;
       const {pockets, slots = pockets} = placements.snapshot();
@@ -223,12 +227,13 @@
       const nextCategory = activeSlots.includes(slot) ? category : members.has(type) ? type : 'all';
       const nextPage = Math.floor(members.get(nextCategory).indexOf(slot) / slotsPerSpread);
       if (nextCategory !== category || nextPage !== page) {
+        category = nextCategory;
+        page = nextPage;
         revision++;
         hovered = carrySlot = null;
       }
-      category = nextCategory;
-      page = nextPage;
       selected = slot;
+      bindingChanged();
       onSelect?.(slot);
       refresh();
     }
@@ -236,6 +241,7 @@
     function clearSelection() {
       if (selected === null) return;
       selected = null;
+      bindingChanged();
       refresh();
     }
 
@@ -256,6 +262,7 @@
       page = next;
       revision++;
       selected = hovered = carrySlot = null;
+      bindingChanged();
       refresh();
     }
 
@@ -265,6 +272,7 @@
       page = 0;
       revision++;
       selected = hovered = carrySlot = null;
+      bindingChanged();
       refresh();
     }
 
@@ -323,6 +331,7 @@
       const eased = step.fraction * step.fraction * (3 - 2 * step.fraction);
       progress = step.from + (step.target - step.from) * eased;
       if (step.fraction === 1) {
+        if (clock === 'waiting') clearClock();
         transition = undefined;
         animating = false;
         progress = step.target;
@@ -344,6 +353,7 @@
       }
       hovered = selected = extracting = carrySlot = null;
       carrying = false;
+      bindingChanged();
       clearClock();
       const from = progress;
       const target = value ? 1 : 0;
@@ -364,6 +374,17 @@
       else if (clock === 'waiting') waitTimer = setTimeout(useFlatClock, 12000);
     }
 
+    function restoreBinding(binding) {
+      setCategory(binding.category);
+      setPage(binding.page);
+      if (!binding.open) return;
+      setOpen(true, {immediate:true});
+      if (Number.isInteger(binding.slot) && visibleSlots.includes(binding.slot)) {
+        selected = binding.slot;
+        refresh();
+      }
+    }
+
     function inside(point, rect) {
       return point.x >= rect.x && point.x <= rect.x + rect.width
         && point.y >= rect.y && point.y <= rect.y + rect.height;
@@ -379,7 +400,7 @@
       get snapshot() { return snapshot; },
       get surface() { return surface(progress >= 1 ? pages : cover); },
       get frame() { return footprint(openBounds); },
-      refresh, select, clearSelection, setOpen, setActive, setPage, setCategory, setBatchFlight, officialFace,
+      refresh, select, clearSelection, setOpen, restoreBinding, setActive, setPage, setCategory, setBatchFlight, officialFace,
       setWorldPose(next) {
         if (!next || next === worldPose) return;
         worldPose = next;
@@ -413,7 +434,11 @@
           this.setWebGL(false);
         }
       },
-      afterWebGLFrame(now) { advance(now, 'webgl'); },
+      afterWebGLFrame(now, inFrame = true) {
+        // Visible opening frames wait for the mesh. An offscreen hinge can already move.
+        const clock = !inFrame && transition?.clock === 'waiting' ? 'waiting' : 'webgl';
+        advance(now, clock);
+      },
       tapSlot(slot) { if (!batchFlight && opened && !animating && lockedEdition === null) view.tapSlot(slot); },
       hit(point) {
         if (batchFlight || !opened || animating || lockedEdition !== null) return null;

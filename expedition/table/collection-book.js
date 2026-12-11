@@ -114,7 +114,7 @@
   }
 
   function mount({world, dock, rect, closedRect, slots, articleFor, thumb, titleFor, officialFace,
-    onToggle, onWithdraw, onPocketPointerDown, onPlace, onLocate, onPocketSelect, onPage, onCategory, onEditionReady}) {
+    onOpen, onClose, onWithdraw, onPocketPointerDown, onPlace, onLocate, onPocketSelect, onPage, onCategory, onEditionReady}) {
     const language = window.NomadLocale?.current().primary;
     const labels = copy[language] || copy.ru;
     const root = element('section', 'collection-book');
@@ -134,7 +134,7 @@
       cover.style.setProperty('--book-cover-rise', `${closedRect.elevation - (rect.elevation ?? 20)}px`);
     }
     const coverMarkers = corners(cover);
-    cover.addEventListener('click', event => { if (!event.detail) onToggle?.(); });
+    cover.addEventListener('click', event => { if (!event.detail) onOpen?.(); });
 
     const spread = element('div', 'collection-book-spread');
     spread.id = 'collection-book-spread';
@@ -189,7 +189,7 @@
       onPage?.(1);
       if (next.disabled) (back.disabled ? browse : back).focus({preventScroll:true});
     });
-    close.addEventListener('click', () => onToggle?.());
+    close.addEventListener('click', () => onClose?.());
     row.append(heading, browse, back, count, next, close);
     details.append(preview, detailTitle, withdraw);
     controls.append(row, details, hint, list);
