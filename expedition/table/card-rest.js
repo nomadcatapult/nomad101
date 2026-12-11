@@ -304,6 +304,27 @@
     return { ...anchor(elevation), elevation };
   }
 
+  // A pushed card can slide on a raised platform up to the point where its
+  // centre of mass would leave its supporting face. The surface is convex.
+  function supportedTravel(card, direction, bottom, supports) {
+    let reach = 0;
+    for (const surface of supports) {
+      if (surface.card && surface.card.z >= card.z) continue;
+      if (Math.abs(surface.heightAt(card) - bottom) > .12) continue;
+      const { points } = surface;
+      let exit = Infinity;
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i], b = points[(i + 1) % points.length];
+        const inside = cross(a, b, card);
+        if (inside < -1e-7) { exit = 0; break; }
+        const outward = (b.y-a.y)*direction.x - (b.x-a.x)*direction.y;
+        if (outward > 1e-7) exit = Math.min(exit, inside / outward);
+      }
+      reach = Math.max(reach, exit);
+    }
+    return reach;
+  }
+
   function slideCovered(card, supports, depth, elevation, target) {
     const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
     const clears = position => minimum({...card,...position},supports,depth,card.tiltX,card.tiltY) <= elevation + .005;
@@ -337,5 +358,5 @@
     return {...placed,elevation};
   }
 
-  globalThis.NomadCardRest = { rectangle, face, underside, overlapRise, rest, minimum, stack, carried, slideCovered };
+  globalThis.NomadCardRest = { rectangle, face, underside, overlapRise, rest, minimum, stack, carried, slideCovered, supportedTravel };
 })();

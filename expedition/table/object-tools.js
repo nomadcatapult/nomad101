@@ -112,6 +112,7 @@
     function choose(object) {
       selected = object.id;
       edit = undefined;
+      adapter.onSelect?.(object);
       changed();
       const limit = adapter.blockReason(object);
       notice(limit ? tr(limit) : adapter.title(object));

@@ -60,7 +60,7 @@
     return a < b ? [a, b] : [b, a];
   }
 
-  function slideStation(body, target, cards, obstacles) {
+  function slideStation(body, target, cards, obstacles, supportedTravel) {
     const delta = {x:target.x-body.x,y:target.y-body.y};
     const distance = length(delta);
     if (!distance) return {x:0,y:0,pushed:[]};
@@ -75,7 +75,7 @@
         if (!range) return Infinity;
         entry = Math.max(entry,range[0]);
         exit = Math.min(exit,range[1]);
-        if (entry >= exit) return Infinity;
+        if (entry + 1e-7 >= exit) return Infinity;
       }
       return entry;
     }
@@ -90,6 +90,9 @@
       if (start >= travel) break;
       pending.delete(from);
       reached.set(from,start);
+      if (from !== body && supportedTravel) {
+        travel = Math.min(travel, start + supportedTravel(from, direction));
+      }
       for (const fixed of obstacles) {
         // A card can slide on an existing support. The journal can withdraw
         // from a legacy overlap with a stationary object.

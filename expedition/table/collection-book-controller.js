@@ -5,7 +5,7 @@
   const catalogueRoot = new URL('../../',document.currentScript.src);
 
   function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor,
-    onToggle, onPocketPointerDown, onSelect, place, withdraw, locate, paint, unproject, station}) {
+    onToggle, onActivate, onPocketPointerDown, onSelect, place, withdraw, locate, paint, unproject, station}) {
     const slotsPerSpread = geometry.slotCount;
     const languageFor = () => window.NomadLocale?.current().primary || 'ru';
     const language = languageFor();
@@ -26,6 +26,7 @@
     const footprint = rect => station ? {...rect,...station.bounds(rect,worldPose)} : rect;
     const relative = rect => ({...rect, x: rect.x - pages.x, y: rect.y - pages.y});
     let opened = false;
+    let active = false;
     let progress = 0;
     let turn = 0;
     let waitTimer = 0;
@@ -108,12 +109,26 @@
       articleFor, thumb, titleFor, officialFace, language,
       onToggle,
       onWithdraw: withdraw,
-      onPlace: place,
+      onPlace(slot) {
+        if (place?.(slot)) onActivate?.();
+      },
       onLocate: locate,
-      onPocketPointerDown,
-      onPocketSelect: select,
-      onPage: delta => setPage(page + delta),
-      onCategory:setCategory,
+      onPocketPointerDown(event, slot, id) {
+        onActivate?.();
+        onPocketPointerDown?.(event, slot, id);
+      },
+      onPocketSelect(slot) {
+        onActivate?.();
+        select(slot);
+      },
+      onPage(delta) {
+        onActivate?.();
+        setPage(page + delta);
+      },
+      onCategory(id) {
+        onActivate?.();
+        setCategory(id);
+      },
       onEditionReady:number => finishEdition(number,false),
     });
 
@@ -169,7 +184,7 @@
           count:section.count, page, pageCount, revision, instant:Boolean(batchFlight)};
       }
       if (selected !== null && !visibleSlots.includes(selected)) selected = null;
-      const domState = {open:opened, ids, homes:slots, page, pageCount, visibleSlots, navigation, hovered, selected, webgl, carrying, carrySlot,
+      const domState = {open:opened, active, ids, homes:slots, page, pageCount, visibleSlots, navigation, hovered, selected, webgl, carrying, carrySlot,
         awaitingMesh:transition?.clock === 'waiting', extracting, batchMask, editionChanging:lockedEdition !== null, ...eligibility};
       const nextUIKey = JSON.stringify(domState);
       if (uiKey !== nextUIKey) {
@@ -221,6 +236,16 @@
     function clearSelection() {
       if (selected === null) return;
       selected = null;
+      refresh();
+    }
+
+    function setActive(value) {
+      if (active === value) return;
+      active = value;
+      if (!active) {
+        focusAfterTurn = undefined;
+        focusAfterEdition = null;
+      }
       refresh();
     }
 
@@ -347,13 +372,14 @@
     refresh();
     return {
       get open() { return opened; },
+      get active() { return active; },
       get page() { return page; },
       get selectedSlot() { return selected; },
       get editionChanging() { return lockedEdition !== null; },
       get snapshot() { return snapshot; },
       get surface() { return surface(progress >= 1 ? pages : cover); },
       get frame() { return footprint(openBounds); },
-      refresh, select, clearSelection, setOpen, setPage, setCategory, setBatchFlight, officialFace,
+      refresh, select, clearSelection, setOpen, setActive, setPage, setCategory, setBatchFlight, officialFace,
       setWorldPose(next) {
         if (!next || next === worldPose) return;
         worldPose = next;

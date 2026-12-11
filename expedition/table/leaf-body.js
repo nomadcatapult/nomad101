@@ -15,10 +15,6 @@
     grip.dataset.boardInteractive='';
     grip.setAttribute('aria-label',(a08.strings[locale]??a08.strings.ru)[0]);
     element.append(grip);
-    const link=document.createElement('div');
-    link.className='a07-link';
-    link.setAttribute('aria-hidden','true');
-    layer.insertBefore(link,element);
     const preview=document.createElement('div');
     preview.className='a08-snap-preview';
     preview.setAttribute('aria-hidden','true');
@@ -160,23 +156,10 @@
 
     function paint(rect,visible) {
       grip.hidden=!visible;
-      link.hidden=true;
-      if(!visible) return;
-      const parents=anchors();
-      const anchor=(parents.find(row=>row.id===magnet?.parent)??parents[0])?.rect;
-      if(!anchor) return;
-      const ax=anchor.x+anchor.width/2, ay=anchor.y+anchor.height/2;
-      const dx=rect.x+rect.width/2-ax,dy=rect.y+rect.height/2-ay;
-      const a=Math.min(anchor.width/2/Math.abs(dx),anchor.height/2/Math.abs(dy));
-      const b=Math.min(rect.width/2/Math.abs(dx),rect.height/2/Math.abs(dy));
-      const room=1-a-b;
-      if(!(room>.008)) return;
-      link.hidden=false;
-      Object.assign(link.style,{left:`${ax+dx*a}px`,top:`${ay+dy*a}px`,width:`${Math.hypot(dx,dy)*room}px`,
-        transform:`translateZ(${Math.min(rect.elevation,anchor.elevation)-.5}px) rotate(${Math.atan2(dy,dx)}rad)`});
     }
     return {paint,
       get movable(){return !magnet && !drag && !flight;},
+      setDock(join) { if (!drag && !flight) magnet=join; },
       detachFrom(parent) {
         if(magnet?.parent===parent) magnet=undefined;
         if(drag?.magnet?.parent===parent) drag.magnet=undefined;
@@ -205,7 +188,7 @@
           world.save();
         }
       },
-      dispose(){if(drag)world.motion(false);stopFlight(false);link.remove();preview.remove();grip.remove();},get dock(){return magnet&&{parent:magnet.parent,side:magnet.side};}};
+      dispose(){if(drag)world.motion(false);stopFlight(false);preview.remove();grip.remove();},get dock(){return magnet&&{parent:magnet.parent,side:magnet.side};}};
   }
   a08.attach=attach;
   a08.stopFlight=()=>activeFlight.stop?.();

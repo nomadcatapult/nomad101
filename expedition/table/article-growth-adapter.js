@@ -96,13 +96,18 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     maize.levels.forEach((level, index) => add(maizeSectionIds[index], 'study-level', level.title, level.paragraphs, index + 1));
   } else if (article.type === 'substance') {
     for (const [stage, level] of copy.levels.entries()) for (const [slot, section] of level.sections.entries()) {
-      add(sodiumSectionIds[stage][slot], 'study-level', section.title, section.paragraphs, stage);
+      const id=sodiumSectionIds[stage][slot];
+      add(id, 'study-level', section.title, section.paragraphs, stage);
+      const image = id==='shaker' ? article.images?.[0] : id==='layer-and-lattice' ? article.images?.[1] : null;
+      if(image) sections.at(-1).illustrations=[{src:image,alt:section.title}];
     }
   } else if (article.type === 'technology') {
     const middle = Math.ceil(copy.steps.length / 2);
     for (const [start, end] of [[0, middle], [middle, copy.steps.length]]) {
       add(`steps-${start + 1}-${end}`, 'procedure', `${label('stages')} ${start + 1}–${end}`,
         copy.steps.slice(start, end).flatMap((row, index) => [`${start + index + 1}. ${sourceLine({ label: row.title, body: row.action })}`, row.why]));
+      sections.at(-1).illustrations=article.steps.slice(start,end).flatMap((step,index)=>step.image ?
+        [{src:step.image,alt:copy.steps[start+index].title}] : []);
     }
     add('process-context', 'explanation', label('principle'), [copy.explanation, ...copy.principle.map(sourceLine)]);
     const ponds = locale === 'ru' ? russianPonds : extra.reader;
@@ -110,6 +115,8 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     add('materials', 'materials', label('materials'), copy.materials.map(sourceLine));
     add('regional-example', 'context', extra?.reader?.stages || label('amed'), [copy.region]);
     add('warning', 'warning', label('warning'), [copy.warning]);
+    sections.at(-1).referenceEnd=copy.warning.length;
+    sections.at(-1).references=article.sources.map((source,i)=>({...source,label:copy.sources?.[i]?.label ?? source.label}));
   } else if (article.type === 'animal') {
     copy.features.forEach((feature, index) => add(animalSectionIds[index], 'observations', feature.label, [feature.body]));
   } else {

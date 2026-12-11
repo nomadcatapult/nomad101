@@ -1,4 +1,4 @@
-import { moduleStock, candidates } from './module-paper-grid.js?v=3';
+import { moduleStock, candidates } from './module-paper-grid.js?v=4';
 
 export const moduleLayout = 'fibonacci-2';
 const continued = {ru:'Продолжение',en:'Continued',id:'Lanjutan',es:'Continuación'};
@@ -18,6 +18,7 @@ function paperContent(section, from, to, locale) {
   return {...section, title:from ? continued[locale] ?? continued.ru : section.title,
     from,to,
     artwork:from ? false : section.artwork,
+    illustrations:from ? undefined : section.illustrations,
     paragraphs:section.paragraphs.join('\n').slice(from,to).split('\n').map(text=>text.trim()).filter(Boolean)};
 }
 
@@ -65,8 +66,10 @@ export function modulePage(sections,locale,info,stage,available) {
   const {sourceId,from,to,format:formatId,flow='one'}=info;
   const ranges=info.ranges ?? [{sourceId,from,to}];
   const format=moduleStock.find(row=>row.id===formatId);
-  if(!format || !['one','split','pair'].includes(flow) || !Array.isArray(ranges) || ranges.length!==(flow==='pair' ? 2 : 1)
-      || (flow!=='one' && format.width<wideStock) || new Set(ranges.map(range=>range?.sourceId)).size!==ranges.length) return;
+  if(!format || !['one','split','pair','stack'].includes(flow) || !Array.isArray(ranges)
+      || (flow==='stack' ? ranges.length<2 || ranges.length>3 : ranges.length!==(flow==='pair' ? 2 : 1))
+      || (['split','pair'].includes(flow) && format.width<wideStock)
+      || new Set(ranges.map(range=>range?.sourceId)).size!==ranges.length) return;
   const blocks=[];
   for(const range of ranges) {
     if(!range || !Number.isInteger(range.from) || !Number.isInteger(range.to) || range.to<=range.from) return;
@@ -82,7 +85,27 @@ export function modulePage(sections,locale,info,stage,available) {
     width:format.width,height:format.height};
 }
 
-export function moduleChoices({anchor,side,rows,sections,available,locale,stage,measure,partials=false}) {
+export function compactTopicFormats(formats,normal) {
+  const area=({page})=>page.width*page.height;
+  const rangeKey=({sourceId,from,to})=>`${sourceId}/${from}/${to}`;
+  const smallest=new Map();
+  const ranked=[...formats].sort((a,b)=>area(a)-area(b) || a.page[normal]-b.page[normal]);
+  return ranked.flatMap(format=>{
+    const plans=format.options.map(page=>{
+      const ranges=page.ranges.map(rangeKey);
+      return {page,ranges,key:ranges.slice().sort().join(',')};
+    });
+    const options=plans.filter(({ranges,key})=>{
+      if ((smallest.get(key) ?? Infinity)<area(format)) return false;
+      // A sheet that fits this topic together with another only offers the fuller choice.
+      return !plans.some(other=>other.ranges.length>ranges.length && ranges.every(range=>other.ranges.includes(range)));
+    }).map(({page})=>page);
+    for (const {key} of plans) if(!smallest.has(key)) smallest.set(key,area(format));
+    return options.length ? [{...format,page:options[0],options}] : [];
+  });
+}
+
+export function moduleChoices({anchor,side,rows,sections,available,locale,stage,measure,partials=false,topics=false}) {
   if(!available.length) return [];
   const formats=new Map();
   const placements=candidates(anchor,side,rows);
@@ -92,12 +115,12 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
   });
   for(const {format} of placements){
     if(formats.has(format.id)) continue;
-    formats.set(format.id,bestFit(format));
+    formats.set(format.id,fitPlans(format));
   }
   return placements.filter(({format})=>formats.get(format.id)).map(placement=>({...placement,...formats.get(placement.format.id)}))
     .sort((a,b)=>b.score-a.score || areaOrder(a.format,b.format) || Number(b.fit==='exact')-Number(a.fit==='exact'));
 
-  function bestFit(format) {
+  function fitPlans(format) {
     const {width,height}=format;
     const limit=height-clearance;
     const wide=width>=wideStock;
@@ -120,11 +143,32 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
     if(wide && !partials) {
       const columns=blocks.map(block=>({...block,height:measure([block.spec],columnWidth,'one')}));
       for(const [index,a] of columns.entries()) for(const b of columns.slice(index+1)) {
-        if(a.range.sourceId===b.range.sourceId || Math.min(a.height,b.height)<height*.46 || Math.max(a.height,b.height)>limit) continue;
+        if(topics && blocks.length>3 && b.range.order!==a.range.order+1) continue;
+        if(a.range.sourceId===b.range.sourceId || (!topics && Math.min(a.height,b.height)<height*.46) || Math.max(a.height,b.height)>limit) continue;
         if(measure([a.spec,b.spec],width,'pair')>limit) continue;
         add([a.range,b.range],'pair',(a.height+b.height)/(2*height)+.15-orderPenalty(a.range));
       }
     }
-    return plans.sort((a,b)=>b.score-a.score)[0];
+    if (topics && !partials) {
+      // Long procedures and level sequences keep contiguous groups in reading order.
+      for (const [index, first] of blocks.entries()) {
+        for (const second of blocks.slice(index+1,blocks.length>3 ? index+2 : undefined)) stack([first,second]);
+        if(index+2<blocks.length) stack(blocks.slice(index,index+3));
+      }
+    }
+    plans.sort((a,b)=>b.score-a.score);
+    if (!topics || !plans.length) return plans[0];
+    const distinct=new Map();
+    for (const {page} of plans) {
+      const key=page.ranges.map(({sourceId,from,to})=>`${sourceId}/${from}/${to}`).join(',');
+      if (!distinct.has(key)) distinct.set(key,page);
+    }
+    return {...plans[0],options:[...distinct.values()]};
+
+    function stack(members) {
+      if (new Set(members.map(({range})=>range.sourceId)).size!==members.length) return;
+      const measured=measure(members.map(({spec})=>spec),width,'stack');
+      if (measured<=limit) add(members.map(({range})=>range),'stack',measured/height + .15 - orderPenalty(members[0].range));
+    }
   }
 }

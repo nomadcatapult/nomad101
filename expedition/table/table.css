@@ -59,6 +59,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 #map-sheet, #card-layer, #paper-layer, .table-tabs { position: absolute; }
 #map-sheet { z-index: 2; touch-action: none; }
+/* In flat WebKit an indexed map paints over the entire later paper layer,
+   even when a leaf is resting above the map. Keep their natural DOM order. */
+#table-viewport:not(.has-table-webgl) #map-sheet { z-index: auto; }
 #vegetation-layer { transform: translateZ(5px); }
 #card-layer, #paper-layer { transform-style: preserve-3d; }
 .table-wood {

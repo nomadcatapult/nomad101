@@ -42,7 +42,7 @@
     return best;
   }
 
-  function rail(leaf,locale,{pull,axis,enabled,covered,preview,moduleGrid=false}) {
+  function rail(leaf,locale,{pull,axis,enabled,covered,preview,choose,moduleGrid=false}) {
     const labels=strings[locale]??strings.ru;
     const controls=sides.map((side,index)=>{
       const tab=document.createElement('button');
@@ -64,15 +64,31 @@
         delete tab.dataset.pulling;
         tab.style.removeProperty('--tab-pull');
         tab.style.removeProperty('--leather-held-peek');
-        if(active) preview?.(side,false);
+        if(active) {
+          leaf.closest('#table-viewport')?.removeEventListener('pointerdown',cancelSecond,true);
+          preview?.(side,false);
+          choose?.end();
+        }
       }
       function cancel() {
         const pointerId=start?.id;
         reset();
         if (pointerId!==undefined && tab.hasPointerCapture(pointerId)) tab.releasePointerCapture(pointerId);
       }
+      function cancelSecond(event) {
+        if (start && event.pointerId!==start.id) cancel();
+      }
       function reach(event) {
         const dx=event.clientX-start.x,dy=event.clientY-start.y;
+        const {x,y,tangent}=start.axis;
+        if (choose && tangent) {
+          const determinant=x*tangent.y-y*tangent.x;
+          if (Math.abs(determinant)>.15) {
+            return [(dx*tangent.y-dy*tangent.x)/determinant,(dy*x-dx*y)/determinant];
+          }
+          const sign=side==='right' || side==='top' ? 1 : -1;
+          return [dx*x+dy*y,sign*(dy*x-dx*y)];
+        }
         return [dx*start.axis.x+dy*start.axis.y,Math.abs(dx*start.axis.y-dy*start.axis.x)];
       }
       tab.addEventListener('pointerdown',event=>{
@@ -81,6 +97,10 @@
         if (event.pointerType !== 'touch') event.stopPropagation();
         event.preventDefault();
         start={id:event.pointerId,x:event.clientX,y:event.clientY,axis:axis(side)};
+        if (choose) {
+          leaf.closest('#table-viewport')?.addEventListener('pointerdown',cancelSecond,true);
+          choose.begin(side,start,tab);
+        }
         if (moduleGrid) {
           const peek=getComputedStyle(tab).getPropertyValue('--leather-peek');
           tab.style.setProperty('--leather-held-peek',peek || '0px');
@@ -94,14 +114,18 @@
         const [forward,cross]=reach(event);
         const distance=moduleGrid ? Math.min(72,forward/Math.max(.25,start.axis.scale || 1)) : Math.min(9,forward*.45);
         tab.style.setProperty('--tab-pull',`${Math.max(0,distance)}px`);
-        preview?.(side,forward>=8 && forward>cross);
+        if (choose) choose.move(side,forward,cross);
+        else preview?.(side,forward>=8 && forward>cross);
       });
       tab.addEventListener('pointerup',event=>{
         if(event.pointerId!==start?.id) return;
         const [forward,cross]=reach(event);
         const worldTravel=forward/Math.max(.25,start.axis.scale || 1);
+        const proposal=choose && enabled(side) ? choose.finish(side,forward,cross) : undefined;
         reset();
-        if(forward>=threshold && forward>cross && enabled(side)) pull(side,false,{travel:forward,worldTravel});
+        if (choose ? proposal : forward>=threshold && forward>cross && enabled(side)) {
+          pull(side,false,{travel:forward,worldTravel,proposal});
+        }
       });
       tab.addEventListener('pointercancel',reset);
       tab.addEventListener('lostpointercapture',reset);

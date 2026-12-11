@@ -17,7 +17,7 @@
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
   const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
-  const hasMovableGrowth = (article,mode) => mode==='article' && article.id!=='sodium-chloride' && article.id!=='maize' && !hasFoldout(article,mode);
+  const hasMovableGrowth = (article,mode) => mode==='article';
   const hasHinge = (article, mode) => mode === 'article' && article.id === 'butterfly-pea';
 
   function dimensions(article, mode) {
@@ -154,6 +154,12 @@
       </svg>
       <figcaption>${legend}${showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} <span aria-hidden="true">↗</span></button>` : ''}</figcaption>
     </figure>`;
+  }
+
+  function citationLinks(article) {
+    const links=(article.sources??[]).filter(source=>/^https?:\/\//i.test(source.url))
+      .map(({label,url},i)=>`<a href="${escape(url)}" title="${escape(label)}" aria-label="${escape(label)}" target="_blank" rel="noopener noreferrer">${i+1}</a>`);
+    return links.length ? `<div class="module-citations">${ui('sources')} · ${links.join(' ')}</div>` : '';
   }
 
   function relatedArticles(article, articles, canOpen) {
@@ -406,7 +412,9 @@
     }
     // Specialist roots keep their interactive controls and tables.
     const growthRoot = sectionSet && !foldout && !sodiumChloride && !maize;
-    const moduleOverview = Boolean(growthRoot && a08?.moduleGrid);
+    const modular=Boolean(sectionSet && a08?.moduleGrid);
+    const moduleOverview = modular && growthRoot;
+    const specialist=modular && !growthRoot;
     const comparison = growthRoot && !a08 && window.NomadA07?.organize(original,sectionSet);
     if (comparison) sectionSet=comparison.set;
     const hinged = !growthRoot && hasHinge(article, mode);
@@ -421,6 +429,11 @@
     paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}${foldout ? ' table-paper--foldout' : ''}`;
     paper.classList.toggle('table-paper--growth-root',Boolean(growthRoot));
     paper.classList.toggle('table-paper--module-overview',moduleOverview);
+    if (specialist) {
+      paper.dataset.moduleGrid='';
+      paper.dataset.moduleSpecial='';
+      if (!foldout) width=sodiumChloride ? 794 : 680;
+    }
     if (comparison) paper.dataset.a07=comparison.variant;
     paper.dataset.paperCard = article.id;
     paper.toggleAttribute('data-hinged',hinged);
@@ -482,7 +495,7 @@
           ${illustration ? `<figure class="growth-root-art">${illustration}</figure>` : ''}</div>
           ${range}` :
         `<div class="growth-root-intro"><div>${summary}</div><div>${illustration}${range}</div></div>`}
-      ${plantHeight(article)}`;
+      ${plantHeight(article)}${moduleOverview ? citationLinks(article) : ''}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;
     } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
       content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));
@@ -529,9 +542,11 @@
       paper.style.height=`${moduleFormat.height}px`;
     }
     paper.style.width=`${width}px`;
-    if ((comparison || moduleFormat) && onGrowthPlace && !Number.isFinite(savedElevation)) {
+    const growsDown=Boolean(maize);
+    if ((comparison || moduleFormat || growsDown) && onGrowthPlace && (growsDown || !Number.isFinite(savedElevation))) {
       const height=paper.offsetHeight;
-      const position=onGrowthPlace({width,height});
+      const position=onGrowthPlace({width,height,growsDown,
+        savedPosition:Number.isFinite(savedElevation) ? {x:left,y:top} : undefined});
       if(position) {
         left=position.x; top=position.y;
         anchor={x:left,y:top+cardHalfHeight};
@@ -557,7 +572,7 @@
       try {
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
           frameOverview:Boolean(!comparison && growthRoot && content.querySelector('.sheet-height-source')),
-          variant:comparison?.variant,a08:growthRoot ? a08 : undefined,rootElement:paper,moduleFormat,
+          variant:comparison?.variant,a08:growthRoot || specialist ? a08 : undefined,rootElement:paper,moduleFormat:moduleFormat || specialist,
           card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
           onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,
@@ -602,6 +617,10 @@
 
     function measure() {
       height = foldout ? size.height : paper.offsetHeight;
+      if(specialist && !foldout && elevationAt) {
+        elevation=stockElevation+elevationAt(sheetBounds());
+        paper.style.setProperty('--paper-elevation',elevation+'px');
+      }
       controls = controlNodes.map(node => ({ key: node.dataset.paperControl, ...localBox(node, paper) }))
         .filter(rect => rect.width && rect.height);
       snapshot = undefined;
@@ -630,6 +649,7 @@
       lowerFrame = 0;
       const apply = amount => {
         lowerProgress = amount;
+        if(amount===target) growth?.resizeRoot?.(currentHeight(),elevation);
         snapshot = undefined;
         if (!paper.classList.contains('has-webgl-paper')) paint();
         onLayout?.(layout());
@@ -688,7 +708,8 @@
       if (!paper.isConnected) { observer.disconnect(); return; }
       const previousHeight = height;
       onLayout?.(measure());
-      if (growth && previousHeight !== height && !growth.snapshots().length && progress >= .999) mountGrowth();
+      if(specialist) growth?.resizeRoot?.(currentHeight(),elevation);
+      else if (growth && previousHeight !== height && !growth.snapshots().length && progress >= .999) mountGrowth();
     });
     observer?.observe?.(paper);
     if (onFocus) paper.addEventListener('focusin', event => {

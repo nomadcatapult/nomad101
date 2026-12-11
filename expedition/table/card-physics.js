@@ -214,7 +214,9 @@
   }
 
   function overlaps(a, b) {
-    return overlapDepth(a, b, axes(a.angle), axes(b.angle)) > 0;
+    // A shared edge after a swept push can round a few ulps into the next
+    // card. It carries no load and must not turn the neighbour into a stack.
+    return overlapDepth(a, b, axes(a.angle), axes(b.angle)) > 1e-7;
   }
 
   window.NomadTablePhysics = { create, overlaps, overlapsRect };

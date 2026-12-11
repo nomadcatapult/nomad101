@@ -215,10 +215,9 @@
       if (state.editionChanging || state.batchMask) return;
       const absolute = address(index);
       const id = state.homes[absolute];
-      if (id && absolute !== state.extracting) {
-        onPocketSelect?.(absolute, id);
-        if (fromKeyboard && !details.hidden) withdraw.focus({preventScroll:true});
-      }
+      if (id && absolute === state.extracting) return;
+      onPocketSelect?.(absolute, id);
+      if (id && fromKeyboard && !details.hidden) withdraw.focus({preventScroll:true});
     }
     const liveSlots = slots.map((rect, index) => {
       const slot = button('collection-book-pocket', '');
@@ -232,12 +231,15 @@
       const markers = corners(slot);
       spread.append(slot);
       slot.addEventListener('pointerdown', event => {
-        if (event.pointerType === 'touch' || slot.disabled) return;
+        if (event.pointerType === 'touch' || event.button !== 0 || slot.disabled) return;
         const absolute = address(index);
         const id = state.ids[absolute];
         if (id && absolute !== state.extracting) onPocketPointerDown?.(event, absolute, id);
       });
-      slot.addEventListener('click', event => { if (event.pointerType !== 'touch') activate(index, !event.detail); });
+      slot.addEventListener('click', event => {
+        // Addressed pockets receive touch taps through the table's gesture handler.
+        if (event.pointerType !== 'touch' || !Number.isInteger(address(index))) activate(index, !event.detail);
+      });
       slot.addEventListener('focus', () => updateFocus(index));
       slot.addEventListener('keydown', event => {
         const side = index >= perPage;
@@ -260,7 +262,7 @@
       return {slot, art, markers, key:undefined};
     });
     root.append(cover, spread);
-    const bookTabs = window.NomadCollectionBookTabs?.mount({root,spread,rect,slots,language,onCategory});
+    const bookTabs = window.NomadCollectionBookTabs?.mount({root,spread,rect,slots,language,onCategory,corners,hit,spreadMarkers});
     world.append(root);
     dock.insertBefore(controls, dock.querySelector('#selection-bar'));
 
@@ -360,14 +362,15 @@
     function render(nextState) {
       const previousRevision = state.navigation?.revision;
       state = {...state, ...nextState};
-      const {open, ids, homes, page, pageCount, hovered, selected, webgl, canPlace, articleOpen, carrying, carrySlot,
+      const {open, active, ids, homes, page, pageCount, hovered, selected, webgl, canPlace, articleOpen, carrying, carrySlot,
         eligibleSlot, extracting} = state;
+      const showContext = open && active;
       root.dataset.webgl = String(Boolean(webgl));
       root.toggleAttribute('data-open', open);
       root.toggleAttribute('data-pocket-carry', Boolean(carrying || Number.isInteger(extracting)));
       cover.setAttribute('aria-expanded', String(open));
       presentPose();
-      controls.hidden = !open;
+      controls.hidden = !showContext;
       const nav = state.navigation;
       const editionChanged = previousRevision !== undefined && previousRevision !== nav?.revision;
       if (nav) {
@@ -376,8 +379,9 @@
         root.dataset.bookEditionChanging = String(Boolean(state.editionChanging));
         bookTabs?.render(nav,open);
       }
-      dock.toggleAttribute('data-book-selected', open);
-      if (!open) { store.hidden = true; showList(false); return; }
+      dock.toggleAttribute('data-book-selected', showContext);
+      if (!showContext && !list.hidden) showList(false);
+      if (!open) { store.hidden = true; return; }
 
       const inFlight = Boolean(state.batchMask);
       const pocketsLocked = inFlight || state.editionChanging;
@@ -390,7 +394,7 @@
       const inspected = homes[selected];
       const away = Boolean(inspected && !ids[selected]);
       const canStore = canPlace && !articleOpen && Number.isInteger(eligibleSlot) && homes[eligibleSlot] && !ids[eligibleSlot];
-      store.hidden = !canStore || Boolean(inspected);
+      store.hidden = !canStore || (active && Boolean(inspected));
       details.hidden = !inspected;
       preview.hidden = detailTitle.hidden = withdraw.hidden = !inspected;
       withdraw.disabled = selected === extracting || pocketsLocked;
@@ -433,14 +437,14 @@
           });
         }
         art.hidden = !id || webgl || extracting === absolute || Boolean(state.batchMask?.[index]);
-        slot.disabled = !id || pocketsLocked;
+        slot.disabled = Boolean(pocketsLocked || (!id && active));
         slot.tabIndex = id && focused === index ? 0 : -1;
         if (Number.isInteger(absolute)) slot.dataset.collectionSlot = String(absolute);
         else delete slot.dataset.collectionSlot;
         if (id) slot.dataset.collectionId = id;
         else delete slot.dataset.collectionId;
         slot.setAttribute('aria-label', label);
-        slot.setAttribute('aria-pressed', String(Boolean(id && absolute === selected)));
+        slot.setAttribute('aria-pressed', String(Boolean(active && id && absolute === selected)));
         slot.toggleAttribute('data-card-present', Boolean(ids[absolute]));
         slot.toggleAttribute('data-card-on-desk', away);
         slot.toggleAttribute('data-placeable', away && (carrying ? carrySlot === absolute : canStore && eligibleSlot === absolute));

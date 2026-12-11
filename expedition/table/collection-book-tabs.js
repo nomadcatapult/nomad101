@@ -39,6 +39,25 @@
     return result;
   }
 
+  const tabSurfaces = new WeakMap();
+
+  function coveringCardAt(event) {
+    const button = event.target.closest?.('button[data-book-category]');
+    const surface = tabSurfaces.get(button);
+    if (!surface || button.hidden) return;
+    const {clientX:x, clientY:y} = event;
+    const card = document.elementsFromPoint(x,y).find(node => node.matches('button.board-card'));
+    if (!card) return;
+    // The enlarged target is air outside the stock. Within the printed
+    // footprint a higher card can still lie on top of the book.
+    const z = Number(card.dataset.elevation);
+    if (z <= surface.pageZ && surface.hit(surface.page,x,y)) return;
+    const tabZ = surface.root.dataset.webgl === 'true' ? surface.meshZ : surface.flatZ;
+    if (z <= tabZ && (surface.hit(surface.paper,x,y) ||
+      (button.getAttribute('aria-pressed') === 'true' && surface.hit(surface.tape,x,y)))) return;
+    return card;
+  }
+
   function attachHints(holder) {
     const tip = element('div', 'collection-book-category-tooltip');
     tip.id = 'collection-book-category-tooltip';
@@ -88,6 +107,7 @@
       const button = buttonAt(event);
       if (!button || event.button !== 0) return;
       blockedClicks.delete(button);
+      if (coveringCardAt(event)) { blockedClicks.add(button); hide(); return; }
       if (event.pointerType !== 'touch') return;
       hide();
       if (!event.isPrimary) { blockedClicks.add(button); return; }
@@ -113,7 +133,7 @@
     holder.addEventListener('contextmenu', event => event.preventDefault());
     holder.addEventListener('pointerover', event => {
       const button = buttonAt(event);
-      if (event.pointerType === 'mouse' && button) show(button);
+      if (event.pointerType === 'mouse' && button && !coveringCardAt(event)) show(button);
     });
     holder.addEventListener('pointerout', event => {
       if (event.pointerType === 'mouse' && anchor && !anchor.contains(event.relatedTarget) && !anchor.matches(':focus-visible')) hide();
@@ -130,7 +150,7 @@
       reset,
       refresh() { if (anchor) anchor.hidden ? hide() : position(); },
       allowClick(button,event) {
-        if (event.detail === 0 || !blockedClicks.has(button)) return true;
+        if (event.detail === 0 || (!blockedClicks.has(button) && !coveringCardAt(event))) return true;
         blockedClicks.delete(button);
         event.preventDefault();
         return false;
@@ -159,7 +179,7 @@
     };
   }
 
-  function mount({root, spread, rect, language, onCategory}) {
+  function mount({root, spread, rect, language, onCategory, corners:markCorners, hit, spreadMarkers}) {
     const [left, top, right] = layout.pageExtent;
     const unit = rect.width / (right - left);
     const spreadLevel = (rect.elevation ?? 20) / unit;
@@ -198,6 +218,10 @@
       path.setAttribute('d',layout.tabIconPaths[spec.id]);
       ink.append(path);
       button.append(paper, tape, ink);
+      if (markCorners && hit && spreadMarkers) {
+        tabSurfaces.set(button, {root, hit, page:spreadMarkers, pageZ:rect.elevation ?? 20,
+          paper:markCorners(paper), tape:markCorners(tape)});
+      }
       button.addEventListener('click', event => {
         if (hints.allowClick(button,event)) onCategory?.(spec.id);
       });
@@ -293,6 +317,11 @@
         const active = category.id === nav.category;
         const profile = layout.stickerProfile(spec, active);
         const length = profile.reach + profile.inset;
+        const surface = tabSurfaces.get(button);
+        if (surface) {
+          surface.flatZ = surface.pageZ + profile.flatOffset * unit;
+          surface.meshZ = (layout.bookLift + profile.inkZ) * unit;
+        }
         button.style.setProperty('--paper-shift', px(spec.x - spec.hitCenter));
         // The flat stock is at the root's reference elevation. The WebGL
         // folio has its own base above the table and a curved upper sheet.
@@ -324,5 +353,5 @@
     render(undefined, false);
     return {render};
   }
-  globalThis.NomadCollectionBookTabs = Object.freeze({mount, bindMesh, project:(...args) => projectHits?.(...args)});
+  globalThis.NomadCollectionBookTabs = Object.freeze({mount, bindMesh, coveringCardAt, project:(...args) => projectHits?.(...args)});
 })();

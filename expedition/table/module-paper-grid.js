@@ -127,12 +127,16 @@ export function candidates(anchor, side, rows = [], stock = moduleStock) {
       if (existing.some(row => intersects(row.rect, rect))) continue;
       const same = (a, b) => Math.abs(a - b) <= epsilon;
       const reserves = [];
-      if (start < run.start - epsilon) {
+      // An existing interactive spread can have a non-modular outer edge.
+      // Align at a corner instead of reserving a fractional module.
+      const customEdge = Math.abs((edgeSize+moduleSeam)/moduleUnit-Math.round((edgeSize+moduleSeam)/moduleUnit))>epsilon/moduleUnit;
+      if (customEdge && !same(start,edge.start) && !same(end,edge.end)) continue;
+      if (!customEdge && start < run.start - epsilon) {
         const reserve = reserveInterval(rect, side, start, run.start - moduleSeam, existing);
         if (!reserve) continue;
         reserves.push(reserve);
       }
-      if (end > run.end + epsilon) {
+      if (!customEdge && end > run.end + epsilon) {
         const reserve = reserveInterval(rect, side, run.end + moduleSeam, end, existing);
         if (!reserve) continue;
         reserves.push(reserve);
@@ -156,6 +160,23 @@ export function candidates(anchor, side, rows = [], stock = moduleStock) {
   };
   return choices.sort((a, b) => ranks[a.fit] - ranks[b.fit] || alignment(a) - alignment(b) || offset(a) - offset(b) ||
     a.rect.width * a.rect.height - b.rect.width * b.rect.height || a.rect.x - b.rect.x || a.rect.y - b.rect.y);
+}
+
+// Breadth-first from the cover. A shared edge nearer the cover wins even
+// when a leaf was originally pulled from a different branch.
+export function moduleParents(rows) {
+  const pending=new Map(rows.slice(1).map(row=>[row.id,row]));
+  const result=new Map(), queue=[rows[0]];
+  for(const anchor of queue) {
+    for(const row of pending.values()) {
+      const side=sides.find(side=>contactLength(axes(anchor.rect,side),axes(row.rect,side))>epsilon);
+      if(!side) continue;
+      result.set(row.id,{parent:anchor.id,side});
+      pending.delete(row.id);
+      queue.push(row);
+    }
+  }
+  return result;
 }
 
 export function nearestModuleJoin(rect, anchors, format, available) {
