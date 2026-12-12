@@ -78,6 +78,16 @@
         caption:window.NomadLocale.t('reader.previewArt'),
       };
     }
+    if (article.atomicNumber) {
+      const {title, paragraphs} = article.levels[0].sections[0];
+      return {
+        accent:'#734a3e',
+        section:title,
+        facts:[{label:'',body:paragraphs[0]}],
+        context:{label:'',body:''},
+        caption:article.imageAlt,
+      };
+    }
     if (article.type === 'substance') {
       const structure = article.levels[2].sections;
       const food = article.levels[0].sections[1];
