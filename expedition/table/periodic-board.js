@@ -35,6 +35,7 @@
     spectra: ['Конфигурацию основного состояния и первую энергию ионизации можно сверить в справочнике NIST. Первая энергия ионизации показывает, сколько энергии нужно, чтобы удалить электрон из нейтрального атома.', 'See the NIST reference for ground-state configurations and first ionization energies. The first ionization energy is the energy needed to remove an electron from a neutral atom.', 'Lihat rujukan NIST untuk konfigurasi keadaan dasar dan energi ionisasi pertama. Energi ionisasi pertama adalah energi yang diperlukan untuk melepaskan satu elektron dari atom netral.', 'Consulta la referencia del NIST para las configuraciones del estado fundamental y las primeras energías de ionización. La primera energía de ionización es la energía necesaria para extraer un electrón de un átomo neutro.'],
     notation: ['Обозначения', 'Notation', 'Notasi', 'Notación'],
     bring: ['Принести карточку', 'Bring card', 'Bawa kartu', 'Traer tarjeta'],
+    article: ['К карточке', 'Go to card', 'Buka kartu', 'Ir a la tarjeta'],
     inSalt: ['В составе NaCl', 'In NaCl', 'Dalam NaCl', 'En el NaCl'],
   };
   const locales = ['ru', 'en', 'id', 'es'];
@@ -123,7 +124,7 @@
     return {};
   }
 
-  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, onCrystal,
+  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, articles = new Map(), onArticle, onCrystal,
     storage = window.localStorage}) {
     const prefix = 'periodic-board';
     function label(key, fallback, params) {
@@ -225,7 +226,13 @@
       const sample = specimens.get(current);
       if (sample && canBring?.(sample, elements[current - 1])) onBring?.(sample);
     });
-    factBar.append(bring);
+    const article = button('periodic-board-bring', word('article'));
+    article.dataset.periodicArticle = '';
+    article.addEventListener('click', () => {
+      const id = articles.get(current);
+      if (id) onArticle?.(id);
+    });
+    factBar.append(bring, article);
     fact.append(factBar, factBody);
 
     const buttons = new Map();
@@ -272,6 +279,8 @@
       controls.hidden = !data;
       const sample = specimens.get(current);
       bring.hidden = !sample || !canBring?.(sample, data);
+      article.hidden = !articles.has(current);
+      article.textContent = word('article');
       fact.dataset.element = data?.symbol ?? '';
       const titleText = data ? `${displayName(current)} · ${data.symbol}` : word('heading');
       if (factTitle.textContent !== titleText) factTitle.textContent = titleText;

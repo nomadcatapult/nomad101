@@ -445,7 +445,7 @@
       <div class="table-paper-toolbar">
         <button type="button" data-paper-control="close" data-paper-close aria-label="${t('reader.close')}"><span aria-hidden="true">←</span> ${t('reader.fold')}</button>
         ${foldout ? `<button type="button" class="foldout-toggle" data-foldout-lower-toggle aria-expanded="true" aria-controls="foldout-lower-${article.id}">${ui('lowerLeaf')} <span aria-hidden="true">↑</span></button>` : ''}
-        ${branch ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(sodiumChloride || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
+        ${branch ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(sodiumChloride || article.atomicNumber || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
       </div>
       <div class="table-paper-content" lang="${branch ? primary : contentLanguage(article)}"></div>
     </div>`;
@@ -483,15 +483,16 @@
       const range = minimap(article.id,Boolean(onShowMap));
       const summary = overview.paragraphs.map(line => `<p class="reader-summary">${escape(line)}</p>`).join('');
       const illustration = image ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : '';
+      const caption = article.atomicNumber ? `<figcaption>${escape(article.imageAlt)}</figcaption>` : '';
       content.lang = sectionSet.locale;
       content.innerHTML = `<header class="reader-heading">
-        <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal'}[article.type]))}</p>
+        <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
       </header>
       ${moduleOverview ?
         `<div class="growth-root-intro${illustration ? ' has-artwork' : ''}"><div>${summary}</div>
-          ${illustration ? `<figure class="growth-root-art">${illustration}</figure>` : ''}</div>
+          ${illustration ? `<figure class="growth-root-art">${illustration}${caption}</figure>` : ''}</div>
           ${range}` :
         `<div class="growth-root-intro"><div>${summary}</div><div>${illustration}${range}</div></div>`}
       ${plantHeight(article)}${moduleOverview ? citationLinks(article) : ''}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;

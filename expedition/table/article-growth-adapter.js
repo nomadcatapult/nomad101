@@ -21,6 +21,9 @@ function matchesRows(base, next, fields) {
 
 function complete(base, copy) {
   if (!copy || ![copy.title, copy.summary].every(present)) return false;
+  if (base.atomicNumber) {
+    return present(copy.imageAlt) && copy.levels?.[0]?.sections?.[0]?.paragraphs?.every(present);
+  }
   if (base.type === 'substance') {
     return present(copy.displayTitle) && copy.levels?.length === sodiumSectionIds.length && copy.levels.every((level, index) =>
       base.levels[index]?.level === index && (level.level === undefined || level.level === index) &&
@@ -83,7 +86,7 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
   const overview = {
     id: 'overview', kind: 'overview', stage: 0, directionHint: 'root', artwork: Boolean(article.images?.[0]),
     title: copy.displayTitle || coconut?.heading || copy.title,
-    paragraphs: [maize?.beginner || coconut?.summary || copy.summary],
+    paragraphs: [maize?.beginner || coconut?.summary || copy.summary, ...(article.atomicNumber ? copy.levels[0].sections[0].paragraphs : [])],
     ...(article.scientific || article.formula ? { eyebrow: article.scientific || article.formula } : {}),
   };
   const sections = [overview];
@@ -94,6 +97,8 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
   const extra = languageData?.extras?.[article.id]?.[locale];
   if (maize) {
     maize.levels.forEach((level, index) => add(maizeSectionIds[index], 'study-level', level.title, level.paragraphs, index + 1));
+  } else if (article.atomicNumber) {
+    return {locale, requestedLocale, sections};
   } else if (article.type === 'substance') {
     for (const [stage, level] of copy.levels.entries()) for (const [slot, section] of level.sections.entries()) {
       const id=sodiumSectionIds[stage][slot];

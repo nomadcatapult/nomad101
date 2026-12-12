@@ -19,6 +19,7 @@
   const printedNames = new Map(articles.map(article => [article.id, locale.secondaryNames(article)]));
   const catalogueRoot = new URL('../../', document.currentScript.src);
   const byId = new Map(articles.map(article => [article.id, article]));
+  const elementArticles = new Map(articles.filter(article => article.atomicNumber).map(article => [article.atomicNumber, article.id]));
   const viewport = $('#table-viewport');
   const world = $('#table-world');
   const art = window.NomadCardPrint?.cardArtBounds;
@@ -459,6 +460,10 @@
     periodic = window.NomadPeriodicBoard.create({world, rect:periodicSurface(), t,
       language:() => locale.current().primary, specimens:elementSpecimens,
       canBring:canBringPeriodicCard, onBring:bringPeriodicCard,
+      articles:elementArticles, onArticle:id => {
+        const article = byId.get(id);
+        if (bringPeriodicCard({id, number:article.atomicNumber})) requestPaper('article');
+      },
       onCrystal:pose => tableRenderer?.setPeriodicCrystal(pose)});
     light.applyPaperDirection(periodic.element, periodicSurface().angle);
     periodic.element.inert = true;
@@ -3062,7 +3067,8 @@
   function canBringPeriodicCard(sample, element) {
     const article = byId.get(sample.id);
     // The current catalogue prints elemental substances with the existing substance card style.
-    return Boolean(article?.status === 'approved' && article.type === 'substance'
+    return Boolean((article?.status === 'approved' || article?.atomicNumber === sample.number && article?.status === 'preview')
+      && article.type === 'substance'
       && article.formula === element?.symbol && article.images?.length);
   }
 
@@ -3099,6 +3105,7 @@
     select(card, true);
     setView('free');
     aim({x:card.x - 155, y:card.y - 180, width:515, height:380}, compact() ? .92 : 1.12, 460);
+    return card;
   }
 
   function syncBroughtSpecimen() {
@@ -3447,7 +3454,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=compact-release1').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=elements1').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }

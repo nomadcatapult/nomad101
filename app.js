@@ -157,6 +157,7 @@ function start(data){
  const image=(src,alt,cls='')=>'<img class="'+cls+'" src="'+esc(src)+'" alt="'+esc(alt)+'">';
  const category=a=>a.type==='substance'?locale.t('category.substances'):
    a.type==='animal'?locale.t('category.animals'):ui('category.'+a.type);
+ const hasLesson=a=>a?.type!=='animal'&&!a?.atomicNumber;
  const isSpecies=a=>a.type==='resource'||a.type==='bird'||a.type==='animal';
  const langTag=entry=>'<span class="language-tag" title="'+esc(entry.label)+'">'+esc(entry.code.toUpperCase())+'</span>';
  const formatTaken=a=>isSpecies(a)?a.images?.[0]:a.images?.at(-1);
@@ -240,7 +241,7 @@ function start(data){
      state.id=id;
    }
    state.collection=collection;
-   state.mode=byId.get(id)?.type==='animal'?'read':destination.mode??'read';
+   state.mode=!hasLesson(byId.get(id))?'read':destination.mode??'read';
    state.returnToArticle=null;
     state.articleError=false;
     const ready=Boolean(collection||current());
@@ -467,6 +468,16 @@ function start(data){
    return '<article class="article">'+header(a)+'<div class="article-body" lang="'+contentLanguage(a)+'">'+
      '<div class="resource-hero">'+resourceArt(a)+'<div>'+blocks+'</div></div>'+readSources(a)+'</div></article>';
  }
+ function element(a){
+   const section=a.levels[0].sections[0];
+   const world='expedition/table/?card='+encodeURIComponent(a.id)+'&article=1';
+   const art=formatTaken(a);
+   return '<article class="article substance-article">'+header(a)+'<div class="article-body" lang="'+contentLanguage(a)+'">'+
+     '<p class="article-links"><a href="'+world+'">'+ui('onDesk')+' →</a></p>'+
+     '<div class="substance-overview"><figure class="hero-art">'+image(art,a.imageAlt)+'<figcaption>'+esc(a.imageAlt)+'</figcaption></figure>'+
+     '<section class="section"><p class="kicker">'+locale.t('reader.level',{number:0})+'</p><h2>'+esc(section.title)+'</h2>'+
+     section.paragraphs.map(line=>'<p>'+esc(line)+'</p>').join('')+'</section></div>'+readSources(a)+'</div></article>';
+ }
  function substance(a){
    const world='expedition/table/?card='+encodeURIComponent(a.id);
    const links='<p class="article-links"><a href="'+world+'">'+ui('onDesk')+' →</a><a href="#sea-salt">'+esc(locale.name(byId.get('sea-salt')).name)+' →</a></p>';
@@ -544,21 +555,21 @@ function start(data){
       return;
     }
    document.title=readerName(a).name+' · Nomad101';
-    reading.innerHTML=a.type==='substance'?substance(a):a.type==='animal'?animal(a):isSpecies(a)?resource(a):salt(a);
+    reading.innerHTML=a.atomicNumber?element(a):a.type==='substance'?substance(a):a.type==='animal'?animal(a):isSpecies(a)?resource(a):salt(a);
     bindRange(a);
     plantDepth?.bind(reading,a.id);
     reading.querySelector('.start-lesson')?.addEventListener('click',()=>mode('learn',true));
    $('#poster-btn').hidden=!formatTaken(a);
    $('#read-tab').classList.toggle('active',state.mode==='read');
    $('#learn-tab').classList.toggle('active',state.mode==='learn');
-   $('#learn-tab').hidden=a.type==='animal';
+   $('#learn-tab').hidden=!hasLesson(a);
    $('#read-tab').setAttribute('aria-pressed',String(state.mode==='read'));
    $('#learn-tab').setAttribute('aria-pressed',String(state.mode==='learn'));
     reading.hidden=state.mode!=='read';$('#lesson').hidden=state.mode!=='learn';
    if(state.mode==='learn') renderLesson();
  }
  function mode(m,fromArticle=false){
-    if(m===state.mode||state.collection||!current()||(m==='learn'&&current().type==='animal'))return;
+    if(m===state.mode||state.collection||!current()||(m==='learn'&&!hasLesson(current())))return;
    if(m==='learn')state.returnToArticle=fromArticle?window.scrollY:null;
    if(m==='read'&&location.hash==='#learn/'+encodeURIComponent(state.id))history.replaceState(null,'',articleHref(current()));
    state.mode=m;render();

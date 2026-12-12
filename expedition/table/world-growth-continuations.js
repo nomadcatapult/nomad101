@@ -1,5 +1,5 @@
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
-export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=4';
+export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=elements1';
 export { overviewFormat } from './module-paper-content.js?v=compact-release1';
 import { availableModuleRanges, compactTopicFormats, moduleChoices, layoutFor, modulePage } from './module-paper-content.js?v=compact-release1';
 import { moduleSeam, moduleParents, nearestModuleJoin, occupiedSides, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
