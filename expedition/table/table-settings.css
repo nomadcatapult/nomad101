@@ -90,3 +90,34 @@
 @media (prefers-reduced-motion: reduce) {
   #languages-selected[data-dragging] .table-language-row { transition: none; }
 }
+
+#scene-fps {
+  position: fixed;
+  top: max(4px, env(safe-area-inset-top));
+  left: max(4px, env(safe-area-inset-left));
+  max-width: calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  box-sizing: border-box;
+  z-index: 30;
+  pointer-events: none;
+  user-select: none;
+  border-radius: 5px;
+  padding: 3px 5px;
+  background: #24231ee8;
+  color: #fff8dd;
+  font: 600 clamp(10px, 2.65vw, 12px)/1.35 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#fps-settings { margin-top: 8px; border-top: 1px solid #ad976e70; }
+#fps-settings p, #fps-feedback { margin: 0 0 8px; font-size: .8rem; line-height: 1.45; }
+#fps-details { white-space: pre-line; font-variant-numeric: tabular-nums; }
+#fps-settings button {
+  min-height: 44px;
+  padding: 4px 9px;
+  border: 1px solid #a8926c;
+  border-radius: 5px;
+  background: #fff3d5;
+  font: inherit;
+  color: inherit;
+}
+#fps-local { width: 100%; box-sizing: border-box; height: 7rem; }

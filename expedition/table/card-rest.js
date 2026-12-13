@@ -159,7 +159,7 @@
     return { elevation, tiltX, tiltY };
   }
 
-  function rest(card, supporting, thickness, load) {
+  function rest(card, supporting, thickness, load, sample = underneath) {
     let tiltX = 0, tiltY = 0;
     let centre;
     if (load) {
@@ -167,7 +167,7 @@
       const sin = Math.sin(card.angle * radians), cos = Math.cos(card.angle * radians);
       centre = { x: cos * x + sin * y, y: cos * y - sin * x };
     }
-    let samples = underneath(card, supporting, thickness, tiltX, tiltY);
+    let samples = sample(card, supporting, thickness, tiltX, tiltY);
     // Rotation shifts both the horizontal projection and the height of the lower face.
     for (let i = 0; i < 5; i++) {
       const slope = solveSlope(samples, centre);
@@ -176,7 +176,7 @@
       const nextY = Math.atan(-slope.x * Math.cos(pitch)) / radians;
       if (Math.abs(nextX - tiltX) + Math.abs(nextY - tiltY) < .005) break;
       tiltX = nextX; tiltY = nextY;
-      samples = underneath(card, supporting, thickness, tiltX, tiltY);
+      samples = sample(card, supporting, thickness, tiltX, tiltY);
     }
     return elevationFor(samples, thickness, tiltX, tiltY);
   }
@@ -222,23 +222,40 @@
     return reaction;
   }
 
-  function reactions(card, pose, supports, depth, centre) {
+  function reactions(card, pose, supports, depth, centre, sample) {
     const p = pose.tiltX * radians, r = pose.tiltY * radians;
     const base = pose.elevation - depth / (Math.cos(p) * Math.cos(r));
     const gx = -Math.tan(r) / Math.cos(p), gy = Math.tan(p);
-    const samples = underneath(card, supports, depth, pose.tiltX, pose.tiltY);
+    const samples = sample(card, supports, depth, pose.tiltX, pose.tiltY);
     const active = samples.filter(s => base + gx * s.x + gy * s.y - s.height <= .16);
     return distribute(hull(active.map(s => ({ ...s.world, card: s.surface?.card }))), centre);
   }
 
   function stack(entries, terrain, canSupport = () => true) {
-    function solve(loads) {
+    // One synchronous stack evaluation only. Reuse the last intersection
+    // samples for identical supports, including the subsequent load pass.
+    // New orientations or changed supporting surfaces miss the cache.
+    const last = new Map();
+    function sample(card, supports, depth, x, y) {
+      const prior = last.get(card);
+      if (prior && prior.x === x && prior.y === y && prior.depth === depth &&
+          prior.supports.length === supports.length &&
+          (prior.supports === supports || supports.every((s,i) => s === prior.supports[i]))) return prior.samples;
+      const samples = underneath(card,supports,depth,x,y);
+      last.set(card,{x,y,depth,supports,samples});
+      return samples;
+    }
+    function solve(loads, previous) {
       const poses = new Map();
       for (const entry of entries) {
         const { card, depth, below, fixedPose } = entry;
         const supports = [...terrain.filter(surface => canSupport(surface,card)), ...below.map(other => poses.get(other).surface)];
-        const pose = fixedPose ?? rest(card, supports, depth, loads.get(card));
-        poses.set(card, { pose, supports, surface: { ...face(card, pose), card } });
+        const pose = fixedPose ?? rest(card, supports, depth, loads.get(card),sample);
+        const old = previous?.get(card);
+        const surface = old && old.pose.elevation === pose.elevation &&
+          old.pose.tiltX === pose.tiltX && old.pose.tiltY === pose.tiltY
+          ? old.surface : { ...face(card, pose), card };
+        poses.set(card, { pose, supports, surface });
       }
       return poses;
     }
@@ -264,12 +281,12 @@
         if (!bearing || !below.length) continue;
         const load = loads.get(card) ?? { mass: 1, x: card.x, y: card.y };
         const { pose, supports } = poses.get(card);
-        for (const [point, share] of reactions(card, pose, supports, depth, load)) {
+        for (const [point, share] of reactions(card, pose, supports, depth, load, sample)) {
           if (point.card && share > .0001) add(point.card, load.mass * share, point.x, point.y);
         }
       }
       if (!loads.size) break;
-      const next = solve(loads);
+      const next = solve(loads,poses);
       const nextEnergy = energy(next);
       if (nextEnergy < lowestEnergy - .015) {
         lowestEnergy = nextEnergy;

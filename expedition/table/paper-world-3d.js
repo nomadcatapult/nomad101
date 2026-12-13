@@ -117,7 +117,7 @@ export async function createWorldPaper(THREE, renderer) {
   // vertices so the paper actually ends at the diagonal in the 3D pass.
   function foldCorner(entry, snapshot) {
     const {sheet,spread,width,height}=entry;
-    const button=snapshot.ink?.parentElement?.querySelector('.module-fold-tab');
+    const button=snapshot.ink?.parentElement?.querySelector('.module-fold-tab,.paper-turn');
     if(!button || !button.dataset.corner)return;
     const sx=button.dataset.corner==='left'?1:-1;
     const sy=button.dataset.vertical==='top'?-1:1;
@@ -180,7 +180,7 @@ export async function createWorldPaper(THREE, renderer) {
 
   function updatePaper(entry, snapshot) {
     if(snapshot.progress===1) window.NomadLeafMotion.reset(entry);
-    if(snapshot.mode==='article-growth' && !entry.stroke) foldCorner(entry,snapshot);
+    if((snapshot.mode==='article-growth' || snapshot.mode==='article') && !entry.stroke) foldCorner(entry,snapshot);
     const {sheetBounds:{x, y, width, height}, compact, controls, elevation, progress, foldout} = snapshot;
     const {root, spread, hinge, edgeFold} = entry;
     root.position.set(x, -y, elevation ?? paperContactHeight);

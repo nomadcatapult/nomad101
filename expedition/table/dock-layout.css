@@ -217,17 +217,9 @@
   width:52px; min-width:0; min-height:44px; padding:0; transition:none;
 }
 #table-toolbox[data-context-layout]:not(.is-panel-collapsed) {
-  --glass-ink:#23271f;
-  --glass-line:#65584138;
-  --glass-frost:blur(14px) saturate(.88);
   --dock-width:416px;
   width:min(var(--dock-width),100vw - 2 * var(--dock-side-inset));
   padding:3px 4px;
-  border:1px solid #fff8e2a8;
-  background-image:radial-gradient(ellipse 67% 56% at var(--glass-light-x) 0%,#fffdec82,transparent),
-    linear-gradient(166deg,#fff9ec4d,#fff7db0d 45%,#6551341a 89%,#fffce935);
-  box-shadow:inset 0 1px 1px #fffef1bd,inset 0 -2px 3px #54452f35,inset 0 0 7px #fffbebaa,
-    0 0 0 1px #57452d47,0 2px 4px #48352326,0 6px 16px #4a351e38;
   transition:background-color .15s, width .16s ease-out;
 }
 
@@ -238,7 +230,7 @@
 #table-toolbox[data-context-layout] .dock-d03-rail { scrollbar-width:none; }
 #table-toolbox[data-context-layout] .dock-d03-rail::-webkit-scrollbar {display:none}
 #table-toolbox[data-context-layout] #dock-navigation button:is([aria-pressed=true],:focus-visible,:hover) {
-  background:#fffbee69; box-shadow:inset 0 1px 1px #ffffffe0,0 1px 2px #493a201f;
+  background-color:#fff9e52e;
 }
 #table-toolbox[data-context-layout] [data-dock-active] {
   min-width:0;
@@ -322,3 +314,109 @@
 }
 #table-toolbox[data-context-layout] .selection-label i { font-size: max(12px,.78rem); }
 #table-toolbox[data-context-layout] #selection-actions:not([hidden]) { margin-inline-start: auto; }
+
+/* Local to the dock. The camera controls keep their own glass. */
+#table-toolbox[data-context-layout] {
+  --glass-solid: #e3d8c4;
+  --glass-tint: rgb(226 215 195 / .78);
+  --glass-ink: #25231e;
+  --glass-frost: blur(12px) saturate(.76);
+  --glass-line: #51493935;
+  --dock-accent: #574e3e;
+  border-radius: 15px;
+  border: 1px solid #796d5990;
+  border-block-start-color: #fff7e2d9;
+  border-block-end-color: #62523d99;
+  background-image: linear-gradient(157deg, #fff9ec40 0%, #fff7e00a 35%, #4738201c 82%, #fff9e22c 100%);
+  box-shadow:
+    inset 0 1px 0 #fffff6aa,
+    inset 1px 0 2px #fffdf24d,
+    inset -1px 0 2px #fffdf23b,
+    inset 0 -1px 0 #fff2d07a,
+    inset 0 -4px 9px #41362824,
+    0 1px 2px #3d30233d,
+    0 5px 12px #392d2252;
+  text-shadow: none;
+}
+
+#table-toolbox[data-context-layout]::before,
+#table-toolbox[data-context-layout]::after {
+  content: none;
+}
+
+#table-toolbox[data-context-layout][data-kind='resource'] {
+  --glass-solid: #d1d5b8;
+  --glass-tint: rgb(203 213 177 / .78);
+  --dock-accent: #455b2e;
+}
+
+#table-toolbox[data-context-layout][data-kind='bird'] {
+  --glass-solid: #cbdad3;
+  --glass-tint: rgb(196 216 207 / .78);
+  --dock-accent: #345852;
+}
+
+#table-toolbox[data-context-layout][data-kind='animal'] {
+  --glass-solid: #e0ccc9;
+  --glass-tint: rgb(222 198 197 / .80);
+  --dock-accent: #663f4c;
+}
+
+#table-toolbox[data-context-layout][data-kind='technology'] {
+  --glass-solid: #e1cdb6;
+  --glass-tint: rgb(227 201 176 / .80);
+  --dock-accent: #6d4a34;
+}
+
+#table-toolbox[data-context-layout][data-kind='substance'] {
+  --glass-solid: #d8d0df;
+  --glass-tint: rgb(213 202 225 / .81);
+  --dock-accent: #59446f;
+}
+
+#table-toolbox[data-context-layout][data-context='book'] {
+  --glass-solid: #e0d1ab;
+  --glass-tint: rgb(225 208 171 / .82);
+  --dock-accent: #655137;
+}
+
+#table-toolbox[data-context-layout] #dock-navigation button:is([aria-pressed='true'], [aria-expanded='true']) {
+  color: var(--glass-ink);
+  background: linear-gradient(#332c241c, #332c240b);
+  box-shadow: inset 0 1px 2px #352b2429, inset 0 -1px 0 #fffdf1a1;
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--dock-accent) 27%, transparent), inset 0 -1px 0 #fffdf1a1;
+}
+
+@media (hover: hover) {
+  #table-toolbox[data-context-layout] button:not(:disabled):hover {
+    background-color: #fff9e540;
+  }
+}
+
+#table-toolbox[data-context-layout] :is(button, a, select):focus-visible {
+  outline: 2px solid var(--glass-ink);
+  outline-offset: -3px;
+}
+
+#table-toolbox[data-context-layout] :is(.dock-map-row, #selection-bar, #book-context) {
+  border-bottom-color: var(--glass-line);
+}
+
+#table-toolbox[data-context-layout] :is(.dock-d03-hint, .selection-label i) {
+  color: var(--glass-ink);
+}
+
+#table-toolbox[data-context-layout].is-panel-collapsed {
+  border-radius: 13px;
+}
+#table-toolbox[data-context-layout].is-panel-collapsed {
+  background-color: var(--glass-solid);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #table-toolbox[data-context-layout].is-panel-collapsed {
+    background-color: var(--glass-tint);
+    -webkit-backdrop-filter: var(--glass-frost);
+    backdrop-filter: var(--glass-frost);
+  }
+}

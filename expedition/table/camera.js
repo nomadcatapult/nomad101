@@ -100,7 +100,7 @@
       return { ...next, x: target.x - next.zoom * worldPoint.x, y: target.y - next.zoom * worldPoint.y };
     }
 
-    function fit(rect, frame, cap = maxZoom, angles) {
+    function fit(rect, frame, cap = maxZoom, angles, elevation = 0) {
       const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
       const target = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 };
       const points = corners(rect);
@@ -110,7 +110,7 @@
         const zoom = (lower + upper) / 2;
         const candidate = anchored(center, target, zoom, angles);
         const inside = points.every(point => {
-          const screen = project(point, candidate, size);
+          const screen = project(point, candidate, size, elevation);
           return screen.x >= frame.x && screen.x <= frame.x + frame.width
             && screen.y >= frame.y && screen.y <= frame.y + frame.height;
         });
@@ -118,6 +118,43 @@
         else upper = zoom;
       }
       return anchored(center, target, lower, angles);
+    }
+
+    // The same projection is used by the live paper and its WebGL surface.
+    // Check the actual elevated corners before changing a remembered camera.
+    function reveal(rect, frames, preferred = pose) {
+      const points = corners(rect);
+      const elevation = rect.elevation || 0;
+      const center = {x:rect.x+rect.width/2, y:rect.y+rect.height/2};
+      function nudge(frame) {
+        let next = preferred;
+        for (let pass=0; pass<5; pass++) {
+          const screen = points.map(point=>project(point,next,size,elevation));
+          function shift(axis,start,length) {
+            const values = screen.map(point=>point[axis]);
+            const min = Math.min(...values), max = Math.max(...values);
+            if (max-min > length+.1) return NaN;
+            return Math.max(start-min,Math.min(0,start+length-max));
+          }
+          const dx = shift('x',frame.x,frame.width), dy = shift('y',frame.y,frame.height);
+          if (!Number.isFinite(dx+dy)) return;
+          if (Math.abs(dx)+Math.abs(dy)<.2) return next;
+          const at = project(center,next,size,elevation);
+          const plane = planePosition({x:at.x+dx,y:at.y+dy},next,size,elevation);
+          next = {...next,x:plane.x-center.x*next.zoom,y:plane.y-center.y*next.zoom};
+        }
+      }
+      const distance = next=>Math.hypot(next.x-preferred.x,next.y-preferred.y);
+      let closest;
+      for (const frame of frames) {
+        const candidate = nudge(frame);
+        if (candidate === preferred) return preferred;
+        if (candidate && (!closest || distance(candidate)<distance(closest))) closest = candidate;
+      }
+      if (closest) return closest;
+      // Reduce zoom only if translation cannot clear the UI at the current scale.
+      return frames.map(frame=>fit(rect,frame,preferred.zoom,preferred,elevation))
+        .sort((a,b)=>b.zoom-a.zoom || distance(a)-distance(b))[0] || preferred;
     }
 
     function paintWorld() {
@@ -238,7 +275,7 @@
       get pose() { return pose; },
       get flying() { return Boolean(flight); },
       get optics() { return projection(pose, size); },
-      set, stop, fly, fit, anchored, resize, paintWorld, useSharedFrame,
+      set, stop, fly, fit, reveal, anchored, resize, paintWorld, useSharedFrame,
       toWorld: (point, elevation) => unproject(point, pose, size, elevation),
       toScreen: (point, elevation) => project(point, pose, size, elevation),
     };

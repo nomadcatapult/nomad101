@@ -1,8 +1,8 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=map-return1';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=2.0.17';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=article-standard1';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=2.0.17';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';
@@ -298,8 +298,28 @@ export async function makeTableRenderer({
   // WebKit can stop presenting an otherwise valid WebGL frame after a density-only buffer resize.
   const fixedCompactDensity = /AppleWebKit\//.test(navigator.userAgent) && !/(?:Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent);
 
+  // WebKit may keep drawing valid pixels but stop compositing the WebGL
+  // layer after a backing-store resize. Copy only on that path, at 1:1,
+  // in the same task as render (before the drawing buffer is cleared).
+  let presentation;
+  function resizePresentation() {
+    if (!presentation) {
+      const layer = document.createElement('canvas');
+      layer.style.cssText = canvas.style.cssText;
+      layer.setAttribute('aria-hidden','true');
+      presentation = layer.getContext('2d');
+      if (!presentation) return;
+      canvas.after(layer);
+    }
+    if (presentation.canvas.width !== canvas.width) presentation.canvas.width = canvas.width;
+    if (presentation.canvas.height !== canvas.height) presentation.canvas.height = canvas.height;
+  }
+
   function invalidate() {
-    if (!frame && !dead && !lost) frame = requestAnimationFrame(render);
+    if (!frame && !dead && !lost) {
+      window.NomadSceneFPS?.request();
+      frame = requestAnimationFrame(render);
+    }
   }
 
   function ensurePlantRenderer() {
@@ -571,21 +591,51 @@ export async function makeTableRenderer({
     return salt.hit(tabRay);
   }
 
+  // Only completed prints owned by live models. The texture wrappers remain
+  // independent so Three can release the shared Source after its last user.
+  const faces = new Map();
+  function faceKey(data, scale) {
+    return JSON.stringify([data.title, data.latin, data.category, data.categoryLabel,
+      data.nameLines, data.illustration, data.level ?? 0, scale]);
+  }
+
+  function forgetFace(entry) {
+    const face = entry.face;
+    if (face && --face.users === 0) faces.delete(face.key);
+    entry.face = entry.domCopy = entry.painted = undefined;
+  }
+
+  function rememberFace(entry, key) {
+    const map = entry.model.print.map;
+    let face = faces.get(key);
+    if (!face) {
+      face = {key,source:map.source,users:0};
+      faces.set(key,face);
+    } else {
+      map.source = face.source;
+    }
+    face.users++;
+    entry.face = face;
+  }
+
   function loadCard(entry, signal) {
     const data = entry.snapshot;
     entry.scale = data.pocketPrint ? .5 : entry.detail;
     entry.level = data.level ?? 0;
     entry.illustration = data.illustration;
+    const key = data.pocketPrint ? null : faceKey(data,entry.scale);
+    const cached = faces.get(key);
     return boards.card({signal,
       id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
       illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
-      width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint,
+      width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint ?? cached?.source.data,
     }).then(model => {
       if (dead || signal.aborted || cards.get(data.id) !== entry) {
         model.dispose();
         return;
       }
       entry.model = model;
+      if (key) rememberFace(entry,key);
       entry.pivot = new THREE.Group();
       entry.pivot.name = data.id;
       entry.surface = new THREE.Group();
@@ -602,6 +652,7 @@ export async function makeTableRenderer({
   function removeCard(entry) {
     entry.job?.abort();
     if (!entry.pivot) return;
+    forgetFace(entry);
     entry.pivot.removeFromParent();
     entry.model.dispose();
     entry.model = entry.pivot = entry.surface = entry.printColor = undefined;
@@ -649,6 +700,7 @@ export async function makeTableRenderer({
     const work = entry.model
       ? entry.model.update({signal,level,illustration,printScale}).then(changed => {
           if (!changed || dead || signal.aborted) return;
+          forgetFace(entry);
           Object.assign(entry,{level,illustration,scale:printScale});
           onCardPrintChanged?.(id);
         })
@@ -737,8 +789,25 @@ export async function makeTableRenderer({
       entry.job.abort();
       if (stats) stats.cancelled++;
     }
+    // A hit requires geometry only. During cold entry allow a short extra
+    // slice without increasing concurrent decodes or speculative loads.
+    const until = !presented ? performance.now() + 5 : 0;
     for (const entry of active) if (!entry.job) startPrint(entry);
-    if (stats) Object.assign(stats,{bytes,cached,active:active.size,queued:queue.length-active.size});
+    if (!presented && waiting && faces.size) {
+      for (const entry of queue) {
+        if (active.size >= slots + 6 || performance.now() >= until) break;
+        if (active.has(entry) || entry.model || entry.job || entry.rank >= 3) continue;
+        if (!faces.has(faceKey(entry.snapshot,entry.detail))) break;
+        active.add(entry);
+        startPrint(entry);
+      }
+    }
+    if (stats) {
+      for (const {users,source} of faces.values()) {
+        bytes -= (users - 1) * source.data.width * source.data.height * 4;
+      }
+      Object.assign(stats,{bytes,cached,active:active.size,queued:queue.length-active.size});
+    }
     return pendingReturn || (!presented && waiting);
   }
 
@@ -812,6 +881,11 @@ export async function makeTableRenderer({
     const {snapshot, model, pivot, surface} = entry;
     const transit = travelingCard?.id === snapshot.id ? travelingCard.pose : undefined;
     const data = transit ? {...snapshot,...transit} : snapshot;
+    const last = entry.painted;
+    if (!transit && !data.dynamic && !data.held && !data.flex && !entry.foilTransition &&
+        last && sameProjection(last,data) && last.dim === data.dim && last.lockTugX === data.lockTugX &&
+        last.lockTugY === data.lockTugY && last.lockTugTurn === data.lockTugTurn) return;
+    entry.painted = transit || data.held || data.flex || data.dynamic ? undefined : data;
     const visible = !data.dom;
     if (pivot.visible !== visible) shadowsDirty = true;
     pivot.visible = visible;
@@ -838,6 +912,8 @@ export async function makeTableRenderer({
     pivot.rotation.z = rotation;
     pivot.scale.set(scale, scale, 1);
     surface.rotation.set(-tiltX, tiltY, 0, 'XYZ');
+    // Let depth testing reject fragments under the top of an opaque pile.
+    model.board.renderOrder = -elevation;
     model.board.position.z = -depth / 2;
     model.board.scale.z = depth;
     if (model.flex(reduceMotion.matches ? null : data.flex, depth)) shadowsDirty = true;
@@ -1012,6 +1088,7 @@ export async function makeTableRenderer({
       renderHeight = height;
       renderRatio = ratio;
       renderer.setDrawingBufferSize(width,height,ratio);
+      if (presented && fixedCompactDensity) resizePresentation();
     }
     camera.paintWorld();
     updateCamera(width, height, pose, optics);
@@ -1087,6 +1164,7 @@ export async function makeTableRenderer({
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
     try {
       renderer.render(scene, view);
+      presentation?.drawImage(canvas,0,0);
       if (stats) {
         stats.frames++;
         stats.textures = renderer.info.memory.textures;
@@ -1125,6 +1203,7 @@ export async function makeTableRenderer({
       // Start the remaining artwork after the first scene has been presented.
       if (collectionBook || [...cards.values()].some(entry => !entry.model)) invalidate();
     }
+    window.NomadSceneFPS?.present(Boolean(frame));
   }
 
   const resize = new ResizeObserver(invalidate);
@@ -1140,6 +1219,7 @@ export async function makeTableRenderer({
   function suspend() {
     if (lost || dead) return;
     lost = true;
+    window.NomadSceneFPS?.context(true);
     if (stats) stats.losses++;
     for (const entry of cards.values()) entry.job?.abort();
     recoveryTimer = setTimeout(unavailable, 750);
@@ -1151,6 +1231,7 @@ export async function makeTableRenderer({
     if (!lost || dead) return;
     clearTimeout(recoveryTimer);
     lost = false;
+    window.NomadSceneFPS?.context(false);
     if (stats) stats.restores++;
     renderWidth = 0;
     shadowsDirty = true;
@@ -1180,6 +1261,11 @@ export async function makeTableRenderer({
     viewport.classList.remove('has-table-webgl','has-webgl-build-label');
     viewport.classList.remove('has-webgl-plants');
     tabs?.classList.remove('has-webgl-tabs');
+    if (presentation) {
+      presentation.canvas.remove();
+      presentation.canvas.width = presentation.canvas.height = 0;
+      presentation = undefined;
+    }
     canvas.remove();
     for (const entry of cards.values()) removeCard(entry);
     cards.clear();
@@ -1210,7 +1296,23 @@ export async function makeTableRenderer({
 
   canvas.addEventListener('webglcontextlost', contextLost);
   canvas.addEventListener('webglcontextrestored', restored);
-  const cardPrint = id => cards.get(id)?.model?.print.map.image;
+  function cardPrint(id) {
+    const entry = cards.get(id);
+    const image = entry?.model?.print.map.image;
+    if (!image || !entry.face) return image;
+    // An HTML canvas has only one parent. A second overlay must not
+    // steal the first face when two identical cards lie on paper.
+    if (entry.domCopy?.isConnected) return entry.domCopy;
+    entry.domCopy = undefined;
+    if (!image.parentNode || image.closest('[data-card]')?.dataset.card === id) return image;
+    if (!viewport.querySelector(`.board-card.is-on-paper[data-card="${CSS.escape(id)}"]`)) return image;
+    const copy = document.createElement('canvas');
+    copy.width = image.width;
+    copy.height = image.height;
+    copy.getContext('2d').drawImage(image,0,0);
+    entry.domCopy = copy;
+    return copy;
+  }
   function setWoodPose(rect,bounds) {
     wood?.set(rect);
     visibleWoodBounds = bounds;

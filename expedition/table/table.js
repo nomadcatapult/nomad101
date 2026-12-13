@@ -226,6 +226,7 @@
 
   let selected;
   let openPaper;
+  let paperCorrection;
   let gridPull;
   let gridClickSuppressionUntil=0;
   let webglPapers = new Set();
@@ -752,6 +753,7 @@
     salt?.place();
     if (autoPlants.length) syncPlanting();
     tableRenderer?.invalidate();
+    if (!tableRenderer) window.NomadSceneFPS?.flat();
     if (inkSheets.length) syncPaperInk();
     scheduleArtwork();
     scheduleFlatPrints();
@@ -803,6 +805,7 @@
         collapsed = handle.getAttribute('aria-expanded') === 'true';
         if (key === 'zoom') hideZoomForPaper = hideZoomForMap = hideZoomForHelp = false;
         update();
+        requestAnimationFrame(restorePaperFrame);
       });
       if (key === 'zoom') syncZoomPanel = update;
       mobileControls.addEventListener('change', update);
@@ -1814,6 +1817,7 @@
     });
     const plants = vegetation.update(autoGrowth ? [] : cards.filter(card => !card.bookPull));
     tableRenderer?.update(models, plants, tabFrame);
+    if (!tableRenderer) window.NomadSceneFPS?.flat();
     if (mapTravel?.pose) paintMapTravel(mapTravel.card,mapTravel.pose);
     syncBroughtSpecimen();
     tableRenderer?.setCollectionBook(collectionBook.snapshot);
@@ -2945,6 +2949,7 @@
   }
 
   function setView(destination) {
+    if (destination !== 'paper') paperCorrection = undefined;
     if (destination !== 'book') {
       bookCamera = undefined;
       if (hideZoomForBook) { hideZoomForBook = false; syncZoomPanel(); }
@@ -3599,6 +3604,20 @@
     });
   }
 
+  function restorePaperFrame() {
+    if (view !== 'paper' || openPaper?.mode !== 'article' || camera.flying || pointers.size || gesture) return;
+    // Keep the reader's requested pose across successive rotations. Any
+    // independent camera input replaces the pose object and ends this chain.
+    const {cx,cy} = camera.optics;
+    const last = paperCorrection;
+    const preferred = last?.panel === openPaper && last.applied === camera.pose
+      ? {...last.preferred,x:last.preferred.x+cx-last.cx,y:last.preferred.y+cy-last.cy}
+      : camera.pose;
+    const adjusted = framing.paperPose(openPaper,preferred);
+    paperCorrection = adjusted === preferred ? undefined : {panel:openPaper,applied:adjusted,preferred,cx,cy};
+    if (adjusted !== camera.pose) camera.set(adjusted);
+  }
+
   function paperFocus(rect) {
     const frame = articleFrame();
     const z = rect.elevation ?? openPaper?.layout().elevation;
@@ -3622,7 +3641,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=article-standard1').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=2.0.17').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -3965,17 +3984,19 @@
     const remembered = mode === 'article' && framing.enter('paper:'+article.id,framePaper);
     const feed=panel.layout().feed;
     const flyTime=feed && !existing ? window.NomadLeafMotion.duration(feed)*.76 : 270;
-    if (remembered) camera.fly(remembered,270,false);
+    const flyToPaper = (target,duration,dip=false) =>
+      camera.fly(framing.paperPose(panel,target),duration,dip,undefined,restorePaperFrame);
+    if (remembered) flyToPaper(remembered,270);
     else if (panel.element.hasAttribute('data-module-grid') && edge && compact()) {
       const frame=articleFrame();
       // Keep room to pull through the size thresholds on the initial phone view.
       const pullRoom=compactGrid.enabled ? 48 : Math.min(150,frame.width*.43);
       const readingFrame=compactGrid.enabled ? panel.layout().sheetBounds : framePaper;
-      camera.fly(camera.fit(readingFrame,{...frame,width:frame.width-pullRoom},.98),flyTime,false);
+      flyToPaper(camera.fit(readingFrame,{...frame,width:frame.width-pullRoom},.98),flyTime);
     } else if (panel.layout().foldout) {
-      camera.fly(camera.fit(framePaper,articleFrame(),compact() ? .9 : 1.05),310);
+      flyToPaper(camera.fit(framePaper,articleFrame(),compact() ? .9 : 1.05),310,true);
     } else if (mode === 'article') {
-      camera.fly(camera.fit(framePaper,articleFrame(),.9),flyTime,false);
+      flyToPaper(camera.fit(framePaper,articleFrame(),.9),flyTime);
     } else {
       paperFocus(mode === 'article' ? framePaper : { ...panel.entryBounds, height: Math.min(panel.entryBounds.height, compact() ? 285 : 320) });
     }
@@ -4032,7 +4053,10 @@
       hideZoomForMap = Boolean(saved.hideZoomForMap);
       syncZoomPanel();
       setView(saved.view === 'book' && !collectionBook.open ? 'free' : saved.view);
-      if (saved.view === 'paper' && openPaper) framing.resume('paper:'+openPaper.id,openPaper.bounds);
+      if (saved.view === 'paper' && openPaper) {
+        framing.resume('paper:'+openPaper.id,openPaper.bounds);
+        restorePaperFrame();
+      }
       else if (saved.view === 'free' && selected) framing.resume('card:'+selected.id,selected);
       if (saved.view === 'book' && collectionBook.open) {
         hideZoomForBook = compact();
@@ -4065,6 +4089,10 @@
             }
             drawCards();
             setView(view);
+            if (view === 'paper' && openPaper && openPaper.id === saved.active) {
+              framing.resume('paper:'+openPaper.id,openPaper.bounds);
+              restorePaperFrame();
+            }
           });
       }
       return;
@@ -5280,14 +5308,26 @@
       .filter(rect => rect.width > 0 && rect.height > 0);
     if (autoPlants.length) syncPlanting();
   }
-  const plantingControlResize = new ResizeObserver(refreshPlantingHUD);
+  const plantingControlResize = new ResizeObserver(() => {
+    refreshPlantingHUD();
+    restorePaperFrame();
+  });
   for (const node of plantingControls) {
     plantingControlResize.observe(node);
     node.addEventListener('transitionend',refreshPlantingHUD);
+    node.addEventListener('transitionend',event=>{
+      if (event.target === node && event.propertyName === 'transform') restorePaperFrame();
+    });
   }
   new ResizeObserver(() => {
     const interrupted = stationFlight?.destination === view ? stationFlight : undefined;
-    if (!camera.resize() || !['map', 'periodic'].includes(view)) return;
+    const previousPose = camera.pose;
+    if (!camera.resize()) return;
+    if (view === 'paper') {
+      if (paperCorrection?.applied === previousPose) paperCorrection.applied = camera.pose;
+      restorePaperFrame();
+    }
+    if (!['map', 'periodic'].includes(view)) return;
     if (interrupted || camera.pose.zoom < .23) {
       camera.set(stationCameraPose(view,interrupted?.berth));
       if (interrupted) navigation.persist();
@@ -5338,7 +5378,7 @@
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=article-standard1').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=2.0.17').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,

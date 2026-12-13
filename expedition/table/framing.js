@@ -41,15 +41,47 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
   // Store the world point below the usable frame centre relative to the object.
   const poses = new Map();
   let active, returning;
-  const center = () => {
+  const center = key => {
+    // Station controls can change height between enter and leave. Anchor
+    // memory to the viewport, independent of the dock's current layout.
+    if (key === 'book' || key.startsWith('map:') || key.startsWith('periodic:')) {
+      const {cx,cy} = camera.optics;
+      return {x:cx,y:cy};
+    }
     const f = frame();
     return {x:f.x+f.width/2,y:f.y+f.height/2};
   };
+  // Split the viewport at visible controls only. A folded dock occupies its
+  // handle, and a folded ruler no longer consumes the entire right edge.
+  function readingFrames() {
+    const pad = 7;
+    let areas = [{left:pad,top:pad,right:innerWidth-pad,bottom:innerHeight-pad}];
+    const controls = [toolbox,toolbox.querySelector('.dock-handle'),action,
+      document.querySelector('.zoom-handle'),document.querySelector('.zoom-ruler:not(.is-panel-collapsed)')];
+    for (const control of controls) {
+      // Startup hides the whole scene until WebGL paints. The panels already
+      // occupy their final boxes then, even though visibility is inherited.
+      if (!control?.offsetWidth) continue;
+      const box = control.getBoundingClientRect();
+      const left=box.left-pad, right=box.right+pad, top=box.top-pad, bottom=box.bottom+pad;
+      areas = areas.flatMap(a=>{
+        if (left>=a.right || right<=a.left || top>=a.bottom || bottom<=a.top) return [a];
+        return [{...a,right:left},{...a,left:right},{...a,bottom:top},{...a,top:bottom}];
+      }).filter(a=>a.right-a.left>=80 && a.bottom-a.top>=80);
+    }
+    return areas.map(a=>({x:a.left,y:a.top,width:a.right-a.left,height:a.bottom-a.top}));
+  }
+
+  function paperPose(panel, pose) {
+    const {sheetBounds,elevation} = panel.layout();
+    return camera.reveal({...sheetBounds,elevation},readingFrames(),pose);
+  }
+
   function leave() {
     dismiss();
     if (active && !camera.flying) {
-      const point = camera.toWorld(center());
       const {key,origin} = active;
+      const point = camera.toWorld(center(key));
       poses.set(key,{pose:{...camera.pose},dx:point.x-origin.x,dy:point.y-origin.y});
     }
     active = undefined;
@@ -59,7 +91,7 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
     const saved = poses.get(key);
     if (!saved) return;
     const {pose,dx,dy} = saved;
-    return camera.anchored({x:origin.x+dx,y:origin.y+dy},center(),pose.zoom,pose);
+    return camera.anchored({x:origin.x+dx,y:origin.y+dy},center(key),pose.zoom,pose);
   }
   function range(id) {
     const before = {...camera.pose};
@@ -81,7 +113,7 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
     if (!action.hidden) place();
   }
   return {
-    enter, leave, range, update,
+    enter, leave, range, update, paperPose,
     resume(id, origin) { active = {key:id,origin:{x:origin.x,y:origin.y}}; },
     reset() { leave(); returning = undefined; action.hidden = true; },
     intro(label,card) {

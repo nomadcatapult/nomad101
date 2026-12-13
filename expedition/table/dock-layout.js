@@ -121,7 +121,7 @@
     const actions = sheet?.actions || [];
     const ref = actions.find(a => a.key === 'reference');
     const href = ref?.href || sheet?.element.querySelector('[data-paper-control="reference"]')?.href;
-    reference.hidden = !href;
+    reference.hidden = !href || Boolean(sheet?.element.querySelector('.paper-bookmark'));
     if (href && (reference.href !== href || reference.lang !== document.documentElement.lang)) {
       reference.lang = document.documentElement.lang;
       reference.href = href;

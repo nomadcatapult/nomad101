@@ -1,5 +1,5 @@
-import { createCardFlex } from './card-flex.js';
-import { makeBoard } from './card-geometry.js';
+import { createCardFlex } from './card-flex.js?v=2.0.17';
+import { makeBoard } from './card-geometry.js?v=2.0.17';
 import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=fauna1';
 
 const tabStamps = {

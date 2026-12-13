@@ -177,7 +177,9 @@
       : factY + factsHeight.reduce((total, height) => total + height, 0) + 15 * (facts.length - 1);
 
     const caution = block(copy.caution, width - 112, 22, 29, { color: '#fff6df' });
-    const footerTop = canvas.height - Math.max(73, caution.height + 36);
+    const footerTop = caution.lines.length
+      ? canvas.height - Math.max(73, caution.height + 36)
+      : canvas.height - 24;
 
     return {
       portrait, margin, artWidth, columnWidth, columnX, factWidth, factColumnGap,
@@ -246,6 +248,7 @@
       if (!portrait) factTop += factsHeight[index] + 15;
     }
 
+    if (caution.lines.length) {
     ctx.fillStyle = forest;
     ctx.fillRect(0, footerTop, canvas.width, canvas.height - footerTop);
     const footerY = footerTop + (canvas.height - footerTop - caution.height) / 2;
@@ -253,10 +256,12 @@
     ctx.fillStyle = '#f2cb91';
     ctx.fillText((window.NomadArticleLanguage?.ui('warning') ?? 'Важно').toLocaleUpperCase(window.NomadArticleLanguage?.primary()), margin, footerY + 3);
     write(ctx, caution, margin + 112, footerY);
+    }
   }
 
   function draw(ctx, input) {
     const copy = editorial(input.article);
+    copy.caution = String(copy.caution ?? input.article.warning ?? '').trim();
     const factCount = Math.min(copy.facts.length, 3);
     const portrait = ctx.canvas.height > ctx.canvas.width;
     ctx.save();

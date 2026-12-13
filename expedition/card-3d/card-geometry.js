@@ -75,6 +75,31 @@ function boardOutline(width, height, radius, seed, irregularity, fineEdge) {
   return outline;
 }
 
+// Same indexed area-weighted normals as Three, for our packed Float32
+// boards only. Accumulate in triangle order, rounding after each write.
+export function updateBoardNormals(geometry) {
+  const p = geometry.attributes.position.array;
+  const indices = geometry.index.array;
+  const normal = geometry.attributes.normal;
+  const n = normal.array;
+  n.fill(0);
+  for (let i=0; i<indices.length; i+=3) {
+    const a = indices[i]*3, b = indices[i+1]*3, c = indices[i+2]*3;
+    const ux = p[c]-p[b], uy = p[c+1]-p[b+1], uz = p[c+2]-p[b+2];
+    const vx = p[a]-p[b], vy = p[a+1]-p[b+1], vz = p[a+2]-p[b+2];
+    const x = uy*vz-uz*vy, y = uz*vx-ux*vz, z = ux*vy-uy*vx;
+    n[a]+=x; n[a+1]+=y; n[a+2]+=z;
+    n[b]+=x; n[b+1]+=y; n[b+2]+=z;
+    n[c]+=x; n[c+1]+=y; n[c+2]+=z;
+  }
+  for (let i=0; i<n.length; i+=3) {
+    const x = n[i], y = n[i+1], z = n[i+2];
+    const inv = 1 / (Math.sqrt(x*x+y*y+z*z) || 1);
+    n[i]=x*inv; n[i+1]=y*inv; n[i+2]=z*inv;
+  }
+  normal.needsUpdate = true;
+}
+
 export function makeBoard(THREE, { width = 190, height = 304, radius = 7, seed = 'card', irregularity = 0.7, fineEdge = false, rings = 1 } = {}) {
   const minimumEdge = Math.min(width, height);
   if (!Number.isFinite(width) || !Number.isFinite(height) || minimumEdge <= 0) {
@@ -154,7 +179,8 @@ export function makeBoard(THREE, { width = 190, height = 304, radius = 7, seed =
   geometry.setIndex(indices);
   geometry.addGroup(0, faceCount, 0);
   geometry.addGroup(faceCount, indices.length - faceCount, 1);
-  geometry.computeVertexNormals();
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(positions.length),3));
+  updateBoardNormals(geometry);
   if (fineEdge) {
     const normals = geometry.getAttribute('normal');
     const normal = new THREE.Vector3();

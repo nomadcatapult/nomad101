@@ -398,6 +398,117 @@
     return { x, y, width: element.offsetWidth, height: element.offsetHeight };
   }
 
+  const stationery={
+    ru:['Чтение и печать','Свернуть статью. Нажмите или потяните угол к середине листа','Открыть внешний источник?','Открыть','Отмена'],
+    en:['Read and print','Fold the article. Tap or drag the corner inward','Open this external source?','Open','Cancel'],
+    es:['Lectura e impresión','Plegar el artículo. Pulsa o arrastra la esquina hacia dentro','¿Abrir esta fuente externa?','Abrir','Cancelar'],
+    id:['Baca dan cetak','Lipat artikel. Ketuk atau tarik sudut ke dalam','Buka sumber eksternal ini?','Buka','Batal'],
+  };
+  const labels=()=>stationery[locale.current().primary] ?? stationery.en;
+  let pending;
+  function dismissSource(restore=false){
+    if(!pending)return;
+    const {note,link}=pending;
+    pending=undefined;
+    note.remove();
+    if(restore && link.isConnected)link.focus({preventScroll:true});
+  }
+  function confirmSource(link,paper,url){
+    dismissSource();
+    const [, ,question,open,cancel]=labels();
+    const note=document.createElement('aside');
+    note.className='paper-source-note';
+    note.lang=locale.current().primary;
+    note.dataset.boardInteractive='';
+    note.setAttribute('role','dialog');
+    note.setAttribute('aria-describedby','paper-external-address');
+    note.setAttribute('aria-label',question);
+    const item=(tag,text)=>{
+      const el=document.createElement(tag);
+      el.textContent=text;
+      note.append(el);
+      return el;
+    };
+    item('strong',url.host).dir='ltr';
+    item('p',question);
+    const actions=item('div','');
+    const leave=item('a',open);
+    leave.href=url.href;
+    leave.target='_blank';
+    leave.rel='noopener noreferrer';
+    const back=item('button',cancel);
+    back.type='button';
+    actions.append(leave,back);
+    const address=item('bdi',url.href);
+    address.id='paper-external-address';
+    address.dir='ltr';
+    pending={link,note,leave};
+    back.onclick=()=>dismissSource(true);
+    leave.onclick=()=>setTimeout(()=>{if(pending?.note===note)dismissSource(true);},0);
+    paper.append(note);
+    const at=localBox(link,paper);
+    const clamp=(v,max)=>Math.max(4,Math.min(v,max-4));
+    note.style.left=clamp(at.x+at.width/2-note.offsetWidth/2,paper.offsetWidth-note.offsetWidth)+'px';
+    const y=at.y>=note.offsetHeight+12?at.y-note.offsetHeight-7:at.y+at.height+7;
+    note.style.top=clamp(y,paper.offsetHeight-note.offsetHeight)+'px';
+    back.focus({preventScroll:true});
+  }
+
+  // Capture before the table routes keys, pointer gestures and link clicks.
+  window.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||!pending)return;
+    const active=pending.note.isConnected;
+    dismissSource(active);
+    if(active){event.preventDefault();event.stopImmediatePropagation();}
+  },true);
+  window.addEventListener('pointerdown',event=>{
+    if(pending && !pending.note.contains(event.target))dismissSource();
+  },true);
+  function follow(event){
+    const link=event.target.closest?.('.table-paper[data-paper-card] a[href]');
+    if(!link || link===pending?.leave || event.type==='auxclick' && event.button!==1)return;
+    let url;
+    try {url=new URL(link.getAttribute('href'),document.baseURI);} catch {}
+    const safe=url && ['http:','https:'].includes(url.protocol) && !url.username && !url.password;
+    if(safe && url.origin===location.origin){dismissSource();return;}
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if(safe)confirmSource(link,link.closest('.table-paper'),url);
+  }
+  window.addEventListener('click',follow,true);
+  window.addEventListener('auxclick',follow,true);
+
+  function stationeryFor(paper){
+    const [read,fold]=labels();
+    const close=paper.querySelector('[data-paper-close]');
+    close.className='paper-turn';
+    close.title=fold;
+    close.setAttribute('aria-label',fold);
+    close.dataset.growthStep='previous';
+    close.dataset.boardInteractive='';
+    close.removeAttribute('data-paper-control');
+    const axis=document.createElement('span');
+    axis.setAttribute('aria-hidden','true');
+    close.replaceChildren(axis);
+    paper.append(close);
+    const bookmark=paper.querySelector('[data-paper-control="reference"]');
+    if(bookmark){
+      bookmark.className='paper-bookmark';
+      bookmark.title=read;
+      bookmark.setAttribute('aria-label',read);
+      bookmark.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5V19Q8 17 12 20Q16 17 22 19V5Q16 3 12 6V20"/></svg>';
+      paper.append(bookmark);
+    }
+    const lower=paper.querySelector('[data-foldout-lower-toggle]');
+    if(lower){
+      lower.textContent='';
+      lower.append(document.createElement('span'));
+      lower.classList.add('paper-lower');
+      paper.append(lower);
+    }
+    return close;
+  }
+
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
     level=4, layoutById={}, tools={}, growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
@@ -470,6 +581,7 @@
       </div>
       <div class="table-paper-content" lang="${branch ? primary : contentLanguage(article)}"></div>
     </div>`;
+    const close=branch?paper.querySelector('[data-paper-close]'):stationeryFor(paper);
     const content = paper.querySelector('.table-paper-content');
     let fallbackNotice;
     if (fallback) {
@@ -491,6 +603,8 @@
       paper.style.setProperty('--foldout-half', `${foldoutHalf}px`);
       spread = assembleFoldout(paper, article, () => onInsertChange?.());
       if (fallbackNotice) paper.querySelector('.foldout-heading').append(fallbackNotice);
+      lowerToggle.title=ui('foldLowerLeaf');
+      lowerToggle.querySelector('span').textContent='↑';
       lowerToggle.setAttribute('aria-label',ui('foldLowerLeaf'));
       lowerToggle.addEventListener('click',() => setLowerOpen(!lowerOpen));
       if (onShowPonds) paper.querySelector('[data-foldout-ponds]').addEventListener('click', event => {
@@ -556,7 +670,9 @@
       }
     }
 
-    paper.querySelector('[data-paper-close]').addEventListener('click', () => onClose ? onClose() : dispose());
+    const fold=()=>onClose ? onClose() : dispose();
+    close.addEventListener('nomad-paper-pull',fold);
+    close.addEventListener('click',event=>{if(branch || !event.detail)fold();});
     paper.querySelector('[data-paper-map]')?.addEventListener('click', () => onShowMap?.(article.id));
     for (const button of paper.querySelectorAll('[data-paper-article]')) {
       button.addEventListener('click', () => onOpenArticle?.(button.dataset.paperArticle));
@@ -625,6 +741,7 @@
     let snapshot;
     let growth;
     const controlNodes = [...paper.querySelectorAll('[data-paper-control]')]
+      .filter(node=>!node.matches('.paper-bookmark'))
       .filter(node => !domPads || !node.closest('.table-paper-toolbar'));
     const currentHeight = () => foldout && !lowerOpen ? foldoutHalf : height;
     const sheetBounds = () => ({ x: left, y: top, width, height: currentHeight() });
@@ -662,6 +779,19 @@
     }
 
     function layout() {
+      // Reuse the cached mesh until the source crosses a centre line.
+      // On the salt spread the lower edge of the upper page is a hinge.
+      if(!branch){
+        const right=(sourceCard?.x??x)<left+width/2;
+        const bottom=!foldout && (sourceCard?.y??y)<top+height/2;
+        const corner=(right?'r':'l')+(bottom?'b':'t');
+        if(paper.dataset.turn!==corner){
+          close.dataset.corner=right?'right':'left';
+          close.dataset.vertical=bottom?'bottom':'top';
+          paper.dataset.turn=corner;
+          snapshot=undefined;
+        }
+      }
       if (snapshot) return snapshot;
       let lattice;
       if (lifted && progress >= .999 && nacl.diagram.offsetWidth) {
@@ -717,6 +847,7 @@
       lowerOpen = Boolean(value);
       lowerToggle.setAttribute('aria-expanded', String(lowerOpen));
       lowerToggle.setAttribute('aria-label',ui(lowerOpen ? 'foldLowerLeaf' : 'unfoldLowerLeaf'));
+      lowerToggle.title=lowerToggle.getAttribute('aria-label');
       lowerToggle.querySelector('span').textContent = lowerOpen ? '↑' : '↓';
       spread.lower.inert = true;
       if (lowerFrame) cancelAnimationFrame(lowerFrame);
@@ -749,7 +880,10 @@
     function setProgress(value) {
       progress = Math.max(0, Math.min(1, value));
       snapshot = undefined;
-      if (progress < 1) growth?.setControlsReady(false);
+      if (progress < 1) {
+        if(pending && pending.note.parentElement?.dataset.paperCard===article.id)dismissSource();
+        growth?.setControlsReady(false);
+      }
       else {
         growth?.setRootReady(true);
         growth?.setControlsReady(true);
@@ -790,7 +924,7 @@
     observer?.observe?.(paper);
     if (onFocus) paper.addEventListener('focusin', event => {
       const target = event.target.closest('a, button');
-      if (!target?.matches(':focus-visible')) return;
+      if (!target?.matches(':focus-visible') || target.closest('.paper-source-note')) return;
       const rect = localBox(target, paper);
       onFocus({ ...rect, x: left + rect.x, y: top + rect.y, elevation });
     });
@@ -799,6 +933,7 @@
 
     function dispose() {
       if (lowerFrame) cancelAnimationFrame(lowerFrame);
+      if(pending && pending.note.parentElement?.dataset.paperCard===article.id)dismissSource();
       observer?.disconnect?.();
       growth?.dispose();
       paper.remove();

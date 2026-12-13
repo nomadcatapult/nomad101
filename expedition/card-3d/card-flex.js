@@ -1,4 +1,4 @@
-import { makeBoard } from './card-geometry.js';
+import { makeBoard, updateBoardNormals } from './card-geometry.js?v=2.0.17';
 
 // One temporary mesh while loaded. Reuse the exact top triangles for the foil,
 // including near the rounded rim. Keep the flat print and its UVs untouched.
@@ -56,7 +56,7 @@ export function createCardFlex(THREE, board, foil, shape) {
       if (i<q.count) q.setZ(i,dz);
     }
     p.needsUpdate = q.needsUpdate = true;
-    board.geometry.computeVertexNormals();
+    updateBoardNormals(board.geometry);
     return true;
   };
 }
