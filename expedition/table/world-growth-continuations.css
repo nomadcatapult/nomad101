@@ -117,6 +117,7 @@
 .growth-root-intro .table-paper-map { float: none; width: auto; margin-top: 9px; }
 .table-paper--module-overview > .table-paper-surface { display: block; }
 .table-paper--module-overview .table-paper-content {
+  container-type: inline-size;
   display: grid;
   align-content: start;
   gap: 6px;
@@ -133,6 +134,41 @@
   display: block;
   height: auto;
   aspect-ratio: 1;
+}
+@container (max-width: 359px) {
+  .table-paper--module-overview .growth-root-intro.has-artwork { grid-template-columns: minmax(0,1fr); }
+  .growth-root-art { width: min(100%, 190px); }
+}
+.table-paper [data-article-block="overview.caption"] {
+  margin: 3px 0;
+  font-size: .88em;
+  overflow-wrap: anywhere;
+}
+.table-paper [data-article-block="overview.caption"] a {
+  color: var(--paper-accent);
+  text-underline-offset: .16em;
+}
+
+/* The leather is the size of a card action. The existing button stays the grip. */
+.table-paper .a08-leather[data-a08-edge] > span {
+  height: 30px;
+  clip-path: inset(0 0 0 calc(74px - var(--leather-shift)));
+  transform: translate(-50%, -50%) rotate(var(--leather-angle)) translateX(calc(-46px + var(--leather-shift)));
+}
+.article-perimeter-grip {
+  position: absolute;
+  width: 38px;
+  height: 30px;
+  z-index: 20;
+  border: 1px solid #78543a;
+  border-radius: 3px 6px 6px 3px;
+  background: #ac7f57 url('../../assets/design/card-3d/tab-leather.webp') center / auto 100%;
+  pointer-events: none;
+}
+.article-perimeter-grip:is([data-side='top'],[data-side='down']) { rotate: 90deg; }
+.table-paper .module-fold-tab[data-growth-side] .world-growth-stamp {
+  border-radius: 1px;
+  clip-path: polygon(0 0,100% 0,100% 25%,20% 100%,0 100%);
 }
 .table-paper--module-overview .table-paper-map {
   float: none;

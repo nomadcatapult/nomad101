@@ -281,3 +281,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   cursor: pointer;
   pointer-events: auto;
 }
+
+.unfold-wait-label[data-unfold-wait="collection-station"] {
+  background: #fff5dcf5;
+  border: 1px solid #75523170;
+  border-radius: 12px;
+  padding: 8px;
+  box-shadow: 0 4px 12px #39210c33;
+  box-sizing: border-box;
+  grid-template-columns: 1fr auto;
+}
+.unfold-wait-label[data-unfold-wait="collection-station"] span { grid-column: 1 / -1; }
+.unfold-wait-label[data-unfold-wait="collection-station"] button:first-of-type {
+  background: #385742;
+  color: white;
+  text-shadow: none;
+  text-decoration: none;
+  border-radius: 8px;
+}

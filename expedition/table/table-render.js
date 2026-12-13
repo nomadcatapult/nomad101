@@ -2,7 +2,7 @@ import * as THREE from '../card-3d/vendor/three.module.min.js';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=map-return1';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=growth1';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=article-standard1';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js';

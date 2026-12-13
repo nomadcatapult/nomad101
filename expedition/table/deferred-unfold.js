@@ -29,7 +29,11 @@
       const frame = visibleFrame();
       const halfLabel = Math.min(112, frame.width/2);
       const placed = [];
-      for (const {rects, label, outlines} of waits.values()) {
+      for (const {rects, label, outlines, marked} of waits.values()) {
+        for (const {mark,node} of marked ?? []) Object.assign(mark.style,{
+          left:node.style.left,top:node.style.top,
+          transform:`translate3d(-50%,-50%,${Number(node.dataset.elevation || 0)+8}px) rotate(${node.style.getPropertyValue('--card-angle')})`,
+        });
         if (!label) continue;
         const stroke = `${1.4 / Math.max(.1,camera.pose.zoom)}px`;
         for (const outline of outlines) if (outline.style.borderWidth !== stroke) outline.style.borderWidth = stroke;
@@ -79,6 +83,20 @@
       cancelButton.textContent = cancelLabel;
       cancelButton.addEventListener('click',() => cancel(entry.id));
       label.append(text,cancelButton);
+      if (entry.resolve) {
+        const action = cancelButton.cloneNode();
+        action.textContent = entry.action;
+        action.addEventListener('click',entry.resolve);
+        label.insertBefore(action,cancelButton);
+        entry.marked = entry.highlight().map(node => {
+          const mark = document.createElement('div');
+          mark.className = 'unfold-wait-outline';
+          mark.dataset.blocker = node.dataset.card;
+          Object.assign(mark.style,{width:'204px',height:'318px',border:'5px solid #ff982d',boxShadow:'0 0 14px #ff982d'});
+          world.append(mark);
+          return {mark,node};
+        });
+      }
       viewport.append(label);
       text.textContent = message;
       entry.label = label;
@@ -120,6 +138,7 @@
       waits.delete(id);
       if (entry.label?.contains(document.activeElement)) viewport.focus({preventScroll:true});
       entry.label?.remove();
+      entry.marked?.forEach(({mark}) => mark.remove());
       entry.outlines?.forEach(outline => outline.remove());
       if (entry.label) paint();
       return true;

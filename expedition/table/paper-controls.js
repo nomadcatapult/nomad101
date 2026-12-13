@@ -114,17 +114,17 @@
         const [forward,cross]=reach(event);
         const distance=moduleGrid ? Math.min(72,forward/Math.max(.25,start.axis.scale || 1)) : Math.min(9,forward*.45);
         tab.style.setProperty('--tab-pull',`${Math.max(0,distance)}px`);
-        if (choose) choose.move(side,forward,cross);
+        if (choose) choose.move(side,forward,cross,event);
         else preview?.(side,forward>=8 && forward>cross);
       });
       tab.addEventListener('pointerup',event=>{
         if(event.pointerId!==start?.id) return;
         const [forward,cross]=reach(event);
         const worldTravel=forward/Math.max(.25,start.axis.scale || 1);
-        const proposal=choose && enabled(side) ? choose.finish(side,forward,cross) : undefined;
+        const proposal=choose && enabled(side) ? choose.finish(side,forward,cross,event) : undefined;
         reset();
         if (choose ? proposal : forward>=threshold && forward>cross && enabled(side)) {
-          pull(side,false,{travel:forward,worldTravel,proposal});
+          pull(proposal?.placement.side ?? side,false,{travel:forward,worldTravel,proposal});
         }
       });
       tab.addEventListener('pointercancel',reset);

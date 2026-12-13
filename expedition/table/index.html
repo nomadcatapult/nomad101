@@ -51,7 +51,7 @@
   <link rel="stylesheet" href="collection-book.css?v=book-batch1">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=shared-fold1">
-  <link rel="stylesheet" href="world-growth-continuations.css?v=elements1">
+  <link rel="stylesheet" href="world-growth-continuations.css?v=article-standard1">
   <link rel="stylesheet" href="a08.css?v=module-grid6">
   <link rel="stylesheet" href="nacl-sheet.css?v=table-stations1">
   <link rel="stylesheet" href="periodic-board.css?v=fold-print1">
@@ -65,7 +65,7 @@
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.13"></script>
+  <script defer src="../../build-info.js?v=2.0.14"></script>
   <script defer src="build-label.js?v=selection1"></script>
   <script defer src="coconut-level0.js"></script>
   <script defer src="../../content.js?v=elements-png1"></script>
@@ -86,9 +86,9 @@
   <script defer src="element-specimens.js?v=paper-specimens1"></script>
   <script defer src="periodic-elements.js?v=educational-data1"></script>
   <script defer src="periodic-board.js?v=elements1"></script>
-  <script defer src="paper-controls.js?v=topic-ink3"></script>
+  <script defer src="paper-controls.js?v=article-standard1"></script>
   <script defer src="leaf-body.js?v=11"></script>
-  <script defer src="papers.js?v=elements1"></script>
+  <script defer src="papers.js?v=article-standard1"></script>
   <script defer src="../contacts/contact.js?v=main-a12"></script>
   <script defer src="station-poses.js?v=station1"></script>
   <script defer src="wood-cargo.js?v=level-overhang1"></script>
@@ -112,7 +112,7 @@
   <script defer src="scene-fold-handles.js?v=book-binding1"></script>
   <script defer src="dock-layout.js?v=dense2"></script>
   <script defer src="deferred-unfold.js?v=2"></script>
-  <script defer src="table.js?v=elements1"></script>
+  <script defer src="table.js?v=article-standard1"></script>
 </head>
 <body>
   <h1 class="screen-reader" data-l10n="table.title">Стол коллекционера</h1>
@@ -246,6 +246,7 @@
     <button type="button" class="panel-handle dock-handle" data-panel-toggle="dock" aria-controls="book-context salt-context plant-context selection-bar map-tools dock-navigation" aria-expanded="true">
       <span class="tool-icon" data-icon="chevron" aria-hidden="true"></span>
     </button>
+    <p class="table-dock-status" id="table-memory" role="status"></p>
     <p class="table-dock-status" id="table-dock-status" role="status" aria-atomic="true"></p>
     <div class="map-tools" id="map-tools" role="group" data-l10n-aria="map.world" hidden>
       <button type="button" data-map-amed data-l10n-aria="map.amedAction" data-l10n-title="map.amedAction">
@@ -279,6 +280,7 @@
     </div>
     <nav class="toolbox-row" id="dock-navigation" data-l10n-aria="table.navigation" aria-label="Навигация по столу">
       <div class="dock-d03-rail">
+      <button type="button" id="undo-placement" hidden><span class="tool-icon" data-icon="map-return" aria-hidden="true"></span><span class="tool-caption"></span></button>
       <button type="button" data-flight="desk" aria-pressed="true" title="Стол"><span class="tool-icon" data-icon="desk" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.desk">Стол</span></button>
       <button type="button" data-flight="map" aria-pressed="false" title="Карта мира"><span class="tool-icon" data-icon="map" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.map">Карта мира</span></button>
       <button type="button" data-flight="book" aria-expanded="false" aria-controls="collection-book-spread" title="Коллекция"><span class="tool-icon" data-icon="glass-book" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.collection">Коллекция</span></button>

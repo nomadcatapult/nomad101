@@ -74,6 +74,7 @@ export async function createWorldPaper(THREE, renderer) {
     let lower;
     let edgeFold;
     let curved;
+    let continuous;
     if (hinge) {
       lower = makeLeaf(width, height, `${key}/lower`, true);
       hinge.position.y = -height;
@@ -86,6 +87,9 @@ export async function createWorldPaper(THREE, renderer) {
       spread.add(curved.group);
     } else if (hinged) {
       sheet.receiveShadow = false;
+      continuous = makeLeaf(width, height, key);
+      continuous.visible = false;
+      spread.add(continuous);
       curved = createFoldLeaf(THREE, {width:width/2,height,texture:grain,planeOffset:-.8,segments:12,backColor:0xe6d3aa});
       curved.group.position.set(width/2,0,.8);
       spread.add(curved.group);
@@ -96,7 +100,7 @@ export async function createWorldPaper(THREE, renderer) {
       }), [foldFace, edge]);
       root.add(edgeFold);
     }
-    return {root, spread, pads, hinge, sheet, lower, edgeFold, curved, width, height};
+    return {root, spread, pads, hinge, sheet, lower, edgeFold, curved, continuous, width, height};
   }
 
   function updatePads(entry, controls, progress) {
@@ -123,7 +127,7 @@ export async function createWorldPaper(THREE, renderer) {
 
   function updatePaper(entry, snapshot) {
     const {sheetBounds:{x, y, width, height}, compact, controls, elevation, progress, foldout, growthDirection} = snapshot;
-    const {root, spread, hinge, edgeFold, curved, sheet} = entry;
+    const {root, spread, hinge, edgeFold, curved, continuous, sheet} = entry;
     root.position.set(x, -y, elevation ?? paperContactHeight);
     root.visible = progress > .001;
     if (foldout) {
@@ -139,7 +143,10 @@ export async function createWorldPaper(THREE, renderer) {
         if (curved.group.visible) curved.set({angle:(growthDirection === 'left' ? 1 : -1)*Math.PI/2*(1-progress),bend:.13});
         return;
       }
-      curved.set({angle:-Math.PI*(1-progress),bend:.19});
+      const settled = progress >= .999;
+      continuous.visible = settled;
+      sheet.visible = curved.group.visible = !settled;
+      if (!settled) curved.set({angle:-Math.PI*(1-progress),bend:.19});
       updatePads(entry,controls ?? [],progress);
       return;
     }

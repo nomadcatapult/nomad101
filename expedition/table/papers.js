@@ -232,7 +232,7 @@
     content.lang = locale.current().primary;
     const height = plantHeight(article);
     const cover = `<img src="../../${escape(article.images[0])}" alt="" decoding="async">`;
-    content.innerHTML = `<header class="reader-heading">
+    content.innerHTML = `<header class="reader-heading" data-article-block="overview.title">
       <p class="reader-category">${t('category.plant')} · ${t('reader.level', {number:0})}</p>
       <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(level.heading)}</h2>
       <p class="reader-names"><i lang="la">${escape(article.scientific)}</i></p>
@@ -482,20 +482,20 @@
       const image = article.images?.[0];
       const range = minimap(article.id,Boolean(onShowMap));
       const summary = overview.paragraphs.map(line => `<p class="reader-summary">${escape(line)}</p>`).join('');
-      const illustration = image ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : '';
-      const caption = article.atomicNumber ? `<figcaption>${escape(article.imageAlt)}</figcaption>` : '';
+      const illustration = image && !article.atomicNumber ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : '';
+      const elementCaption = article.atomicNumber && image ? `<p data-article-block="overview.caption"><a href="${escape(new URL(image,new URL('../../',location.href)).href)}" target="_blank" rel="noopener noreferrer">${escape(article.imageAlt || overview.title)} ↗</a></p>` : '';
       content.lang = sectionSet.locale;
-      content.innerHTML = `<header class="reader-heading">
+      content.innerHTML = `<header class="reader-heading" data-article-block="overview.title">
         <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
       </header>
       ${moduleOverview ?
-        `<div class="growth-root-intro${illustration ? ' has-artwork' : ''}"><div>${summary}</div>
-          ${illustration ? `<figure class="growth-root-art">${illustration}${caption}</figure>` : ''}</div>
+        `<div class="growth-root-intro${illustration ? ' has-artwork' : ''}"><div data-article-block="overview.body">${summary}</div>
+          ${illustration ? `<figure class="growth-root-art" data-article-block="overview.image">${illustration}</figure>` : ''}</div>
           ${range}` :
-        `<div class="growth-root-intro"><div>${summary}</div><div>${illustration}${range}</div></div>`}
-      ${plantHeight(article)}${moduleOverview ? citationLinks(article) : ''}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;
+        `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}</div><div>${illustration}${range}</div></div>`}
+      ${elementCaption}${plantHeight(article)}${moduleOverview ? citationLinks(article) : ''}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;
     } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
       content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));

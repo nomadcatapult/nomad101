@@ -90,7 +90,42 @@
         slots:next.slots, batch:next.batch, mapReturns:next.mapReturns});
     }
 
+    // One entry per committed placement transaction, never per animation frame.
+    const history = [];
+    let changed;
+    function trackHistory(listener) {
+      changed = listener;
+      changed(history.length);
+    }
+
+    function remember(next) {
+      if (!changed) return;
+      const before = encode(state);
+      const after = encode(next);
+      if (before === after) return;
+      if (history.length && history.at(-1).after !== before) history.length = 0;
+      history.push({before,after});
+      if (history.length > 16) history.shift();
+      changed(history.length);
+    }
+
+    function undo() {
+      const entry = history.at(-1);
+      if (!entry || storage.getItem(storageKey) !== entry.after) return false;
+      const previous = normalize(JSON.parse(entry.before));
+      storage.setItem(storageKey,entry.before);
+      state = previous;
+      sceneDesk.clear();
+      for (const [id,place] of state.placements) {
+        if (place.kind === 'desk') sceneDesk.set(id,[...place.point]);
+      }
+      history.pop();
+      changed(history.length);
+      return true;
+    }
+
     function write(next) {
+      remember(next);
       state = next;
       if (memoryOnly) return;
       try { storage?.setItem(storageKey, encode(next)); }
@@ -234,6 +269,7 @@
         else if (!anchor) anchors[id] = {point:[...from],support};
         if (storage.getItem(storageKey) !== source) return reject('stale',id);
         storage.setItem(storageKey,encode(next));
+        remember(next);
         state = next;
         sceneDesk.set(id,[...destination]);
         return {ok:true};
@@ -354,6 +390,7 @@
         }
         storage.setItem(storageKey,value);
       } catch { return reject('storage'); }
+      remember(pending.next);
       state = pending.next;
       for (const {id,point} of plan.entries) {
         if (plan.kind === 'collect') sceneDesk.delete(id);
@@ -363,7 +400,7 @@
       return {ok:true};
     }
 
-    return {snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
+    return {trackHistory, undo, snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
       batchSnapshot, prepareBatch, commitBatch};
   }
 

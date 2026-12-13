@@ -3,6 +3,7 @@ import { stockFor, moduleUnit, candidates } from './module-paper-grid.js?v=compa
 export const layoutFor = unit => unit === 38 ? 'fibonacci-2' : 'fibonacci-compact-1';
 const continued = {ru:'Продолжение',en:'Continued',id:'Lanjutan',es:'Continuación'};
 const areaOrder = (a,b) => a.width*a.height-b.width*b.height;
+const maxExtra = unit => Math.floor(unit * .8);
 const sizingOrder = (a,b) => areaOrder(a,b) || a.width-b.width;
 export function overviewFormat(measure, unit = moduleUnit) {
   return stockFor(unit).filter(format=>format.columns>=8 && format.rows>=8).sort(sizingOrder)
@@ -15,29 +16,6 @@ function paperContent(section, from, to, locale) {
     artwork:from ? false : section.artwork,
     illustrations:from ? undefined : section.illustrations,
     paragraphs:section.paragraphs.join('\n').slice(from,to).split('\n').map(text=>text.trim()).filter(Boolean)};
-}
-
-function fitText(section, {from:offset,to}, format, locale, flow, measure, clearance) {
-  const text=section.paragraphs.join('\n');
-  const limit=format.height-clearance;
-  const fits=end=>measure([paperContent(section,offset,end,locale)],format.width,flow)<=limit;
-  if (fits(to)) return to;
-  if (!fits(offset)) return offset;
-  const tail=text.slice(offset,to);
-  let low=offset,high=to;
-  while(high-low>1){
-    const middle=Math.floor((high+low)/2);
-    if(fits(middle)) low=middle;
-    else high=middle;
-  }
-  if(low===offset) return offset;
-  const lines=tail.slice(0,low-offset);
-  const wholeParagraph=lines.lastIndexOf('\n')+1;
-  if(wholeParagraph && lines.slice(0,wholeParagraph).trim()) return offset+wholeParagraph;
-  const lastWord=[...lines.matchAll(/\s+/gu)].at(-1);
-  if(lastWord && lines.slice(0,lastWord.index).trim()) return offset+lastWord.index+lastWord[0].length;
-  // At the end of an unbroken word, keep the surrogate pair intact.
-  return low>offset && /[\uD800-\uDBFF]/u.test(text[low-1]) ? low-1 : low;
 }
 
 export function availableModuleRanges(sections, pages) {
@@ -58,10 +36,10 @@ export function availableModuleRanges(sections, pages) {
 
 export function modulePage(sections,locale,info,stage,available,unit=moduleUnit) {
   if(!info) return;
-  const {sourceId,from,to,format:formatId,flow='one'}=info;
+  const {sourceId,from,to,format:formatId,extraHeight=0,flow='one'}=info;
   const ranges=info.ranges ?? [{sourceId,from,to}];
   const format=stockFor(unit).find(row=>row.id===formatId);
-  if(!format || !['one','split','pair','stack'].includes(flow) || !Array.isArray(ranges)
+  if(!format || !Number.isInteger(extraHeight) || extraHeight<0 || extraHeight>maxExtra(unit) || !['one','split','pair','stack'].includes(flow) || !Array.isArray(ranges)
       || (flow==='stack' ? ranges.length<2 || ranges.length>3 : ranges.length!==(flow==='pair' ? 2 : 1))
       || (['split','pair'].includes(flow) && format.width<13*unit-4)
       || new Set(ranges.map(range=>range?.sourceId)).size!==ranges.length) return;
@@ -77,7 +55,7 @@ export function modulePage(sections,locale,info,stage,available,unit=moduleUnit)
   const first=ranges[0];
   return {id:`${first.sourceId}-${first.from}`,sourceId:first.sourceId,stage,format:format.id,
     ranges:ranges.map(({sourceId,from,to})=>({sourceId,from,to})),flow,blocks,spec:blocks[0],direction:blocks[0].directionHint,x:0,y:0,
-    width:format.width,height:format.height};
+    width:format.width,height:format.height+extraHeight,extraHeight};
 }
 
 export function compactTopicFormats(formats,normal) {
@@ -100,7 +78,7 @@ export function compactTopicFormats(formats,normal) {
   });
 }
 
-export function moduleChoices({anchor,side,rows,sections,available,locale,stage,measure,partials=false,topics=false,unit=moduleUnit}) {
+export function moduleChoices({anchor,side,rows,sections,available,locale,stage,measure,topics=false,unit=moduleUnit}) {
   if(!available.length) return [];
   const formats=new Map();
   const placements=candidates(anchor,side,rows,undefined,unit);
@@ -114,7 +92,22 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
     if(formats.has(format.id)) continue;
     formats.set(format.id,fitPlans(format));
   }
-  return placements.filter(({format})=>formats.get(format.id)).map(placement=>({...placement,...formats.get(placement.format.id)}))
+  return placements.flatMap(placement=>{
+    const set=formats.get(placement.format.id);
+    if(!set)return [];
+    const groups=new Map();
+    for(const page of set.options??[set.page]){
+      if(!groups.has(page.height))groups.set(page.height,[]);
+      groups.get(page.height).push(page);
+    }
+    return [...groups].map(([height,options])=>{
+      const {rect,format}=placement;
+      const extra=height-format.height;
+      return {...placement,...set,page:options[0],options,
+        format:{...format,id:extra?format.id+"+"+extra:format.id,height},
+        rect:{...rect,y:side==='top'?rect.y-extra:rect.y,height}};
+    });
+  })
     .sort((a,b)=>b.score-a.score || areaOrder(a.format,b.format) || Number(b.fit==='exact')-Number(a.fit==='exact'));
 
   function fitPlans(format) {
@@ -125,28 +118,26 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
     const columnWidth=(width-sidePadding-columnGap)/2+sidePadding;
     // Follow the editorial order when two layouts use the paper equally well.
     const orderPenalty=range=>Math.min(range.order,8)*.038;
-    function add(ranges,flow,score) {
-      const page=modulePage(sections,locale,{ranges,flow,format:format.id},stage,available,unit);
+    function add(ranges,flow,score,needed) {
+      const extraHeight=Math.max(0,Math.ceil(needed-limit));
+      if(extraHeight>maxExtra(unit))return;
+      const page=modulePage(sections,locale,{ranges,flow,format:format.id,extraHeight},stage,available,unit);
       if(page) plans.push({page,score});
     }
-    for(const {range,section,spec} of blocks) for(const flow of wide ? ['one','split'] : ['one']) {
+    for(const {range,spec} of blocks) for(const flow of wide && columnWidth-sidePadding>=200 && !spec.illustrations?.length ? ['one','split'] : ['one']) {
       const measured=measure([spec],width,flow);
-      if(!partials && measured<=limit) add([range],flow,measured/height-orderPenalty(range));
-      else if(partials && measured>limit) {
-        const to=fitText(section,range,format,locale,flow,measure,clearance);
-        if(to>range.from) add([{...range,to}],flow,(to-range.from)/(range.to-range.from)-orderPenalty(range));
-      }
+      add([range],flow,measured/height-orderPenalty(range),measured);
     }
-    if(wide && !partials) {
+    if(wide && columnWidth-sidePadding>=200) {
       const columns=blocks.map(block=>({...block,height:measure([block.spec],columnWidth,'one')}));
       for(const [index,a] of columns.entries()) for(const b of columns.slice(index+1)) {
         if(topics && blocks.length>3 && b.range.order!==a.range.order+1) continue;
-        if(a.range.sourceId===b.range.sourceId || (!topics && Math.min(a.height,b.height)<height*.46) || Math.max(a.height,b.height)>limit) continue;
-        if(measure([a.spec,b.spec],width,'pair')>limit) continue;
-        add([a.range,b.range],'pair',(a.height+b.height)/(2*height)+.15-orderPenalty(a.range));
+        if(a.range.sourceId===b.range.sourceId || (!topics && Math.min(a.height,b.height)<height*.46)) continue;
+        const measured=measure([a.spec,b.spec],width,'pair');
+        add([a.range,b.range],'pair',(a.height+b.height)/(2*height)+.15-orderPenalty(a.range),measured);
       }
     }
-    if (topics && !partials) {
+    if (topics) {
       // Long procedures and level sequences keep contiguous groups in reading order.
       for (const [index, first] of blocks.entries()) {
         for (const second of blocks.slice(index+1,blocks.length>3 ? index+2 : undefined)) stack([first,second]);
@@ -165,7 +156,7 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
     function stack(members) {
       if (new Set(members.map(({range})=>range.sourceId)).size!==members.length) return;
       const measured=measure(members.map(({spec})=>spec),width,'stack');
-      if (measured<=limit) add(members.map(({range})=>range),'stack',measured/height + .15 - orderPenalty(members[0].range));
+      add(members.map(({range})=>range),'stack',measured/height + .15 - orderPenalty(members[0].range),measured);
     }
   }
 }

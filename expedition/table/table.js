@@ -8,7 +8,37 @@
   const locale = window.NomadLocale;
   const t = locale.t;
   const compactGrid = window.NomadCompactGrid;
-  const storage = window.localStorage;
+  const copy = () => ({
+    ru:['Только в памяти · изменения не сохранятся','Освободить место','Отменить ход','Сначала закрой журнал и дождись остановки предметов','Раскладка изменилась. Обнови страницу.'],
+    en:['Memory only · changes will be lost','Clear space','Undo move','Close the journal and wait for motion to stop','Layout changed. Reload the page.'],
+    id:['Hanya di memori · perubahan akan hilang','Kosongkan ruang','Urungkan','Tutup jurnal dan tunggu hingga berhenti','Tata letak berubah. Muat ulang halaman.'],
+    es:['Solo en memoria · se perderán los cambios','Hacer espacio','Deshacer','Cierra el diario y espera a que todo se detenga','La disposición cambió. Recarga la página.'],
+  }[locale.current().primary]);
+  // Keep the last values read so a denied write cannot split the desk and pockets.
+  const cache = new Map();
+  let volatile = false;
+  function accessStorage(operation) {
+    if (volatile) return;
+    try { operation(window.localStorage); }
+    catch {
+      volatile = true;
+      queueMicrotask(() => { $('#table-memory').textContent = copy()[0]; });
+    }
+  }
+  const storage = {
+    getItem(key) {
+      accessStorage(store => cache.set(key,store.getItem(key)));
+      return cache.get(key) ?? null;
+    },
+    setItem(key,value) {
+      cache.set(key,value);
+      accessStorage(store => store.setItem(key,value));
+    },
+    removeItem(key) {
+      cache.delete(key);
+      accessStorage(store => store.removeItem(key));
+    },
+  };
   const categoryKeys = { resource: 'category.plant', bird: 'category.bird', animal:'category.animal',
     technology: 'category.technology', substance: 'category.substances' };
   const labelFor = type => t(categoryKeys[type]);
@@ -147,7 +177,7 @@
     ['ornate-sunbird', -403, 26], ['sea-salt', -414, -212], ['palmyra-palm', -8, -181],
     ['coconut', 5, -156], ['foxtail-palm', 12, -138], ['papaya', 451, -169], ['butterfly-pea', -270, 267],
   ] : [
-    ['ornate-sunbird', -410, 12], ['palmyra-palm', -197, 44],
+    ['ornate-sunbird', -440, -158], ['palmyra-palm', -237, -152],
     ['coconut', -114, -45], ['foxtail-palm', -21, 52],
     ['sea-salt', 186, -31], ['papaya', 386, -117], ['butterfly-pea', 388, 99],
     [sodiumChloride, 180, 294],
@@ -457,7 +487,7 @@
 
   function mountPeriodic() {
     periodicVisible = false;
-    periodic = window.NomadPeriodicBoard.create({world, rect:periodicSurface(), t,
+    periodic = window.NomadPeriodicBoard.create({world, storage, rect:periodicSurface(), t,
       language:() => locale.current().primary, specimens:elementSpecimens,
       canBring:canBringPeriodicCard, onBring:bringPeriodicCard,
       articles:elementArticles, onArticle:id => {
@@ -543,6 +573,8 @@
   light.applyPaperDirection($('#collection-book'),bookDisplayPose.yaw);
 
   function applyLanguage() {
+    labelUndo();
+    if (volatile) $('#table-memory').textContent = copy()[0];
     savePositions();
     navigation.persist();
     location.reload();
@@ -2133,7 +2165,7 @@
     return {...frame,width:Math.max(100,Math.min(frame.width,width))};
   }
 
-  function moveCardsClearOfBook(done) {
+  function moveCardsClearOfBook(done, obstructing) {
     if (bookSlide) return true;
     const nearby = cards.filter(card => !card.bookPull && card !== throwFlight?.card && touchesBookMotion(card));
     if (!nearby.length) return false;
@@ -2141,7 +2173,7 @@
     bookSweep ??= [.16,.24,.34,.44,.54,.64,.74,.84,.94,1].flatMap(progress =>
       geometry.supportSurfaces(bookOrigin, progress).filter(rect => /^(front|strap|binding)-/.test(rect.id))
         .map(rect => cardRest.rectangle(bookPose.support(rect,bookDisplayPose))));
-    const blockers = nearby.filter(card => {
+    const blockers = obstructing ?? nearby.filter(card => {
       const pose = displayedPose(card);
       const bottom = cardRest.underside(card, pose, cardDepth);
       // A card below a raised part of the sweep could become trapped when it
@@ -2150,6 +2182,7 @@
     });
     if (!blockers.length) return false;
     const occupied = cards.filter(card => !blockers.includes(card));
+    const avoid = [mapSurface(),...periodicFootprints(),woodRect,...paperFootprints()].filter(Boolean);
     const moves = [];
     const area = bookMotionBounds();
     for (const card of blockers) {
@@ -2171,7 +2204,8 @@
       })));
       const distance = point => Math.hypot(point.x - card.x, point.y - card.y);
       const next = targets.sort((a,b) => distance(a) - distance(b))
-        .find(target => !occupied.some(other => window.NomadTablePhysics.overlaps(target, other, 8)));
+        .find(target => !occupied.some(other => window.NomadTablePhysics.overlaps(target, other, 8)) &&
+          !avoid.some(rect => window.NomadTablePhysics.overlapsRect(target,rect)));
       if (!next) {
         notice(t('book.clearCover'));
         return true;
@@ -2205,7 +2239,7 @@
   }
 
   let bookOpenPath;
-  function bookOpenClear() {
+  function bookBlockers() {
     const anchor = bookDisplayPose;
     if (bookOpenPath?.anchor !== anchor) {
       const rects = [0,.16,.24,.34,.44,.54,.64,.74,.84,.94,1].flatMap(progress =>
@@ -2215,22 +2249,33 @@
       bookOpenPath = {anchor,rects,shapes:rects.map(rect => contactSurface(rect))};
     }
     const cardsNearBook = cards.filter(card => !card.bookPull && touchesBookMotion(card));
-    if (cardsNearBook.some(card => bookOpenPath.shapes.some(shape => window.NomadTableContact.overlaps(card,shape)))) return false;
+    return cardsNearBook.filter(card => bookOpenPath.shapes.some(shape => window.NomadTableContact.overlaps(card,shape)));
+  }
+
+  function bookOpenClear() {
+    if (bookBlockers().length) return false;
     return [mapSurface(),...periodicFootprints(),woodRect,...paperFootprints()].filter(Boolean)
       .every(rect => bookOpenPath.rects.every(footprint => !worldOverlap(footprint,rect)));
   }
 
   function requestBookOpen(open) {
     const anchor = bookDisplayPose;
+    if (!bookOpenClear()) camera.fly(camera.fit(bookMotionBounds(),visibleFrame(),1,{side:0,manualPitch:0,roll:0}),360);
     openings.request({id:bookStationId,rects:[bookPose.support(bookLayout.openBounds(bookOrigin),anchor)],
       valid:() => !collectionBook.open && sameAnchor(anchor,bookDisplayPose),
-      clear:bookOpenClear,open});
+      clear:bookOpenClear,open,
+      highlight:() => bookBlockers().map(card => nodes.get(card.id)),
+      action:copy()[1], resolve() {
+        const blockers = bookBlockers();
+        if (openingSceneBusy() || !blockers.length) return notice(t('book.clearCover'));
+        moveCardsClearOfBook(() => openings.reconsider(),blockers);
+      }});
   }
 
   let openingBookFromDock = false;
   function openCollectionBook(slot, queue = true) {
     if (collectionBook.open || openingBookFromDock || (!queue && bookOpenClear())) showCollectionBook(slot);
-    else if (queue) requestBookOpen(() => showCollectionBook(slot));
+    else requestBookOpen(() => showCollectionBook(slot));
   }
 
   // The camera route and physical hinge are independent of the current selection.
@@ -3454,7 +3499,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=elements1').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=article-standard1').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -3771,6 +3816,7 @@
     const sheetPosition = findArticlePosition(article, mode, selected);
     const panel = existing || mountSheet(mode, article, { x: selected.x, y: selected.y, below, sheetPosition,gridPosition });
     if (!panel) {
+      notice(t('book.noRoom'));
       if(compactGrid.enabled&&mode==='article')openings.flash('grid-root',[{x:selected.x-95,y:selected.y-152,width:190,height:304}]);
       return;
     }
@@ -3832,7 +3878,10 @@
     const openingBook = route.view === 'book';
     const loadType = initial && performance.getEntriesByType('navigation')[0]?.type;
     const restoring = initial && (saved || loadType === 'reload' || loadType === 'back_forward');
-    const allowOpenBook = !historyTraversal && !(restoring && binding.open === false);
+    const explicitArticle = initial && byId.has(route.card) && new URLSearchParams(location.search).get('article') === '1';
+    const allowOpenBook = !historyTraversal && (openingBook || !(restoring && binding.open === false));
+    if (initial && openingBook && !collectionBook.open) saved = undefined;
+    if (explicitArticle && !saved?.journals?.some(item => item.id === route.card)) saved = undefined;
     const legacyBook = openingBook && saved && typeof binding.open !== 'boolean';
     if (legacyBook) {
       if (saved.bookCategory) collectionBook.setCategory(saved.bookCategory);
@@ -3914,9 +3963,18 @@
       updateDock();
     } else if (byId.has(route.card)) {
       if (initial) flight('desk', 0);
+      if (explicitArticle && placements.location(route.card)?.kind === 'pocket') {
+        const point = freeElementPosition({x:680,y:12}) ?? freeElementPosition({x:-320,y:-780});
+        if (!point || !placements.take(route.card,[point.x,point.y,0,highest+1]).ok) {
+          notice(t('book.noRoom'));
+          return;
+        }
+        addCard(route.card,point.x,point.y);
+        collectionBook.refresh();
+        announceStatus();
+      }
       goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined,{queueBook:!initial,allowOpenBook});
-      if (initial && selected?.id === route.card &&
-        new URLSearchParams(location.search).get('article') === '1') requestPaper('article');
+      if (explicitArticle) requestPaper('article');
     } else if (initial && !contactsDemo && !route.view && !route.scene && !route.card) {
       setView('desk');
       camera.fly(camera.fit(packageLabel, articleFrame(), 1, {side:0,manualPitch:0,roll:0}), 0);
@@ -5018,7 +5076,52 @@
     camera.fly(camera.anchored(map.amedWorld, {x, y:frame.y + frame.height / 2},
       1.12), 415, false);
   });
+  function labelUndo() {
+    const button = $('#undo-placement');
+    button.title = $('.tool-caption',button).textContent = copy()[2];
+    button.setAttribute('aria-label',button.title);
+  }
+
+  function undoPlacement() {
+    if (openingSceneBusy() || pendingArticle || journals.size || openPaper || gridPull ||
+        cards.some(card => card.turn || card.vx || card.vy || card.bookGrow)) return notice(copy()[3]);
+    if (!placements.undo()) return notice(copy()[4]);
+    openings.cancel(bookStationId);
+    const selectedId = selected?.id;
+    const {desk} = placements.snapshot();
+    for (const card of [...cards]) if (!desk[card.id]) removeDeskCard(card);
+    for (const [id,[x,y,angle,z]] of Object.entries(desk)) {
+      const card = cards.find(item => item.id === id) ?? addCard(id,x,y,z);
+      Object.assign(card,{x,y,angle,z,tiltX:0,tiltY:0});
+    }
+    if (collectionBook.open && bookBlockers().length) {
+      releaseBookFocus();
+      collectionBook.setOpen(false,{immediate:true});
+      reflectBookOpen(false);
+      hideZoomForBook = false;
+      syncZoomPanel();
+      if (view === 'book') flight('desk',0);
+    }
+    collectionBook.refresh();
+    if (selectedId) select(cards.find(card => card.id === selectedId));
+    updateDock();
+    drawCards();
+    announceStatus();
+    navigation.persist();
+  }
+
   restoreCards();
+  const undoButton = $('#undo-placement');
+  labelUndo();
+  placements.trackHistory(count => { undoButton.hidden = count === 0; });
+  undoButton.addEventListener('click',undoPlacement);
+  window.addEventListener('keydown',event => {
+    if (undoButton.hidden || event.defaultPrevented || !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey || event.altKey || event.code !== 'KeyZ' ||
+        event.target.closest?.('input,textarea,[contenteditable],dialog')) return;
+    event.preventDefault();
+    undoPlacement();
+  });
   announceStatus();
   paintMapPose();
   const startupPage = document.documentElement;
@@ -5100,7 +5203,7 @@
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=book-binding2').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=article-standard1').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
