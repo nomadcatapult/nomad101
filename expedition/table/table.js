@@ -1028,12 +1028,18 @@
   function paperFootprints(exclude) {
     return visiblePapers().flatMap(panel => {
       if(exclude && exclude===panel) return [];
-      const { sheetBounds, progress, compact, elevation, footprints, hinged } = panel.layout();
+      const { sheetBounds, progress, compact, elevation, footprints, feed } = panel.layout();
       const settled = panel.growth?.footprints() ?? [];
       if (footprints) return [...footprints,...settled];
       if (progress <= .001 || !sheetBounds.height) return settled;
-      const width = hinged && tableRenderer ? sheetBounds.width * (progress < .999 ? .5 : 1) :
-        sheetBounds.width * (compact ? 1 : progress);
+      if (feed && tableRenderer && progress<1) {
+        const {nx,ny,travel}=feed;
+        const width=Math.min(sheetBounds.width,travel*progress/Math.abs(nx));
+        const height=Math.min(sheetBounds.height,travel*progress/Math.abs(ny));
+        return [{...sheetBounds,x:sheetBounds.x+(nx<0?sheetBounds.width-width:0),y:sheetBounds.y+(ny<0?sheetBounds.height-height:0),
+          width,height,elevation},...settled];
+      }
+      const width = sheetBounds.width * (compact ? 1 : progress);
       return [{ ...sheetBounds, width, height: sheetBounds.height * (compact ? progress : 1), elevation },...settled];
     });
   }
@@ -1681,6 +1687,15 @@
 
   function drawCards() {
     const now = performance.now();
+    // Keep the first returning pose at its pocket while the renderer stages
+    // the page. Never hold the animation indefinitely on a failed print.
+    if (tableRenderer && bookBatch?.plan.kind === 'restore' && bookBatch.flights) {
+      const flights = bookBatch.flights;
+      if (flights.some(({card}) => !readyMeshes.has(card.id))) {
+        bookBatch.prepareUntil ??= now + 350;
+        if (now < bookBatch.prepareUntil) bookBatch.started = now;
+      } else bookBatch.prepareUntil = undefined;
+    }
     if (bookBatch) advanceBookBatch(now);
     advanceBookInsertion(now);
     const lockMotion = sampleJournalTug(now);
@@ -1694,6 +1709,11 @@
     advanceThrow(now);
     if(!gesture && !throwFlight && !leafMotion) {
       for(const panel of journals.values()) panel.growth?.refreshSupports();
+    }
+    const feeding = paperFrames.size ? new Map() : undefined;
+    if (!motion.matches && tableRenderer) for (const panel of paperFrames.keys()) {
+      const load=window.NomadLeafMotion.card(panel.layout());
+      if(load) feeding.set(panel.id,load);
     }
     const order = [...cards].sort((a, b) => a.z - b.z);
     const physical = arrangeBoards(order.filter(card => !card.bookPull), now);
@@ -1781,8 +1801,9 @@
       if (tableRenderer) {
         models.push({
           id: card.id, x: card.x, y: card.y, angle: card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
-          scale:visualScale, flex:window.NomadTableDragPose.sampleFlex(card,now,motion.matches,animateBodies),
+          scale:visualScale, flex:window.NomadTableDragPose.sampleFlex(card,now,motion.matches,animateBodies) ?? feeding?.get(card.id),
           pocketPrint:card.pocketPrint,
+          batchReturn:Boolean(pulled && bookBatch?.plan.kind === 'restore'),
           pocketTransfer, inSleeve:Boolean(pulled?.inSleeve || pulled?.deposit),
           selected: active, held, dynamic:held || Boolean(card.landing) || throwFlight?.card === card,
           dim: treeFocusActive && !active,
@@ -2188,7 +2209,7 @@
     const covered = idle && [...physical].some(([card, pose]) => card !== selected
       && cardRest.overlapRise(resting.surface, pose.surface) > .08);
     if (selected && (!idle || covered)) tabBlocked = {id:selected.id, until:now + 75};
-    const available = idle && !covered && sheet?.mode !== 'tree'
+    const available = idle && !covered && sheet?.mode !== 'tree' && !(sheet?.layout().feed && sheet.layout().progress<1) && !isJournalFolding(selected.id)
       && !plantMode && !collectionBook.active && view !== 'periodic';
     const waiting = available && tabBlocked?.id === selected.id && now < tabBlocked.until;
     if (waiting) animateBodies();
@@ -3522,9 +3543,10 @@
     cancelAnimationFrame(paperFrames.get(panel));
     paperFrames.delete(panel);
     let start = performance.now();
-    const {progress:from,hinged} = panel.layout();
+    const {progress:from,hinged,feed} = panel.layout();
     let started = false;
-    const duration = (target ? 560 : panel.mode === 'article' ? 430 : 290) * Math.abs(target - from);
+    const duration = (feed ? window.NomadLeafMotion.duration(feed)*(target?1:.84)
+      : target ? 560 : panel.mode === 'article' ? 430 : 290) * Math.abs(target - from);
     function step(now) {
       if (hinged && tableRenderer && !started && now > start) {
         // Compiling the first visible fold frame must not skip the hinge motion.
@@ -3799,9 +3821,9 @@
           rect.x+rect.width <= other.x+.05 || rect.x >= other.x+other.width-.05 ||
           rect.y+rect.height <= other.y+.05 || rect.y >= other.y+other.height-.05));
       },
-      onGrowthFocus:rect => {
+      onGrowthFocus:(rect,duration=280) => {
         const bounds = {x:rect.x-35,y:rect.y-25,width:rect.width+70,height:rect.height+50};
-        camera.fly(camera.fit(bounds,articleFrame(),compact()?1.18:1.04),motion.matches?0:280);
+        camera.fly(camera.fit(bounds,articleFrame(),compact()?1.18:1.04),motion.matches?0:duration);
       },
       onGrowthBlocked:notice,
       onGrowthRequest:({rects,valid,clear,open}) => openings.request({id:`article:${article.id}`,rects,valid,clear,open}),
@@ -3941,17 +3963,19 @@
       framePaper.height = bottom - framePaper.y;
     }
     const remembered = mode === 'article' && framing.enter('paper:'+article.id,framePaper);
+    const feed=panel.layout().feed;
+    const flyTime=feed && !existing ? window.NomadLeafMotion.duration(feed)*.76 : 270;
     if (remembered) camera.fly(remembered,270,false);
     else if (panel.element.hasAttribute('data-module-grid') && edge && compact()) {
       const frame=articleFrame();
       // Keep room to pull through the size thresholds on the initial phone view.
       const pullRoom=compactGrid.enabled ? 48 : Math.min(150,frame.width*.43);
       const readingFrame=compactGrid.enabled ? panel.layout().sheetBounds : framePaper;
-      camera.fly(camera.fit(readingFrame,{...frame,width:frame.width-pullRoom},.98),270,false);
+      camera.fly(camera.fit(readingFrame,{...frame,width:frame.width-pullRoom},.98),flyTime,false);
     } else if (panel.layout().foldout) {
       camera.fly(camera.fit(framePaper,articleFrame(),compact() ? .9 : 1.05),310);
     } else if (mode === 'article') {
-      camera.fly(camera.fit(framePaper,articleFrame(),.9),270,false);
+      camera.fly(camera.fit(framePaper,articleFrame(),.9),flyTime,false);
     } else {
       paperFocus(mode === 'article' ? framePaper : { ...panel.entryBounds, height: Math.min(panel.entryBounds.height, compact() ? 285 : 320) });
     }

@@ -214,7 +214,7 @@
   margin-right: auto;
   padding-inline: 5px;
   font: 680 clamp(.72rem, 3.2vw, .9rem)/1.12 Georgia, serif;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
 }
 .collection-book-heading-short { display: none; }
 @media (max-width: 370px) {
@@ -232,7 +232,8 @@
   display: none;
 }
 .toolbox .collection-book-controls .collection-book-batch {
-  flex: 0 1 10.5rem;
+  flex: 0 0 auto;
+  max-inline-size: 100%;
   margin-right: auto;
   padding-block: 1px;
   white-space: normal;
@@ -304,7 +305,7 @@
 .toolbox .collection-book-list-item:disabled { opacity: .55; background: none; }
 .toolbox .collection-book-list-item[data-card-on-desk] { color: #5c574a; background: #a59c8329; }
 .collection-book-list-number { min-width: 1.8em; text-align: center; font-variant-numeric: tabular-nums; }
-.collection-book-list-title { overflow-wrap: anywhere; }
+.collection-book-list-title { min-inline-size: 0; }
 .toolbox .collection-book-controls button:focus-visible { outline: 2px solid #764623; outline-offset: -2px; }
 @media (min-width: 741px) { .collection-book-pocket-list { bottom: calc(100% + 8px); } }
 @media (max-height: 500px) { .collection-book-pocket-list { max-height: 26vh; } }
@@ -513,3 +514,27 @@
   .collection-book-row { justify-content: space-between; }
 }
 .collection-book-row > [hidden] { display: none; }
+
+/* Give translated actions their natural width before wrapping the row. */
+.collection-book-row, .collection-book-details { flex-wrap: wrap; }
+.collection-book-heading, .collection-book-details-title {
+  flex: 1 1 min-content;
+}
+.toolbox .collection-book-controls .collection-book-return {
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  text-wrap: balance;
+}
+.collection-book-heading, .collection-book-details-title, .collection-book-list-title,
+.toolbox .collection-book-controls :is(.collection-book-batch,.collection-book-return) {
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: none;
+}
+.collection-book-heading, .collection-book-details-title, .collection-book-list-title {
+  overflow-x: auto;
+  text-wrap: balance;
+}
+@container (width < 340px) {
+  .toolbox .collection-book-controls .collection-book-batch { font-size: max(12px, .77rem); }
+}

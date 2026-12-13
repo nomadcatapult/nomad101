@@ -20,11 +20,9 @@
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
   const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
   const hasMovableGrowth = (article,mode) => mode==='article';
-  const hasHinge = (article, mode) => mode === 'article' && article.id === 'butterfly-pea';
 
   function dimensions(article, mode) {
     if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutDefaultHalf * 2 };
-    if (hasHinge(article, mode)) return {width:456,height:320};
     return { width: article.id === 'sodium-chloride' ? 404 : articleWidth, height: articleHeight };
   }
 
@@ -402,7 +400,7 @@
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
-    growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
+    level=4, layoutById={}, tools={}, growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
@@ -410,15 +408,17 @@
     const branch = mode === 'tree';
     const primary = locale.current().primary;
     const original = article;
-    article = localized(article);
-    const coconut = !branch && article.id === 'coconut' && coconutText('overview', primary);
-    const fallback = !branch && contentLanguage(article) !== primary;
-    const sodiumChloride = !branch && article.id === 'sodium-chloride';
+    const typed=!branch && article.schemaVersion===1 && Array.isArray(article.blocks);
+    article = typed ? {...article,title:article.titles[primary]||article.titles[article.defaultLocale]} : localized(article);
+    const coconut = !typed && !branch && article.id === 'coconut' && coconutText('overview', primary);
+    const fallback = !typed && !branch && contentLanguage(article) !== primary;
+    const sodiumChloride = !typed && !branch && article.id === 'sodium-chloride';
     const stackBranch = branch && compact;
-    const foldout = hasFoldout(article, mode);
-    const maize = !branch && article.id === 'maize' && growthModule ? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle)) : null;
+    const foldout = !typed && hasFoldout(article, mode);
+    const maize = !typed && !branch && article.id === 'maize' && growthModule ? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle)) : null;
     let sectionSet;
-    if (!branch && growthModule) {
+    if(typed) sectionSet={locale:primary,sections:[{id:'overview',title:article.title,paragraphs:[]}]};
+    else if (!branch && growthModule) {
       try {
         sectionSet = growthModule.articleGrowthSections(original, primary, {
           languageData:window.NOMAD_ARTICLE_LANGUAGES,
@@ -432,11 +432,11 @@
         block.illustrations=block.illustrations.filter(image=>image.src!=='assets/salt/05.jpg');
     }
     // Specialist roots keep their interactive controls and tables.
-    const growthRoot = sectionSet && !foldout && !sodiumChloride && !maize;
-    const modular=Boolean(sectionSet && a08?.moduleGrid);
+    const growthRoot = typed || (sectionSet && !foldout && !sodiumChloride && !maize);
+    const modular=typed || Boolean(sectionSet && a08?.moduleGrid);
     const moduleOverview = modular && growthRoot;
     const specialist=modular && !growthRoot;
-    const hinged = Boolean(growthRoot || hasHinge(article, mode));
+    const hinged = Boolean(growthRoot);
     const size = stockUnit === 38 && foldout ? {width:570,height:608} : dimensions(article, mode);
     let foldoutHalf = stockUnit === 38 ? 304 : foldoutDefaultHalf;
     let width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
@@ -498,6 +498,14 @@
         event.preventDefault();
         onShowPonds();
       });
+    } else if (typed) {
+      content.lang=primary;
+      const heading=document.createElement('h2');
+      heading.id='table-paper-heading-'+article.id;
+      heading.textContent=article.title;
+      growthModule.mountBlocks(content,article.blocks,{locale:primary,defaultLocale:article.defaultLocale,
+        level,layoutById,tools:measureOnly ? {} : tools});
+      content.prepend(heading);
     } else if (growthRoot) {
       const overview = sectionSet.sections[0];
       const image = article.images?.[0];
@@ -512,11 +520,10 @@
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
       </header>
       ${moduleOverview ?
-        `<div class="growth-root-intro${illustration ? ' has-artwork' : ''}"><div data-article-block="overview.body">${summary}</div>
-          ${illustration ? `<figure class="growth-root-art" data-article-block="overview.image">${illustration}</figure>` : ''}</div>
-          ${range}` :
+        `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}</div></div>${range}` :
         `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}</div><div>${illustration}${range}</div></div>`}
       ${elementCaption}${plantHeight(article)}${moduleOverview ? citationLinks(article) : ''}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;
+      if(moduleOverview) growthModule.arrangeReader(content,sectionSet.locale,layoutById);
     } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
       content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));
@@ -575,7 +582,7 @@
     }
     const moduleFormat=moduleOverview && growthModule.overviewFormat(value=>{
       paper.style.width=`${value}px`;
-      return paper.offsetHeight;
+      return paper.querySelector('.table-paper-surface').offsetHeight;
     },stockUnit);
     if (moduleFormat) {
       width=moduleFormat.width;
@@ -627,7 +634,7 @@
       const position = growth?.position;
       growth?.dispose();
       try {
-        growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
+        growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,layoutById,
           frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
           stockUnit,a08:growthRoot || specialist ? a08 : undefined,rootElement:paper,moduleFormat:moduleFormat || specialist,
           card:{get x(){return (sourceCard?.x??x)-cardHalfWidth;},
@@ -661,9 +668,18 @@
         const diagram = localBox(nacl.diagram, paper);
         lattice = { ...diagram, x: left + diagram.x, y: top + diagram.y, elevation };
       }
-      return snapshot = { id: article.id, mode, compact: stackBranch, sheetBounds: sheetBounds(), entryBounds: entryBounds(),
+      const bounds=sheetBounds();
+      const upperBounds=foldout && {...bounds,height:foldoutHalf};
+      return snapshot = { id: article.id, mode, compact: stackBranch, sheetBounds: bounds, entryBounds: entryBounds(),
+        feed:mode==='article' && !foldout ? window.NomadLeafMotion.join(sheetBounds(),{
+          x:(sourceCard?.x??x)-cardHalfWidth,y:(sourceCard?.y??y)-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2
+        }) : undefined,
         anchor, progress, controls, elevation, lattice, paint, hinged, ink:paper.querySelector('.table-paper-surface'),
-        foldout: foldout ? {height:foldoutHalf, upper:Math.min(1, progress / .55), lower:lowerReveal()} : undefined,
+        foldout: foldout ? {height:foldoutHalf,
+          upperFeed:window.NomadLeafMotion.join(upperBounds,{x:(sourceCard?.x??x)-cardHalfWidth,
+            y:(sourceCard?.y??y)-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2}),
+          lowerFeed:window.NomadLeafMotion.join({...upperBounds,y:top+foldoutHalf},upperBounds,'down'),
+          lowerInk:spread.lower, upper:Math.min(1, progress / .55), lower:lowerReveal()} : undefined,
         footprints: foldout ? foldoutFootprints() : undefined };
     }
 
@@ -733,7 +749,7 @@
     function setProgress(value) {
       progress = Math.max(0, Math.min(1, value));
       snapshot = undefined;
-      if (progress < .999) growth?.setControlsReady(false);
+      if (progress < 1) growth?.setControlsReady(false);
       else {
         growth?.setRootReady(true);
         growth?.setControlsReady(true);
@@ -769,7 +785,7 @@
       const previousHeight = height;
       onLayout?.(measure());
       if(specialist) growth?.resizeRoot?.(currentHeight(),elevation);
-      else if (growth && previousHeight !== height && !growth.snapshots().length && progress >= .999) mountGrowth();
+      else if (!typed && growth && previousHeight !== height && !growth.snapshots().length && progress >= .999) mountGrowth();
     });
     observer?.observe?.(paper);
     if (onFocus) paper.addEventListener('focusin', event => {
@@ -779,7 +795,7 @@
       onFocus({ ...rect, x: left + rect.x, y: top + rect.y, elevation });
     });
     measure();
-    if (sectionSet) mountGrowth();
+    if (sectionSet && !typed) mountGrowth();
 
     function dispose() {
       if (lowerFrame) cancelAnimationFrame(lowerFrame);

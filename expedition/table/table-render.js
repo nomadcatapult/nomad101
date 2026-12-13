@@ -325,22 +325,26 @@ export async function makeTableRenderer({
     invalidate();
   }
 
+  let printDensityUntil = 0;
   function frameRatio(width, height, pose, now) {
     const compact = width <= 660;
     if (compact && !fixedCompactDensity && collectionBook?.animating) return Math.min(devicePixelRatio, 1.08);
     const zoomShowsPrint = pose.zoom >= .6 && pose.zoom <= 1.55;
     const closeBookPrint = pose.zoom >= 1.55 && bookLoaded?.root.visible && collectionBook?.open >= .999;
     const usable = compact && !fixedCompactDensity && devicePixelRatio > 1.3 && (zoomShowsPrint || closeBookPrint);
-    const moving = pose !== previousPose || camera.flying || collectionBook?.animating
-      || activePapers.some(({progress}) => progress > .001 && progress < .999)
+    // A local gesture need not resample every stationary label. Keep the
+    // camera budget independent of deferred card and book refinements.
+    const cameraMoving = pose !== previousPose || camera.flying || collectionBook?.animating;
+    const moving = cameraMoving || activePapers.some(({progress}) => progress > .001 && progress < .999)
       || [...cards.values()].some(entry => entry.snapshot.dynamic);
+    if (cameraMoving) printDensityUntil = now + 220;
     previousPose = pose;
     if (moving) detailAfter = now + 220;
     const pending = pose.zoom >= .6 && now < detailAfter;
     if (pending && !detailTimer) {
       detailTimer = setTimeout(() => { detailTimer = undefined; invalidate(); }, Math.ceil(detailAfter - now + 5));
     }
-    const sharpen = usable && !pending && (closeBookPrint || [...cards.values()].some(entry => entry.inView));
+    const sharpen = usable && now >= printDensityUntil && (closeBookPrint || [...cards.values()].some(entry => entry.inView));
     const limit = compact ? sharpen ? 1.72 : 1.3 : 1.65;
     const pixels = sharpen ? 980000 : 2700000;
     return Math.min(limit, Math.max(compact ? 1.15 : 1.2, devicePixelRatio), Math.sqrt(pixels / (width * height)));
@@ -675,7 +679,7 @@ export async function makeTableRenderer({
 
   function scheduleCards(now) {
     const queue = [], cold = [];
-    let waiting = false, bytes = 0;
+    let waiting = false, pendingReturn = false, bytes = 0;
     for (const entry of cards.values()) {
       const data = entry.snapshot;
       if (entry.rank < 3) entry.used = now;
@@ -688,6 +692,10 @@ export async function makeTableRenderer({
       if (entry.rank < 3 && !entry.model) {
         if (!presented && entry.failed) { unavailable(); return true; }
         waiting = true;
+        // The controller masks all pockets on the returning page together.
+        // Present that mask only with the corresponding cloned faces. Keep
+        // normal slot limits and never wait for network or unrelated prints.
+        if (data.batchReturn && data.pocketPrint && !entry.failed) pendingReturn = true;
       }
       if (entry.failed || entry.rank === 4) continue;
       const changed = entry.level !== (data.level ?? 0) || entry.illustration !== data.illustration;
@@ -731,7 +739,7 @@ export async function makeTableRenderer({
     }
     for (const entry of active) if (!entry.job) startPrint(entry);
     if (stats) Object.assign(stats,{bytes,cached,active:active.size,queued:queue.length-active.size});
-    return !presented && waiting;
+    return pendingReturn || (!presented && waiting);
   }
 
   function update(snapshots, plantLayout = [], nextTabs) {

@@ -210,6 +210,13 @@
 
   function ellipsised(ctx, text, size) {
     if (inkMetrics(ctx, text, size).width <= identificationWidth) return text;
+    const words = text.split(/\s+/u);
+    while (words.length > 1) {
+      words.pop();
+      const candidate = words.join(' ') + '…';
+      if (inkMetrics(ctx, candidate, size).width <= identificationWidth) return candidate;
+    }
+    // A name without any legal break has a fixed physical area on the card.
     const characters = graphemes ? [...graphemes.segment(text)].map(item => item.segment) : [...text];
     let low = 0;
     let high = characters.length;
@@ -256,7 +263,15 @@
   function layoutIdentification(ctx, { title, latin, nameLines = [], upright = false }, family) {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+    // The current application languages put one-letter words with their neighbour.
+    // Keep these pairs together when choosing physical print lines.
     const words = String(title ?? '').trim().split(/\s+/u).filter(Boolean);
+    for (let index = words.length - 2; index >= 0; index--) {
+      if (/^\p{L}$/u.test(words[index])) words.splice(index, 2, words[index] + ' ' + words[index + 1]);
+    }
+    if (words.length > 1 && /^\p{L}$/u.test(words.at(-1))) {
+      words.splice(-2, 2, words.at(-2) + ' ' + words.at(-1));
+    }
     const labels = nameLines.map(label => String(label ?? '').trim()).filter(Boolean).slice(0, 2);
     const descriptors = [];
     function addDescriptor(text, kind, initial, minimum, fontFor) {

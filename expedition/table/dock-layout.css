@@ -128,9 +128,12 @@
 #table-toolbox[data-context-layout] #selection-bar > img { width: 28px; height: 35px; flex: 0 0 28px; }
 #table-toolbox[data-context-layout] .selection-label { flex: 1 1 auto; min-width: 0; }
 #table-toolbox[data-context-layout] .selection-label :is(strong, i) {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+  text-wrap: balance;
 }
 #table-toolbox[data-context-layout] #selection-actions:not([hidden]) { display: flex; flex: 0 0 auto; }
 #table-toolbox[data-context-layout] :is(#selection-actions button, .collapse-button) { min-width: 44px; }
@@ -245,7 +248,7 @@
 }
 #table-toolbox[data-context-layout] #selection-bar:not([hidden]) { gap:2px; animation:none; }
 #table-toolbox[data-context-layout] #selection-actions:not([hidden]) {
-  flex:0 0 auto; width:max-content; min-width:0; max-width:calc(100% - 68px); overflow-x:auto; scrollbar-width:none;
+  flex:0 0 auto; width:max-content; min-width:0; max-width:100%; overflow-x:auto; scrollbar-width:none;
 }
 #table-toolbox[data-context-layout] .selection-label { min-width:34px; }
 #table-toolbox[data-context-layout] :is(.dock-map-row,#selection-bar,#salt-context) button:not([hidden]) {
@@ -271,7 +274,7 @@
 #table-toolbox[data-context-layout] .dock-d03-hint:not(:empty),
 #table-toolbox[data-context-layout] .table-dock-status:not(:empty) {
   position:static; text-align:center; padding:4px 8px; overflow:auto; max-height:15vh;
-  overflow-wrap:anywhere; font:600 .78rem/1.25 system-ui; border:0; color:inherit;
+  overflow-wrap:normal; font:600 .78rem/1.25 system-ui; border:0; color:inherit;
 }
 #table-toolbox[data-context-layout][data-notice] .dock-d03-hint,
 #table-toolbox[data-context-layout] .dock-d03-hint:empty {display:none}
@@ -295,8 +298,8 @@
 #table-toolbox[data-context-layout] #dock-navigation .dock-d03-rail {scrollbar-width:none}
 #table-toolbox[data-context-layout] .dock-d03-hint {pointer-events:none}
 #table-toolbox[data-context-layout] #selection-bar [data-salt-action="back"] {
-  width:clamp(72px,25cqi,115px); white-space:normal;
-  overflow-wrap:anywhere; font:600 .75rem/1.1 system-ui; padding:2px;
+  max-inline-size:100%; white-space:normal; text-wrap:balance;
+  overflow-wrap:normal; font:600 .75rem/1.1 system-ui; padding:2px;
 }
 
 #table-toolbox[data-context-layout] .table-dock-status:not(:empty) { pointer-events:auto; }
@@ -309,3 +312,13 @@
 #table-toolbox[data-context-layout] #dock-navigation:has(#undo-placement:not([hidden]))::after {
   right:calc(2 * (var(--dock-target) + var(--dock-icon-gap)));
 }
+
+#table-toolbox[data-context-layout] #selection-bar:not([hidden]) {
+  flex-wrap: wrap;
+}
+#table-toolbox[data-context-layout] .selection-label {
+  flex: 1 1 105px;
+  min-inline-size: 90px;
+}
+#table-toolbox[data-context-layout] .selection-label i { font-size: max(12px,.78rem); }
+#table-toolbox[data-context-layout] #selection-actions:not([hidden]) { margin-inline-start: auto; }

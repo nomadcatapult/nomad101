@@ -1,9 +1,11 @@
+import { mountBlocks } from './paper-blocks.js';
+export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
 export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=elements1';
 export { paperActions } from './paper-actions.js';
 export { overviewFormat } from './module-paper-content.js?v=article-standard1';
-import { availableModuleRanges, compactTopicFormats, moduleChoices, layoutFor, modulePage } from './module-paper-content.js?v=article-standard1';
-import { moduleSeam, moduleParents, nearestModuleJoin, occupiedSides, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
+import { availableModuleRanges, moduleChoices, layoutFor, modulePage } from './module-paper-content.js?v=article-standard1';
+import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, projectRun, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -16,10 +18,7 @@ const opposite = {left:'right', right:'left', down:'top'};
 const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
 const stowTime = 125;
 const topicLabels = {ru:'Темы листа',en:'Sheet topics',id:'Topik lembar',es:'Temas de la hoja'};
-const topicStart = 13;
-const topicStep = 29;
-const topicRelease = 22;
-const topicSlack = 5;
+
 
 function contentFor(spec, legendTag = 'h3') {
   const content = document.createElement('div');
@@ -37,7 +36,7 @@ function contentFor(spec, legendTag = 'h3') {
   }
 }
 
-function moduleContent(blocks,flow) {
+function moduleContent(blocks,flow,layoutById) {
   const grid=document.createElement('div');
   grid.className='world-growth-content module-sheet-content';
   grid.dataset.moduleFlow=flow;
@@ -51,18 +50,22 @@ function moduleContent(blocks,flow) {
     for(const child of [...contentFor(block).children]) {
       (child.matches('.world-growth-eyebrow,h3') ? section : prose).append(child);
     }
-    if(block.illustrations?.length) {
-      const art=document.createElement('div');
-      art.className='module-illustrations';
-      for(const {src,alt} of block.illustrations) {
-        const image=document.createElement('img');
-        image.alt=alt;
-        image.loading='lazy';
-        image.src=new URL(src,new URL('../../',location.href)).href;
-        art.append(image);
-      }
-      section.append(art);
+    // Preserve the reader's inline links. Pictures use the same fixed
+    // reservation and caption renderer as editor-supplied content.
+    const lang=block.locale || 'ru';
+    const descriptors=[];
+    const add=(id,type,payload)=>descriptors.push({id,type,order:descriptors.length,minLevel:0,
+      sourceIds:[],citationStatus:'unassigned',
+      translations:{[lang]:{payload,status:'imported',basedOnRevision:1}}});
+    for(const {src,alt} of block.illustrations || []) {
+      const slug=src.toLowerCase().replace(/[^a-z0-9]+/g,'-');
+      add(block.id+'-image-'+slug,'image',{src,alt});
     }
+    const bodyId=block.id+'-body';
+    const slot=document.createElement('div');
+    slot.append(...prose.childNodes);
+    add(bodyId,'text',{text:block.paragraphs.join('\n')});
+    mountBlocks(prose,descriptors,{locale:lang,layoutById,slots:new Map([[bodyId,{element:slot,min:194}]])});
     section.append(prose);
     if(block.references?.length && block.to===block.referenceEnd) {
       const refs=document.createElement('div');
@@ -82,7 +85,7 @@ function moduleContent(blocks,flow) {
   return grid;
 }
 
-function makeMeasure(layer, locale,a08,stockUnit) {
+function makeMeasure(layer, locale,a08,stockUnit,layoutById) {
   const probe = document.createElement('div');
   probe.toggleAttribute('data-compact-stock', stockUnit !== 38);
   probe.className = 'world-growth-measure';
@@ -99,7 +102,7 @@ function makeMeasure(layer, locale,a08,stockUnit) {
     },
     measureModule(blocks,width,flow) {
       probe.style.width=`${width}px`;
-      probe.replaceChildren(moduleContent(blocks,flow));
+      probe.replaceChildren(moduleContent(blocks,flow,layoutById));
       return probe.firstElementChild.offsetHeight;
     },
     remove: () => probe.remove(),
@@ -109,7 +112,7 @@ function makeMeasure(layer, locale,a08,stockUnit) {
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
   layer, articleId, sectionSet, root, card, occupied = [], readOccupied, canPlace, onLayout, onFocus, onBlocked, onCursor, onRequestOpen, onCancelOpen,
-  frameOverview = false,a08,rootElement,moduleFormat,stockUnit=moduleUnit,
+  layoutById={},frameOverview = false,a08,rootElement,moduleFormat,stockUnit=moduleUnit,
   motion = matchMedia('(prefers-reduced-motion: reduce)'),
 }) {
   if (sectionSet?.sections?.length < 2 || !sectionSet || !root?.height || !layer?.isConnected) return null;
@@ -117,7 +120,7 @@ export function createWorldGrowth({
   const model=a08 && window.NomadA08;
   const modules=Boolean(model && moduleFormat);
   function preparePlan(layout) {
-    const probe=makeMeasure(layer,locale,model,stockUnit);
+    const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
     try {
       return layout===leafGrid ? planLooseGrowth(sections,probe.measure,locale) : planGrowth(sections,probe.measure,locale,{
         root,card:card && {...card,x:card.x-root.x,y:card.y-root.y},
@@ -193,11 +196,12 @@ export function createWorldGrowth({
   const rootAnchor={id:'root',rect:root};
   const activeRows=()=>[rootAnchor,...[...entries.values()].map(({panel})=>({id:panel.id,rect:worldBounds(panel)}))];
   const anchorFor=id=>id==='root' ? rootAnchor : entries.has(id) && {id,rect:worldBounds(entries.get(id).panel)};
-  function freeSides(id,rows=activeRows()) {
-    const anchor=anchorFor(id);
-    if (!anchor) return [];
-    const occupiedEdges=occupiedSides(anchor,rows);
-    return model.sides.filter(side=>!occupiedEdges.has(side));
+  function outline(rows=activeRows(),nearby=readOccupied?.() || []){
+    return outsideRuns(rows,[card,...nearby].filter(Boolean))
+      .filter(run=>!entries.get(run.row.id)?.dynamic);
+  }
+  function freeSides(id,rows=activeRows()){
+    return [...new Set(outline(rows).filter(r=>r.row.id===id).map(r=>r.side))];
   }
 
   const sameRect=(a,b)=>['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<.02);
@@ -277,8 +281,8 @@ export function createWorldGrowth({
     });
   }
 
-  function proposeModule(anchor,side,stage,topics=false) {
-    const probe=makeMeasure(layer,locale,model,stockUnit);
+  function proposeModule(anchor,side,stage,topics=false,run) {
+    const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
     try {
       const rows=activeRows();
       const reserves=currentReserves(rows);
@@ -296,6 +300,30 @@ export function createWorldGrowth({
         return measuredModules.get(key);
       };
       const input={anchor,side,rows,sections,available:available(),locale,stage,measure};
+      if(run){
+        // Place a whole topic against the chosen free portion. A neighbouring
+        // sheet can occupy the rest of this same side. Test the two stops as
+        // well as the preferred point, without searching across another leaf.
+        const {a,span,lo,hi,at}=run;
+        const found=new Map();
+        for(const {page,rect,options} of moduleChoices({...input,rows:[anchor],topics,unit:stockUnit})){
+          const key=page.sourceId;
+          if(found.has(key))continue;
+          const size=rect[span];
+          const starts=[at-size/2,lo,hi-size,rect[a]];
+          for(const pos of starts){
+            if(pos>at || pos+size<at)continue;
+            const sheet={...rect,[a]:pos};
+            if(!clear(sheet) || card && overlaps(sheet,card))continue;
+            const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,anchor.rect);
+            if(support.blocked)continue;
+            found.set(key,{page,options,placement:{parent:anchor.id,side,...support,reserves:[],
+              reserveOrigin:{parent:anchor.rect,sheet}}});
+            break;
+          }
+        }
+        return [...found.values()];
+      }
       const viable=({rect,reserves:future})=>reserves.every(slot=>{
           const fits=!overlaps(rect,slot.rect) || sameRect(rect,slot.rect);
           return fits && future.every(row=>!overlaps(row.rect,slot.rect) || sameRect(row.rect,slot.rect));
@@ -313,12 +341,12 @@ export function createWorldGrowth({
         for(const {rect,page,format,options,reserves:reserved} of
           moduleChoices({...input,topics,unit:stockUnit}).filter(viable).sort(reservePreference)) {
           if(formats.has(format.id)) continue;
-          if(!clear(rect)) {
+          if(!clear(rect) || card && overlaps(rect,card)) {
             blocked ??= rect;
-            if(page.format==='whole' && !overflow.has(format.id)) overflow.set(format.id,{page,options,rect});
+            if(!overflow.has(format.id)) overflow.set(format.id,{page,options,rect});
             continue;
           }
-          if(card && overlaps(rect,card)) {blocked ??= rect;continue;}
+
           const support=a08.place(rect,`growth/${articleId}/${page.id}`,anchor.rect);
           if(!support.blocked) {
             const proposal={page,placement:{parent:anchor.id,side,...support,reserves:reserved,
@@ -335,6 +363,26 @@ export function createWorldGrowth({
       for(const [id,{page,options,rect}] of overflow) {
         if(formats.has(id)) continue;
         const {dx,dy}=model.edges[side];
+        // Slide along a free part of the requested edge before detaching.
+        // This also preserves the lower-left join when the card sits above it.
+        const axis=dx?'y':'x',span=dx?'height':'width';
+        const start=anchor.rect[axis],end=start+anchor.rect[span];
+        const stops=[card,...(obstacles??[]),...rows.map(r=>r.rect)].filter(Boolean)
+          .flatMap(r=>[r[axis]+r[span]+moduleSeam,r[axis]-rect[span]-moduleSeam])
+          .filter(a=>Math.min(end,a+rect[span])-Math.max(start,a)>=58)
+          .sort((a,b)=>Math.abs(a-rect[axis])-Math.abs(b-rect[axis]));
+        for(const at of stops) {
+          const box={...rect,[axis]:at};
+          if(!clear(box) || card && overlaps(box,card))continue;
+          const support=a08.place(box,'growth/'+articleId+'/'+page.id,anchor.rect);
+          if(support.blocked)continue;
+          const proposal={page,placement:{parent:anchor.id,side,...support,reserves:[],
+            reserveOrigin:{parent:anchor.rect,sheet:box}}};
+          if(!topics)return proposal;
+          formats.set(id,{...proposal,options});
+          break;
+        }
+        if(formats.has(id))continue;
         search: for(let radius=1;radius<=48;radius++) {
           for(let normal=0;normal<=radius;normal++) for(const sign of [-1,1]) {
             const tangent=(radius-normal)*sign;
@@ -353,8 +401,8 @@ export function createWorldGrowth({
         }
       }
       if(topics) {
-        const normal=side==='left' || side==='right' ? 'width' : 'height';
-        return compactTopicFormats(formats.values(),normal);
+        return [...formats.values()].sort((a,b)=>sections.findIndex(s=>s.id===a.page.sourceId)-
+          sections.findIndex(s=>s.id===b.page.sourceId));
       }
       if (!blocked) blocked=model.nextTo(anchor.rect,{width:anchor.rect.width,height:anchor.rect.height,elevation:anchor.rect.elevation},side);
       return {blocked};
@@ -385,143 +433,137 @@ export function createWorldGrowth({
     pullOutline.hidden=false;
   }
 
-  function topicGesture(which,enabled) {
+  function topicGesture(which) {
     let session;
-    const perimeter=modules;
-    function follow(side,forward,along,event){
-      if(!perimeter||!event)return {side,forward,along};
-      const {rect}=anchorFor(which);
-      const point=a08.toWorld(event,rect.elevation);
-      const clamp=(p,a,b)=>Math.max(a,Math.min(p,b));
-      const distances={left:rect.x-point.x,right:point.x-rect.x-rect.width,
-        top:rect.y-point.y,down:point.y-rect.y-rect.height};
-      const eligible=Object.keys(distances).filter(enabled).sort((a,b)=>distances[b]-distances[a]);
-      side=session.edge??side;
-      const best=eligible[0];
-      if(best&&distances[best]>distances[side]+10)side=best;
-      const x=side==='left'?rect.x:side==='right'?rect.x+rect.width:clamp(point.x,rect.x,rect.x+rect.width);
-      const y=side==='top'?rect.y:side==='down'?rect.y+rect.height:clamp(point.y,rect.y,rect.y+rect.height);
-      if(!session.grip){
-        session.tab.style.opacity='0';
-        session.grip=document.createElement('i');
-        session.grip.className='article-perimeter-grip';
-        session.grip.setAttribute('aria-hidden','true');
-        layer.append(session.grip);
-      }
-      session.grip.dataset.side=side;
-      Object.assign(session.grip.style,{left:x+'px',top:y+'px',translate:'-50% -50% '+(rect.elevation+3)+'px'});
-      if(session.edge!==side){
-        session.edge=side;
-        session.level=-1;
-        session.formats=undefined;
-        session.signature=undefined;
-        hide();
-      }
-      const axis=a08.axis(rect,side);
-      const tangent=side==='left'||side==='right' ? point.y-rect.y-rect.height*.45 : point.x-rect.x-rect.width*.58;
-      return {side,forward:distances[side]*axis.scale,along:tangent*axis.scale};
-    }
-    function hide() {
-      pullOutline.hidden=true;
+    function hide(){
+      pullOutline.hidden=topicStrip.hidden=true;
       delete pullOutline.dataset.topicFormat;
-      topicStrip.hidden=true;
       topicStrip.replaceChildren();
     }
-    function move(side,forward,along,event) {
-      if(session)({side,forward,along}=follow(side,forward,along,event));
-      if(!session || !enabled(side)) return;
-      if(forward<(session.level<0 ? topicStart : topicStart-topicSlack)) {
-        session.level=-1;
+    function move(initial,forward,along,event){
+      if(!session||!event)return;
+      // Pointer capture keeps event.target on the first tab. Never use an
+      // unrelated article under the pointer to commit a distant proposal.
+      const foreign=document.elementsFromPoint(event.clientX,event.clientY)
+        .find(n=>n.matches('.table-paper[data-paper-card]'));
+      if(foreign && foreign.dataset.paperCard!==articleId){
         hide();
+        session.rows=undefined;
+        session.line.hidden=true;
         return;
       }
-      const anchor=anchorFor(which);
-      session.formats ??= proposeModule(anchor,side,plan.stages+1,true);
-      const formats=session.formats;
-      if(!formats.length) return;
-      let level=Math.max(0,session.level);
-      while(level<formats.length-1 && forward>=topicStart+(level+1)*topicStep) level++;
-      while(level>0 && forward<topicStart+level*topicStep-topicSlack) level--;
-      const {options,page,placement}=formats[level];
-      const midpoint=Math.floor(options.length/2);
-      if(session.level!==level) {
-        session.level=level;
+      session.line.hidden=false;
+      const p=a08.toWorld(event,session.run.row.rect.elevation);
+      const hit=projectRun(session.runs,p,session.run,session.scale);
+      const {run,at}=hit;
+      const {row:anchor,side,a,n,fixed,sign,lo,hi}=run;
+      const {rect}=anchor;
+      const axis=a08.axis(rect,side);
+      const vertical=a==='y',tangent=p[a];
+      if(session.run!==run){
+        hide();
+        delete session.line.dataset.blocked;
+        session.run=run;
+        session.rows=undefined;
+        session.inset=0;
+        session.origin=tangent;
+      }
+      const depth=((p[n]-fixed)*sign-session.inset)*axis.scale;
+      const {grip,line}=session;
+      grip.dataset.side=side;
+      const z=rect.elevation+2;
+      const place=(element,across,along)=>{
+        element.style.left=(vertical?across:along)+'px';
+        element.style.top=(vertical?along:across)+'px';
+        element.style.translate='-50% -50% '+z+'px';
+      };
+      place(grip,fixed+sign*21,at);
+      place(line,fixed+sign*2,(lo+hi)/2);
+      line.style.width=(vertical?4:hi-lo)+'px';
+      line.style.height=(vertical?hi-lo:4)+'px';
+      line.dataset.anchor=anchor.id;
+      line.dataset.side=side;
+      if(depth<(session.rows?2:7)){
+        hide();session.rows=undefined;
+        session.origin=tangent;
+        return;
+      }
+      if(!session.rows){
+        const choices=proposeModule(anchor,side,plan.stages+1,true,{...run,at});
+        if(!choices.length){line.dataset.blocked='';return;}
+        delete line.dataset.blocked;
+        session.choices=choices;
+        const retained=choices.findIndex(c=>c.page.sourceId===session.topic);
+        session.middle=retained<0?Math.floor(choices.length/2):retained;
         session.selected=-1;
-        session.options=options.slice(1);
-        session.options.splice(midpoint,0,page);
-        const key=session.options.map(option=>option.ranges.map(r=>[r.sourceId,r.from,r.to]));
-        const signature=JSON.stringify(key);
-        if(topicStrip.hidden || session.signature!==signature) {
-          session.signature=signature;
-          session.rows=printTopics(anchor.rect,side,session.options,formats);
-        }
-        showOutline(placement.rect,page.format);
+        session.rows=printTopics(rect,side,choices,axis.scale,at);
       }
-      const selected=Math.min(options.length-1,Math.max(0,midpoint+Math.round(along/topicStep)));
-      if(session.selected!==selected) {
+      const {choices,middle}=session;
+      const step=vertical?30:58;
+      const selected=Math.max(0,Math.min(choices.length-1,middle+Math.round((tangent-session.origin)*axis.scale/step)));
+      if(session.selected!==selected){
         session.selected=selected;
-        for(const [index,row] of session.rows.entries()) row.setAttribute('aria-selected',String(index===selected));
+        session.topic=choices[selected].page.sourceId;
+        session.rows.forEach((row,i)=>row.setAttribute('aria-selected',String(i===selected)));
       }
-      return {page:session.options[selected],placement};
+      const choice=choices[selected];
+      const ready=depth>=(choices.length===1?12:23);
+      if(choices.length===1||ready)showOutline(choice.placement.rect,choice.page.format);
+      else pullOutline.hidden=true;
+      if(ready)return choice;
     }
     return {
-      begin(side,start,tab) { session={level:-1,tab,start}; },
-      move,
-      finish(side,forward,along,event) {
-        if(session)({side,forward,along}=follow(side,forward,along,event));
-        if(forward<topicRelease || event && Math.hypot(event.clientX-session.start.x,event.clientY-session.start.y)<9) return;
-        const proposal=move(side,forward,along);
-        if(!proposal && session?.formats?.length===0 && forward>Math.abs(along)) {
-          const anchor=anchorFor(which);
-          if(anchor) a08.blocked([model.nextTo(anchor.rect,anchor.rect,side)]);
+      begin(side,start,tab){
+        const rect=anchorFor(which).rect;
+        const grab=a08.toWorld({clientX:start.x,clientY:start.y},rect.elevation);
+        const runs=outline();
+        const scale=a08.axis(rect,side).scale;
+        const run=projectRun(runs.filter(r=>r.row.id===which && r.side===side),grab,null,scale)?.run;
+        if(!run)return;
+        const grip=document.createElement('i'),line=document.createElement('i');
+        grip.className='article-perimeter-grip';
+        line.className='article-edge-candidate';
+        for(const node of [line,grip]){
+          node.setAttribute('aria-hidden','true');
+          layer.append(node);
         }
-        return proposal;
+        tab.style.opacity='0';
+        tab.style.pointerEvents='none';
+        session={tab,runs,run,grip,line,scale,origin:grab[run.a],inset:(grab[run.n]-run.fixed)*run.sign};
+        move(side,0,0,{clientX:start.x,clientY:start.y});
       },
-      end() { session?.tab.style.removeProperty('opacity');session?.grip?.remove();session=undefined;hide(); },
+      move,finish:move,
+      end(){
+        session?.tab.style.removeProperty('opacity');
+        session?.tab.style.removeProperty('pointer-events');
+        session?.grip.remove();
+        session?.line.remove();
+        session=undefined;
+        hide();
+      },
     };
   }
 
-  function printTopics(anchor,side,options,formats) {
+  function printTopics(rect,side,choices,scale,at) {
     const {dx,dy}=model.edges[side];
-    const x=anchor.x+anchor.width*(dx+1)/2;
-    const y=anchor.y+anchor.height*(dy+1)/2;
-    const z=Math.max(anchor.elevation,...formats.map(row=>row.placement.rect.elevation))+.6;
     const track=document.createElement('div');
     track.className='topic-pull-track';
-    const rows=options.map(option=>makeTopicOption(option.blocks));
-    // On a compact leaf keep the other subjects legible as inactive ink.
-    if(options.length===1 && options[0].blocks.length===1) {
-      const pending=new Set(available().map(range=>range.sourceId));
-      for(const section of sections.slice(1)) {
-        if(!pending.has(section.id)) continue;
-        const i=options.findIndex(option=>option.blocks[0].id===section.id);
-        track.append(i<0 ? makeTopicOption([section],true) : rows[i]);
-      }
-    } else track.append(...rows);
-    const prior=topicStrip.lastElementChild;
+    track.style.setProperty('--topic-cols',Math.min(3,choices.length));
+    const rows=choices.map(({page},i)=>{
+      const row=makeTopicOption(page.blocks);
+      row.style.setProperty('--leaf-index',i-Math.floor(choices.length/2));
+      track.append(row);
+      return row;
+    });
+    const z=Math.max(rect.elevation,...choices.map(c=>c.placement.rect.elevation))+2;
+    const factor=Math.max(.7,Math.min(2.4,.58/scale));
     topicStrip.dataset.side=side;
-    Object.assign(topicStrip.style,{left:x+'px',top:y+'px',
-      transform:'translateZ(calc('+z+'px + var(--topic-outline-lift, 0px)))'});
+    Object.assign(topicStrip.style,{
+      left:(dx?rect.x+rect.width*(dx+1)/2:at)+'px',top:(dy?rect.y+rect.height*(dy+1)/2:at)+'px',
+      transform:'translateZ(calc('+z+'px + var(--topic-outline-lift, 0px))) scale('+factor+')',
+    });
+    topicStrip.replaceChildren(track);
     topicStrip.hidden=false;
-    if(prior) {
-      for(const stale of [...topicStrip.children]) if(stale!==prior) stale.remove();
-      prior.inert=true;
-      prior.setAttribute('aria-hidden','true');
-      prior.querySelectorAll('[role=option]').forEach(row=>{
-        row.removeAttribute('role');
-        row.removeAttribute('data-topic-option');
-        row.removeAttribute('aria-selected');
-      });
-      if(motion.matches) prior.remove();
-      else {
-        const opacity=getComputedStyle(prior).opacity;
-        prior.getAnimations().forEach(animation=>animation.cancel());
-        const fade=prior.animate([{opacity},{opacity:0}],{duration:95,fill:'forwards'});
-        fade.onfinish=()=>prior.remove();
-      }
-    }
-    topicStrip.append(track);
-    if(!motion.matches) track.animate([{opacity:0},{opacity:1}],{duration:125,delay:prior ? 70 : 0,fill:'backwards'});
     return rows;
   }
 
@@ -538,7 +580,7 @@ export function createWorldGrowth({
     const enabled=side=>!disposed && rootReady && controlsReady && !animating && hasNext() &&
       !entries.get(which)?.dynamic && (modules ? freeSides(which).includes(side) : currentAnchor().id===which);
     return model.rail(element,locale,{moduleGrid:modules,enabled,covered:a08.covered,axis:side=>a08.axis(read(),side),
-      choose:modules ? topicGesture(which,enabled) : undefined,
+      choose:modules ? topicGesture(which) : undefined,
       pull(side,keyboard,pullGesture){
       onCancelOpen?.();
       if(modules) {
@@ -550,7 +592,7 @@ export function createWorldGrowth({
             if(!proposal.blocked) return change(1,{focus:true,keyboard,which,side:edge,pullGesture:{proposal}});
           }
         }
-        change(1,{focus:true,keyboard,which,side,pullGesture});
+        change(1,{focus:true,keyboard,which:pullGesture?.proposal?.placement.parent ?? which,side,pullGesture});
       }
       else {
         const placement=openingFrom(currentAnchor(),side,panelsFor(cursor+1));
@@ -571,7 +613,7 @@ export function createWorldGrowth({
     element.lang = locale;
     const surface = document.createElement('div');
     surface.className = 'table-paper-surface';
-    surface.append(modules ? moduleContent(panel.blocks,panel.flow) : contentFor(panel.spec));
+    surface.append(modules ? moduleContent(panel.blocks,panel.flow,layoutById) : contentFor(panel.spec));
     const headings=[...surface.querySelectorAll('h3')];
     const heading=headings[0];
     headings.forEach((title,index)=>{title.id=`growth-${articleId}-${panel.id}${index ? `-${index+1}` : ''}`;});
@@ -589,7 +631,7 @@ export function createWorldGrowth({
       marker.element.classList.add('module-fold-tab');
       marker.element.dataset.moduleFold=panel.id;
       marker.element.setAttribute('aria-label',`${foldLabels[locale] ?? foldLabels.ru}. ${panel.blocks.map(block=>block.title).join(' · ')}`);
-      marker.stamp.textContent='‹';
+      marker.stamp.textContent='';
       marker.element.hidden=true;
       element.append(marker.element);
       marker.element.addEventListener('nomad-paper-pull',()=>foldModules(panel.id));
@@ -630,14 +672,26 @@ export function createWorldGrowth({
       if(stowingModules) return;
       const rows=activeRows();
       const show=!hidden && hasNext();
-      // Keep a single active edge on the most recently placed, exposed sheet.
-      const owner=show && rows.slice().reverse().find(row=>!entries.get(row.id)?.dynamic && freeSides(row.id,rows).length);
-      rootRail?.showSides(owner?.id==='root' ? freeSides('root',rows) : []);
+      const nearby=readOccupied?.() || [];
+      const runs=show?outline(rows,nearby):[];
+      const owner=rows.slice().reverse().find(row=>runs.some(r=>r.row===row));
+      const run=runs.filter(r=>r.row===owner).sort((a,b)=>
+        ['right','down','left','top'].indexOf(a.side)-['right','down','left','top'].indexOf(b.side)
+        || (b.hi-b.lo)-(a.hi-a.lo))[0];
+      function handle(id,rail,element) {
+        const active=run && id===owner.id;
+        rail?.showSides(active?[run.side]:[]);
+        if(!active)return;
+        const tab=element.querySelector(':scope > [data-a08-edge]:not([hidden])');
+        tab.style.left=((run.a==='x'?(run.lo+run.hi)/2:run.fixed)-owner.rect.x)+'px';
+        tab.style.top=((run.a==='y'?(run.lo+run.hi)/2:run.fixed)-owner.rect.y)+'px';
+      }
+      handle('root',rootRail,rootElement);
       for(const entry of entries.values()) {
         const settled=!hidden && !entry.dynamic && entry.progress>=.999;
-        entry.rail.showSides(owner?.id===entry.panel.id && settled ? freeSides(entry.panel.id,rows) : []);
+        handle(entry.panel.id,entry.rail,entry.element);
         entry.fold.element.hidden=!settled;
-        if(settled) placeModuleFold(entry,rows);
+        if(settled) placeModuleFold(entry,rows,nearby);
       }
       return;
     } else if(model){
@@ -689,29 +743,24 @@ export function createWorldGrowth({
     }).sort((a,b)=>b.score-a.score).map(({side})=>side);
   }
 
-  function placeModuleFold(entry,rows) {
+  function placeModuleFold(entry,rows,nearby) {
     const rect=worldBounds(entry.panel);
-    const options=outerSide(rect).flatMap(side=>{
-      const {dx,dy}=model.edges[side];
-      const span=dx ? rect.height : rect.width;
-      const margin=Math.min(35,span*.12);
-      const corners=side==='left' ? [margin,span-margin] : [span-margin,margin];
-      return corners.map(corner=>({side,x:dx ? (dx>0 ? rect.width : 0) : corner,
-        y:dy ? (dy>0 ? rect.height : 0) : corner,dx,dy,tangent:Math.min(72,span*.3)}));
-    });
-    const slot=options.find(({x,y,dx,dy})=>(x>=rect.width/2 || y>=rect.height/2) && !rows.some(row=>{
-      if(row.id===entry.panel.id) return false;
-      const point={x:rect.x+x+14*dx,y:rect.y+y+14*dy};
-      const box=row.rect;
-      return point.x>box.x && point.x<box.x+box.width && point.y>box.y && point.y<box.y+box.height;
-    })) ?? options[0];
+    const parent=anchorFor(entry.parent)?.rect || root;
+    const px=parent.x+parent.width/2,py=parent.y+parent.height/2;
+    const corners=[[-1,1],[1,1],[1,-1],[-1,-1]].map(([dx,dy])=>{
+      const x=rect.x+(dx>0?rect.width:0),y=rect.y+(dy>0?rect.height:0);
+      const corner={x:x-21,y:y-21,width:42,height:42};
+      const blocked=Boolean(card && overlaps(corner,card)) || nearby.some(box=>!sameRect(box,rect) && overlaps(corner,box)) || rows.some(row=>row.id!==entry.panel.id && overlaps(row.rect,corner));
+      return {dx,dy,blocked,distance:Math.hypot(x-px,y-py)};
+    }).sort((a,b)=>Number(a.blocked)-Number(b.blocked)||b.distance-a.distance);
+    const {dx,dy}=corners[0];
     const {element}=entry.fold;
-    entry.element.dataset.moduleReturnSide=slot.side;
-    element.dataset.growthSide=slot.side;
-    element.dataset.corner=slot.x<rect.width/2 ? 'left' : 'right';
-    element.dataset.vertical=slot.y<rect.height/2 ? 'top' : 'bottom';
-    Object.assign(element.style,{left:slot.x<rect.width/2?'0':'100%',top:slot.y<rect.height/2?'0':'100%'});
-    element.style.setProperty('--fold-tangent',`${slot.tangent}px`);
+    const side=entry.side==='top'||entry.side==='down'?(dy>0?'down':'top'):(dx>0?'right':'left');
+    entry.element.dataset.moduleReturnSide=element.dataset.growthSide=side;
+    element.dataset.corner=dx<0?'left':'right';
+    entry.element.dataset.turn=(dx<0?'l':'r')+(dy<0?'t':'b');
+    element.dataset.vertical=dy<0?'top':'bottom';
+    Object.assign(element.style,{left:dx<0?'0':'100%',top:dy<0?'0':'100%'});
   }
 
   function placeMarker({element,stamp}, side, x, y, glyph, label) {
@@ -728,21 +777,25 @@ export function createWorldGrowth({
     const { x, y, width, height, elevation } = worldBounds(panel);
     Object.assign(element.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height:`${height}px` });
     element.style.setProperty('--paper-elevation', `${elevation}px`);
-    element.style.setProperty('--paper-progress', String(progress));
+    function publish() {
+      element.style.setProperty('--paper-progress', String(progress));
+      element.dataset.unfolding = String(moving || progress < 1);
+    }
     const moving = panel.stage === movingStage;
     const compact = entry.foldSide ? entry.foldSide==='top' || entry.foldSide==='down' : panel.direction==='down';
     if(model) element.dataset.a08Dock=entry.loose?.dock?.side??'';
     if(modules) element.toggleAttribute('data-module-folding',entry===closingEntry);
-    element.dataset.unfolding = String(moving || progress < .999);
+    if(!graphics || progress===0) publish();
     element.dataset.growthDirection = panel.direction;
     element.classList.toggle('table-paper--compact',compact);
     element.hidden = !rootReady;
     element.inert = closingModules || moving || progress < .999;
     entry.loose?.paint({x,y,width,height,elevation},rootReady && !closingModules && !moving && progress>=.999);
     const sheetBounds = { x, y, width, height };
-    return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact,
+    const feed=window.NomadLeafMotion.join(sheetBounds,anchorFor(entry.parent)?.rect ?? root,entry.side ?? panel.direction);
+    return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact, feed,
       growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
-      beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint() {}};
+      beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint:publish};
   }
 
   function refresh() {
@@ -782,9 +835,10 @@ export function createWorldGrowth({
     plan.panels.push(page);
     cursor=plan.stages=plan.panels.at(-1).stage;
     const entry=mount(page,placement);
-    entry.progress=1;
+    entry.progress=0;
     function finish() {
       frame=0;
+      entry.progress=1;
       entry.offset=undefined;
       openingEntry=undefined;
       if(!savedModule) reconnect();
@@ -792,7 +846,7 @@ export function createWorldGrowth({
       animating=false;
       refresh();
       if(persist) onCursor?.(cursorSource());
-      if(focus) onFocus?.(frameForStage(page.stage));
+      if(focus && (!animate || motion.matches)) onFocus?.(frameForStage(page.stage));
       if(keyboard) {
         if(hasNext()) entry.rail.focus(freeSides(page.id)[0]);
         else entry.fold.element.focus({preventScroll:true});
@@ -803,14 +857,14 @@ export function createWorldGrowth({
       openingEntry=entry;
       movingStage=page.stage;
       animating=true;
-      const {dx,dy}=model.edges[placement.side];
-      const distance=Math.min(92,Math.max(56,pullGesture?.worldTravel ?? 0));
+      const feed=window.NomadLeafMotion.join(worldBounds(page),parent.rect,placement.side);
+      const duration=window.NomadLeafMotion.duration(feed);
+      if(focus) onFocus?.(frameForStage(page.stage),duration*.83);
       const start=performance.now();
       function slide(now) {
-        const t=Math.min(1,(now-start)/290);
+        const t=Math.max(0,Math.min(1,(now-start)/duration));
         if(t===1 || motion.matches) {finish();return;}
-        const travel=-distance*(1-t)**3;
-        entry.offset={x:travel*dx,y:travel*dy};
+        entry.progress=t*t*(3-2*t);
         refresh();
         frame=requestAnimationFrame(slide);
       }
@@ -839,7 +893,7 @@ export function createWorldGrowth({
     closingModules=true;
     animating=true;
     const stowSheets=[rootElement,...[...entries.values()].map(entry=>entry.element)];
-    const stowDuration=animate && !motion.matches ? stowTime : 0;
+    const stowDuration=animate && !motion.matches && branch.every(row=>row.entry.progress===1) ? stowTime : 0;
     stowingModules=stowDuration>0;
     if(stowingModules) for(const sheet of stowSheets) sheet.dataset.moduleStowing='';
     onCancelOpen?.();
@@ -847,7 +901,15 @@ export function createWorldGrowth({
     for(const entry of entries.values()) entry.rail.cancelPull();
     pullOutline.hidden=true;
     for(const {entry} of branch) entry.loose.freeze();
-    const duration=Math.max(95,Math.min(205,1320/branch.length));
+    let elapsedEnd=0;
+    for(const row of branch) {
+      const {entry}=row;
+      const feed=window.NomadLeafMotion.join(worldBounds(entry.panel),anchorFor(entry.parent)?.rect??root,entry.side);
+      row.from=entry.progress;
+      row.start=elapsedEnd;
+      elapsedEnd+=row.from*Math.min(1450/branch.length,.84*window.NomadLeafMotion.duration(feed));
+      row.end=elapsedEnd;
+    }
     function remove(entry) {
       entry.rail.dispose();
       entry.loose.dispose();
@@ -889,7 +951,7 @@ export function createWorldGrowth({
         for(const sheet of stowSheets) delete sheet.dataset.moduleStowing;
         positionMarker();
       }
-      while(index<branch.length && elapsed >= (index+1)*duration) remove(branch[index++].entry);
+      while(index<branch.length && elapsed >= branch[index].end) remove(branch[index++].entry);
       if(index===branch.length) {finish();return;}
       const entry=branch[index].entry;
       if(closingEntry!==entry) {
@@ -897,11 +959,9 @@ export function createWorldGrowth({
         movingStage=entry.panel.stage;
         entry.foldSide=outerSide(worldBounds(entry.panel))[0];
       }
-      const t=(elapsed-index*duration)/duration;
-      const folded=t*t;
-      entry.progress=1-folded;
-      entry.offset={x:entry.foldSide==='left' ? entry.panel.width*folded : 0,
-        y:entry.foldSide==='top' ? entry.panel.height*folded : 0};
+      const row=branch[index];
+      const t=Math.max(0,(elapsed-row.start)/(row.end-row.start));
+      entry.progress=row.from*(1-t*t*(3-2*t));
       refresh();
       frame=requestAnimationFrame(step);
     }
@@ -1084,7 +1144,7 @@ export function createWorldGrowth({
       if(modules) {
         if(!(position?.layout===moduleLayout || moduleLayout==='fibonacci-2' && position?.layout==='fibonacci-1') || position.locale!==locale || !Array.isArray(position.pages)) return false;
         const shifted=new Set(['root']);
-        const drift=new Map();
+        const drift=new Map(),verticalDrift=new Map();
         // Older saves store the join, but only the root height. Recover the
         // horizontal displacement from the child edge and carry its branch.
         for(let i=0;i<position.pages.length;i++) {
@@ -1110,17 +1170,49 @@ export function createWorldGrowth({
           if(info?.closed===true) continue;
           const page=modulePage(sections,locale,info,cursor+1,available(),stockUnit);
           if(!page) return false;
+          // Saved ranges are editorial boundaries. Keep the old width and
+          // never shrink an existing leaf, even when a new caption is taller.
+          const savedHeight=page.height;
+          const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
+          try {
+            const ink=probe.measureModule(page.blocks,page.width,page.flow);
+            if(ink>page.height)page.height=ink+8;
+          } finally { probe.remove(); }
           const row=position.sheets?.[page.id];
           if(!row || ![row.x,row.y,row.elevation].every(Number.isFinite) || !model.sides.includes(row.side)
               || Math.max(Math.abs(row.x-root.x),Math.abs(row.y-root.y))>20000 || row.elevation<0 || row.elevation>300) return false;
           const placement={parent:anchorFor(row.parent)?.id ?? (Object.hasOwn(position.sheets,row.parent) ? row.parent : 'root'),
             branchParent:row.branchParent ?? row.parent ?? 'root',side:row.side,docked:Boolean(row.docked),
             rect:{...natural(page),x:row.x,y:row.y,elevation:row.elevation,beneath:row.beneath}};
-          const dx=drift.get(page.id) || 0;
-          const moves=dx || align && shifted.has(page.id);
+          let dx=drift.get(page.id) || 0;
+          let dy=row.docked ? (verticalDrift.get(row.parent) || 0)+(row.side==='top'?savedHeight-page.height:0) : 0;
+          // Retain a bottom-aligned join on the side of a shortened overview.
+          if(row.docked && row.parent==='root' && ['left','right'].includes(row.side) &&
+              Number.isFinite(position.rootHeight) && position.rootHeight>root.height) {
+            const bottom=root.y-(offset?.y||0)+position.rootHeight;
+            if(Math.abs(row.y+page.height-bottom)<5 || row.y>=root.y+root.height)
+              dy=root.y+root.height-page.height-row.y-(offset?.y||0);
+          }
+          if(dy || dx || page.height!==savedHeight) {
+            // A shorter parent can drag a side leaf over its source card.
+            // Slide only along the seam. Leave a free sheet at its saved
+            // position if no clear landing remains alongside the new root.
+            const box={...placement.rect,x:row.x+dx+(offset?.x||0),y:row.y+dy+(offset?.y||0)};
+            const obstacles=[card,...(readOccupied?.() || []),...activeRows().map(row=>row.rect)].filter(Boolean);
+            const clear=y=>!obstacles.some(r=>overlaps({...box,y},r));
+            if(!clear(box.y)){
+              const y=obstacles.flatMap(r=>[r.y+r.height+moduleSeam,r.y-box.height-moduleSeam])
+                .filter(y=>y<root.y+root.height && y+box.height>root.y && clear(y))
+                .sort((a,b)=>Math.abs(a-box.y)-Math.abs(b-box.y))[0];
+              if(y!=null)dy+=y-box.y;
+              else {dx=dy=0;placement.docked=false;}
+            }
+          }
+          verticalDrift.set(page.id,dy);
+          const moves=dx || dy || align && shifted.has(page.id);
           if(moves) {
             placement.rect.x+=dx+(offset?.x || 0);
-            placement.rect.y+=offset?.y || 0;
+            placement.rect.y+=dy+(offset?.y || 0);
             Object.assign(placement.rect,a08.rest(model.body(placement.rect),'growth/'+articleId+'/'+page.id,true));
           }
           const parent=anchorFor(placement.branchParent);
@@ -1187,6 +1279,7 @@ export function createWorldGrowth({
       if(modules){
         result.locale=locale;
         result.rootHeight=root.height;
+        result.rootWidth=root.width;
         result.pages=plan.panels.filter(panel=>panel.stage<=cursor)
           .map(({ranges,flow,format,extraHeight})=>({ranges,flow,format,...(extraHeight&&{extraHeight})}));
       }

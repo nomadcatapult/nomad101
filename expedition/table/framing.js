@@ -91,9 +91,12 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
       const scene = near ? {x:Math.min(-215,card.x-135),y:label.y-35,
         width:Math.max(215,card.x+135)-Math.min(-215,card.x-135),height:1140} : {x:-410,y:label.y-45,width:820,height:bottom-label.y+45};
       camera.fly(camera.fit(scene,{...f,height:f.height-44},1,{side:0,manualPitch:0,roll:0}),0);
+      const touch = matchMedia('(pointer: coarse)').matches;
       hint.textContent = near ? ({
-        ru:'Коснись карточки со щуркой', en:'Tap the bird card',
-        id:'Ketuk kartu burung', es:'Toca la ficha del ave'
+        ru:touch ? 'Коснись карточки, чтобы начать' : 'Нажми на карточку, чтобы начать',
+        en:touch ? 'Tap the card to start' : 'Click the card to start',
+        id:touch ? 'Ketuk kartu untuk mulai' : 'Klik kartu untuk mulai',
+        es:touch ? 'Toca la ficha para empezar' : 'Haz clic en la ficha para empezar'
       })[language()] : word(0);
       const plate = camera.toScreen({x:label.x+label.width/2,y:label.y+label.height});
       hint.style.left = plate.x+'px';

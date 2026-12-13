@@ -101,7 +101,11 @@
   color: var(--paper-ink);
   font: 700 46px/1.03 Georgia, serif;
   letter-spacing: -.045em;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+  text-wrap: balance;
+  overflow-x: auto;
 }
 
 .table-paper h2:focus { outline: 0; }
@@ -820,3 +824,14 @@
   .table-paper--gesture .touch-help { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .table-paper--gesture .table-paper-toolbar button { min-height: 70px; }
 }
+
+/* Follow the material without scaling or rasterising the editable print. */
+.table-paper--foldout .foldout-lower[data-feeding],
+.table-paper-surface[data-feeding] {
+  -webkit-mask-image: var(--leaf-fade);
+  mask-image: var(--leaf-fade);
+}
+
+.table-paper :is(.table-paper-surface,.foldout-lower)[data-feeding] { transform: none; }
+.has-table-webgl .table-paper--foldout.has-webgl-paper .table-paper-surface { --paper-ink-opacity: 1; border-color: transparent; }
+.table-paper--foldout .foldout-lower[data-feeding] .foldout-lower-ink { opacity: 1; }

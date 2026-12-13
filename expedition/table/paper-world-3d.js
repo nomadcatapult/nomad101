@@ -1,6 +1,5 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
 import { loadStudioStock } from '../card-3d/card-face.js?v=card-press1';
-import { createFoldLeaf } from './webgl-fold-mesh.js?v=fold1';
 
 const stockDepth = 1.7;
 const controlDepth = 1.9;
@@ -61,46 +60,31 @@ export async function createWorldPaper(THREE, renderer) {
   }
 
   function makePaper(snapshot, width, height) {
-    const {id, mode, compact, foldout, hinged, growthDirection} = snapshot;
+    const {id, mode, compact, foldout} = snapshot;
     const root = new THREE.Group();
     const spread = new THREE.Group();
     const pads = new THREE.Group();
     const hinge = foldout && new THREE.Group();
     const key = `${id}/${mode}`;
-    const sheet = makeLeaf(hinged ? width/2 : width, height, key);
+    const sheet = makeLeaf(width, height, key);
     group.add(root);
     root.add(spread);
     spread.add(sheet, pads);
     let lower;
     let edgeFold;
-    let curved;
-    let continuous;
     if (hinge) {
       lower = makeLeaf(width, height, `${key}/lower`, true);
       hinge.position.y = -height;
       hinge.add(lower);
       spread.add(hinge);
-    } else if (growthDirection) {
-      const pivot = {right:'left',left:'right',down:'top'}[growthDirection];
-      curved = createFoldLeaf(THREE,{width,height,pivot,texture:grain,segments:10,backColor:0xe6d3aa});
-      curved.group.position.x = growthDirection === 'left' ? width : 0;
-      spread.add(curved.group);
-    } else if (hinged) {
-      sheet.receiveShadow = false;
-      continuous = makeLeaf(width, height, key);
-      continuous.visible = false;
-      spread.add(continuous);
-      curved = createFoldLeaf(THREE, {width:width/2,height,texture:grain,planeOffset:-.8,segments:12,backColor:0xe6d3aa});
-      curved.group.position.set(width/2,0,.8);
-      spread.add(curved.group);
-    } else {
+    } else if (!snapshot.feed) {
       edgeFold = makeMesh(makeBoard(THREE, {
         width: compact ? width : leadingWidth, height: compact ? leadingWidth : height,
         radius: 3.2, seed: 'paper-fold', irregularity: .65,
       }), [foldFace, edge]);
       root.add(edgeFold);
     }
-    return {root, spread, pads, hinge, sheet, lower, edgeFold, curved, continuous, width, height};
+    return {root, spread, pads, hinge, sheet, lowerLeaf:lower && {sheet:lower}, edgeFold, width, height};
   }
 
   function updatePads(entry, controls, progress) {
@@ -125,29 +109,93 @@ export async function createWorldPaper(THREE, renderer) {
     }
   }
 
+  const cornerFace=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.94});
+  const turnShadow=new THREE.MeshBasicMaterial({
+    vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  });
+  // Reflect the cut-off corner around its crease. Work on the original edge
+  // vertices so the paper actually ends at the diagonal in the 3D pass.
+  function foldCorner(entry, snapshot) {
+    const {sheet,spread,width,height}=entry;
+    const button=snapshot.ink?.parentElement?.querySelector('.module-fold-tab');
+    if(!button || !button.dataset.corner)return;
+    const sx=button.dataset.corner==='left'?1:-1;
+    const sy=button.dataset.vertical==='top'?-1:1;
+    const key=sx+'/'+sy;
+    if(entry.corner===key)return;
+    entry.corner=key;
+    const size=30;
+    const positions=sheet.geometry.attributes.position;
+    entry.original ??= positions.array.slice();
+    positions.array.set(entry.original);
+    for(let i=0;i<positions.count;i++) {
+      const u=width/2+sx*positions.getX(i),v=height/2+sy*positions.getY(i);
+      if(u+v>=size)continue;
+      const t=Math.max(0,Math.min(1,.5+(u-v)/12));
+      positions.setXY(i,sx*(t*size-width/2),sy*((1-t)*size-height/2));
+    }
+    positions.needsUpdate=true;
+    sheet.geometry.computeVertexNormals();
+    clearMesh(entry.turn);
+    clearMesh(entry.shadow);
+    const points=[],colors=[];
+    function point(t,end) {
+      // Round the exposed tip and curl both loose edges above the sheet.
+      const radius=5,run=t*(size-radius+radius*Math.SQRT1_2);
+      const round=run<size-radius?0:radius-Math.sqrt(Math.max(0,radius**2-(run-size+radius)**2));
+      const u=end?size-round:run,v=end?run:size-round;
+      const z=.22+5*t+2.1*Math.sin(t*Math.PI);
+      points.push((sx>0?0:width)+sx*u,(sy<0?0:-height)+sy*v,z);
+      const shade=.49+.42*Math.sin(t*Math.PI*.9);
+      colors.push(shade,shade*.86,shade*.58);
+    }
+    for(let i=0;i<16;i++){
+      const a=i/16,b=(i+1)/16;
+      point(a,0);point(a,1);point(b,0);
+      if(i<15){point(b,0);point(a,1);point(b,1);}
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+    g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    g.computeVertexNormals();
+    entry.turn=makeMesh(g,cornerFace);
+    // A soft contact shadow also works with renderer shadows disabled.
+    const vertices=[],tints=[];
+    function shade(u,v,opacity){
+      vertices.push((sx>0?0:width)+sx*u,(sy<0?0:-height)+sy*v,.12);
+      tints.push(.12,.07,.025,opacity);
+    }
+    for(const swap of [false,true]){
+      const point=(u,v,a)=>swap?shade(v,u,a):shade(u,v,a);
+      point(0,size,0);point(size,size,.29);point(size+6,size+6,0);
+      point(0,size,0);point(size+6,size+6,0);point(0,size+2,0);
+    }
+    const shadow=new THREE.BufferGeometry();
+    shadow.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    shadow.setAttribute('color',new THREE.Float32BufferAttribute(tints,4));
+    entry.shadow=new THREE.Mesh(shadow,turnShadow);
+    spread.add(entry.turn,entry.shadow);
+    button.dataset.meshFold='';
+  }
+
   function updatePaper(entry, snapshot) {
-    const {sheetBounds:{x, y, width, height}, compact, controls, elevation, progress, foldout, growthDirection} = snapshot;
-    const {root, spread, hinge, edgeFold, curved, continuous, sheet} = entry;
+    if(snapshot.progress===1) window.NomadLeafMotion.reset(entry);
+    if(snapshot.mode==='article-growth' && !entry.stroke) foldCorner(entry,snapshot);
+    const {sheetBounds:{x, y, width, height}, compact, controls, elevation, progress, foldout} = snapshot;
+    const {root, spread, hinge, edgeFold} = entry;
     root.position.set(x, -y, elevation ?? paperContactHeight);
     root.visible = progress > .001;
     if (foldout) {
-      spread.scale.x = foldout.upper;
       hinge.visible = foldout.lower > .001;
-      hinge.rotation.x = -(1 - foldout.lower) * Math.PI / 2;
+      window.NomadLeafMotion.apply(THREE,entry,{
+        progress:foldout.upper,feed:foldout.upperFeed,ink:snapshot.ink});
+      window.NomadLeafMotion.apply(THREE,entry.lowerLeaf,{
+        progress:foldout.lower,feed:foldout.lowerFeed,ink:foldout.lowerInk});
       return;
     }
-    if (curved) {
-      if (growthDirection) {
-        sheet.visible = progress >= .999;
-        curved.group.visible = !sheet.visible;
-        if (curved.group.visible) curved.set({angle:(growthDirection === 'left' ? 1 : -1)*Math.PI/2*(1-progress),bend:.085});
-        return;
-      }
-      const settled = progress >= .999;
-      continuous.visible = settled;
-      sheet.visible = curved.group.visible = !settled;
-      if (!settled) curved.set({angle:-Math.PI*(1-progress),bend:.12});
-      updatePads(entry,controls ?? [],progress);
+    if (snapshot.feed) {
+      window.NomadLeafMotion.apply(THREE,entry,snapshot);
+      updatePads(entry,controls ?? [],Math.max(0,(progress-.88)/.12));
       return;
     }
     spread.scale.set(compact ? 1 : progress, compact ? progress : 1, 1);
@@ -166,7 +214,8 @@ export async function createWorldPaper(THREE, renderer) {
   }
 
   function removePaper(key, entry) {
-    entry.curved?.dispose();
+    window.NomadLeafMotion.reset(entry);
+    if(entry.lowerLeaf) window.NomadLeafMotion.reset(entry.lowerLeaf);
     entry.root.traverse(object => object.geometry?.dispose());
     entry.root.removeFromParent();
     papers.delete(key);
@@ -203,7 +252,7 @@ export async function createWorldPaper(THREE, renderer) {
   function dispose() {
     group.removeFromParent();
     for (const [key, entry] of papers) removePaper(key, entry);
-    for (const material of [face, edge, padFace, padEdge, foldFace]) material.dispose();
+    for (const material of [face, edge, padFace, padEdge, foldFace, cornerFace, turnShadow]) material.dispose();
     grain?.dispose();
     relief?.dispose();
     stampGrain?.dispose();

@@ -7,25 +7,29 @@
     title, start, summary, topics:topics.map(([label,body]) => ({label,body}))
   });
   const ru = lesson('Энциклопедия Nomad101','Первый шаг',
-    'Потяни за край листа. Найди в поиске «щурка» и сравни птицу с обложкой. Чтобы вернуться сюда, найди Nomad101.',
-    ['Осмотрись','Потяни свободное место на столе. Разведи два пальца или прокрути колесо, чтобы рассмотреть клюв птицы. Правой кнопкой мыши можно менять ракурс.'],
-    ['Открой статью','Коснись карточки и выбери хлястик с книгой. Потяни край листа, чтобы прочесть следующую тему. Сверни лист и перетащи карточку.'],
-    ['Собери коллекцию','Открой книгу на нижней панели. Подержи карточку, перенеси её в свой карман и отпусти. Вытяни карточку обратно на стол.']);
+    'Добро пожаловать в визуальную энциклопедию! У каждой карточки на столе есть статья. Потяни за хлястик, чтобы открыть следующий лист.',
+    ['Осмотрись','Потяни стол за свободное место, чтобы увидеть другие карточки.'],
+    ['Приблизь лист','Разведи два пальца на столе или прокрути колесо мыши вперёд.'],
+    ['Открой книгу','Нажми на значок книги внизу. В книге у каждой карточки есть свой карман.'],
+    ['Найди карточку','Нажми на лупу внизу и введи «соль». В списке появятся подходящие карточки.']);
   const en = lesson('Nomad101 Encyclopedia','First steps',
-    'Pull the sheet edge. Search for “bee-eater” and compare the bird with the cover. Search for Nomad101 to return.',
-    ['Look around','Drag an empty part of the table. Spread two fingers or use the wheel to inspect the beak. Drag with the right mouse button to tilt the view.'],
-    ['Read a card','Tap a card and choose the book tab. Pull the sheet edge to read another topic. Fold the sheet and drag the card.'],
-    ['Build a collection','Open the book on the bottom bar. Hold a card, drag it into its pocket and release it. Pull the card back onto the table.']);
+    'Welcome to the visual encyclopedia! Each card on the table has an article. Pull the tab to open the next sheet.',
+    ['Look around','Drag an empty part of the table to see more cards.'],
+    ['Zoom in','Spread two fingers on the table or scroll the mouse wheel up.'],
+    ['Open the book','Select the book icon at the bottom. Each card has its own pocket in the book.'],
+    ['Find a card','Select the magnifying glass at the bottom and type “salt” to see matching cards.']);
   const id = lesson('Ensiklopedia Nomad101','Langkah awal',
-    'Tarik tepi lembar. Cari “kirik-kirik” dan bandingkan burung itu dengan sampul. Cari Nomad101 untuk kembali ke sini.',
-    ['Lihat sekeliling','Geser bagian meja yang kosong. Rentangkan dua jari atau putar roda tetikus untuk melihat paruhnya. Seret dengan tombol kanan untuk mengubah sudut pandang.'],
-    ['Buka artikel','Ketuk kartu dan pilih tab bergambar buku. Tarik tepi lembar untuk membaca topik lain. Lipat lembar lalu geser kartu.'],
-    ['Kumpulkan kartu','Buka buku di bilah bawah. Tahan kartu, seret ke kantongnya lalu lepaskan. Tarik kartu kembali ke meja.']);
+    'Selamat datang di ensiklopedia visual! Setiap kartu di meja memiliki artikel. Tarik tab untuk membuka lembar berikutnya.',
+    ['Lihat sekeliling','Geser bagian meja yang kosong untuk melihat kartu lain.'],
+    ['Perbesar lembar','Rentangkan dua jari di atas meja atau putar roda tetikus ke atas.'],
+    ['Buka buku','Pilih ikon buku di bagian bawah. Setiap kartu memiliki kantong sendiri di dalam buku.'],
+    ['Cari kartu','Pilih kaca pembesar di bagian bawah dan ketik “garam” untuk melihat kartu yang cocok.']);
   const es = lesson('Enciclopedia Nomad101','Primeros pasos',
-    'Tira del borde de la hoja. Busca «abejaruco» y compara el ave con la portada. Busca Nomad101 para volver aquí.',
-    ['Explora la mesa','Arrastra una zona libre. Separa dos dedos o gira la rueda para observar el pico. Arrastra con el botón derecho para inclinar la vista.'],
-    ['Abre un artículo','Toca una ficha y elige la pestaña del libro. Tira del borde de la hoja para leer otro tema. Pliega la hoja y mueve la ficha.'],
-    ['Forma tu colección','Abre el libro de la barra inferior. Mantén pulsada una ficha, llévala a su bolsillo y suéltala. Sácala de nuevo a la mesa.']);
+    '¡Te damos la bienvenida a la enciclopedia visual! Cada ficha de la mesa tiene un artículo. Tira de la pestaña para abrir la siguiente hoja.',
+    ['Explora la mesa','Arrastra una zona libre de la mesa para ver más fichas.'],
+    ['Amplía la hoja','Separa dos dedos sobre la mesa o gira la rueda del ratón hacia arriba.'],
+    ['Abre el libro','Pulsa el icono del libro en la barra inferior. Cada ficha tiene su propio bolsillo en el libro.'],
+    ['Busca una ficha','Pulsa la lupa de la barra inferior y escribe «sal» para ver las fichas que coinciden.']);
   // Append only on the table, preserving the order of every existing home slot.
   catalog.articles.push({
     ...ru, id:'nomad101', type:'technology', english:en.title, indonesian:id.title, spanish:es.title,

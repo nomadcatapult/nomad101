@@ -201,3 +201,56 @@ export function nearestModuleJoin(rect, anchors, format, available, unit = modul
   }
   return best;
 }
+
+// A seam is not an opening. Flood only the outside of the joint outline,
+// then subtract obstructions from a strip as deep as the leather hit target.
+export function outsideRuns(rows, obstacles=[]) {
+  const half=moduleSeam/2;
+  const axis=(key,size)=>[...new Set(rows.flatMap(({rect:r})=>[r[key]-half,r[key]+r[size]+half]))].sort((a,b)=>a-b);
+  const xs=axis('x','width'),ys=axis('y','height');
+  for(const a of [xs,ys]) {a.unshift(a[0]-1);a.push(a.at(-1)+1);}
+  const index=(x,y)=>y*xs.length+x;
+  const outside=new Set(),seen=new Set(),todo=[[0,0]];
+  while(todo.length){
+    const [i,j]=todo.pop(),k=index(i,j);
+    if(i<0||j<0||i>=xs.length-1||j>=ys.length-1||seen.has(k))continue;
+    seen.add(k);
+    const x=(xs[i]+xs[i+1])/2,y=(ys[j]+ys[j+1])/2;
+    if(rows.some(({rect:r})=>x>r.x-half && x<r.x+r.width+half && y>r.y-half && y<r.y+r.height+half))continue;
+    outside.add(k);
+    todo.push([i-1,j],[i+1,j],[i,j-1],[i,j+1]);
+  }
+  const runs=[];
+  for(const row of rows)for(const side of sides){
+    const r=row.rect,v=side==='left'||side==='right',a=v?'y':'x',n=v?'x':'y';
+    const span=v?'height':'width',depth=v?'width':'height',sign=side==='left'||side==='top'?-1:1;
+    const fixed=r[n]+(sign>0?r[depth]:0),cuts=v?ys:xs;
+    const strip=(v?xs:ys).indexOf(fixed+sign*half)-(sign<0?1:0);
+    let parts=[];
+    for(let i=0;i<cuts.length-1;i++){
+      if(!outside.has(v?index(strip,i):index(i,strip)))continue;
+      const lo=Math.max(r[a],cuts[i]),hi=Math.min(r[a]+r[span],cuts[i+1]);
+      if(hi<=lo)continue;
+      if(parts.at(-1)?.[1]===lo)parts.at(-1)[1]=hi;
+      else parts.push([lo,hi]);
+    }
+    for(const box of [...rows.filter(other=>other!==row).map(other=>other.rect),...obstacles]){
+      const near=sign>0?box[n]-fixed:fixed-box[n]-box[depth];
+      if(near>=49||near+box[depth]<=0)continue;
+      parts=parts.flatMap(([l,h])=>[[l,Math.min(h,box[a]-2)],[Math.max(l,box[a]+box[span]+2),h]].filter(([x,y])=>y-x>=48));
+    }
+    for(const [lo,hi] of parts)if(hi-lo>=48)runs.push({row,side,lo,hi,a,n,fixed,sign,span});
+  }
+  return runs;
+}
+
+export function projectRun(runs,p,previous,scale) {
+  let best;
+  for(const run of runs){
+    const at=Math.min(run.hi-24,Math.max(run.lo+24,p[run.a]));
+    const distance=Math.hypot(p[run.a]-at,p[run.n]-run.fixed);
+    const score=distance*scale-(run===previous?9:0);
+    if(!best||score<best.score)best={run,at,score};
+  }
+  return best;
+}

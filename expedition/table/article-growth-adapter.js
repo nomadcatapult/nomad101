@@ -97,6 +97,8 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
   }
   const extra = languageData?.extras?.[article.id]?.[locale];
   if (article.id === 'nomad101') {
+    overview.title = 'Nomad101';
+    overview.artwork = false;
     copy.topics.forEach(({label,body},i) => add('intro-'+i,'explanation',label,[body]));
   } else if (maize) {
     maize.levels.forEach((level, index) => add(maizeSectionIds[index], 'study-level', level.title, level.paragraphs, index + 1));
