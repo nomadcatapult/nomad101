@@ -162,6 +162,8 @@ export function createVegetation3D(THREE, {motion = globalThis.matchMedia?.('(pr
     changed ||= model.position.x !== root.x || model.position.y !== -root.y || model.position.z !== z ||
       model.scale.z !== height || model.rotation.z !== root.turn;
     model.position.set(root.x, -root.y, z);
+    // A soft blade unfolds from its root. The palm trunk stays rigid.
+    model.rotation.x = piece.type==='grass' && !motion?.matches ? .24*level*(1-level)*4 : 0;
     model.scale.set(width, width, height);
     model.rotation.z = root.turn;
     return changed;

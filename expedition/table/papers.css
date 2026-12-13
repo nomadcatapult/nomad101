@@ -338,6 +338,14 @@
   border-color: transparent;
 }
 
+.table-paper[data-dom-pads] .table-paper-toolbar { padding-inline-end: 25px; }
+.has-table-webgl .table-paper.has-webgl-paper[data-dom-pads]
+  .table-paper-toolbar :is(button, a)[data-paper-control] {
+  padding-inline: 7px;
+  background: linear-gradient(#efd3a3, #e5bb81);
+  box-shadow: inset 0 1px #fff3, 0 1px #ae8655, 1px 2px 3px #57482d38;
+}
+
 .table-paper--compact .table-paper-toolbar { padding-inline: 10px; }
 .table-paper--compact .table-paper-content { padding: 20px 20px 26px; }
 .table-paper--compact h2 { font-size: 36px; }

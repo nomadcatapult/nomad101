@@ -81,12 +81,14 @@ export function createNaclWorld(THREE) {
     if (!group.visible || reachedTop) return false;
     liftStart ??= now;
     const t = reducedMotion ? 1 : Math.min(1, (now - liftStart) / 500);
-    const rise = 1 - (1 - t) ** 3;
+    // Seat each layer before the one above. Keep the lattice rigid at rest.
+    const rise = t*t*(3-2*t);
     for (const {mesh, sublattice, radius} of ions) {
       mesh.visible = rise > .001;
       for (const [i, site] of sublattice.entries()) {
-        position.position.set((site.x - 1.5) * spacing, (1.5 - site.row) * spacing, (.072 + site.layer * spacing) * rise);
-        position.scale.setScalar(Math.max(.001, radius * rise));
+        const growth = Math.min(1,Math.max(0,(rise-.1*site.layer)/.7));
+        position.position.set((site.x - 1.5) * spacing, (1.5 - site.row) * spacing, (.072 + site.layer * spacing) * growth);
+        position.scale.setScalar(Math.max(.001, radius * growth));
         position.updateMatrix();
         mesh.setMatrixAt(i, position.matrix);
       }

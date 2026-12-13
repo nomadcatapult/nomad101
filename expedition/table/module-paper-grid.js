@@ -1,8 +1,12 @@
 export const moduleUnit = 34;
 export const moduleSeam = 4;
 
-function makeStock(unit) { return Object.freeze([[3, 5], [5, 8], [8, 13], [13, 21], [21, 34]]
-  .flatMap(([short, long]) => [[short, long], [long, short]])
+function makeStock(unit) { return Object.freeze([
+  // Retain the historical stock for decoding existing sheets and joins.
+  [3, 5], [5, 8], [8, 13], [13, 21], [21, 34],
+  [4, 5], [8, 8], [8, 10], [10, 12], [10, 16], [12, 13],
+]
+  .flatMap(([short, long]) => short===long ? [[short,long]] : [[short, long], [long, short]])
   .map(([columns, rows]) => Object.freeze({
     id: `${columns}x${rows}`, columns, rows,
     width: columns * unit - moduleSeam,
@@ -132,7 +136,7 @@ export function candidates(anchor, side, rows = [], stock, unit = moduleUnit) {
       const reserves = [];
       // An existing interactive spread can have a non-modular outer edge.
       // Align at a corner instead of reserving a fractional module.
-      const customEdge = Math.abs((edgeSize+moduleSeam)/unit-Math.round((edgeSize+moduleSeam)/unit))>epsilon/unit;
+      const customEdge = format.soft || Math.abs((edgeSize+moduleSeam)/unit-Math.round((edgeSize+moduleSeam)/unit))>epsilon/unit;
       if (customEdge && !same(start,edge.start) && !same(end,edge.end)) continue;
       if (!customEdge && start < run.start - epsilon) {
         const reserve = reserveInterval(rect, side, start, run.start - moduleSeam, existing, unit);

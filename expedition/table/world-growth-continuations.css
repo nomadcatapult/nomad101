@@ -296,3 +296,61 @@
 @media (prefers-reduced-motion: reduce) {
   .module-fold-tab[data-growth-side] .world-growth-stamp { animation: none; }
 }
+
+/* Keep both the visible leather and its target outside the printed rectangle. */
+#paper-layer .table-paper[data-module-grid] > .a08-leather[data-a08-edge] {
+  width: 48px;
+  height: 48px;
+  border-radius: 5px;
+  transform: translate(-50%,-50%) rotate(var(--leather-angle)) translateX(24px);
+}
+#paper-layer .table-paper[data-module-grid] > .a08-leather[data-a08-edge] > span {
+  inset: 50% auto auto 0;
+  width: 42px;
+  height: 32px;
+  clip-path: none;
+  transform: translate(var(--leather-peek),-50%);
+}
+.table-paper[data-module-grid] > .a08-leather[data-a08-edge] > span::after {
+  right: 15px;
+  width: 7px;
+  height: 7px;
+}
+.article-perimeter-grip { box-sizing: border-box; width: 42px; height: 32px; }
+.table-paper .module-fold-tab[data-growth-side] {
+  width: 48px;
+  height: 48px;
+  transform: translate3d(-50%,-50%,1px);
+}
+.table-paper .module-fold-tab[data-corner] .world-growth-stamp {
+  inset: 50% auto auto 50%;
+  width: 25px;
+  height: 25px;
+  border: none;
+  clip-path: polygon(0 0,100% 0,0 100%);
+  background: linear-gradient(135deg,#c9a975,#f6e6bd 42%,#a98853 50%);
+  transform: scale(var(--corner-x,1),var(--corner-y,1));
+  transform-origin: top left;
+  animation: none;
+}
+.module-fold-tab[data-corner="right"] { --corner-x: -1; }
+.module-fold-tab[data-vertical="bottom"] { --corner-y: -1; }
+.module-fold-tab[data-corner] .world-growth-stamp::after { display: none; }
+.table-paper .module-fold-tab[data-corner]:is(:hover,:focus-visible) .world-growth-stamp {
+  background: #927344;
+}
+
+/* Leave clear space for all four physical grips on the starter sheet. */
+#table-paper-heading-nomad101 {
+  font-size: 25px;
+  overflow-wrap: normal;
+}
+.table-paper[data-paper-card="nomad101"] .growth-root-intro.has-artwork {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-inline: 14px;
+}
+.table-paper[data-paper-card="nomad101"] .growth-root-art {
+  width: 84px;
+}

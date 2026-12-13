@@ -582,7 +582,9 @@ export async function createFoldMap(THREE, {
 
   function setCornerGrip({ progress = 0, highlighted = false } = {}) {
     if (dead || moving || depth !== 0) return;
-    const pull = !motion.matches && Number.isFinite(progress) ? clamp(progress) : 0;
+    // The crease resists the first part of the pull, retaining the resting curl.
+    const strain = !motion.matches && Number.isFinite(progress) ? clamp(progress) : 0;
+    const pull = strain*(.61+.39*strain);
     const light = Boolean(highlighted);
     if (cornerProgress === pull && cornerHighlighted === light) return;
     cornerProgress = pull;

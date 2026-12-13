@@ -167,6 +167,12 @@
 
   function create({ x, y, bottom, angle = 0, halfX = box.halfX, halfY = box.halfY, depth:bodyDepth = depth, vx, vy, getSolids, friction = {}, moveCard = () => {}, emit = () => {} }) {
     const body = { x, y, bottom, angle, halfX, halfY, depth:bodyDepth, vx, vy, vz: 0, phase: 'air', surface: '', settled: false };
+    // Surface drag relative to the user setting. The timber stop is rigid,
+    // a bound cover absorbs the impact, a folded map catches a sliding edge.
+    const response = {
+      wood:{drag:.91,bounce:.23,along:.82}, leather:{drag:1.42,bounce:.055,along:.54},
+      sheet:{drag:1.09,bounce:.06,along:.65}, map:{drag:1.24,bounce:.075,along:.61}
+    };
     const dampingRate = { ...tuning, table: friction.table ?? tuning.table, paper: friction.paper ?? tuning.paper };
     let accumulator = 0, age = 0, traveled = 0;
     const nudges = new Map();
@@ -188,6 +194,7 @@
     function touch(solid, announce = true) {
       body.phase = 'slide';
       body.surface = solid.kind;
+      body.material = solid.material;
       body.bottom = solid.top;
       body.vz = 0;
       if (announce) event('touch', { target: solid.id, surface: solid.kind });
@@ -204,8 +211,8 @@
       const { solid, normal } = hit;
       const closing = body.vx * normal.x + body.vy * normal.y;
       const approaching = { x: body.vx, y: body.vy };
-      const bounce = solid.kind === 'block' ? .28 : .10;
-      const along = solid.kind === 'block' ? .84 : .70;
+      const bounce = response[solid.material]?.bounce ?? (solid.kind === 'block' ? .28 : .10);
+      const along = response[solid.material]?.along ?? (solid.kind === 'block' ? .84 : .70);
       body.vx = (body.vx - closing * normal.x) * along - bounce * closing * normal.x;
       body.vy = (body.vy - closing * normal.y) * along - bounce * closing * normal.y;
       body.x += normal.x * clearance;
@@ -243,7 +250,7 @@
           body.phase = 'air';
           body.surface = '';
           event('leave');
-        } else if (surface.kind !== body.surface) touch(surface);
+        } else if (surface.kind !== body.surface || surface.material !== body.material) touch(surface);
       }
       let left = dt;
       for (let pass = 0; pass < 4 && left > 1e-6; pass++) {
@@ -269,7 +276,7 @@
       } else side(first);
         left *= 1 - t;
       }
-      const damping = Math.exp(-dampingRate[body.surface || 'air'] * dt);
+      const damping = Math.exp(-dampingRate[body.surface || 'air'] * dt * (body.surface && response[body.material]?.drag || 1));
       body.vx *= damping;
       body.vy *= damping;
       if (traveled >= 187 || age > .52) body.vx = body.vy = 0;

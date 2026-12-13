@@ -75,5 +75,47 @@
     return { get pose() { return pose; }, step, release };
   }
 
-  window.NomadTableDragPose = { create };
+  // Deform only the exposed patch. The unbent underside remains the support
+  // polygon. A covering rectangle clips the radius before its near edge.
+  const loads = new WeakMap();
+  function holdFlex(card, grip, now, start, scale, covers, reduced) {
+    const old = loads.get(card);
+    const edge = Math.max(Math.abs(grip.x)/95, Math.abs(grip.y)/152);
+    let radius = 101;
+    if (covers) {
+      const point = window.NomadTableSurface.cardSurfacePoint(card,grip);
+      for (const upper of covers.keys()) {
+        const a=upper.angle*degrees, c=Math.cos(a), s=Math.sin(a);
+        const dx=point.x-upper.x, dy=point.y-upper.y;
+        radius=Math.min(radius,Math.hypot(Math.max(0,Math.abs(c*dx+s*dy)-95),
+          Math.max(0,Math.abs(c*dy-s*dx)-152))-3);
+      }
+    }
+    const gain = clamp((now-start)/118,0,1);
+    const height = reduced ? 0 : scale*scale*gain*(2-gain)*(.8+8*edge*edge)*clamp((radius-21)/80,0,1);
+    if (height<.02) {
+      loads.delete(card);
+      return {height:0,changed:Boolean(old)};
+    }
+    if (old && old.start===undefined && old.x===grip.x && old.y===grip.y &&
+        Math.abs(old.height-height)<.015 && Math.abs(old.radius-radius)<.1)
+      return {height:old.height,changed:false};
+    loads.set(card,{...grip,height,radius});
+    return {height,changed:true};
+  }
+  function releaseFlex(card,now) {
+    const load = loads.get(card);
+    if (load) loads.set(card,{...load,start:now});
+  }
+  function sampleFlex(card,now,reduced,wake) {
+    const load = loads.get(card);
+    if (!load) return;
+    if (reduced || now-load.start>=168) { loads.delete(card); return; }
+    if (load.start===undefined) return load;
+    const u=clamp((now-load.start)/168,0,1);
+    wake();
+    return {...load,height:load.height*(1-u)**2*(1+2*u)};
+  }
+
+  window.NomadTableDragPose = { create, holdFlex, releaseFlex, sampleFlex };
 })();

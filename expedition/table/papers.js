@@ -273,6 +273,7 @@
     function register(id, title, nodes) {
       const panel = document.createElement('section');
       panel.dataset.sheetPanel = id;
+      panel.dataset.articleBlock = 'reader.'+id;
       panel.className = 'reader-copy';
       panel.append(...nodes);
       const button = document.createElement('button');
@@ -376,6 +377,19 @@
     return canOpen ? `<button type="button" data-paper-control="article-${escape(article.id)}" data-paper-article="${escape(article.id)}">${label}</button>` : `<span>${label}</span>`;
   }
 
+  // Some WebKit ports accept CSS perspective but flatten it to 2D.
+  // In that case a WebGL pad and its DOM label have different projections.
+  let flatProjection;
+  function needsDomPads() {
+    if (flatProjection !== undefined) return flatProjection;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;left:0;top:0;width:50px;height:1px;transform:perspective(100px) translateZ(50px)';
+    document.body.append(probe);
+    flatProjection = probe.getBoundingClientRect().width < 75;
+    probe.remove();
+    return flatProjection;
+  }
+
   function localBox(element, root) {
     let x = 0;
     let y = 0;
@@ -388,7 +402,7 @@
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
-    growthModule, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
+    growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
@@ -411,6 +425,11 @@
           maizeForLocale:language => maize && language === contentLanguage(article) ? growthModule.maizeFromReader(maize) : null,
         });
       } catch (error) { console.warn('Article continuation unavailable', original.id, error); }
+    }
+    if(sectionSet && foldout) {
+      // The regional photograph is already printed on the lower leaf.
+      for(const block of sectionSet.sections) if(block.illustrations)
+        block.illustrations=block.illustrations.filter(image=>image.src!=='assets/salt/05.jpg');
     }
     // Specialist roots keep their interactive controls and tables.
     const growthRoot = sectionSet && !foldout && !sodiumChloride && !maize;
@@ -435,6 +454,8 @@
       paper.dataset.moduleSpecial='';
       if (!foldout) width=stockUnit === 38 ? (sodiumChloride ? 794 : 680) : compactSize(sodiumChloride ? 794 : 680);
     }
+    const domPads = !branch && !foldout && needsDomPads();
+    paper.toggleAttribute('data-dom-pads', domPads);
     paper.dataset.paperCard = article.id;
     paper.toggleAttribute('data-compact-stock', stockUnit !== 38);
     paper.toggleAttribute('data-hinged',hinged);
@@ -445,7 +466,7 @@
       <div class="table-paper-toolbar">
         <button type="button" data-paper-control="close" data-paper-close aria-label="${t('reader.close')}"><span aria-hidden="true">←</span> ${t('reader.fold')}</button>
         ${foldout ? `<button type="button" class="foldout-toggle" data-foldout-lower-toggle aria-expanded="true" aria-controls="foldout-lower-${article.id}">${ui('lowerLeaf')} <span aria-hidden="true">↑</span></button>` : ''}
-        ${branch ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(sodiumChloride || article.atomicNumber || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
+        ${branch || article.id === 'nomad101' ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(sodiumChloride || article.atomicNumber || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
       </div>
       <div class="table-paper-content" lang="${branch ? primary : contentLanguage(article)}"></div>
     </div>`;
@@ -486,7 +507,7 @@
       const elementCaption = article.atomicNumber && image ? `<p data-article-block="overview.caption"><a href="${escape(new URL(image,new URL('../../',location.href)).href)}" target="_blank" rel="noopener noreferrer">${escape(article.imageAlt || overview.title)} ↗</a></p>` : '';
       content.lang = sectionSet.locale;
       content.innerHTML = `<header class="reader-heading" data-article-block="overview.title">
-        <p class="reader-category">${escape(t({resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
+        <p class="reader-category">${escape(article.start || t({resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
       </header>
@@ -512,6 +533,9 @@
           }});
         nacl.element.querySelector('h2').id = `table-paper-heading-${article.id}`;
         content.append(nacl.element);
+      } else if (article.id === 'nomad101') {
+        content.innerHTML = `<h2 id="table-paper-heading-nomad101" data-paper-heading>${escape(article.title)}</h2>
+          <p>${escape(article.summary)}</p>${article.topics.map(row => `<h3>${escape(row.label)}</h3><p>${escape(row.body)}</p>`).join('')}`;
       } else {
         const reader = maize ?? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
         if (coconut) {
@@ -530,6 +554,18 @@
     for (const button of paper.querySelectorAll('[data-paper-article]')) {
       button.addEventListener('click', () => onOpenArticle?.(button.dataset.paperArticle));
     }
+    // IDs are scoped by data-paper-card and do not depend on translated text or page size.
+    for (const [selector,id] of Object.entries({
+      '.foldout-heading':'overview.title', '.foldout-panorama':'overview.image',
+      '.foldout-stages':'overview.stages', '.foldout-region':'overview.region',
+      '.foldout-insert':'overview.insert', '.sheet-height-facts':'overview.height',
+      '.table-paper-map':'overview.map', '.table-paper-relatives':'overview.related',
+      '.nacl-figure':'overview.lattice', '.reader-sources':'overview.sources',
+    })) {
+      const block=paper.querySelector(selector);
+      if(block) block.dataset.articleBlock=id;
+    }
+    for(const level of paper.querySelectorAll('[data-nacl-level]')) level.dataset.articleBlock='nacl.'+level.dataset.naclLevel;
     if (measureOnly) paper.classList.add("grid-paper-measure");
     layer.append(paper);
     if (foldout && stockUnit !== 38) {
@@ -581,7 +617,8 @@
     let progress = 1;
     let snapshot;
     let growth;
-    const controlNodes = [...paper.querySelectorAll('[data-paper-control]')];
+    const controlNodes = [...paper.querySelectorAll('[data-paper-control]')]
+      .filter(node => !domPads || !node.closest('.table-paper-toolbar'));
     const currentHeight = () => foldout && !lowerOpen ? foldoutHalf : height;
     const sheetBounds = () => ({ x: left, y: top, width, height: currentHeight() });
     const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : currentHeight() });
@@ -593,8 +630,9 @@
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,
           frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
           stockUnit,a08:growthRoot || specialist ? a08 : undefined,rootElement:paper,moduleFormat:moduleFormat || specialist,
-          card:{x:x-cardHalfWidth,y:y-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2},
-          occupied:growthOccupied?.() ?? [], canPlace:growthCanPlace,
+          card:{get x(){return (sourceCard?.x??x)-cardHalfWidth;},
+            get y(){return (sourceCard?.y??y)-cardHalfHeight;},width:cardHalfWidth*2,height:cardHalfHeight*2},
+          occupied:growthOccupied?.() ?? [], readOccupied:growthOccupied, canPlace:growthCanPlace,
           onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,
           onRequestOpen:onGrowthRequest,onCancelOpen:onGrowthCancel});
         growth?.setRootReady(progress >= .999);
@@ -669,6 +707,8 @@
       lowerFrame = 0;
       const apply = amount => {
         lowerProgress = amount;
+        // WebGL can skip the DOM paint pass. Keep the live controls in sync.
+        spread.lower.inert = !lowerOpen || lowerReveal() < .999;
         if(amount===target) growth?.resizeRoot?.(currentHeight(),elevation);
         snapshot = undefined;
         if (!paper.classList.contains('has-webgl-paper')) paint();
@@ -750,11 +790,13 @@
 
     return {
       element: paper,
+      actions:growthModule?.paperActions?.(paper) ?? [],
       get bounds() {
-        const x0 = Math.min(left, x - cardHalfWidth);
-        const y0 = Math.min(top, y - cardHalfHeight);
-        return { x: x0, y: y0, width: Math.max(left + width, x + cardHalfWidth) - x0,
-          height: Math.max(top + currentHeight(), y + cardHalfHeight) - y0 };
+        const cx=sourceCard?.x??x, cy=sourceCard?.y??y;
+        const x0 = Math.min(left, cx - cardHalfWidth);
+        const y0 = Math.min(top, cy - cardHalfHeight);
+        return { x: x0, y: y0, width: Math.max(left + width, cx + cardHalfWidth) - x0,
+          height: Math.max(top + currentHeight(), cy + cardHalfHeight) - y0 };
       },
       get sheetBounds() { return sheetBounds(); },
       get entryBounds() { return entryBounds(); },

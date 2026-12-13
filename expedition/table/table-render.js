@@ -81,8 +81,10 @@ function setupLighting(renderer, scene, mobile) {
 }
 
 function textureDetail(zoom) {
-  if (zoom >= 1.55) return 1.5;
-  if (zoom >= .66) return 1;
+  // Even half a print is 475 px across for a 190 CSS px card.
+  // Keep glyph sampling independent of transient floor / shadow quality.
+  if (zoom >= 2.2) return 1.5;
+  if (zoom >= 1.1) return 1;
   return .5;
 }
 
@@ -95,7 +97,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardError, onCardPrintChanged, onPocketFrame,
+  viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
   const canvas = document.createElement('canvas');
@@ -110,49 +112,6 @@ export async function makeTableRenderer({
   const mobile = viewport.clientWidth <= 660;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe8dbc0);
-  const contour = new THREE.Group();
-  contour.visible = false;
-  const contourPoints = new THREE.BufferGeometry();
-  const nearEdge = new THREE.LineBasicMaterial({color:0x50513a,depthWrite:false});
-  const behindEdge = new THREE.LineDashedMaterial({
-    color:0x50513a,depthFunc:THREE.GreaterDepth,depthWrite:false,transparent:true,opacity:.26,dashSize:5,gapSize:4,
-  });
-  const solidContour = new THREE.Line(contourPoints, nearEdge);
-  const dashedContour = new THREE.Line(contourPoints, behindEdge);
-  solidContour.renderOrder = 5;
-  dashedContour.renderOrder = 5;
-  contour.add(solidContour,dashedContour);
-  scene.add(contour);
-  let contourState;
-
-  function setObjectContour(next) {
-    const old = contourState;
-    if (!next && !old) return;
-    contourState = next;
-    contour.visible = Boolean(next);
-    if (next) {
-      const {x,y,z=.2,yaw=0,width,height,radius,invalid} = next;
-      const changed = width !== old?.width || height !== old.height || radius !== old.radius;
-      if (changed) {
-        const left = radius-width/2, right = -left, top = height/2-radius, bottom = -top;
-        const corners = [[right,top,0],[left,top,90],[left,bottom,180],[right,bottom,270]];
-        const points = corners.flatMap(([cx,cy,start]) => Array.from({length:9},(_,step)=>{
-          const angle = (start+step*90/8)*Math.PI/180;
-          return new THREE.Vector3(cx+radius*Math.cos(angle),cy+radius*Math.sin(angle),0);
-        }));
-        points.push(points[0]);
-        contourPoints.setFromPoints(points);
-        contourPoints.computeBoundingSphere();
-        dashedContour.computeLineDistances();
-      }
-      contour.position.set(x,-y,z);
-      contour.rotation.z = -yaw*Math.PI/180;
-      nearEdge.color.setHex(invalid ? 0xa04f36 : 0x50513a);
-      behindEdge.color.copy(nearEdge.color);
-      if (!changed && x === old.x && y === old.y && z === old.z && yaw === old.yaw && invalid === old.invalid) return;
-    }
-    invalidate();
-  }
   const view = new THREE.PerspectiveCamera();
   const key = setupLighting(renderer, scene, mobile);
   const floorStock = {width: floorSize, height: floorSize, grid: boardHeight / .66};
@@ -321,6 +280,11 @@ export async function makeTableRenderer({
   const alignPoint = new THREE.Vector3();
   let frame = 0;
   let dead = false;
+  let lost = false;
+  let recoveryTimer;
+  const stats = new URLSearchParams(location.search).get('renderStats') === '1'
+    ? (window.nomadRenderStats = {frames:0, loads:0, upgrades:0, cancelled:0, evictions:0, losses:0, restores:0})
+    : null;
   let hasLayout = false;
   let presented = false;
   let shadowsDirty = true;
@@ -335,7 +299,7 @@ export async function makeTableRenderer({
   const fixedCompactDensity = /AppleWebKit\//.test(navigator.userAgent) && !/(?:Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent);
 
   function invalidate() {
-    if (!frame && !dead) frame = requestAnimationFrame(render);
+    if (!frame && !dead && !lost) frame = requestAnimationFrame(render);
   }
 
   function ensurePlantRenderer() {
@@ -372,11 +336,11 @@ export async function makeTableRenderer({
       || [...cards.values()].some(entry => entry.snapshot.dynamic);
     previousPose = pose;
     if (moving) detailAfter = now + 220;
-    const pending = (compact && pose.zoom >= .6 || closeBookPrint) && now < detailAfter;
+    const pending = pose.zoom >= .6 && now < detailAfter;
     if (pending && !detailTimer) {
       detailTimer = setTimeout(() => { detailTimer = undefined; invalidate(); }, Math.ceil(detailAfter - now + 5));
     }
-    const sharpen = usable && !pending && (closeBookPrint || [...cards.values()].some(entry => cardOnScreen(entry, width, height)));
+    const sharpen = usable && !pending && (closeBookPrint || [...cards.values()].some(entry => entry.inView));
     const limit = compact ? sharpen ? 1.72 : 1.3 : 1.65;
     const pixels = sharpen ? 980000 : 2700000;
     return Math.min(limit, Math.max(compact ? 1.15 : 1.2, devicePixelRatio), Math.sqrt(pixels / (width * height)));
@@ -488,7 +452,7 @@ export async function makeTableRenderer({
       shadowsDirty = true;
       onSceneGripFrame?.();
     }
-    if ((show || nearby) && !collectionBook.animating && !bookWarming && !bookPrepared) {
+    if (show && !collectionBook.animating && !bookWarming && !bookPrepared) {
       bookWarming = true;
       bookWarmTimer = setTimeout(async () => {
         if (dead || collectionBook.animating) { bookWarming = false; return; }
@@ -603,25 +567,17 @@ export async function makeTableRenderer({
     return salt.hit(tabRay);
   }
 
-  function visibleDetail(snapshot, zoom) {
-    const width = renderWidth || viewport.clientWidth;
-    const height = renderHeight || viewport.clientHeight;
-    return cardOnScreen({snapshot}, width, height) ? textureDetail(zoom) : .5;
-  }
-
-  function loadCard(entry, zoom) {
-    if (entry.loading) return;
-    entry.loading = true;
+  function loadCard(entry, signal) {
     const data = entry.snapshot;
-    entry.scale = data.pocketPrint ? .5 : visibleDetail(data, zoom);
+    entry.scale = data.pocketPrint ? .5 : entry.detail;
     entry.level = data.level ?? 0;
     entry.illustration = data.illustration;
-    boards.card({
+    return boards.card({signal,
       id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
       illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
       width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint,
     }).then(model => {
-      if (dead || cards.get(data.id) !== entry) {
+      if (dead || signal.aborted || cards.get(data.id) !== entry) {
         model.dispose();
         return;
       }
@@ -636,30 +592,146 @@ export async function makeTableRenderer({
       scene.add(entry.pivot);
       shadowsDirty = true;
       invalidate();
-    }).catch(error => {
-      if (dead || cards.get(data.id) !== entry) return;
-      entry.failed = true;
-      onCardError?.(data.id, error);
+    });
+  }
+
+  function removeCard(entry) {
+    entry.job?.abort();
+    if (!entry.pivot) return;
+    entry.pivot.removeFromParent();
+    entry.model.dispose();
+    entry.model = entry.pivot = entry.surface = entry.printColor = undefined;
+    entry.failedUpdate = undefined;
+    entry.announced = false;
+    shadowsDirty = true;
+  }
+
+  // Only cold faces count towards the standby budget. Never evict a hand,
+  // transfer, paper canvas or visible face to satisfy a memory target.
+  const coldBudget = (mobile ? 8 : 24) * 1024 * 1024;
+  const slots = mobile ? 2 : 4;
+  let previousCenter;
+  let direction = {x:0,y:0};
+  let directionUntil = 0;
+
+  function classify(entry, width, height, now, pose) {
+    const data = entry.snapshot;
+    const grabbed = data.held || data.pocketTransfer || data.id === travelingCard?.id;
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    const scale = data.scale ?? 1;
+    if (!data.dom) for (const corner of cardCorners) {
+      const world = cardSurfacePoint(data, {x:corner.x * scale, y:corner.y * scale});
+      const {x,y} = camera.toScreen(world, world.z);
+      left = Math.min(left,x); right = Math.max(right,x);
+      top = Math.min(top,y); bottom = Math.max(bottom,y);
+    }
+    entry.inView = right > 0 && left < width && bottom > 0 && top < height;
+    const dx = Math.max(0,left-width) - Math.max(0,-right);
+    const dy = Math.max(0,top-height) - Math.max(0,-bottom);
+    entry.distance = Math.hypot(dx,dy);
+    const ahead = presented && now < directionUntil && entry.distance < Math.min(width,height)*.55
+      && direction.x*dx + direction.y*dy > 0;
+    entry.rank = grabbed ? 0 : entry.inView ? (data.selected ? 1 : 2) : ahead ? 3 : 4;
+    entry.detail = textureDetail(pose.zoom * scale);
+  }
+
+  function startPrint(entry) {
+    const controller = new AbortController();
+    entry.job = controller;
+    const {signal} = controller;
+    const {id, level = 0, illustration} = entry.snapshot;
+    const printScale = Math.max(entry.scale || 0,entry.detail);
+    if (stats) stats[entry.model ? 'upgrades' : 'loads']++;
+    const work = entry.model
+      ? entry.model.update({signal,level,illustration,printScale}).then(changed => {
+          if (!changed || dead || signal.aborted) return;
+          Object.assign(entry,{level,illustration,scale:printScale});
+          onCardPrintChanged?.(id);
+        })
+      : loadCard(entry,signal);
+    work.catch(error => {
+      if (signal.aborted || dead) return;
+      if (entry.model) entry.failedUpdate = {level,illustration,printScale};
+      else entry.failed = true;
+      onCardError?.(id,error);
+    }).finally(() => {
+      if (entry.job === controller) entry.job = undefined;
       invalidate();
     });
   }
 
-  function cardOnScreen({snapshot}, width, height) {
-    if (snapshot.dom) return false;
-    const points = cardCorners.map(corner => {
-      const scale = snapshot.scale ?? 1;
-      const point = cardSurfacePoint(snapshot, {x:corner.x * scale, y:corner.y * scale});
-      return camera.toScreen(point, point.z);
-    });
-    return points.some(point => point.x > 0) && points.some(point => point.x < width)
-      && points.some(point => point.y > 0) && points.some(point => point.y < height);
+  function trackCamera(width,height,now) {
+    const center = camera.toWorld({x:width/2,y:height/2});
+    if (previousCenter) {
+      const old = camera.toScreen(previousCenter);
+      const x = width/2-old.x, y = height/2-old.y;
+      if (Math.hypot(x,y) > .25) {
+        direction = {x,y};
+        directionUntil = now + 160;
+      }
+    }
+    previousCenter = center;
   }
 
-  function removeCard(entry) {
-    if (!entry.pivot) return;
-    entry.pivot.removeFromParent();
-    entry.model.dispose();
-    shadowsDirty = true;
+  function scheduleCards(now) {
+    const queue = [], cold = [];
+    let waiting = false, bytes = 0;
+    for (const entry of cards.values()) {
+      const data = entry.snapshot;
+      if (entry.rank < 3) entry.used = now;
+      if (entry.model) {
+        const image = entry.model.print.map.image;
+        entry.bytes = image.width * image.height * 4;
+        bytes += entry.bytes;
+        if (entry.rank >= 3 && !data.dom && !data.dynamic) cold.push(entry);
+      }
+      if (entry.rank < 3 && !entry.model) {
+        if (!presented && entry.failed) { unavailable(); return true; }
+        waiting = true;
+      }
+      if (entry.failed || entry.rank === 4) continue;
+      const changed = entry.level !== (data.level ?? 0) || entry.illustration !== data.illustration;
+      const sharper = entry.detail > entry.scale && !data.held && !camera.flying && now >= detailAfter;
+      const failure = entry.failedUpdate;
+      if (failure && failure.level === (data.level ?? 0) && failure.illustration === data.illustration
+          && failure.printScale === Math.max(entry.scale,entry.detail)) continue;
+      if (!entry.model || entry.job || (entry.rank < 3 && !data.pocketTransfer && (changed || sharper))) queue.push(entry);
+    }
+    cold.sort((a,b) => a.rank-b.rank || (b.used || 0)-(a.used || 0) || a.distance-b.distance);
+    queue.sort((a,b) => a.rank-b.rank || Number(!!a.model)-Number(!!b.model)
+      || Number(!!b.job)-Number(!!a.job) || a.distance-b.distance);
+    const ahead = queue.find(entry => entry.rank === 3 && !entry.model);
+    const reserve = !waiting && ahead ? 950*1520*4*ahead.detail**2 : 0;
+    let cached = 0;
+    for (const entry of cold) {
+      const reserved = entry.rank === 4 && reserve <= coldBudget ? reserve : 0;
+      if (cached + entry.bytes + reserved <= coldBudget) {
+        cached += entry.bytes;
+        continue;
+      }
+      bytes -= entry.bytes;
+      removeCard(entry);
+      onCardEvicted?.(entry.snapshot.id);
+      if (stats) stats.evictions++;
+    }
+    const active = new Set();
+    for (const entry of queue) {
+      if (active.size >= slots) break;
+      if (entry.rank === 3) {
+        // A single speculative face, reserved at final resolution.
+        if (waiting || entry.model || cached + reserve > coldBudget) break;
+        active.add(entry);
+        break;
+      }
+      active.add(entry);
+    }
+    for (const entry of cards.values()) if (entry.job && !active.has(entry) && !entry.job.signal.aborted) {
+      entry.job.abort();
+      if (stats) stats.cancelled++;
+    }
+    for (const entry of active) if (!entry.job) startPrint(entry);
+    if (stats) Object.assign(stats,{bytes,cached,active:active.size,queued:queue.length-active.size});
+    return !presented && waiting;
   }
 
   function update(snapshots, plantLayout = [], nextTabs) {
@@ -728,11 +800,10 @@ export async function makeTableRenderer({
     invalidate();
   }
 
-  function updateCard(entry, zoom, optics, now, deferPrint) {
+  function updateCard(entry, optics, now) {
     const {snapshot, model, pivot, surface} = entry;
     const transit = travelingCard?.id === snapshot.id ? travelingCard.pose : undefined;
     const data = transit ? {...snapshot,...transit} : snapshot;
-    if (!model) return;
     const visible = !data.dom;
     if (pivot.visible !== visible) shadowsDirty = true;
     pivot.visible = visible;
@@ -761,21 +832,11 @@ export async function makeTableRenderer({
     surface.rotation.set(-tiltX, tiltY, 0, 'XYZ');
     model.board.position.z = -depth / 2;
     model.board.scale.z = depth;
+    if (model.flex(reduceMotion.matches ? null : data.flex, depth)) shadowsDirty = true;
     model.print.color.copy(entry.printColor).multiplyScalar(data.dim ? .71 : 1);
     model.foil.position.z = .04;
     updateFoil(entry, data.held && !data.inSleeve && !data.dim, optics, elevation, now);
 
-    const level = data.level ?? 0;
-    const detail = deferPrint || data.held || transit ? entry.scale : visibleDetail(data, zoom);
-    if (data.pocketTransfer || detail <= entry.scale && level === entry.level && data.illustration === entry.illustration) return;
-    entry.scale = Math.max(entry.scale, detail);
-    entry.level = level;
-    entry.illustration = data.illustration;
-    model.update({level, printScale: entry.scale, illustration: entry.illustration}).then(changed => {
-      if (!changed) return;
-      onCardPrintChanged?.(data.id);
-      invalidate();
-    }).catch(error => onCardError?.(data.id, error));
   }
 
   function updateShadows(width, height, zoom) {
@@ -906,6 +967,13 @@ export async function makeTableRenderer({
     shadowsDirty = true;
   }
 
+  function sameProjection(a,b) {
+    return a === b || a && a.x === b.x && a.y === b.y && a.angle === b.angle &&
+      a.tiltX === b.tiltX && a.tiltY === b.tiltY && a.elevation === b.elevation &&
+      a.scale === b.scale && a.dom === b.dom && a.held === b.held && a.selected === b.selected &&
+      a.pocketTransfer === b.pocketTransfer && a.bottom === b.bottom && a.depth === b.depth;
+  }
+
   function render(now) {
     frame = 0;
     if (dead || !hasLayout) return;
@@ -915,25 +983,22 @@ export async function makeTableRenderer({
     const pose = camera.pose;
     const optics = camera.optics;
     if (!optics || !pose.zoom) return;
-    if (context.isContextLost()) { unavailable(); return; }
+    if (lost || context.isContextLost()) { suspend(); return; }
     const compact = width <= 660;
     const destination = viewport.dataset.view;
     const compactStationFlight = compact && camera.flying && (destination === 'map' || destination === 'periodic');
     const bookInFrame = updateCollectionBook(width, height);
-    let newPrints = presented && compactStationFlight ? 2 : Infinity;
-    let waiting = false;
-    for (const entry of cards.values()) {
-      if ((!presented || !entry.loading) && !cardOnScreen(entry, width, height)) continue;
-      if (!presented && entry.failed) { unavailable(); return; }
-      if (!entry.loading && !entry.failed) {
-        if (newPrints === 0) { invalidate(); continue; }
-        newPrints--;
-        loadCard(entry, pose.zoom);
-      }
-      if (!entry.model) waiting = true;
+    trackCamera(width,height,now);
+    for (const entry of cards.values()) if (entry.lastPose !== pose || !sameProjection(entry.lastData,entry.snapshot)
+        || width !== renderWidth || height !== renderHeight || entry.lastTravel !== travelingCard?.id
+        || entry.rank >= 3) {
+      entry.lastPose = pose;
+      entry.lastData = entry.snapshot;
+      entry.lastTravel = travelingCard?.id;
+      classify(entry,width,height,now,pose);
     }
-    if (!presented && waiting) return;
     const ratio = frameRatio(width, height, pose, now);
+    if (scheduleCards(now)) return;
     if (width !== renderWidth || height !== renderHeight || ratio !== renderRatio) {
       renderWidth = width;
       renderHeight = height;
@@ -951,8 +1016,7 @@ export async function makeTableRenderer({
       shadowsDirty = true;
     }
     paper.setScale(pose.zoom);
-    const deferPrint = compact && now < detailAfter;
-    for (const entry of cards.values()) updateCard(entry, pose.zoom, optics, now, deferPrint);
+    for (const entry of cards.values()) if (entry.model) updateCard(entry, optics, now);
     let visiblePlants = plants;
     for (const sheet of activePapers) if (sheet.progress > .002) {
       const { x, y, width: wide, height: tall } = sheet.sheetBounds;
@@ -1015,11 +1079,17 @@ export async function makeTableRenderer({
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
     try {
       renderer.render(scene, view);
+      if (stats) {
+        stats.frames++;
+        stats.textures = renderer.info.memory.textures;
+        stats.calls = renderer.info.render.calls;
+      }
     } catch {
+      if (context.isContextLost()) { suspend(); return; }
       unavailable();
       return;
     }
-    if (context.isContextLost()) { unavailable(); return; }
+    if (lost || context.isContextLost()) { suspend(); return; }
     if (bookLoaded?.root.visible && !bookAnnounced) {
       bookAnnounced = true;
       onCollectionBookReady?.();
@@ -1029,11 +1099,11 @@ export async function makeTableRenderer({
     }
 
     for (const [id, entry] of cards) {
-      if (!entry.pivot?.visible || entry.announced) continue;
+      if (!entry.pivot?.visible || entry.rank >= 3 || entry.announced) continue;
       entry.announced = true;
       onCardReady?.(id);
     }
-    for (const [id, entry] of cards) if (entry.snapshot.pocketTransfer && !entry.pocketPresented) {
+    for (const [id, entry] of cards) if (entry.model && entry.snapshot.pocketTransfer && !entry.pocketPresented) {
       entry.pocketPresented = true;
       onPocketFrame?.(id);
     }
@@ -1045,7 +1115,7 @@ export async function makeTableRenderer({
       presented = true;
       onFirstFrame?.();
       // Start the remaining artwork after the first scene has been presented.
-      if (collectionBook || [...cards.values()].some(entry => !entry.loading)) invalidate();
+      if (collectionBook || [...cards.values()].some(entry => !entry.model)) invalidate();
     }
   }
 
@@ -1056,10 +1126,32 @@ export async function makeTableRenderer({
 
   function contextLost(event) {
     event.preventDefault();
-    unavailable();
+    suspend();
+  }
+
+  function suspend() {
+    if (lost || dead) return;
+    lost = true;
+    if (stats) stats.losses++;
+    for (const entry of cards.values()) entry.job?.abort();
+    recoveryTimer = setTimeout(unavailable, 750);
+  }
+
+  // Three restores its internal state first. Reuse the latest snapshots,
+  // camera and scene, including any updates received during the outage.
+  function restored() {
+    if (!lost || dead) return;
+    clearTimeout(recoveryTimer);
+    lost = false;
+    if (stats) stats.restores++;
+    renderWidth = 0;
+    shadowsDirty = true;
+    renderer.shadowMap.needsUpdate = true;
+    invalidate();
   }
 
   function unavailable() {
+    if (dead) return;
     destroy();
     onUnavailable?.();
   }
@@ -1069,6 +1161,8 @@ export async function makeTableRenderer({
     dead = true;
     camera.useSharedFrame(false);
     if (frame) cancelAnimationFrame(frame);
+    clearTimeout(recoveryTimer);
+    canvas.removeEventListener('webglcontextrestored', restored);
     clearTimeout(detailTimer);
     clearTimeout(bookWarmTimer);
     resize.disconnect();
@@ -1086,9 +1180,6 @@ export async function makeTableRenderer({
     paper.material.map.dispose();
     paper.material.bumpMap.dispose();
     floor.geometry.dispose();
-    contourPoints.dispose();
-    nearEdge.dispose();
-    behindEdge.dispose();
     bookShadow?.dispose();
     paper.material.dispose();
     overviewStock.dispose();
@@ -1110,6 +1201,7 @@ export async function makeTableRenderer({
   }
 
   canvas.addEventListener('webglcontextlost', contextLost);
+  canvas.addEventListener('webglcontextrestored', restored);
   const cardPrint = id => cards.get(id)?.model?.print.map.image;
   function setWoodPose(rect,bounds) {
     wood?.set(rect);
@@ -1118,5 +1210,5 @@ export async function makeTableRenderer({
     invalidate();
   }
   return {update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
-    mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, setObjectContour, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
+    mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

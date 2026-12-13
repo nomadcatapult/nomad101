@@ -58,31 +58,9 @@
     navigation.toggleAttribute('data-dock-overflow', end > 1);
     rail.toggleAttribute('data-dock-more-before', rail.scrollLeft > 1);
     rail.toggleAttribute('data-dock-more-after', end - rail.scrollLeft > 1);
-    if (end <= 1) overflowHint.textContent = '';
+
   }
 
-  function showOverflowHint(event) {
-    const button = event.target.closest('button[data-dock-hint]');
-    if (!button || !navigation.hasAttribute('data-dock-overflow')) return;
-    if (event.type === 'focusin') {
-      button.scrollIntoView({block:'nearest',inline:'nearest'});
-      if (!button.matches(':focus-visible')) return;
-    } else if (event.pointerType !== 'mouse') return;
-    const target = button.getBoundingClientRect();
-    const frame = dock.getBoundingClientRect();
-    overflowHint.textContent = button.dataset.dockHint;
-    const left = target.left - frame.left + (target.width - overflowHint.offsetWidth) / 2;
-    overflowHint.style.left = `${Math.max(0,Math.min(left,frame.width - overflowHint.offsetWidth))}px`;
-  }
-
-  function hideOverflowHint(event) {
-    const from = event.target.closest('button');
-    if (!from?.contains(event.relatedTarget)) overflowHint.textContent = '';
-  }
-  rail.addEventListener('focusin',showOverflowHint);
-  rail.addEventListener('focusout',hideOverflowHint);
-  rail.addEventListener('pointerover',showOverflowHint);
-  rail.addEventListener('pointerout',hideOverflowHint);
   rail.addEventListener('scroll',measureRail,{passive:true});
   new ResizeObserver(measureRail).observe(rail);
 
@@ -119,5 +97,155 @@
   }).observe(dock, {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['aria-label', 'title']});
   refreshCopy();
   window.NomadLocale?.subscribe(refreshCopy);
+  // One owner for each action. Context selection never closes a scene object.
+  const viewport = document.getElementById('table-viewport');
+  const bar = selection.parentElement;
+  const handle = dock.querySelector('.dock-handle');
+  const fold = mapActions.querySelector('[data-map-fold]');
+  const originalReturn = selection.querySelector('[data-map-return]');
+  const undo = document.getElementById('undo-placement');
+  const plant = document.getElementById('plant-context');
+  const salt = document.getElementById('salt-context');
+  const memory = document.getElementById('table-memory');
+  const status = document.getElementById('table-dock-status');
+  const originalMapLabel = () => mapLink.querySelector('.tool-caption').textContent.trim();
+  const group = document.createElement('div');
+  group.className = 'dock-paper-actions';
+  bar.insertBefore(group,bar.querySelector('[data-collapse]'));
+  const reference = document.createElement('a');
+  const depth = document.createElement('select');
+  group.append(depth,reference);
+  let currentDepth;
+  depth.onchange = () => currentDepth?.run(depth.value);
+  dock.bindPaper = sheet => {
+    const actions = sheet?.actions || [];
+    const ref = actions.find(a => a.key === 'reference');
+    const href = ref?.href || sheet?.element.querySelector('[data-paper-control="reference"]')?.href;
+    reference.hidden = !href;
+    if (href && (reference.href !== href || reference.lang !== document.documentElement.lang)) {
+      reference.lang = document.documentElement.lang;
+      reference.href = href;
+      reference.textContent = window.NomadLocale.t('reader.print') + ' ↗';
+      reference.setAttribute('aria-label',ref?.label || window.NomadLocale.t('reader.reference'));
+    }
+    currentDepth = actions.find(a => a.key === 'depth' && a.options.length);
+    depth.hidden = !currentDepth;
+    if (currentDepth) {
+      const options = currentDepth.options;
+      const signature = JSON.stringify(options);
+      if (signature !== depth.dataset.options) {
+        depth.replaceChildren(...options.map(o => new Option(o.label,o.value)));
+        depth.dataset.options = signature;
+      }
+      depth.setAttribute('aria-label',currentDepth.label || options[0].label);
+      depth.value = currentDepth.value;
+      depth.disabled = currentDepth.disabled;
+    }
+    group.hidden = !href && !currentDepth;
+  };
+  dock.bindPaper();
+  const returnCard = originalReturn.cloneNode(true);
+  returnCard.removeAttribute('data-map-return');
+  returnCard.onclick = () => originalReturn.click();
+  mapCommands.append(returnCard);
+  const rangeAction = document.createElement('button');
+  rangeAction.type = 'button';
+  rangeAction.className = 'dock-range';
+  rangeAction.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3Q3 12 12 21Q21 12 12 3"/></svg>';
+  let cameraAction;
+  rangeAction.onclick = () => cameraAction?.click();
+  const setLabel = (button,text) => {
+    if (!text || button.getAttribute('aria-label') === text) return;
+    button.setAttribute('aria-label',text);
+    button.title = text;
+    updateHint(button);
+  };
+  function reconcile() {
+    const book = document.getElementById('book-context');
+    const closed = dock.classList.contains('is-panel-collapsed');
+    const scene = viewport.dataset.view;
+    const packed = mapActions.dataset.state === 'folded';
+    const reading = !bar.hidden && !bar.querySelector('[data-collapse]').hidden;
+    const contexts = [
+      ['plant',plant,!plant.hidden],
+      ['book',book,book && !book.hidden],
+      ['salt',salt,!salt.hidden && !reading],
+      ['map',mapRow,!mapTools.hidden],
+      [reading ? 'paper' : 'card',bar,!bar.hidden && !['periodic','map'].includes(scene)]
+    ];
+    const [name,active] = contexts.find(c => c[2]) || [scene === 'periodic' ? 'periodic' : 'idle'];
+    if (dock.dataset.context !== name) {
+      dock.dataset.context = name;
+      overflowHint.textContent = '';
+    }
+    for (const [,node] of contexts) {
+      if (!node) continue;
+      node.toggleAttribute('data-dock-active',node === active);
+      node.toggleAttribute('data-dock-away',node !== active);
+    }
+    // Keep the live handler and its eligibility managed by the book.
+    const store = dock.querySelector('[data-collection-store]');
+    const owner = name === 'book' ? book.querySelector('.collection-book-row') : selection;
+    if (store && owner && store.parentElement !== owner) owner.append(store);
+    // Returning to the ponds remains available while reading the salt sheet.
+    const back = dock.querySelector('[data-salt-action="back"]');
+    if (name === 'paper' && back && !back.hidden && back.parentElement !== bar) bar.append(back);
+    if (name !== 'paper' && back?.parentElement === bar) salt.append(back);
+    setLabel(mapLink,packed && scene === 'map' ? fold.textContent : originalMapLabel());
+    returnCard.hidden = originalReturn.hidden || bar.hidden;
+    setLabel(returnCard,originalReturn.getAttribute('aria-label'));
+    const target = active === bar ? (reading ? bar : selection) : mapCommands;
+    rangeAction.hidden = !cameraAction || cameraAction.hidden || ![bar,mapRow].includes(active);
+    if (target !== rangeAction.parentElement) target.append(rangeAction);
+    rangeAction.classList.toggle('is-return',target === mapCommands);
+    setLabel(rangeAction,cameraAction?.textContent);
+    if (closed) overflowHint.textContent = '';
+    for (const child of dock.children) {
+      if (child === handle) continue;
+      const blocked = closed || child.hasAttribute('data-dock-away');
+      if (blocked && child.contains(document.activeElement)) {
+        (closed ? handle : navigation.querySelector('[aria-pressed="true"]') || settings).focus({preventScroll:true});
+      }
+      if (child.inert !== blocked) child.inert = blocked;
+    }
+    dock.toggleAttribute('data-notice',Boolean(status.textContent || memory.textContent));
+  }
+  const changes = new MutationObserver(records => {
+    if (records.some(r => r.type !== 'attributes' || r.oldValue !== r.target.getAttribute(r.attributeName))) reconcile();
+  });
+  changes.observe(dock,{attributes:true,attributeFilter:['class','data-book-selected']});
+  changes.observe(viewport,{attributes:true,attributeFilter:['data-view']});
+  for (const el of [bar,plant,salt,mapTools,originalReturn,bar.querySelector('[data-collapse]'),mapActions]) {
+    changes.observe(el,{attributes:true,attributeOldValue:true,attributeFilter:['hidden','data-state']});
+  }
+  for (const el of [status,memory]) changes.observe(el,{childList:true,characterData:true,subtree:true});
+  function connect() {
+    cameraAction = document.querySelector('.camera-range');
+    if (cameraAction) {
+      cameraAction.setAttribute('data-dock-source','');
+      cameraAction.inert = true;
+      changes.observe(cameraAction,{attributes:true,attributeFilter:['hidden'],childList:true});
+    }
+    reconcile();
+    measureRail();
+  }
+  if (document.readyState === 'complete') connect();
+  else document.addEventListener('DOMContentLoaded',connect,{once:true});
+  window.NomadLocale?.subscribe(reconcile);
+  handle.after(overflowHint);
+  rangeAction.querySelector('svg').insertAdjacentHTML('beforeend','<path class="dock-return-arrow" d="M9 4 2 11l7 7M3 11h12q6 0 6 8"/>');
+  const show = event => {
+    const button = event.target.closest('button[data-dock-hint]');
+    if (!button || (event.type === 'pointerover' ? event.pointerType !== 'mouse' : !button.matches(':focus-visible'))) return;
+    if (event.type === 'focusin') button.scrollIntoView({block:'nearest',inline:'nearest'});
+    overflowHint.textContent = button.dataset.dockHint;
+  };
+  for (const type of ['pointerover','focusin']) dock.addEventListener(type,show);
+  for (const type of ['pointerout','focusout','pointerdown']) dock.addEventListener(type,() => { overflowHint.textContent = ''; });
+  // Fixed icon order even when history becomes available.
+  if (undo) settings.before(undo);
+  reconcile();
   measureRail();
+
+
 })();

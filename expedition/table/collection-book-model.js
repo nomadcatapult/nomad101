@@ -360,7 +360,7 @@ export function create(T, materials) {
   let bookProgress = 0;
   const gripFine = [], gripCoarse = [], gripShared = [];
   function tonguePath(t) {
-    return closurePath(t,release,gripProgress);
+    return closurePath(t,release,gripProgress*(.76+.24*gripProgress));
   }
   function ribbon(name,path,tess,length,reinforcement=()=>0,stamp=false) {
     // Section goes around the rounded selvages and returns along the reverse face.
@@ -501,6 +501,7 @@ export function create(T, materials) {
   }
   function setOpen(value, animating = false) {
     const t=clamp(Number(value)||0);
+    if (t === bookProgress && reducedDetail === animating) return;
     bookProgress = t;
     if (t < .999) {
       gripProgress = 0;

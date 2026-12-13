@@ -124,7 +124,7 @@
     return {};
   }
 
-  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, articles = new Map(), onArticle, onCrystal,
+  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, articles = new Map(), onArticle, onCrystal, onCell,
     storage = window.localStorage}) {
     const prefix = 'periodic-board';
     function label(key, fallback, params) {
@@ -329,6 +329,7 @@
       selected.setAttribute('aria-pressed', 'true');
       if (moveFocus) selected.focus({preventScroll: true});
       showFact();
+      onCell?.(selected,factTitle,factBody);
       saveState();
     }
 

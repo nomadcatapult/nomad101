@@ -16,7 +16,7 @@ export async function createWorldPaper(THREE, renderer) {
     print.width = print.height = 960;
     const ctx = print.getContext('2d');
     ctx.drawImage(stock, 0, 0, print.width, print.height);
-    ctx.fillStyle = 'rgba(255, 253, 245, .34)';
+    ctx.fillStyle = 'rgba(255, 253, 245, .48)';
     ctx.fillRect(0, 0, print.width, print.height);
     grain = new THREE.CanvasTexture(print);
     grain.colorSpace = THREE.SRGBColorSpace;
@@ -29,7 +29,7 @@ export async function createWorldPaper(THREE, renderer) {
   const stampGrain = grain?.clone() ?? null;
   if (stampGrain) stampGrain.needsUpdate = true;
 
-  const face = new THREE.MeshStandardMaterial({ color: 0xfffcf1, map: grain ?? null, bumpMap: relief ?? null, bumpScale: .18, roughness: .99 });
+  const face = new THREE.MeshStandardMaterial({ color: 0xfffcf1, map: grain ?? null, bumpMap: relief ?? null, bumpScale: .095, roughness: .99 });
   const edge = new THREE.MeshStandardMaterial({ color: 0xd4bfa0, roughness: .97 });
   const padFace = new THREE.MeshStandardMaterial({ color: 0xead1aa, map: stampGrain, roughness: .97 });
   const padEdge = new THREE.MeshStandardMaterial({ color: 0xc0a179, roughness: .97 });
@@ -140,13 +140,13 @@ export async function createWorldPaper(THREE, renderer) {
       if (growthDirection) {
         sheet.visible = progress >= .999;
         curved.group.visible = !sheet.visible;
-        if (curved.group.visible) curved.set({angle:(growthDirection === 'left' ? 1 : -1)*Math.PI/2*(1-progress),bend:.13});
+        if (curved.group.visible) curved.set({angle:(growthDirection === 'left' ? 1 : -1)*Math.PI/2*(1-progress),bend:.085});
         return;
       }
       const settled = progress >= .999;
       continuous.visible = settled;
       sheet.visible = curved.group.visible = !settled;
-      if (!settled) curved.set({angle:-Math.PI*(1-progress),bend:.19});
+      if (!settled) curved.set({angle:-Math.PI*(1-progress),bend:.12});
       updatePads(entry,controls ?? [],progress);
       return;
     }

@@ -75,7 +75,7 @@ function boardOutline(width, height, radius, seed, irregularity, fineEdge) {
   return outline;
 }
 
-export function makeBoard(THREE, { width = 190, height = 304, radius = 7, seed = 'card', irregularity = 0.7, fineEdge = false } = {}) {
+export function makeBoard(THREE, { width = 190, height = 304, radius = 7, seed = 'card', irregularity = 0.7, fineEdge = false, rings = 1 } = {}) {
   const minimumEdge = Math.min(width, height);
   if (!Number.isFinite(width) || !Number.isFinite(height) || minimumEdge <= 0) {
     throw new RangeError('Board dimensions must be finite and positive.');
@@ -111,7 +111,20 @@ export function makeBoard(THREE, { width = 190, height = 304, radius = 7, seed =
   function cap(inset, z, top) {
     const center = positions.length / 3;
     vertex(0, 0, z);
-    const start = ring(inset, z);
+    let start;
+    for (let step = 1; step <= rings; step++) {
+      const previous = start;
+      start = positions.length / 3;
+      for (const p of outline) vertex((p.x-p.normalX*inset)*step/rings, (p.y-p.normalY*inset)*step/rings, z);
+      if (step === 1) continue;
+      for (let i=0; i<count; i++) {
+        const j = (i+1)%count;
+        const a=previous+i, b=previous+j, c=start+i, d=start+j;
+        if (top) indices.push(a,c,d, a,d,b);
+        else indices.push(a,d,c, a,b,d);
+      }
+    }
+    start = center+1;
     for (let side = 0; side < count; side++) {
       const current = start + side;
       const next = start + (side + 1) % count;

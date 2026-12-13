@@ -43,6 +43,7 @@
   }
 
   function create({ cards, fixed = () => false, onChange = () => {}, onSettled = () => {} }) {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     const moving = new Set();
     let held = null;
     let frame = null;
@@ -68,14 +69,16 @@
       let changed = false;
 
       for (const card of moving) {
-        if (!cards.includes(card) || fixed(card) || Math.hypot(card.vx, card.vy) < restSpeed) {
+        if (reduced?.matches || !cards.includes(card) || fixed(card) || Math.hypot(card.vx, card.vy) < restSpeed) {
           card.vx = 0;
           card.vy = 0;
           moving.delete(card);
           continue;
         }
-        card.x += card.vx * ms;
-        card.y += card.vy * ms;
+        // Integrate exponential drag exactly, including at high refresh rates.
+        const travel = frameMs*(1-damping)/-Math.log(.79);
+        card.x += card.vx * travel;
+        card.y += card.vy * travel;
         card.vx *= damping;
         card.vy *= damping;
         changed = true;
@@ -117,7 +120,7 @@
     }
 
     function release(card) {
-      if (Math.hypot(card.vx, card.vy) >= restSpeed) moving.add(card);
+      if (!reduced?.matches && Math.hypot(card.vx, card.vy) >= restSpeed) moving.add(card);
       else {
         card.vx = 0;
         card.vy = 0;
@@ -161,7 +164,7 @@
             const displacement = travel * friction;
             neighbor.x += orientationX * displacement;
             neighbor.y += orientationY * displacement;
-            const drift = Math.min(speed * friction, 0.42);
+            const drift = reduced?.matches ? 0 : Math.min(speed * friction, 0.42);
             neighbor.vx = neighbor.vx * 0.5 + orientationX * drift * 0.5;
             neighbor.vy = neighbor.vy * 0.5 + orientationY * drift * 0.5;
           }

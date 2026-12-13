@@ -21,6 +21,7 @@ function matchesRows(base, next, fields) {
 
 function complete(base, copy) {
   if (!copy || ![copy.title, copy.summary].every(present)) return false;
+  if (base.id === 'nomad101') return matchesRows(base.topics,copy.topics,['label','body']);
   if (base.atomicNumber) {
     return present(copy.imageAlt) && copy.levels?.[0]?.sections?.[0]?.paragraphs?.every(present);
   }
@@ -95,7 +96,9 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     sections.push({ id, kind, title, paragraphs, stage, directionHint: directions[(sections.length - 1) % directions.length] });
   }
   const extra = languageData?.extras?.[article.id]?.[locale];
-  if (maize) {
+  if (article.id === 'nomad101') {
+    copy.topics.forEach(({label,body},i) => add('intro-'+i,'explanation',label,[body]));
+  } else if (maize) {
     maize.levels.forEach((level, index) => add(maizeSectionIds[index], 'study-level', level.title, level.paragraphs, index + 1));
   } else if (article.atomicNumber) {
     return {locale, requestedLocale, sections};

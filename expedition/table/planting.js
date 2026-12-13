@@ -7,6 +7,25 @@
   const tallest = 304 / (3 * 1.1);
   const linearScale = 4;
 
+  // The support disk follows the footprint of the instance shadow.
+  // A crown can overhang an edge, but the root cannot.
+  const radius = plant => Math.max(8,plant.height*.15);
+  function bounds(plant) {
+    const r=radius(plant);
+    return {x:plant.x-r,y:plant.y-r,width:r*2,height:r*2,elevation:plant.z};
+  }
+
+  function clear(plant,{wood,local,plants,obstacles,overlaps,hitsCard}) {
+    const r=radius(plant), root=bounds(plant);
+    if (plant.surfaceId==='wood') {
+      if (!wood) return false;
+      const p=local(plant);
+      if (Math.min(p.x,p.y,wood.width-p.x,wood.height-p.y)<r) return false;
+    } else if (wood && overlaps(root,wood)) return false;
+    if (hitsCard(root) || obstacles.some(rect=>rect && overlaps(root,rect))) return false;
+    return !plants.some(other=>other.id!==plant.id && Math.hypot(plant.x-other.x,plant.y-other.y)<r+radius(other));
+  }
+
   function random(id, channel) {
     let seed = 2166136261;
     for (const character of `${channel}/${id}`) seed = Math.imul(seed ^ character.charCodeAt(0), 16777619);
@@ -29,10 +48,12 @@
         && Number.isFinite(record.x) && Number.isFinite(record.y);
     }
 
+    const size = value => Number.isFinite(value) ? Math.min(1.8,Math.max(.5,value)) : 1;
+
     function add(record) {
       if (!valid(record)) return false;
       const {id,cardId,surfaceId,x,y,yaw} = record;
-      plants.push({id,cardId,surfaceId,x,y,...(Number.isFinite(yaw) ? {yaw} : {})});
+      plants.push({id,cardId,surfaceId,x,y,scale:size(record.scale),...(Number.isFinite(yaw) ? {yaw} : {})});
       ids.add(id);
       return true;
     }
@@ -56,7 +77,7 @@
       }
       return {id:record.id,cardId:record.cardId,surfaceId:record.surfaceId,x,y,z:base.elevation,
         yaw:yaw+(Number.isFinite(record.yaw) ? record.yaw : 360 * random(record.id,'yaw')),
-        height:baseHeight(record.cardId) * (.9 + .2 * random(record.id,'height'))};
+        scale:size(record.scale),height:size(record.scale)*baseHeight(record.cardId) * (.9 + .2 * random(record.id,'height'))};
     }
 
     function commit(record) {
@@ -64,15 +85,15 @@
       return {saved:save({version:1,plants})};
     }
 
-    function move({id,surfaceId,x,y,yaw}) {
+    function move({id,surfaceId,x,y,yaw,scale}) {
       const plant = plants.find(item => item.id === id);
       if (!plant || !['table','wood'].includes(surfaceId) || ![x,y,yaw].every(Number.isFinite)) return undefined;
-      Object.assign(plant,{surfaceId,x,y,yaw:(yaw % 360 + 360) % 360});
+      Object.assign(plant,{surfaceId,x,y,scale:size(scale??plant.scale),yaw:(yaw % 360 + 360) % 360});
       return {saved:save({version:1,plants})};
     }
 
-    return {createId, pose, baseHeight, commit, move, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
+    return {createId, pose, baseHeight, commit, move, clear, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
   }
 
-  window.NomadTablePlanting = {create, storageKey, linearScale};
+  window.NomadTablePlanting = {create, storageKey, linearScale, bounds};
 })();

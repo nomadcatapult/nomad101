@@ -33,12 +33,23 @@
   let grainPromise;
   let fontPromise;
 
-  function loadImage(source) {
+  function loadImage(source, signal) {
     if (!source) return Promise.resolve(null);
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => resolve(null);
+      function detach() {
+        signal?.removeEventListener('abort', cancel);
+        image.onload = image.onerror = null;
+      }
+      function cancel() {
+        detach();
+        reject(signal.reason);
+        image.removeAttribute('src');
+      }
+      if (signal?.aborted) return cancel();
+      signal?.addEventListener('abort', cancel, {once:true});
+      image.onload = () => { detach(); resolve(image); };
+      image.onerror = () => { detach(); resolve(null); };
       image.src = source;
     });
   }
@@ -370,8 +381,9 @@
     return grainPromise;
   }
 
-  async function render({ title, latin, category, categoryLabel, nameLines = [], illustration, level = 0, printScale = 1.5, strongPrint = false, requireArtwork = false }) {
-    const [grain, image, oswald] = await Promise.all([loadCardGrain(), loadImage(illustration), loadHeadingFont()]);
+  async function render({ title, latin, category, categoryLabel, nameLines = [], illustration, level = 0, printScale = 1.5, strongPrint = false, requireArtwork = false, signal }) {
+    const [grain, image, oswald] = await Promise.all([loadCardGrain(), loadImage(illustration, signal), loadHeadingFont()]);
+    signal?.throwIfAborted();
     if (requireArtwork && illustration && !image) throw new Error('Card artwork could not be loaded');
     const style = typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
       : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())

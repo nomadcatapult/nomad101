@@ -48,8 +48,9 @@
     function move(next, method, parent, changeScene = false, preserveBookPose = false) {
       const snapshot = captureScene();
       if (method === 'pushState') persist();
-      write(method, next, {parent, scene: changeScene ? undefined : snapshot});
+      const written = write(method, next, {parent, scene: changeScene ? undefined : snapshot});
       transition(next, undefined, changeScene, preserveBookPose);
+      return written;
     }
 
     function withScene(next) {
@@ -95,7 +96,7 @@
           showScene(route);
           return;
         }
-        move(withScene(destination), 'pushState', destination.view === 'book', true);
+        return move(withScene(destination), 'pushState', destination.view === 'book', true);
       },
       closeBook() {
         if (route.view !== 'book' || route.panel) return false;

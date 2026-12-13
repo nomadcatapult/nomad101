@@ -1,63 +1,45 @@
 .world-object-contour {
   position: absolute;
-  z-index: 5;
-  pointer-events: none;
-  color: #50513a;
+  inset: 0;
+  z-index: 12;
+  color: #fff9c0;
+  --halo: #ffbc38;
+  --edge: #633305;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
+.world-object-contour[hidden] { display: none; }
+.world-object-contour[data-phase=hold] { pointer-events: none; }
 .world-object-contour > svg {
-  display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
-  fill: none;
-  stroke-width: var(--object-stroke);
-  stroke-linecap: round;
-}
-.world-object-track { stroke: #f8efcd; stroke-width: calc(var(--object-stroke) * 2.4); }
-.world-object-progress { stroke: currentColor; }
-.world-object-contour[data-phase='hold'] .world-object-progress {
-  stroke-dasharray: var(--object-progress,0) 1;
-}
-.world-object-contour[data-phase='hold'] .world-object-track { stroke: #77684c8c; }
-.world-object-contour[data-invalid] { color: #a04f36; }
-.has-table-webgl .world-object-contour:not([data-phase='hold']) > svg { visibility: hidden; }
-.world-object-handles {
-  position: absolute;
-  z-index: 6;
-  display: flex;
-  gap: 4px;
-  transform: translate(-50%, 2px);
-  color: #50513a;
+  display: block;
   pointer-events: none;
-}
-.world-object-handles[hidden] { display: none; }
-.world-object-handles[data-invalid] { color: #a04f36; }
-.world-object-handles button {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
-  pointer-events: auto;
-  touch-action: none;
-  cursor: grab;
-}
-.world-object-handles button:active { cursor: grabbing; }
-.world-object-handles button:disabled { pointer-events: none; opacity: .53; }
-.world-object-handles button svg {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: #eadbb9;
   fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.world-object-handles button:hover svg,
-.world-object-handles button:focus-visible svg { background: #fff2d0; }
+.world-object-contour .rim {
+  stroke: var(--edge);
+  stroke-width: 5;
+  opacity: .84;
+  filter: drop-shadow(0 0 3px var(--halo));
+}
+.world-object-contour .light {
+  stroke: currentColor;
+  stroke-width: 2.6;
+  filter: drop-shadow(0 0 2px var(--halo));
+}
+.world-object-contour[data-phase=hold] .rim { opacity: .38; }
+.world-object-contour[data-phase=hold] .light { stroke-dasharray: var(--progress) 1; }
+.world-object-contour [data-active] .light { stroke-width: 4; }
+.world-object-contour[data-phase=rotate] { color: #c1feff; --halo: #00ccc7; --edge: #04454a; cursor: grabbing; }
+.world-object-contour[data-phase=scale] { color: #fff0ff; --halo: #db8aff; --edge: #521078; cursor: nwse-resize; }
+.world-object-contour[data-phase=move] { cursor: grabbing; }
+.world-object-contour[data-invalid] { color: #ffdfc9; --halo: #ff4c20; --edge: #8d1a0d; cursor: not-allowed; }
+.object-key-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.world-object-contour .axis { stroke: var(--edge); stroke-width: 2.4; filter: drop-shadow(0 0 2px white); }

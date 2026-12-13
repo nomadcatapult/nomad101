@@ -8,7 +8,7 @@
 
   function load(id) {
     if (!entries.has(id)) return Promise.reject(new Error('Unknown catalogue article'));
-    if (!catalog.articleFiles) return Promise.resolve(entries.get(id));
+    if (id === 'nomad101' || !catalog.articleFiles) return Promise.resolve(entries.get(id));
     if (!pending.has(id)) {
       const path = catalog.articleFiles[id];
       if (path !== `articles/${id}.json`) return Promise.reject(new Error('Invalid article path'));

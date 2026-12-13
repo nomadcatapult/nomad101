@@ -1,294 +1,249 @@
 'use strict';
 
 (() => {
-  const labels = {
-    move: ['Переместить','Move','Pindahkan','Mover'],
-    rotate: ['Повернуть','Rotate','Putar','Girar'],
-    moveHint: ['Стрелки перемещают предмет. Enter сохраняет, Escape отменяет.','Arrow keys move the object. Enter saves, Escape cancels.','Tombol panah menggeser objek. Enter menyimpan, Escape membatalkan.','Las flechas mueven el objeto. Enter guarda, Escape cancela.'],
-    rotateHint: ['Стрелки поворачивают предмет. Enter сохраняет, Escape отменяет.','Arrow keys turn the object. Enter saves, Escape cancels.','Tombol panah memutar objek. Enter menyimpan, Escape membatalkan.','Las flechas giran el objeto. Enter guarda, Escape cancela.'],
-    blocked: ['Здесь нет свободного места.','There is no free space here.','Tidak ada ruang kosong di sini.','No hay espacio libre aquí.'],
-    occupied: ['Сначала освободи поверхность.','Clear the surface first.','Kosongkan permukaannya dahulu.','Despeja primero la superficie.'],
-    closeBook: ['Сначала закрой журнал за ремешок.','Close the journal by its strap first.','Tutup jurnal dengan talinya dahulu.','Cierra primero el diario con su correa.'],
-    foldMap: ['Сначала сложи карту за уголок.','Fold the map by its corner first.','Lipat peta dari sudutnya dahulu.','Pliega primero el mapa por la esquina.'],
-    notSaved: ['Положение изменилось только в этом сеансе.','The position changed for this session only.','Posisi hanya berubah untuk sesi ini.','La posición cambió solo para esta sesión.'],
-  };
   const arrows = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
-  const languages = ['ru','en','id','es'];
-  const bearing = (a,b) => Math.atan2(a.y-b.y,a.x-b.x)*180/Math.PI;
-  const glyphs = {
-    move:'M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3',
-    rotate:'M19 11a7 7 0 1 0-2 6m2-11v5h-5',
-  };
-  const outlineNS = 'http://www.w3.org/2000/svg';
-  const holdPreviewDelay = 300;
-  const holdDuration = 460;
+  const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+  const angle = (a,b) => Math.atan2(a.y-b.y,a.x-b.x);
+  const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
+  const previewDelay = 300, holdDuration = 460;
 
-  function create({viewport,world,camera,adapter,motion,language,notice,onChange,onContour}) {
-    const tr = key => labels[key][languages.indexOf(language())] ?? labels[key][0];
+  function create({viewport,camera,adapter,motion,onChange,language}) {
+    // Project each end from the support plane. The stroke and hit area stay
+    // in CSS pixels even when the table is foreshortened.
     const contour = document.createElement('div');
     contour.className = 'world-object-contour';
     contour.hidden = true;
-    contour.innerHTML = '<svg aria-hidden="true"><path class="world-object-track"/><path class="world-object-progress" pathLength="1"/></svg>';
-    const svg = contour.querySelector('svg');
-    const paths = [...svg.querySelectorAll('path')];
-    const controls = document.createElement('div');
-    controls.className = 'world-object-handles';
-    controls.hidden = true;
-    const handles = new Map();
-    for (const [mode,shape] of Object.entries(glyphs)) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.objectHandle = mode;
-      button.dataset.boardInteractive = '';
-      const icon = document.createElementNS(outlineNS,'svg');
-      icon.setAttribute('viewBox','0 0 24 24');
-      icon.setAttribute('aria-hidden','true');
-      const path = document.createElementNS(outlineNS,'path');
-      path.setAttribute('d',shape);
-      icon.append(path);
-      button.append(icon);
-      button.addEventListener('click',event => {
-        if (event.detail === 0) start(mode,false);
-      });
-      controls.append(button);
-      handles.set(mode,button);
-    }
-    world.append(contour);
-    viewport.append(controls);
+    contour.dataset.boardInteractive = '';
+    contour.innerHTML = '<svg aria-hidden="true">'+
+      '<g><path class="rim"/><path class="light" pathLength="1"/></g>'.repeat(4)+'<path class="axis"/></svg>';
+    const cue=contour.querySelector('.axis');
+    const groups = [...contour.querySelectorAll('g')];
+    viewport.append(contour);
     viewport.setAttribute('aria-keyshortcuts','O');
-
-    let selected;
-    let edit;
-    let held;
-    let blocked = false;
-    let armed = false;
-
-    function current() {
-      return selected && (adapter.objects().find(item => item.id === selected) ?? adapter.retainedObject(selected));
-    }
-
-    function footprint(pose) { return adapter.footprint(pose); }
-
-    function paint(enabled = !blocked) {
-      blocked = !enabled;
-      if (blocked) cancelHold();
-      const root = !blocked && current();
-      if (!root) { selected = undefined; edit = undefined; armed = false; }
-      const visibleHold = held?.visible;
-      const display = visibleHold && held.at || edit?.target || root;
-      contour.hidden = !display;
-      controls.hidden = !root || visibleHold || armed || Boolean(root && adapter.blockReason(root));
+    const status = document.createElement('span');
+    status.className = 'object-key-status';
+    status.setAttribute('role','status');
+    viewport.append(status);
+    let selected, edit, held, blocked=false, corners=[], invalid=false, active=-1, phase='selected';
+    const current = () => selected && (adapter.objects().find(o=>o.id===selected) ?? adapter.retainedObject(selected));
+    const item = () => edit?.target ?? current();
+    const project = shape => {
+      const a=(shape.yaw||0)*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+      const point = (x,y) => camera.toScreen({x:shape.x+x*c-y*s,y:shape.y+x*s+y*c},shape.z??.2);
+      const center=point(0,0);
+      const span=(x,y)=>Math.max(.001,distance(point(x,y),center));
+      const ux=span(1,0),uy=span(0,1);
+      const w=Math.max(shape.width/2+9/ux,36/ux),h=Math.max(shape.height/2+9/uy,36/uy);
+      return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j])=>{
+        const p=point(i*w,j*h);
+        const x=point(i*(w-Math.min(w*.46,21/ux)),j*h);
+        const y=point(i*w,j*(h-Math.min(h*.46,21/uy)));
+        return {...p,d:`M${x.x} ${x.y}L${p.x} ${p.y}L${y.x} ${y.y}`};
+      });
+    };
+    function paint(enabled=!blocked) {
+      blocked=!enabled;
+      if (blocked || selected && !current()) {
+        cancelAnimationFrame(held?.frame);
+        held=selected=edit=undefined;
+      }
+      const display=held?.visible ? held.object : item();
+      contour.hidden=!display;
       viewport.toggleAttribute('data-object-editing',Boolean(edit));
-      if (!display) { onContour(); return; }
-      const shape = footprint(display);
-      const unit = Math.max(.10,camera.pose.zoom);
-      const radius = (shape.round ? Math.max(shape.width,shape.height) : Math.hypot(shape.width,shape.height))/2 + 12;
-      const width = radius*2, height = width;
-      const outline = `M${radius} 0A${radius} ${radius} 0 1 1 ${radius} ${height}A${radius} ${radius} 0 1 1 ${radius} 0Z`;
-      contour.dataset.object = display.id;
-      contour.dataset.phase = visibleHold ? 'hold' : edit ? edit.mode : 'selected';
-      contour.toggleAttribute('data-invalid',Boolean(edit?.invalid));
-      Object.assign(contour.style,{left:`${shape.x}px`,top:`${shape.y}px`,width:`${width}px`,height:`${height}px`,
-        transform:`translate3d(-50%,-50%,${shape.z ?? .2}px)`});
-      contour.style.setProperty('--object-stroke',`${1.5/unit}px`);
-      contour.style.setProperty('--object-progress',visibleHold ? held.progress : 1);
-      svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
-      for (const path of paths) path.setAttribute('d',outline);
-      onContour(visibleHold ? undefined : {...shape,yaw:0,width,height,radius,invalid:Boolean(edit?.invalid)});
-      if (!controls.hidden) {
-        const center = camera.toScreen(shape,shape.z ?? .2);
-        controls.style.left = `${center.x}px`;
-        controls.style.top = `${center.y + 48}px`;
-        controls.toggleAttribute('data-invalid',Boolean(edit?.invalid));
+      if (!display) return;
+      contour.dataset.object=display.id;
+      contour.dataset.phase=held?.visible?'hold':phase;
+      contour.toggleAttribute('data-invalid',invalid);
+      contour.style.setProperty('--progress',held?.visible ? held.progress : 1);
+      const shape=adapter.footprint(display);
+      corners=project(shape);
+      const axis=active>=0 && (phase==='rotate'||phase==='scale');
+      cue.setAttribute('visibility',axis?'visible':'hidden');
+      if (axis) {
+        const p=corners[active],center=camera.toScreen(shape,shape.z);
+        const heading=angle(p,center)*180/Math.PI;
+        cue.setAttribute('transform',`translate(${p.x} ${p.y}) rotate(${heading})`);
+        cue.setAttribute('d',phase==='rotate'
+          ? 'M11 -18Q18 0 11 18M10 -12L11 -18L17 -15M10 12L11 18L17 15'
+          : 'M8 0H29M14 -4L8 0L14 4M23 -4L29 0L23 4');
       }
-      for (const [mode,button] of handles) {
-        button.disabled = Boolean(edit && edit.mode !== mode);
-        button.setAttribute('aria-label',`${tr(mode)} · ${root ? adapter.title(root) : ''}`);
-      }
+      corners.forEach(({d},i)=>{
+        groups[i].toggleAttribute('data-active',i===active);
+        for (const path of groups[i].children) path.setAttribute('d',d);
+      });
     }
-
     function changed() { paint(); onChange(); }
-
     function choose(object) {
-      selected = object.id;
-      edit = undefined;
+      selected=object.id;
+      phase='selected'; invalid=false; active=-1;
       adapter.onSelect?.(object);
+      status.textContent=adapter.title(object)+' · '+({
+        ru:'Стрелки — сдвиг, Shift и стрелки — поворот, плюс и минус — размер растения. Enter сохраняет, Escape отменяет.',
+        en:'Arrows move, Shift and arrows rotate, plus and minus resize plants. Enter saves, Escape cancels.',
+        es:'Flechas para mover, Mayús y flechas para girar, +/− para plantas. Enter guarda, Escape cancela.',
+        id:'Panah menggeser, Shift dan panah memutar, +/− mengubah ukuran tanaman. Enter menyimpan, Escape membatalkan.'
+      }[language()]??'');
       changed();
-      const limit = adapter.blockReason(object);
-      notice(limit ? tr(limit) : adapter.title(object));
     }
-
-    function clear() {
+    function cancelHold(gesture) {
+      if (!held || gesture && held.gesture!==gesture) return;
+      cancelAnimationFrame(held.frame);
+      held=undefined;
+      paint();
+    }
+    function clear(commit=false) {
       cancelHold();
-      if (!selected && !edit) return false;
-      selected = undefined;
-      edit = undefined;
-      armed = false;
+      if (!selected) return false;
+      if (commit===true && edit && edit.target!==edit.base) {
+        const result=adapter.commit(edit.target);
+        if (!result) { invalid=true; paint(); return false; }
+      }
+      selected=edit=undefined;
+      status.textContent='';
+      phase='selected'; active=-1; invalid=false;
       changed();
       return true;
     }
-
-    function clearOutside(screen) {
-      if (selected && adapter.pick(screen)?.id !== selected) return clear();
-      return false;
-    }
-
     function beginHold(gesture) {
-      if (blocked || edit) return false;
-      const object = adapter.pick(gesture.start);
-      if (!object || !adapter.objects().some(item=>item.id===object.id)) return false;
+      if (blocked || selected) return false;
+      const object=adapter.pick(gesture.start);
+      if (!object || !adapter.objects().some(o=>o.id===object.id)) return false;
       cancelHold();
-      const start = performance.now();
-      held = {gesture,at:object,visible:false,progress:0,frame:0};
+      const start=performance.now();
+      held={gesture,object,visible:false,progress:0};
       function tick(now) {
-        if (held?.gesture !== gesture) return;
-        const elapsed = now - start;
-        if (elapsed >= holdDuration) {
-          cancelHold();
-          gesture.mode = 'object-held';
-          armed = true;
+        if (held?.gesture!==gesture) return;
+        const elapsed=now-start;
+        if (elapsed>=holdDuration) {
+          held=undefined;
+          gesture.mode='object-held';
           choose(object);
           return;
         }
-        if (elapsed >= holdPreviewDelay) {
-          held.visible = true;
-          held.progress = motion.matches ? 0 : (elapsed-holdPreviewDelay)/(holdDuration-holdPreviewDelay);
+        if (elapsed>=previewDelay) {
+          held.visible=true;
+          held.progress=motion.matches?1:(elapsed-previewDelay)/(holdDuration-previewDelay);
           paint();
         }
-        held.frame = requestAnimationFrame(tick);
+        held.frame=requestAnimationFrame(tick);
       }
-      held.frame = requestAnimationFrame(tick);
+      held.frame=requestAnimationFrame(tick);
       return true;
     }
-
-    function cancelHold(gesture) {
-      if (!held || gesture && gesture !== held.gesture) return;
-      cancelAnimationFrame(held.frame);
-      held = undefined;
-      if (!blocked) paint();
-    }
-
-    function start(mode, direct) {
-      const object = current();
-      if (!object || edit) return false;
-      const limit = adapter.blockReason(object,mode) ?? adapter.prepare?.(object,mode);
-      if (limit) { notice(tr(limit)); return false; }
-      armed = false;
-      edit = {mode,base:object,target:object,direct};
-      changed();
-      if (!direct) {
-        notice(tr(mode==='move' ? 'moveHint' : 'rotateHint'));
-        viewport.focus({preventScroll:true});
+    // One transaction spans all refinements. Only an outside tap or Enter
+    // writes to the station and its cargo. A pinch discards the draft.
+    function prepare(mode) {
+      const base=current();
+      if (!base || adapter.blockReason(base,mode) || !edit && adapter.prepare?.(base,mode)) {
+        invalid=true; paint(); return false;
       }
+      edit??={base,target:base};
       return true;
     }
-
-    function beginPointer(point, fromObject = false) {
-      const base = edit.base;
-      const z = fromObject ? base.z : footprint(base).z ?? .2;
-      const at = camera.toWorld(point,z);
-      return {mode:'object-placement',base,z,start:point,moved:false,bearing:bearing(at,base),
-        offset:{x:at.x-base.x,y:at.y-base.y}};
+    function beginHandle(element,start) {
+      const base=item();
+      if (!base || element!==contour) return;
+      const shape=adapter.footprint(base);
+      const center=camera.toScreen(shape,shape.z);
+      active=corners.reduce((best,p,i)=>distance(p,start)<(best<0?26:distance(corners[best],start))?i:best,-1);
+      const inBody=adapter.contains(base,start) || distance(start,center)<21;
+      const axis=active>=0?'axis':inBody?'move':'outside';
+      const z=axis==='move'?base.z:shape.z;
+      const at=camera.toWorld(start,z);
+      phase=axis==='outside'?'selected':axis;
+      invalid=false;
+      paint();
+      return {mode:'object-placement',start,base,axis,z,center,at,offset:{x:at.x-base.x,y:at.y-base.y}};
     }
-
-    function beginHandle(button,point) {
-      const mode = button.dataset.objectHandle;
-      if (handles.get(mode) !== button || button.disabled || !start(mode,true)) return undefined;
-      return beginPointer(point);
-    }
-
     function dragHeld(gesture,screen) {
-      if (gesture.dragRefused || Math.hypot(screen.x-gesture.start.x,screen.y-gesture.start.y)<6) return;
-      if (!start('move',true)) { gesture.dragRefused = true; return; }
-      Object.assign(gesture,beginPointer(gesture.start,true));
+      if (!selected || distance(screen,gesture.start)<6) return;
+      const base=item(), z=base.z, at=camera.toWorld(gesture.start,z);
+      Object.assign(gesture,{mode:'object-placement',axis:'move',base,z,at,offset:{x:at.x-base.x,y:at.y-base.y}});
       updatePointer(gesture,screen);
     }
-
-    function releaseHeld(released) {
-      if (!armed) return;
-      armed = false;
-      if (released) paint();
-      else clear();
-    }
-
-    function updatePointer(gesture,screen) {
-      if (!edit?.direct || !screen || !gesture.moved && Math.hypot(screen.x-gesture.start.x,screen.y-gesture.start.y)<3) return;
-      gesture.moved = true;
-      let target;
-      if (edit.mode === 'move') target = adapter.site(screen,edit.base,gesture);
-      else {
-        const at = camera.toWorld(screen,gesture.z);
-        if (Math.hypot(at.x-gesture.base.x,at.y-gesture.base.y)<4) return;
-        const next = {...gesture.base,yaw:gesture.base.yaw + bearing(at,gesture.base)-gesture.bearing};
-        if (adapter.valid(next)) target = next;
-      }
-      edit.invalid = !target;
-      if (target) edit.target = target;
+    function setTarget(target) {
+      invalid=!target;
+      if (target) edit.target=target;
       changed();
     }
-
-    function finish(commit) {
-      if (!edit) return;
-      const {mode,direct,target,base,invalid} = edit;
-      if (commit && invalid) notice(tr('blocked'));
-      if (commit && !invalid && target !== base) {
-        const result = adapter.commit(target);
-        if (!result) notice(tr('blocked'));
-        else if (!result.saved) notice(tr('notSaved'));
+    function updatePointer(g,screen) {
+      if (!selected || !screen || !g.moved && distance(g.start,screen)<6) return;
+      g.moved=true;
+      if (g.axis==='outside'||g.axis==='fixed') return;
+      const {base,start,center,z}=g;
+      if (g.axis==='axis') {
+        const dx=screen.x-start.x,dy=screen.y-start.y;
+        const a=angle(start,center);
+        const radial=Math.abs(dx*Math.cos(a)+dy*Math.sin(a));
+        const tangent=Math.abs(dy*Math.cos(a)-dx*Math.sin(a));
+        if (Math.max(radial,tangent)<8 || Math.abs(radial-tangent)<2 && distance(screen,start)<17) return;
+        if (radial>tangent && !base.cardId) {g.axis='fixed';invalid=true;paint();return;}
+        g.axis=radial>tangent?'scale':'rotate';
       }
-      edit = undefined;
-      changed();
-      if (!direct) handles.get(mode).focus({preventScroll:true});
+      phase=g.axis;
+      if (!g.ready) {
+        if (!prepare(g.axis)) return;
+        g.ready=true;
+      }
+      if (g.axis==='move') return setTarget(adapter.site(screen,base,g));
+      if (distance(screen,center)<12) return;
+      const at=camera.toWorld(screen,z);
+      const next=g.axis==='rotate'
+        ? {...base,yaw:base.yaw+(angle(at,base)-angle(g.at,base))*180/Math.PI}
+        : resize(base,distance(at,base)/Math.max(1,distance(g.at,base)));
+      setTarget(adapter.valid(next)?next:undefined);
     }
-
-    function endPointer(gesture,screen) {
-      if (!edit?.direct) return;
-      if (screen) updatePointer(gesture,screen);
-      finish(Boolean(screen));
+    function resize(base,factor) {
+      const scale=clamp(base.scale*factor,.5,1.8);
+      return {...base,scale,height:base.height*scale/base.scale};
     }
-
+    function endPointer(g,screen) {
+      if (!selected) return;
+      if (!screen) {clear();return;}
+      updatePointer(g,screen);
+      if (g.axis==='outside' && !g.moved) {clear(true);return;}
+      active=-1;phase='selected';invalid=false;
+      paint();
+    }
     function onScreen(object) {
-      const {x,y,z,width,height} = footprint(object);
-      const corners = [-1,1].flatMap(dx=>[-1,1].map(dy=>camera.toScreen({x:x+dx*width/2,y:y+dy*height/2},z)));
-      return corners.some(point=>point.x>=0) && corners.some(point=>point.x<=viewport.clientWidth) &&
-        corners.some(point=>point.y>=0) && corners.some(point=>point.y<=viewport.clientHeight);
+      const corners=project(adapter.footprint(object));
+      return corners.some(p=>p.x>=0) && corners.some(p=>p.x<=viewport.clientWidth) &&
+        corners.some(p=>p.y>=0) && corners.some(p=>p.y<=viewport.clientHeight);
     }
-
-    function key(event) {
-      if (!blocked && !edit && viewport.contains(event.target) && !event.target.closest('input,textarea,select,[contenteditable]') &&
-        (event.code === 'KeyO' || event.key.toLowerCase() === 'o')) {
-        const records = adapter.objects().filter(onScreen);
-        if (!records.length) return false;
-        choose(records[(records.findIndex(item=>item.id===selected)+1)%records.length]);
-      } else if (event.key === 'Escape' && selected) {
-        if (edit) finish(false);
-        else { clear(); viewport.focus({preventScroll:true}); }
-      } else if (edit && !edit.direct && event.target === viewport) {
-        if (event.key === 'Enter') finish(true);
-        else if (Object.hasOwn(arrows,event.key)) {
-          const [dx,dy] = arrows[event.key];
-          const object = edit.target;
-          let target;
-          if (edit.mode === 'rotate') {
-            const next = {...object,yaw:object.yaw+15*(dx+dy)};
-            if (adapter.valid(next)) target = next;
+    function key(e) {
+      if (blocked || e.target.closest?.('input,textarea,select,[contenteditable]')) return false;
+      if (e.key==='Escape' && (held||selected)) clear();
+      else if ((e.code==='KeyO'||e.key.toLowerCase()==='o') && viewport.contains(e.target)) {
+        const list=adapter.objects().filter(onScreen);
+        if (!list.length) return false;
+        const next=list[(list.findIndex(o=>o.id===selected)+1)%list.length];
+        clear();choose(next);viewport.focus({preventScroll:true});
+      } else if (!selected) return false;
+      else if (e.key==='Enter') clear(true);
+      else {
+        const base=item();
+        const step=arrows[e.key];
+        const scale=base.cardId && ['+','=','-','_'].includes(e.key);
+        if (!step && !scale) return false;
+        phase=scale?'scale':e.shiftKey?'rotate':'move';
+        if (prepare(phase)) {
+          const [dx,dy]=step??[0,0];
+          if (phase==='move') {
+            const point=camera.toScreen({x:base.x+dx*16,y:base.y+dy*16},base.z);
+            setTarget(adapter.site(point,base,{z:base.z}));
           } else {
-            const z = footprint(object).z ?? .2;
-            target = adapter.site(camera.toScreen({x:object.x+24*dx,y:object.y+24*dy},z),edit.base,{z});
+            const next=scale?resize(base,['-','_'].includes(e.key)?1/1.1:1.1):{...base,yaw:base.yaw+10*(dx+dy)};
+            setTarget(adapter.valid(next)?next:undefined);
           }
-          if (target) { edit.target = target; edit.invalid = false; }
-          else notice(tr('blocked'));
-          changed();
-        } else return false;
-      } else return false;
-      event.preventDefault();
-      return true;
+        }
+      }
+      e.preventDefault();return true;
     }
-
-    return { get active() { return Boolean(selected); },get editing() { return Boolean(edit); },
-      get preview() { return edit?.target !== edit?.base ? edit?.target : undefined; },
-      paint,clear,clearOutside,beginHold,cancelHold,beginHandle,dragHeld,releaseHeld,updatePointer,endPointer,key };
+    return {get active(){return Boolean(selected);},get editing(){return Boolean(edit);},
+      get preview(){return edit?.target!==edit?.base?edit?.target:undefined;},
+      paint,clear,beginHold,cancelHold,beginHandle,dragHeld,updatePointer,endPointer,key,
+      releaseHeld(released){if(!released)clear();},
+      clearOutside(screen){if(selected&&!adapter.contains(item(),screen))return clear(true);return false;}};
   }
-
-  window.NomadWorldObjectTools = {create};
+  window.NomadWorldObjectTools={create};
 })();

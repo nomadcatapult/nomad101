@@ -1,0 +1,19 @@
+.camera-note {
+  position: fixed;
+  z-index: 50;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  padding: 9px 15px;
+  background: #fff8e9f5;
+  color: #293f38;
+  border: 1px solid #66533744;
+  border-radius: 18px;
+  font: 600 14px/1.35 "Segoe UI",sans-serif;
+  box-shadow: 0 3px 12px #30200d24;
+  width: max-content;
+}
+.camera-hint { pointer-events: none; font-size: 13px; color: #58452e; background: transparent; box-shadow: none; border: none; padding: 0; }
+.camera-range, .camera-fact button { cursor: pointer; min-height: 42px; }
+.camera-fact { width: 420px; max-height: 32vh; overflow: auto; font-weight: 400; }
+.camera-fact strong { display: block; font-size: 17px; margin-bottom: 4px; }
+.camera-fact button { float: right; width: 42px; border: none; background: transparent; color: inherit; font-size: 24px; }

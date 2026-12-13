@@ -1,3 +1,4 @@
+import { createCardFlex } from './card-flex.js';
 import { makeBoard } from './card-geometry.js';
 import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=fauna1';
 
@@ -269,9 +270,10 @@ export async function createBoardMaterials(THREE, renderer) {
       throw new Error('Card materials have been disposed.');
     }
     const scale = width / 190;
-    const boardGeometry = makeBoard(THREE, {
+    const shape = {
       width, height, radius: 7.7 * scale, seed: id, irregularity: .52 * scale, fineEdge: true,
-    });
+    };
+    const boardGeometry = makeBoard(THREE, shape);
     const print = new THREE.MeshPhysicalMaterial({
       map, roughnessMap: roughness, roughness: 1, bumpMap: relief, bumpScale: .47 * scale,
       specularIntensity: .35, clearcoat: .33, clearcoatMap: varnish, clearcoatRoughness: .32,
@@ -290,6 +292,7 @@ export async function createBoardMaterials(THREE, renderer) {
     foil.position.y = height * (.5 - art.y - art.height / 2);
     foil.position.z = .501;
 
+    const flex = createCardFlex(THREE, board, foil, shape);
     let requested = { level, printScale, illustration: data.illustration };
     let applied = requested;
     let revision = 0;
@@ -318,6 +321,7 @@ export async function createBoardMaterials(THREE, renderer) {
       cards.delete(dispose);
       board.removeFromParent();
       foil.removeFromParent();
+      flex(null);
       boardGeometry.dispose();
       print.map.dispose();
       print.dispose();
@@ -327,7 +331,7 @@ export async function createBoardMaterials(THREE, renderer) {
     }
 
     cards.add(dispose);
-    return { board, foil, print, update, dispose };
+    return { board, foil, print, update, dispose, flex };
   }
 
   function dispose() {

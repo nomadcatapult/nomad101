@@ -3,11 +3,23 @@ import { stockFor, moduleUnit, candidates } from './module-paper-grid.js?v=compa
 export const layoutFor = unit => unit === 38 ? 'fibonacci-2' : 'fibonacci-compact-1';
 const continued = {ru:'Продолжение',en:'Continued',id:'Lanjutan',es:'Continuación'};
 const areaOrder = (a,b) => a.width*a.height-b.width*b.height;
-const maxExtra = unit => Math.floor(unit * .8);
+const maxExtra = format => Math.floor(format.height * .125);
+const readingStock = unit => stockFor(unit).filter(f => f.columns>=5 && f.columns*f.rows>=20 && f.columns*f.rows<=160);
+const longFormat = unit => ({id:'whole',width:13*unit-4,height:12*unit-4,soft:true});
 const sizingOrder = (a,b) => areaOrder(a,b) || a.width-b.width;
 export function overviewFormat(measure, unit = moduleUnit) {
-  return stockFor(unit).filter(format=>format.columns>=8 && format.rows>=8).sort(sizingOrder)
-    .find(format=>measure(format.width)<=format.height-8*unit/38);
+  const heights=new Map();
+  const needed=width=>{
+    if(!heights.has(width)) heights.set(width,Math.ceil(measure(width)+8*unit/38));
+    return heights.get(width);
+  };
+  const fits=readingStock(unit).filter(f=>f.columns>=10)
+    .map(f=>({...f,height:Math.max(Math.ceil(f.height*.875),needed(f.width)),limit:f.height+maxExtra(f)}))
+    .filter(f=>f.height<=f.limit).sort(sizingOrder);
+  if(fits.length) return fits[0];
+  // An unusually long overview stays a single sheet, sized to the actual ink.
+  return [13,16].map(n=>({id:'whole-'+n,width:n*unit-4,height:needed(n*unit-4)}))
+    .sort((a,b)=>a.height/a.width-b.height/b.width)[0];
 }
 
 function paperContent(section, from, to, locale) {
@@ -38,8 +50,8 @@ export function modulePage(sections,locale,info,stage,available,unit=moduleUnit)
   if(!info) return;
   const {sourceId,from,to,format:formatId,extraHeight=0,flow='one'}=info;
   const ranges=info.ranges ?? [{sourceId,from,to}];
-  const format=stockFor(unit).find(row=>row.id===formatId);
-  if(!format || !Number.isInteger(extraHeight) || extraHeight<0 || extraHeight>maxExtra(unit) || !['one','split','pair','stack'].includes(flow) || !Array.isArray(ranges)
+  const format=formatId==='whole' ? longFormat(unit) : stockFor(unit).find(row=>row.id===formatId);
+  if(!format || !Number.isInteger(extraHeight) || extraHeight<0 || extraHeight>(formatId==='whole' ? 20000 : Math.max(maxExtra(format),Math.floor(unit*.8))) || !['one','split','pair','stack'].includes(flow) || !Array.isArray(ranges)
       || (flow==='stack' ? ranges.length<2 || ranges.length>3 : ranges.length!==(flow==='pair' ? 2 : 1))
       || (['split','pair'].includes(flow) && format.width<13*unit-4)
       || new Set(ranges.map(range=>range?.sourceId)).size!==ranges.length) return;
@@ -81,13 +93,27 @@ export function compactTopicFormats(formats,normal) {
 export function moduleChoices({anchor,side,rows,sections,available,locale,stage,measure,topics=false,unit=moduleUnit}) {
   if(!available.length) return [];
   const formats=new Map();
-  const placements=candidates(anchor,side,rows,undefined,unit);
+  const stock=readingStock(unit);
+  const placements=candidates(anchor,side,rows,stock.map(f=>({...f,soft:true})),unit);
   const clearance=8*unit/38, wideStock=13*unit-4;
   const sidePadding=36*unit/38, columnGap=18*unit/38;
   const blocks=available.map(range=>{
     const section=sections.find(row=>row.id===range.sourceId);
     return {range,section,spec:paperContent(section,range.from,range.to,locale)};
   });
+  // Measure whole ranges before ranking. A long topic never requires a second pull.
+  const large=longFormat(unit);
+  for(const block of blocks) {
+    if(stock.some(f=>measure([block.spec],f.width,'one')+clearance<=f.height+maxExtra(f))) continue;
+    const extraHeight=Math.max(0,Math.ceil(measure([block.spec],large.width,'one')+clearance-large.height));
+    const page=modulePage(sections,locale,{ranges:[block.range],flow:'one',format:large.id,extraHeight},stage,available,unit);
+    if(!page) continue;
+    const id='whole-'+extraHeight;
+    const existing=formats.get(id);
+    if(existing) { existing.options.push(page); continue; }
+    formats.set(id,{page,options:[page],score:.97});
+    placements.push(...candidates(anchor,side,rows,[{...large,id,height:page.height}],unit));
+  }
   for(const {format} of placements){
     if(formats.has(format.id)) continue;
     formats.set(format.id,fitPlans(format));
@@ -120,7 +146,7 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
     const orderPenalty=range=>Math.min(range.order,8)*.038;
     function add(ranges,flow,score,needed) {
       const extraHeight=Math.max(0,Math.ceil(needed-limit));
-      if(extraHeight>maxExtra(unit))return;
+      if(extraHeight>maxExtra(format))return;
       const page=modulePage(sections,locale,{ranges,flow,format:format.id,extraHeight},stage,available,unit);
       if(page) plans.push({page,score});
     }
@@ -137,7 +163,7 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
         add([a.range,b.range],'pair',(a.height+b.height)/(2*height)+.15-orderPenalty(a.range),measured);
       }
     }
-    if (topics) {
+    if (topics && height>=8*unit-4) {
       // Long procedures and level sequences keep contiguous groups in reading order.
       for (const [index, first] of blocks.entries()) {
         for (const second of blocks.slice(index+1,blocks.length>3 ? index+2 : undefined)) stack([first,second]);
