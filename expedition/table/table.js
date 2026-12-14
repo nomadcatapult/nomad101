@@ -115,10 +115,14 @@
   const woodCenter = window.NomadTableStationPose.center(woodBase);
   const woodPose = contactsDemo ? undefined : window.NomadTableStationPose.station('wood',woodCenter,{storage});
   let woodDisplayPose = woodPose?.pose;
-  let woodRect = woodPose?.support(woodBase) ?? woodBase;
+  function woodStock(pose) {
+    const size=window.NomadWoodCargo.stock(pose) ?? window.NomadWoodCargo.stock(woodBase);
+    return {...woodBase,...size,stockSize:woodBase,x:woodCenter.x-size.width/2,y:woodCenter.y-size.height/2};
+  }
+  let woodRect = woodPose?.support(woodStock(woodDisplayPose)) ?? woodBase;
   let woodCargo;
   const wood = document.createElement('div');
-  const woodBounds = () => woodPose?.bounds(woodBase,woodDisplayPose) ?? woodBase;
+  const woodBounds = () => woodPose?.bounds(woodStock(woodDisplayPose),woodDisplayPose) ?? woodBase;
   const contactDesk = { x: -545, y: -368, width: 1130, height: 744 };
   const cards = [];
   const nodes = new Map();
@@ -369,7 +373,7 @@
         if (item.id === periodicId) return {...item,width:periodicRect.width,height:periodicRect.height,
           yaw:item.yaw+periodicRect.angle,z:.2};
         if (item.id === mapId) return {...item,z:.2};
-        if (item.id === woodId) return {...item,z:.2};
+        if (item.id === woodId) return item;
         const diameter = Math.max(24,item.height*.58);
         return {...item,width:diameter,height:diameter,round:true,z:item.z+.15};
       },
@@ -386,7 +390,7 @@
         const plant = tableRenderer?.pickPlant(screen);
         if (plant && visiblePlantings.some(item=>item.id===plant.id)) return plant;
         if (!periodic?.folded && periodicPose.hit(screen,camera,periodicRect,periodicDisplayPose)) return periodicObject();
-        if (woodPose?.hit(screen,camera,woodBase,woodDisplayPose)) return woodObject();
+        if (woodPose?.hit(screen,camera,woodStock(woodDisplayPose),woodDisplayPose)) return woodObject();
         if (tableRenderer && !mapChanging && mapPose.hit(camera.toWorld(screen,mapFoot().elevation),mapFoot(),getMapPose())) return mapObject();
       },
       blockReason(item,mode) {
@@ -408,6 +412,9 @@
         if (item.id !== woodId) return;
         woodCargo = captureWoodCargo();
         if (!woodCargo) return 'occupied';
+      },
+      trim(item,corner,delta) {
+        return window.NomadWoodCargo.resize(item,corner,delta,woodCargo);
       },
       valid(item) {
         if (item.id === bookStationId) return bookClear(bookCandidate(item),true);
@@ -455,7 +462,6 @@
   });
   wood.className = 'table-wood';
   wood.setAttribute('aria-hidden','true');
-  Object.assign(wood.style,{width:`${woodRect.width}px`,height:`${woodRect.height}px`});
   paintWood();
   ground.after(wood);
   const mapSheet = $('#map-sheet');
@@ -499,7 +505,7 @@
     periodicVisible = false;
     periodic = window.NomadPeriodicBoard.create({world, storage, rect:periodicSurface(), t,
       language:() => locale.current().primary, specimens:elementSpecimens,
-      onCell:framing.cell, canBring:canBringPeriodicCard, onBring:bringPeriodicCard,
+      canBring:canBringPeriodicCard, onBring:bringPeriodicCard,
       articles:elementArticles, onArticle:id => {
         const article = byId.get(id);
         if (bringPeriodicCard({id, number:article.atomicNumber})) requestPaper('article');
@@ -1136,15 +1142,19 @@
   }
 
   function woodObject(pose = woodPose.pose) {
-    return {...pose,id:woodId,width:woodBase.width,height:woodBase.height,z:woodBase.elevation};
+    return {...pose,...(window.NomadWoodCargo.stock(pose) ?? window.NomadWoodCargo.stock(woodBase)),
+      id:woodId,z:woodBase.elevation};
   }
 
   function woodCandidate(item) {
-    return woodPose.around(woodCenter,item,item.yaw);
+    return {...woodPose.around(woodCenter,item,item.yaw),...window.NomadWoodCargo.stock(item)};
   }
 
   function paintWood() {
-    Object.assign(wood.style,{left:`${woodRect.x}px`,top:`${woodRect.y}px`,
+    Object.assign(wood.style,{width:woodRect.width+'px',height:woodRect.height+'px',
+      backgroundSize:woodBase.width+'px '+woodBase.height+'px',
+      backgroundPosition:((woodRect.width-woodBase.width)/2-(woodRect.grainX??0))+'px '+
+        ((woodRect.height-woodBase.height)/2-(woodRect.grainY??0))+'px',left:`${woodRect.x}px`,top:`${woodRect.y}px`,
       transform:`translateZ(${woodRect.elevation}px) rotate(${woodRect.angle ?? 0}deg)`});
   }
 
@@ -1195,18 +1205,19 @@
       const card = cards.find(candidate=>candidate.id===item.id);
       return [item.id,[card.x,card.y,card.angle,card.z]];
     }));
-    return {cargo:result.cargo,original};
+    return {board,cargo:result.cargo,original};
   }
 
   function woodTarget(pose) {
-    const solidRects = [mapSurface(),periodicSurface(),collectionBook.snapshot.bounds,bookMotionBounds(),...paperFootprints(),
+    const solidRects = [mapSurface(),periodicSurface(),collectionBook.snapshot.bounds,bookMotionBounds(),packageLabel,...paperFootprints(),
       ...plantedLayout.map(plantBounds)];
-    const obstacles = solidRects.map((rect,i)=>({id:`station-${i}`,points:cardRest.rectangle(rect).points}));
+    const obstacles = solidRects.filter(Boolean).map((rect,i)=>({id:`station-${i}`,points:cardRest.rectangle(rect).points}));
     for (const card of cards) if (!card.bookPull && !woodCargo.original.has(card.id)) {
       const points = cardRest.underside(card,displayedPose(card),cardDepth).points;
       obstacles.push({id:card.id,points});
     }
-    return window.NomadWoodCargo.validate({board:woodObject(pose),cargo:woodCargo.cargo,obstacles,epsilon:.10});
+    const board=woodObject(pose);
+    return window.NomadWoodCargo.validate({board,cargo:window.NomadWoodCargo.rebase(board,woodCargo),obstacles,epsilon:.10});
   }
 
   function applyCardPoses(changes) {
@@ -1227,16 +1238,18 @@
     if (!woodPose) return false;
     const preview = objectTools.preview;
     const next = preview?.id === woodId ? woodCandidate(preview) : woodPose.pose;
-    const moved = next.x!==woodDisplayPose.x || next.y!==woodDisplayPose.y || next.yaw!==woodDisplayPose.yaw;
+    const moved = next.x!==woodDisplayPose.x || next.y!==woodDisplayPose.y || next.yaw!==woodDisplayPose.yaw ||
+      ['width','height','grainX','grainY'].some(key=>next[key]!==woodDisplayPose[key]);
     if (woodCargo && !objectTools.editing) {
       if (moved) applyCardPoses(woodCargo.original);
       woodCargo = undefined;
     } else if (moved && woodCargo) {
-      applyCardPoses(woodPoints(window.NomadWoodCargo.transform(woodObject(next),woodCargo.cargo)));
+      applyCardPoses(woodPoints(window.NomadWoodCargo.transform(woodObject(next),
+        window.NomadWoodCargo.rebase(woodObject(next),woodCargo))));
     }
     if (!moved) return false;
     woodDisplayPose = next;
-    woodRect = woodPose.support(woodBase,next);
+    woodRect = woodPose.support(woodStock(next),next);
     paintWood();
     tableRenderer?.setWoodPose(woodRect,woodBounds());
     return true;
@@ -3473,13 +3486,53 @@
     if (isNew) notice(t('book.discovered',{title:displayTitle(byId.get(id))}));
   }
 
+  // Subtract each convex cover in sheet coordinates. At each edge the
+  // outside piece survives and only the inside continues to the next edge.
+  // This also handles overlapping covers without even-odd holes reopening.
+  function visibleInk(width,height,covers) {
+    let pieces = [[[0,0],[width,0],[width,height],[0,height]]];
+    for (const cover of covers) {
+      const area = cover.reduce((sum,[x,y],i) => {
+        const [u,v] = cover[(i+1)%cover.length];
+        return sum+x*v-y*u;
+      },0);
+      if (!area) continue;
+      const remaining = [];
+      for (let piece of pieces) {
+        for (let i=0; i<cover.length && piece.length>=3; i++) {
+          const [x,y] = cover[i], [u,v] = cover[(i+1)%cover.length];
+          if (x===u && y===v) continue;
+          const side = ([a,b]) => Math.sign(area)*((u-x)*(b-y)-(v-y)*(a-x));
+          const inside = [], outside = [];
+          let prev = piece[piece.length-1], d = side(prev);
+          for (const point of piece) {
+            const e = side(point);
+            if (d*e<0) {
+              const t = d/(d-e);
+              const cross = prev.map((n,k)=>n+(point[k]-n)*t);
+              inside.push(cross);
+              outside.push(cross);
+            }
+            if (e>=0) inside.push(point);
+            if (e<=0) outside.push(point);
+            prev = point;
+            d = e;
+          }
+          if (outside.length>=3) remaining.push(outside);
+          piece = inside;
+        }
+      }
+      pieces = remaining;
+    }
+    return pieces.map(piece=>'M'+piece.map(([x,y])=>x.toFixed(2)+' '+y.toFixed(2)).join('L')+'Z').join('') || 'M0 0Z';
+  }
+
   function syncPaperInk() {
     const loose = inkSheets.filter(sheet=>sheet.looseLeaf && sheet.progress >= .999);
     if (!loose.length) {
       for (const {ink} of inkSheets) if (inkMask.get(ink)) {
         inkMask.delete(ink);
-        ink.style.removeProperty('mask-image');
-        ink.style.removeProperty('-webkit-mask-image');
+        ink.style.removeProperty('clip-path');
       }
       return;
     }
@@ -3507,18 +3560,15 @@
         if (above.length<3) continue;
         polygons.push(above.map(point=>{
           const at=camera.toWorld(camera.toScreen(point,point.z),sheet.elevation);
-          return `${(at.x-x).toFixed(2)},${(at.y-y).toFixed(2)}`;
-        }).join(' '));
+          return [at.x-x,at.y-y];
+        }));
       }
-      const key=polygons.join('|');
+      // A data-URL mask may still be decoding when the compositor paints.
+      // Clip synchronously in the same style update as the moving leaf.
+      const key=polygons.length ? visibleInk(width,height,polygons) : '';
       if (key===(inkMask.get(sheet.ink) ?? '')) continue;
       inkMask.set(sheet.ink,key);
-      const size=`width="${width}" height="${height}"`;
-      const holes=polygons.map(points=>`<polygon points="${points}"/>`).join('');
-      const svg=`<svg xmlns="http://www.w3.org/2000/svg" ${size}><mask id="cut" maskUnits="userSpaceOnUse"><rect ${size} fill="white"/>${holes}</mask><rect ${size} fill="white" mask="url(#cut)"/></svg>`;
-      const image=key ? `url("data:image/svg+xml,${encodeURIComponent(svg)}")` : '';
-      sheet.ink.style.setProperty('mask-image',image);
-      sheet.ink.style.setProperty('-webkit-mask-image',image);
+      sheet.ink.style.clipPath=key ? `path("${key}")` : '';
     }
   }
 
@@ -3641,7 +3691,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=2.0.17').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=2.0.18').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -5378,7 +5428,7 @@
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=2.0.17').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=2.0.18').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,

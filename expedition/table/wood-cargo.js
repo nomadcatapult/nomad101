@@ -140,5 +140,38 @@
     return {ok:true,entries};
   }
 
-  globalThis.NomadWoodCargo = Object.freeze({capture,transform,validate,footprint});
+  // Grain coordinates refer to the centre in the original plank's local frame.
+  // The same change of origin keeps the load stationary when an edge is trimmed.
+  const stock = ({width,height,grainX=0,grainY=0}={}) =>
+    [width,height,grainX,grainY].every(Number.isFinite) && width>=200 && height>=160 &&
+    width<=3800 && height<=2300 && Math.max(Math.abs(grainX),Math.abs(grainY))<1e8
+      ? {width,height,grainX,grainY} : undefined;
+
+  function rebase(board,load) {
+    const dx=load.board.grainX-board.grainX,dy=load.board.grainY-board.grainY;
+    if (!dx && !dy) return load.cargo;
+    const shift=p=>({...p,x:p.x+dx,y:p.y+dy});
+    return load.cargo.map(entry=>({...entry,localPose:shift(entry.localPose),
+      localUnderside:entry.localUnderside.map(shift)}));
+  }
+
+  function resize(board,corner,delta,load) {
+    const sx=corner===0 || corner===3 ? -1 : 1, sy=corner<2 ? -1 : 1;
+    const {toLocal,toWorld}=coordinates({...board,x:0,y:0});
+    const drag=toLocal(delta);
+    let minWidth=200,minHeight=160;
+    // Keep the same 12-unit centre margin used by capture for a level overhang.
+    for (const entry of rebase(board,load)) if (entry.supportIds.includes(board.id)) {
+      minWidth=Math.max(minWidth,board.width/2+sx*entry.localPose.x+12.1);
+      minHeight=Math.max(minHeight,board.height/2+sy*entry.localPose.y+12.1);
+    }
+    const width=Math.min(3800,Math.max(minWidth,board.width+sx*drag.x));
+    const height=Math.min(2300,Math.max(minHeight,board.height+sy*drag.y));
+    const x=sx*(width-board.width)/2,y=sy*(height-board.height)/2;
+    const d=toWorld({x,y});
+    return {...board,x:board.x+d.x,y:board.y+d.y,width,height,
+      grainX:board.grainX+x,grainY:board.grainY+y};
+  }
+
+  globalThis.NomadWoodCargo = Object.freeze({capture,transform,validate,footprint,stock,rebase,resize});
 })();

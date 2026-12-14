@@ -509,6 +509,17 @@
     return close;
   }
 
+  // Keep the proportions in sheet space, independent of the camera, the
+  // chosen corner, the order in which sections were opened and the locale.
+  function crease(element,articleId,leafId){
+    let seed=2166136261;
+    for(const ch of articleId+'/'+leafId)seed=Math.imul(seed^ch.charCodeAt(0),16777619);
+    const value=((seed>>>0)%101)/100;
+    element.dataset.crease=String(value);
+    element.style.setProperty('--turn-size',(8+22*value)+'px');
+    element.style.setProperty('--turn-shadow',String(.06+.34*value));
+  }
+
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
     level=4, layoutById={}, tools={}, growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
@@ -568,6 +579,7 @@
     const domPads = !branch && !foldout && needsDomPads();
     paper.toggleAttribute('data-dom-pads', domPads);
     paper.dataset.paperCard = article.id;
+    if(!branch)crease(paper,article.id,'root');
     paper.toggleAttribute('data-compact-stock', stockUnit !== 38);
     paper.toggleAttribute('data-hinged',hinged);
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
@@ -1044,5 +1056,5 @@
     };
   }
 
-  window.NomadTablePapers = { open, dimensions, mountGestureHelp, hasMovableGrowth };
+  window.NomadTablePapers = { open, dimensions, mountGestureHelp, hasMovableGrowth, crease };
 })();

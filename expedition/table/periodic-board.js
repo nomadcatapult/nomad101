@@ -22,6 +22,7 @@
   const words = {
     start: ['Выберите элемент. Диапазоны 57–71 и 89–103 ведут к нижним рядам.', 'Select an element. The 57–71 and 89–103 ranges lead to the bottom rows.', 'Pilih unsur. Rentang 57–71 dan 89–103 menuju baris bawah.', 'Elige un elemento. Los intervalos 57–71 y 89–103 llevan a las filas inferiores.'],
     heading: ['Сведения об элементе', 'Element details', 'Rincian unsur', 'Datos del elemento'],
+    boron: ['Бор', 'Boron', 'Boron', 'Boro'],
     levels: ['Глубина объяснения', 'Level of detail', 'Tingkat detail', 'Nivel de detalle'],
     summary: ['Обзор', 'Overview', 'Ringkasan', 'Resumen'],
     atom: ['Атом', 'Atom', 'Atom', 'Átomo'],
@@ -32,7 +33,7 @@
     electrons: ['Электроны нейтрального атома', 'Electrons in a neutral atom', 'Elektron atom netral', 'Electrones del átomo neutro'],
     weight: ['Стандартный атомный вес', 'Standard atomic weight', 'Bobot atom standar', 'Peso atómico estándar'],
     noWeight: ['CIAAW не устанавливает', 'Not assigned by CIAAW', 'Tidak ditetapkan CIAAW', 'CIAAW no lo asigna'],
-    spectra: ['Конфигурацию основного состояния и первую энергию ионизации можно сверить в справочнике NIST. Первая энергия ионизации показывает, сколько энергии нужно, чтобы удалить электрон из нейтрального атома.', 'See the NIST reference for ground-state configurations and first ionization energies. The first ionization energy is the energy needed to remove an electron from a neutral atom.', 'Lihat rujukan NIST untuk konfigurasi keadaan dasar dan energi ionisasi pertama. Energi ionisasi pertama adalah energi yang diperlukan untuk melepaskan satu elektron dari atom netral.', 'Consulta la referencia del NIST para las configuraciones del estado fundamental y las primeras energías de ionización. La primera energía de ionización es la energía necesaria para extraer un electrón de un átomo neutro.'],
+    spectra: ['Первая энергия ионизации нужна, чтобы удалить электрон из нейтрального атома. В NIST есть и конфигурации основного состояния.', 'First ionization energy is the energy needed to remove an electron from a neutral atom. NIST lists ground-state configurations.', 'Energi ionisasi pertama diperlukan untuk melepaskan elektron dari atom netral. NIST juga memuat konfigurasi keadaan dasar.', 'La primera energía de ionización permite extraer un electrón de un átomo neutro. El NIST también recoge las configuraciones del estado fundamental.'],
     notation: ['Обозначения', 'Notation', 'Notasi', 'Notación'],
     bring: ['Принести карточку', 'Bring card', 'Bawa kartu', 'Traer tarjeta'],
     article: ['К карточке', 'Go to card', 'Buka kartu', 'Ir a la tarjeta'],
@@ -124,7 +125,7 @@
     return {};
   }
 
-  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, articles = new Map(), onArticle, onCrystal, onCell,
+  function create({world, rect, t, language = () => 'ru', specimens = new Map(), canBring, onBring, articles = new Map(), onArticle, onCrystal,
     storage = window.localStorage}) {
     const prefix = 'periodic-board';
     function label(key, fallback, params) {
@@ -134,6 +135,7 @@
     const localized = values => values[locales.indexOf(language())] ?? values[0];
     const word = key => localized(words[key]);
     function displayName(number) {
+      if (number === 5) return word('boron');
       const data = elements[number - 1];
       const name = language() === 'ru' ? data.ru : data.en;
       return featureKeys.has(number) ? label(featureKeys.get(number), name) : name;
@@ -309,13 +311,13 @@
         }
         if (summary) addSources(...summary.references);
       } else if (level === 2) {
-        addSources(['Standard Atomic Weights 2024 · © CIAAW / IUPAC', sources.ciaaw]);
         metrics([[word('protons'), current], [word('electrons'), current], [word('period'), data.period],
           ...(data.group ? [[word('group'), data.group]] : []),
           [word('weight'), data.weight?.replace(',', ', ') ?? word('noWeight')]]);
+        addSources(['Standard Atomic Weights 2024 · © CIAAW / IUPAC', sources.ciaaw]);
       } else {
-        addSources(['NIST ASD', sources.nist], [word('notation'), sources.notation]);
         factBody.append(node('p', 'periodic-board-comment', word('spectra')));
+        addSources(['NIST ASD', sources.nist], [word('notation'), sources.notation]);
       }
       factBody.scrollTop = 0;
     }
@@ -329,7 +331,6 @@
       selected.setAttribute('aria-pressed', 'true');
       if (moveFocus) selected.focus({preventScroll: true});
       showFact();
-      onCell?.(selected,factTitle,factBody);
       saveState();
     }
 

@@ -43,3 +43,7 @@
 .object-key-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .world-object-contour .axis { stroke: var(--edge); stroke-width: 2.4; filter: drop-shadow(0 0 2px white); }
+
+.world-object-contour[data-phase=trim] { color:#fff0ff; --halo:#db8aff; --edge:#521078; cursor:crosshair; }
+.world-object-contour[data-phase=trim][data-invalid] { --halo:#ff4c20; --edge:#8d1a0d; cursor:not-allowed; }
+.world-object-contour .wood-turn { stroke:currentColor; stroke-width:3; filter:drop-shadow(0 0 1px var(--edge)) drop-shadow(0 0 3px var(--halo)); }

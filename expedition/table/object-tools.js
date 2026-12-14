@@ -17,6 +17,11 @@
     contour.innerHTML = '<svg aria-hidden="true">'+
       '<g><path class="rim"/><path class="light" pathLength="1"/></g>'.repeat(4)+'<path class="axis"/></svg>';
     const cue=contour.querySelector('.axis');
+    const turn=document.createElementNS('http://www.w3.org/2000/svg','path');
+    turn.setAttribute('class','axis wood-turn');
+    turn.setAttribute('d','M-10 4A11 11 0 1 1 10 4M4 1L10 5L14 -2');
+    cue.after(turn);
+    let turnPoint;
     const groups = [...contour.querySelectorAll('g')];
     viewport.append(contour);
     viewport.setAttribute('aria-keyshortcuts','O');
@@ -57,6 +62,20 @@
       contour.style.setProperty('--progress',held?.visible ? held.progress : 1);
       const shape=adapter.footprint(display);
       corners=project(shape);
+      turnPoint=undefined;
+      if (display.id==='wood' && !held?.visible) {
+        // Prefer an edge with room for a full rotation grip.
+        const center=camera.toScreen(shape,shape.z);
+        const options=corners.map((a,i)=>{
+          const b=corners[(i+1)%4];
+          const x=(a.x+b.x)/2,y=(a.y+b.y)/2;
+          const heading=Math.atan2(y-center.y,x-center.x);
+          return {x:x+25*Math.cos(heading),y:y+25*Math.sin(heading),heading};
+        });
+        turnPoint=options.find(p=>p.x>22 && p.x<viewport.clientWidth-22 && p.y>22 && p.y<viewport.clientHeight-22) ?? options[0];
+        turn.setAttribute('transform','translate('+turnPoint.x+' '+turnPoint.y+') rotate('+(90+turnPoint.heading*180/Math.PI)+')');
+      }
+      turn.setAttribute('visibility',turnPoint?'visible':'hidden');
       const axis=active>=0 && (phase==='rotate'||phase==='scale');
       cue.setAttribute('visibility',axis?'visible':'hidden');
       if (axis) {
@@ -147,7 +166,11 @@
       const center=camera.toScreen(shape,shape.z);
       active=corners.reduce((best,p,i)=>distance(p,start)<(best<0?26:distance(corners[best],start))?i:best,-1);
       const inBody=adapter.contains(base,start) || distance(start,center)<21;
-      const axis=active>=0?'axis':inBody?'move':'outside';
+      let axis=active>=0?'axis':inBody?'move':'outside';
+      if (base.id==='wood') {
+        if (active>=0) axis='trim';
+        else if (turnPoint && distance(turnPoint,start)<23) axis='rotate';
+      }
       const z=axis==='move'?base.z:shape.z;
       const at=camera.toWorld(start,z);
       phase=axis==='outside'?'selected':axis;
@@ -186,6 +209,11 @@
         g.ready=true;
       }
       if (g.axis==='move') return setTarget(adapter.site(screen,base,g));
+      if (g.axis==='trim') {
+        const point=camera.toWorld(screen,z);
+        const next=adapter.trim(base,active,{x:point.x-g.at.x,y:point.y-g.at.y});
+        return setTarget(adapter.valid(next)?next:undefined);
+      }
       if (distance(screen,center)<12) return;
       const at=camera.toWorld(screen,z);
       const next=g.axis==='rotate'

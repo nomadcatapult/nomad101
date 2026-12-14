@@ -214,6 +214,7 @@ export function createWorldGrowth({
       const entry=entries.get(row.id);
       const join=parents.get(row.id);
       if(join) {
+        entry.manual=false;
         entry.parent=join.parent;
         entry.side=join.side;
         const anchor=anchorFor(join.parent);
@@ -245,7 +246,7 @@ export function createWorldGrowth({
     for(const entry of entries.values()) {
       entry.rail.cancelPull();
       const rect=worldBounds(entry.panel);
-      if(!entry.dynamic && ((entry.parent==='root' && entry.side==='down' && Math.abs(rect.y-bottom-moduleSeam)<1)
+      if(!entry.dynamic && !entry.manual && ((entry.parent==='root' && entry.side==='down' && Math.abs(rect.y-bottom-moduleSeam)<1)
         || (delta>0 && rect.y>=bottom && overlaps(root,rect)))) shifted.add(entry);
     }
     // Include descendants and any sheets directly in the new path. Never
@@ -253,7 +254,7 @@ export function createWorldGrowth({
     for(const entry of shifted) {
       const next={...entry.position,y:entry.position.y+delta};
       for(const other of entries.values()) {
-        if(shifted.has(other) || other.dynamic) continue;
+        if(shifted.has(other) || other.dynamic || other.manual) continue;
         if(other.loose.dock?.parent===entry.panel.id || overlaps(next,other.position)) shifted.add(other);
       }
     }
@@ -281,6 +282,74 @@ export function createWorldGrowth({
     });
   }
 
+  // Exact edge contacts, including partially occupied sides. Only run the
+  // search for a blocked automatic landing. Manual free bodies keep their pose.
+  function vacantJoin(page,preferred,rows=activeRows(),obstacles=readOccupied?.()||[]){
+    const blocked=[...rows.map(row=>row.rect),card,...obstacles].filter(Boolean);
+    const runs=outsideRuns(rows,blocked);
+    const id='growth/'+articleId+'/'+page.id;
+    const options=[];
+    for(const {row,side,a,n,span,lo,hi,fixed,sign} of runs){
+      const size=page[span],depth=page[n==='x'?'width':'height'];
+      const normal=fixed+(sign>0?moduleSeam:-depth-moduleSeam);
+      const starts=new Set([lo,hi-size,(lo+hi-size)/2,preferred.rect[a]]);
+      for(const box of blocked){
+        if(box[n]>=normal+depth || box[n]+box[n==='x'?'width':'height']<=normal)continue;
+        starts.add(box[a]-size-moduleSeam);
+        starts.add(box[a]+box[span]+moduleSeam);
+      }
+      for(const at of starts){
+        if(Math.min(hi,at+size)-Math.max(lo,at)<48)continue;
+        const rect={...natural(page),[a]:at,[n]:normal};
+        if(blocked.some(box=>overlaps(rect,box)))continue;
+        const distance=Math.hypot(rect.x-preferred.rect.x,rect.y-preferred.rect.y);
+        const cost=distance+(row.id===preferred.parent?0:stockUnit*3)+(side===preferred.side?0:stockUnit);
+        options.push({rect,row,side,cost});
+      }
+    }
+    for(const {rect,row,side} of options.sort((a,b)=>a.cost-b.cost)){
+      const support=a08.place(rect,id,row.rect);
+      if(support.blocked || !support.docked || blocked.some(box=>overlaps(support.rect,box)))continue;
+      return {...support,side,parent:row.id,branchParent:row.id,reserves:[],
+        reserveOrigin:{parent:row.rect,sheet:rect}};
+    }
+  }
+
+  function restoreLanding(page,placement){
+    const rows=activeRows();
+    const own=rows.filter(row=>overlaps(row.rect,placement.rect));
+    if(placement.manual){
+      // Old loose leaves did not always record their support height. Preserve
+      // an existing stack. Do not lift a lower leaf through its upper neighbour.
+      for(const {rect,id} of own)if(id==='root' || Math.abs(rect.elevation-placement.rect.elevation)<.2){
+        placement.rect.elevation=Math.max(placement.rect.elevation,rect.elevation+model.depth);
+      }
+      return placement;
+    }
+    // A previously raised manual page can be earlier in reading order
+    // than the automatic page below it. Restore the two poses as a stack.
+    const raised=new Set(own.filter(row=>entries.get(row.id)?.manual &&
+      row.rect.elevation>placement.rect.elevation+.2).map(row=>'growth/'+articleId+'/'+row.id));
+    const obstacles=(readOccupied?.()||[]).filter(r=>!raised.has(r.growthOwner));
+    const blocked=own.length>raised.size || card && overlaps(card,placement.rect) ||
+      obstacles.some(box=>overlaps(placement.rect,box));
+    if(!blocked)return placement;
+    const joined=vacantJoin(page,placement,rows,obstacles);
+    if(joined)return joined;
+    // A closed ring of obstacles has no dock. Keep the page accessible
+    // outside that ring instead of dropping this and subsequent saved ranges.
+    const solids=[card,...rows.map(row=>row.rect),...obstacles].filter(Boolean);
+    const id='growth/'+articleId+'/'+page.id;
+    const starts=solids.flatMap(r=>[r.x+r.width+moduleSeam,r.x-page.width-moduleSeam])
+      .sort((a,b)=>Math.abs(a-placement.rect.x)-Math.abs(b-placement.rect.x));
+    for(const x of starts){
+      const rect={...natural(page),x,y:placement.rect.y};
+      if(Math.abs(x-root.x)>20000 || solids.some(r=>overlaps(r,rect)))continue;
+      const support=a08.place(rect,id,root);
+      if(!support.blocked)return {...support,parent:'root',side:x>root.x?'right':'left',docked:false};
+    }
+  }
+
   function proposeModule(anchor,side,stage,topics=false,run) {
     const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
     try {
@@ -305,10 +374,11 @@ export function createWorldGrowth({
         // sheet can occupy the rest of this same side. Test the two stops as
         // well as the preferred point, without searching across another leaf.
         const {a,span,lo,hi,at}=run;
-        const found=new Map();
+        const found=new Map(),alternates=new Map();
         for(const {page,rect,options} of moduleChoices({...input,rows:[anchor],topics,unit:stockUnit})){
           const key=page.sourceId;
           if(found.has(key))continue;
+          if(!alternates.has(key))alternates.set(key,{page,rect,options});
           const size=rect[span];
           const starts=[at-size/2,lo,hi-size,rect[a]];
           for(const pos of starts){
@@ -322,7 +392,14 @@ export function createWorldGrowth({
             break;
           }
         }
-        return [...found.values()];
+        // Keep the requested topic available when this particular strip
+        // is too shallow. The outline and commit use the same other edge.
+        for(const [key,{page,rect,options}] of alternates){
+          if(found.has(key))continue;
+          const placement=vacantJoin(page,{rect,parent:anchor.id,side},rows,obstacles);
+          if(placement)found.set(key,{page,placement,options});
+        }
+        return [...alternates.keys()].map(key=>found.get(key)).filter(Boolean);
       }
       const viable=({rect,reserves:future})=>reserves.every(slot=>{
           const fits=!overlaps(rect,slot.rect) || sameRect(rect,slot.rect);
@@ -383,6 +460,12 @@ export function createWorldGrowth({
           break;
         }
         if(formats.has(id))continue;
+        const landing=vacantJoin(page,{rect,parent:anchor.id,side},rows,obstacles);
+        if(landing){
+          if(!topics)return {page,placement:landing};
+          formats.set(id,{page,placement:landing,options});
+          continue;
+        }
         search: for(let radius=1;radius<=48;radius++) {
           for(let normal=0;normal<=radius;normal++) for(const sign of [-1,1]) {
             const tangent=(radius-normal)*sign;
@@ -589,7 +672,7 @@ export function createWorldGrowth({
           const anchor=anchorFor(which);
           for(const edge of [side,...freeSides(which).filter(s=>s!==side)]) {
             const proposal=proposeModule(anchor,edge,plan.stages+1);
-            if(!proposal.blocked) return change(1,{focus:true,keyboard,which,side:edge,pullGesture:{proposal}});
+            if(!proposal.blocked) return change(1,{focus:true,keyboard,which:proposal.placement.parent,side:proposal.placement.side,pullGesture:{proposal}});
           }
         }
         change(1,{focus:true,keyboard,which:pullGesture?.proposal?.placement.parent ?? which,side,pullGesture});
@@ -609,6 +692,7 @@ export function createWorldGrowth({
     if (modules) element.setAttribute('data-module-grid','');
     if (panel.format) element.dataset.paperFormat=panel.format;
     element.dataset.paperCard = articleId;
+    window.NomadTablePapers.crease(element,articleId,panel.id);
     element.dataset.growthStage = String(panel.stage);
     element.lang = locale;
     const surface = document.createElement('div');
@@ -621,7 +705,7 @@ export function createWorldGrowth({
     heading.tabIndex = -1;
     element.append(surface);
     layer.insertBefore(element, forward.element);
-    const entry = { panel, element, heading, surface, progress: 0 };
+    const entry = { panel, element, heading, surface, progress: 0, manual:Boolean(initial?.manual) };
     element.classList.toggle('has-webgl-paper', graphics);
     if(initial) Object.assign(entry,{position:initial.rect,parent:initial.branchParent ?? initial.parent,side:initial.side,
       reserves:initial.reserves??[],reserveOrigin:initial.reserveOrigin});
@@ -645,9 +729,10 @@ export function createWorldGrowth({
       const dock=initial?.docked===false ? undefined : {parent:initial?.parent ?? 'root',side:initial?.side ?? panel.direction};
       entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,
         grid:modules ? stockUnit : layoutVersion===leafGrid ? model.gridStep : undefined,onGrip:onCancelOpen??(()=>{}),
+        onFree:()=>{entry.manual=true;},
         findJoin:modules ? (rect,anchors)=>nearestModuleJoin(rect,anchors,
           {...stockFor(stockUnit).find(format=>format.id===panel.format),height:panel.height,width:panel.width},(pose,parent)=>{
-          if(card && overlaps(pose,card)) return;
+          if(card && overlaps(pose,card) || canPlace && !canPlace([pose],'growth/'+articleId+'/'+panel.id))return;
           const resting=a08.place(pose,`growth/${articleId}/${panel.id}`,parent);
           if(!resting.blocked && resting.docked) return resting.rect;
         },stockUnit) : undefined,
@@ -674,7 +759,9 @@ export function createWorldGrowth({
       const show=!hidden && hasNext();
       const nearby=readOccupied?.() || [];
       const runs=show?outline(rows,nearby):[];
-      const owner=rows.slice().reverse().find(row=>runs.some(r=>r.row===row));
+      const owner=rows.slice().reverse().sort((a,b)=>
+        Number(entries.get(b.id)?.manual===true)-Number(entries.get(a.id)?.manual===true)
+        || (Math.abs(b.rect.elevation-a.rect.elevation)>1 ? b.rect.elevation-a.rect.elevation : 0)).find(row=>runs.some(r=>r.row===row));
       const run=runs.filter(r=>r.row===owner).sort((a,b)=>
         ['right','down','left','top'].indexOf(a.side)-['right','down','left','top'].indexOf(b.side)
         || (b.hi-b.lo)-(a.hi-a.lo))[0];
@@ -783,6 +870,11 @@ export function createWorldGrowth({
     }
     const moving = panel.stage === movingStage;
     const compact = entry.foldSide ? entry.foldSide==='top' || entry.foldSide==='down' : panel.direction==='down';
+    if(modules){
+      element.toggleAttribute('data-manual-position',entry.manual);
+      // Match the hit surface to the same elevation used by syncPaperInk.
+      element.style.zIndex=String(5+Math.round(Math.max(0,elevation-root.elevation)*10));
+    }
     if(model) element.dataset.a08Dock=entry.loose?.dock?.side??'';
     if(modules) element.toggleAttribute('data-module-folding',entry===closingEntry);
     if(!graphics || progress===0) publish();
@@ -1186,6 +1278,9 @@ export function createWorldGrowth({
             rect:{...natural(page),x:row.x,y:row.y,elevation:row.elevation,beneath:row.beneath}};
           let dx=drift.get(page.id) || 0;
           let dy=row.docked ? (verticalDrift.get(row.parent) || 0)+(row.side==='top'?savedHeight-page.height:0) : 0;
+          if(row.docked && row.parent==='root' && row.side==='down' && Number.isFinite(position.rootHeight)
+              && Math.abs(row.y+ (offset?.y||0)-root.y-position.rootHeight-moduleSeam)<1)
+            dy=root.height-position.rootHeight;
           // Retain a bottom-aligned join on the side of a shortened overview.
           if(row.docked && row.parent==='root' && ['left','right'].includes(row.side) &&
               Number.isFinite(position.rootHeight) && position.rootHeight>root.height) {
@@ -1193,7 +1288,7 @@ export function createWorldGrowth({
             if(Math.abs(row.y+page.height-bottom)<5 || row.y>=root.y+root.height)
               dy=root.y+root.height-page.height-row.y-(offset?.y||0);
           }
-          if(dy || dx || page.height!==savedHeight) {
+          if(row.docked && (dy || dx || page.height!==savedHeight)) {
             // A shorter parent can drag a side leaf over its source card.
             // Slide only along the seam. Leave a free sheet at its saved
             // position if no clear landing remains alongside the new root.
@@ -1221,11 +1316,13 @@ export function createWorldGrowth({
             placement.reserves=row.reserves.filter(slot=>finite(slot?.rect));
             if(finite(row.reserveOrigin.parent) && finite(row.reserveOrigin.sheet)) placement.reserveOrigin=row.reserveOrigin;
           }
-          if(!next({animate:false,persist:false,restored:true,savedModule:{page,placement}})) return false;
+          // Before the manual flag, a raised undocked leaf was the persisted
+          // representation of a deliberate overlap.
+          placement.manual=!row.docked && (row.manual===true || row.manual==null && row.elevation>root.elevation+.2);
+          const landing=restoreLanding(page,placement);
+          if(!landing || !next({animate:false,persist:false,restored:true,savedModule:{page,placement:landing}}))return false;
         }
-        if(Number.isFinite(position.rootHeight) && position.rootHeight>0 && position.rootHeight<20000 && position.rootHeight!==root.height) {
-          resizeSpread(root.height,root.elevation,position.rootHeight);
-        } else {reconnect();refresh();}
+        reconnect();refresh();
         return true;
       }
       const sourceId = typeof position === 'string' ? position : position?.sourceId;
@@ -1289,7 +1386,7 @@ export function createWorldGrowth({
           const dock=entry.loose.dock;
           return [entry.panel.id,{x,y,elevation,beneath,format:entry.panel.format,
             parent:dock?.parent ?? entry.parent,side:dock?.side ?? entry.side,docked:Boolean(dock),
-            ...(modules && {branchParent:entry.parent}),
+            ...(modules && {branchParent:entry.parent,manual:entry.manual}),
             ...(entry.reserves?.length && {reserves:entry.reserves,reserveOrigin:entry.reserveOrigin})}];
         }));
       return result;

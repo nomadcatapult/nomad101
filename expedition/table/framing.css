@@ -13,7 +13,4 @@
   width: max-content;
 }
 .camera-hint { pointer-events: none; font-size: 13px; color: #58452e; background: transparent; box-shadow: none; border: none; padding: 0; }
-.camera-range, .camera-fact button { cursor: pointer; min-height: 42px; }
-.camera-fact { width: 420px; max-height: 32vh; overflow: auto; font-weight: 400; }
-.camera-fact strong { display: block; font-size: 17px; margin-bottom: 4px; }
-.camera-fact button { float: right; width: 42px; border: none; background: transparent; color: inherit; font-size: 24px; }
+.camera-range { cursor: pointer; min-height: 42px; }

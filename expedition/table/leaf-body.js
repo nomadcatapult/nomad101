@@ -4,7 +4,7 @@
   const activeFlight={stop:null};
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
 
-  function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin}) {
+  function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree}) {
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');
@@ -90,6 +90,7 @@
         }
       }
       magnet=undefined;
+      onFree?.();
       if (velocity) throwLeaf(rect,velocity);
       else { place(grounded); world.save(); }
     }
@@ -151,6 +152,7 @@
         if(join) {magnet=join;place(join.pose);world.save();return;}
       }
       magnet=undefined;
+      onFree?.();
       settle(next);
     });
 

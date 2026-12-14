@@ -1,13 +1,13 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=2.0.17';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=2.0.18';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=2.0.17';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=2.0.18';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
-import { makeWoodBoard } from './wood-board.js';
+import { makeWoodBoard } from './wood-board.js?v=2.0.18';
 import { createMapPaper } from './board-map-3d.js?v=ink-reveal1';
-import { createStationProps } from './station-props.js';
+import { createStationProps } from './station-props.js?v=2.0.18';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
@@ -104,7 +104,7 @@ export async function makeTableRenderer({
   canvas.className = 'table-webgl';
   canvas.setAttribute('aria-hidden', 'true');
   Object.assign(canvas.style, {position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none'});
-  const attributes = {antialias: true, alpha: false, powerPreference: 'high-performance'};
+  const attributes = {antialias: true, stencil: true, alpha: false, powerPreference: 'high-performance'};
   const context = canvas.getContext('webgl2', attributes);
   if (!context) throw new Error('WebGL2 unavailable');
 
@@ -1314,6 +1314,7 @@ export async function makeTableRenderer({
     return copy;
   }
   function setWoodPose(rect,bounds) {
+    woodRect = rect;
     wood?.set(rect);
     visibleWoodBounds = bounds;
     shadowsDirty = true;

@@ -193,6 +193,14 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
 
   function place(name,x,y,turn,mesh,extra,periodic = false) {
     const anchor = new THREE.Group();
+    // Draw after opaque paper. Reject only the covered samples, preserving
+    // the exposed rim, original projection, lighting and all other props.
+    anchor.renderOrder = 1;
+    for (const part of [mesh, extra]) if (part) {
+      part.material.stencilWrite = true;
+      part.material.stencilFunc = THREE.NotEqualStencilFunc;
+      part.material.stencilRef = 1;
+    }
     anchor.name = name;
     anchor.position.set(x,-y,0);
     anchor.rotation.z = turn;

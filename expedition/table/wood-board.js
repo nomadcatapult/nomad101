@@ -30,12 +30,18 @@ export function makeWoodBoard(THREE, rect) {
   const grain = new THREE.CanvasTexture(canvas);
   grain.colorSpace = THREE.SRGBColorSpace;
   grain.anisotropy = 4;
+  grain.wrapS = grain.wrapT = THREE.MirroredRepeatWrapping;
+  const reference = rect.stockSize ?? rect;
   const edge = new THREE.MeshStandardMaterial({color: 0xa27954, roughness: .86});
   const end = new THREE.MeshStandardMaterial({color: 0x8b6042, roughness: .86});
   const top = new THREE.MeshStandardMaterial({map: grain, roughness: .77});
   const depth = rect.elevation - .1;
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(rect.width, rect.height, depth), [end, end, edge, edge, top, end]);
   function set(next) {
+    mesh.scale.set(next.width/rect.width,next.height/rect.height,1);
+    grain.repeat.set(next.width/reference.width,next.height/reference.height);
+    grain.offset.set((reference.width/2+(next.grainX??0)-next.width/2)/reference.width,
+      (reference.height/2-(next.grainY??0)-next.height/2)/reference.height);
     mesh.position.set(next.x+next.width/2,-next.y-next.height/2,next.elevation-depth/2);
     mesh.rotation.z = -(next.angle ?? 0)*Math.PI/180;
   }

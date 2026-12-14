@@ -110,6 +110,13 @@ export async function createWorldPaper(THREE, renderer) {
   }
 
   const cornerFace=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.94});
+  // Mark the actual folded silhouette, including its edges. No extra pass.
+  for (const material of [face, edge, foldFace, cornerFace, padFace, padEdge]) {
+    material.stencilWrite = true;
+    material.stencilRef = 1;
+    material.stencilZPass = THREE.ReplaceStencilOp;
+    material.stencilZFail = THREE.ReplaceStencilOp;
+  }
   const turnShadow=new THREE.MeshBasicMaterial({
     vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,
   });
@@ -124,7 +131,8 @@ export async function createWorldPaper(THREE, renderer) {
     const key=sx+'/'+sy;
     if(entry.corner===key)return;
     entry.corner=key;
-    const size=30;
+    const curl=Number(button.parentElement.dataset.crease ?? 1);
+    const size=8+22*curl;
     const positions=sheet.geometry.attributes.position;
     entry.original ??= positions.array.slice();
     positions.array.set(entry.original);
@@ -141,10 +149,10 @@ export async function createWorldPaper(THREE, renderer) {
     const points=[],colors=[];
     function point(t,end) {
       // Round the exposed tip and curl both loose edges above the sheet.
-      const radius=5,run=t*(size-radius+radius*Math.SQRT1_2);
+      const radius=size/6,run=t*(size-radius+radius*Math.SQRT1_2);
       const round=run<size-radius?0:radius-Math.sqrt(Math.max(0,radius**2-(run-size+radius)**2));
       const u=end?size-round:run,v=end?run:size-round;
-      const z=.22+5*t+2.1*Math.sin(t*Math.PI);
+      const z=.12+.1*curl+(.04+.96*curl)*(5*t+2.1*Math.sin(t*Math.PI));
       points.push((sx>0?0:width)+sx*u,(sy<0?0:-height)+sy*v,z);
       const shade=.49+.42*Math.sin(t*Math.PI*.9);
       colors.push(shade,shade*.86,shade*.58);
@@ -167,8 +175,8 @@ export async function createWorldPaper(THREE, renderer) {
     }
     for(const swap of [false,true]){
       const point=(u,v,a)=>swap?shade(v,u,a):shade(u,v,a);
-      point(0,size,0);point(size,size,.29);point(size+6,size+6,0);
-      point(0,size,0);point(size+6,size+6,0);point(0,size+2,0);
+      point(0,size,0);point(size,size,.04+.25*curl);point(size+size/5,size+size/5,0);
+      point(0,size,0);point(size+size/5,size+size/5,0);point(0,size+size/15,0);
     }
     const shadow=new THREE.BufferGeometry();
     shadow.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));

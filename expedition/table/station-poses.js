@@ -29,13 +29,23 @@
     try { storage ??= window.localStorage; } catch {}
     const key = keyPrefix + kind;
     let saved = true;
+    let stock;
     const model = window.NomadTableMapPose.create(anchor,{
-      getItem() { return storage?.getItem(key); },
+      getItem() {
+        const raw=storage?.getItem(key);
+        if (kind==='wood' && raw) {
+          const value=JSON.parse(raw);
+          if (value?.version===1 && [value.x,value.y,value.yaw].every(Number.isFinite)) {
+            stock=window.NomadWoodCargo.stock(value);
+          }
+        }
+        return raw;
+      },
       setItem(_key,data) {
         const {version,x,y,yaw} = JSON.parse(data);
         saved = false;
         if (!storage) return;
-        storage.setItem(key,JSON.stringify({version,x,y,yaw}));
+        storage.setItem(key,JSON.stringify({version,x,y,yaw,...stock}));
         saved = true;
       },
     });
@@ -61,12 +71,23 @@
 
     function commit(pose) {
       if (![pose?.x,pose?.y,pose?.yaw].every(Number.isFinite)) return undefined;
+      const previous=model.pose;
+      if (kind==='wood') stock=window.NomadWoodCargo.stock(pose) ?? stock;
       model.update({x:pose.x,y:pose.y,yaw:pose.yaw});
+      // Opposite successive cuts can restore the centre while changing both extents.
+      if (stock && previous===model.pose) {
+        saved=false;
+        try {
+          const {x,y,yaw}=model.pose;
+          storage?.setItem(key,JSON.stringify({version:1,x,y,yaw,...stock}));
+          saved=Boolean(storage);
+        } catch {}
+      }
       return {saved};
     }
 
     return {
-      get pose() { return model.pose; },
+      get pose() { return stock ? {...model.pose,...stock} : model.pose; },
       point: model.fromBase, local: model.toBase, around: model.around,
       support: model.support, bounds: model.bounds,
       offset:(vector,pose = model.pose) => rotate(vector,pose.yaw),

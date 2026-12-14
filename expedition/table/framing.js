@@ -2,10 +2,10 @@
 
 window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
   const labels = {
-    ru:['Потяните стол к себе','Показать ареал','Вернуться','Закрыть'],
-    en:['Drag the table · zoom in','Show range','Go back','Close'],
-    id:['Geser meja · perbesar','Lihat sebaran','Kembali','Tutup'],
-    es:['Arrastra la mesa · amplía','Ver distribución','Volver','Cerrar']
+    ru:['Потяните стол к себе','Показать ареал','Вернуться'],
+    en:['Drag the table · zoom in','Show range','Go back'],
+    id:['Geser meja · perbesar','Lihat sebaran','Kembali'],
+    es:['Arrastra la mesa · amplía','Ver distribución','Volver']
   };
   const word = i => (labels[language()] || labels.en)[i];
   const make = (tag, name) => {
@@ -17,25 +17,17 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
   };
   const hint = make('div','hint');
   const action = make('button','range');
-  const fact = make('aside','fact');
-  const close = document.createElement('button');
-  close.textContent = '×';
-  close.onclick = () => { fact.hidden = true; };
   const place = () => {
     const f = frame();
-    for (const el of [action,fact]) {
-      el.style.left = f.x + f.width/2 + 'px';
-      el.style.maxWidth = f.width + 'px';
-      el.style.bottom = Math.max(8,innerHeight - (f.y + f.height)) + 'px';
-    }
+    action.style.left = f.x + f.width/2 + 'px';
+    action.style.maxWidth = f.width + 'px';
+    action.style.bottom = Math.max(8,innerHeight - (f.y + f.height)) + 'px';
   };
   new ResizeObserver(place).observe(toolbox);
   addEventListener('resize',place);
-  const dismiss = () => { hint.hidden = fact.hidden = true; };
+  const dismiss = () => { hint.hidden = true; };
   for (const type of ['pointerdown','wheel','keydown']) {
-    addEventListener(type, event => {
-      if (!fact.contains(event.target)) dismiss();
-    }, {capture:true, passive:true});
+    addEventListener(type,dismiss,{capture:true,passive:true});
   }
 
   // Store the world point below the usable frame centre relative to the object.
@@ -135,20 +127,6 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
       hint.style.top = plate.y+16+'px';
       hint.style.maxWidth = f.width+'px';
       hint.hidden = false;
-    },
-    cell(selected,title,body) {
-      dismiss();
-      const box = selected.getBoundingClientRect();
-      const point = camera.toWorld({x:box.x+box.width/2,y:box.y+box.height/2});
-      const heading = document.createElement('strong');
-      heading.textContent = title.textContent;
-      close.setAttribute('aria-label',word(3));
-      fact.replaceChildren(close,heading,document.createTextNode(body.querySelector('p')?.textContent || body.textContent));
-      fact.hidden = false;
-      place();
-      const f = frame();
-      const target = {x:f.x+f.width/2,y:f.y+Math.max(40,(f.height-fact.offsetHeight)/2)};
-      camera.fly(camera.anchored(point,target,Math.max(camera.pose.zoom,.93)),340,false);
     }
   };
 };
