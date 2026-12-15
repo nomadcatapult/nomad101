@@ -16,7 +16,134 @@
   const quiet = 200;
   // Active time is the sum of intervals between adjacent presentations.
   // A requested frame is still work even if it takes longer than quiet.
+  const labels = {
+    ru:['Зависания','Кадр / ожидание / рендер / очередь ввода / жест, мс','До перезагрузки','Копировать JSON','Карты / листы · буфер · текстуры / загрузки / обновления'],
+    en:['Stalls','Gap / wait / render / input queue / handler, ms','Before reload','Copy JSON','Cards / sheets · buffer · textures / loads / upgrades'],
+    es:['Bloqueos','Intervalo / espera / render / cola de entrada / gesto, ms','Antes de recargar','Copiar JSON','Tarjetas / hojas · búfer · texturas / cargas / mejoras'],
+    id:['Macet','Jarak / tunggu / render / antrean input / gestur, ms','Sebelum muat ulang','Salin JSON','Kartu / lembar · buffer · tekstur / pemuatan / peningkatan'],
+  };
+  const words = () => labels[window.NomadLocale.current().primary] ?? labels.en;
+  const version = () => window.NOMAD_BUILD?.version ?? window.NOMAD_CONTENT.version;
+  const journalKey = key+'.stall.1';
+  const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch touch-roll card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
+  const code = value => codes.has(value) ? value : 'unknown';
+  function createJournal() {
+    const history = new Array(48), worst = [];
+    let cursor=0, pending=[], saveTimer, latest, previous, total=0;
+    let start, inputAt, inputMode, pointer, loads=0, upgrades=0, state, boundary='start';
+    const round = n => Math.round(n*10)/10;
+    // Only accept the scalar fields produced here, even after storage was edited.
+    const fields = 'n ms gap wait render queue handler zoom cards sheets width height textures loads upgrades'.split(' ');
+    const tokens = 'kind mode scene gesture pointer boundary'.split(' ');
+    function clean(row) {
+      const result = {};
+      for (const k of fields) if (Number.isFinite(row?.[k])) result[k]=row[k];
+      for (const k of tokens) if (row?.[k]) result[k]=code(row[k]);
+      return result;
+    }
+    try {
+      const raw=sessionStorage.getItem(journalKey);
+      if (raw && raw.length<8192) {
+        const data=JSON.parse(raw);
+        if (data.version===version() && data.event?.ms>100 && Array.isArray(data.before) && Array.isArray(data.after))
+          previous={event:clean(data.event),before:data.before.slice(-2).map(clean),after:data.after.slice(0,2).map(clean)};
+      }
+    } catch {}
+    function scheduleSave() {
+      if (saveTimer || !latest) return;
+      saveTimer=setTimeout(()=>{
+        saveTimer=undefined;
+        try { sessionStorage.setItem(journalKey,JSON.stringify({version:version(),...latest})); } catch {}
+      },500);
+    }
+    function cancelSave() {
+      clearTimeout(saveTimer);
+      saveTimer=undefined;
+    }
+    function recent(count) {
+      const result=[];
+      for(let i=Math.min(count,cursor);i>0;i--) result.push(history[(cursor-i)%history.length]);
+      return result;
+    }
+    function record(event, duration=0) {
+      event.n=cursor+1;
+      if (pending.length) {
+        for (const incident of pending) incident.after.push(event);
+        pending=pending.filter(item=>item.after.length<2);
+        scheduleSave();
+      }
+      if (duration>100) {
+        event.ms=round(duration);
+        total++;
+        latest={before:recent(2),event,after:[]};
+        pending.push(latest);
+        worst.push(latest);
+        worst.sort((a,b)=>b.event.ms-a.event.ms);
+        worst.length=Math.min(3,worst.length);
+        scheduleSave();
+      }
+      history[cursor++%history.length]=event;
+    }
+    function mark(kind) {
+      start=inputAt=state=undefined;
+      loads=upgrades=0;
+      boundary=kind;
+      record({kind,mode:code(startup())});
+    }
+    function input(event, mode, began, scene, zoom) {
+      if(document.hidden) return;
+      const now=performance.now(), stamp=event.timeStamp;
+      const queue=stamp>0 && stamp<=began ? began-stamp : 0;
+      inputAt=now;
+      pointer=code(event.pointerType||event.type);
+      inputMode=code(mode||event.type);
+      record({...state,kind:'input',mode:code(startup()),scene:code(scene),zoom:round(zoom*100),
+        gesture:inputMode,pointer,queue:round(queue),handler:round(now-began),boundary},Math.max(queue,now-began));
+    }
+    function frame(now,last,requested,details) {
+      const began=start??now;
+      const wait=Math.max(0,began-(requested??began)), render=now-began;
+      const gap=last===undefined ? 0 : now-last;
+      if (state && details && (state.width!==details.width || state.height!==details.height))
+        record({kind:'resize',width:details.width,height:details.height});
+      const fresh=inputAt!==undefined && (requested??began)-inputAt<250;
+      state=details ? {...details,scene:code(details.scene),zoom:round(details.zoom*100),loads,upgrades} : undefined;
+      record({...state,kind:'frame',mode:code(startup()),gap:round(gap),wait:round(wait),render:round(render),
+        gesture:fresh?inputMode:undefined,pointer:fresh?pointer:undefined,boundary},Math.max(gap,wait+render));
+      boundary=start=undefined;
+      loads=upgrades=0;
+    }
+    function reset() {
+      clearTimeout(saveTimer);
+      saveTimer=latest=previous=undefined;
+      pending=[];
+      cursor=total=worst.length=0;
+      history.fill(undefined);
+      mark('reset');
+      try {sessionStorage.removeItem(journalKey);} catch {}
+    }
+    function textReport() {
+      if (!total && !previous) return '';
+      const t=words();
+      const line=({event:e,before,after})=>{
+        const metrics=[e.gap,e.wait,e.render,e.queue,e.handler].map(v=>v??'-').join('/');
+        const scene=[e.mode,e.scene,e.gesture,e.pointer,e.boundary].filter(Boolean).join(' ');
+        const sizes=[...before,e,...after].filter(r=>r.width).map(r=>r.width+'×'+r.height);
+        const size=sizes.filter((v,i)=>v!==sizes[i-1]).join('→');
+        return '#'+e.n+' '+metrics+' '+scene+' '+(e.zoom??'-')+'% '+
+          (e.cards??'-')+'/'+(e.sheets??'-')+' '+(size||'-')+' '+
+          (e.textures??'-')+'/'+(e.loads??'-')+'/'+(e.upgrades??'-');
+      };
+      return ['Nomad101 '+version()+' · '+t[0]+' >100 ms ×'+total,t[1],t[4],...worst.map(line),
+        ...(previous?[t[2]+' '+line(previous)]:[])].join('\n');
+    }
+    return {input,frame,mark,reset,textReport,cancelSave,summary:()=>total || previous ? words()[0]+" >100 ms ×"+total+(previous?" · "+words()[2]:"") : "",begin(){start=performance.now();},
+      texture(upgrade){if(upgrade) upgrades++;else loads++;},
+      json:()=>JSON.stringify({version:version(),total,worst,latest,previous,events:recent(48)})};
+  }
+
   function createMeter() {
+    const journal=createJournal();
     let last, requested, timer, flatFrame, lost = false, losses = 0, frames = 0;
     let elapsed = 0, head = 0, refreshed = -Infinity;
     const intervals = [];
@@ -47,6 +174,7 @@
         'p95 '+p95+' '+t[14]+' · '+t[7]+' '+worst+' '+t[14]+'\n'+t[8]+' >50 / >100 '+t[14]+' — '+over50+' / '+over100+
         '\n'+t[9]+' — '+losses+' · '+t[13]+' — '+frames;
       $('fps-details').textContent = report;
+      $('fps-incidents').textContent = journal.summary();
       refreshed = performance.now();
       return report;
     }
@@ -60,12 +188,18 @@
       if (requested !== undefined || last === undefined) return;
       const left = quiet-(performance.now()-last);
       if (left>0) timer=setTimeout(idle,Math.ceil(left));
-      else { stop(); paint(); }
+      else { stop(); journal.mark('idle'); paint(); }
     }
     function request() {
-      if (!document.hidden && requested === undefined) requested=performance.now();
+      if (!document.hidden && requested === undefined) {
+        requested=performance.now();
+        if (last!==undefined && requested-last>quiet) {
+          last=undefined;
+          journal.mark('idle');
+        }
+      }
     }
-    function present(queued) {
+    function present(queued,details) {
       if (document.hidden || lost || startup()==='pending') { stop(); return; }
       const now=performance.now();
       if (last!==undefined && (requested ?? now)-last<=quiet && now>last) {
@@ -76,6 +210,8 @@
         while (elapsed-intervals[head]>=10000) elapsed-=intervals[head++];
         if (head>=512) { intervals.splice(0,head); head=0; }
       }
+      const active=last!==undefined && (requested??now)-last<=quiet;
+      journal.frame(now,active?last:undefined,requested,details);
       frames++;
       last=now;
       requested=queued ? now : undefined;
@@ -92,25 +228,29 @@
     }
     function context(value) {
       if (value && !lost) losses++;
+      journal.mark(value?'lost':'restored');
       lost=value;
       stop();
       paint();
     }
     function reset() {
       stop();
+      journal.reset();
       intervals.length=head=elapsed=losses=frames=0;
       paint();
     }
     function transition() {
+      journal.mark(document.hidden?'hidden':'resume');
       stop();
       if (startup()!=='webgl') lost=false;
       paint();
     }
-    return {request,present,flat,context,reset,stop,paint,transition};
+    return {journal,request,present,flat,context,reset,stop,paint,transition};
   }
   function translate() {
     const t=language();
     toggle.nextElementSibling.textContent=t[0];
+    $('fps-json').textContent=words()[3];
     $('fps-reset').textContent=t[1];
     $('fps-copy').textContent=t[2];
     $('fps-description').textContent=t[6];
@@ -120,6 +260,7 @@
   const observer=new MutationObserver(()=>window.NomadSceneFPS?.transition());
   function enable(on) {
     window.NomadSceneFPS?.stop();
+    window.NomadSceneFPS?.journal.cancelSave();
     observer.disconnect();
     toggle.checked=on;
     hud.hidden=panel.querySelector('div').hidden=!on;
@@ -145,8 +286,12 @@
     local.hidden=true;
     feedback.textContent=language()[12];
   });
-  $('fps-copy').addEventListener('click',async()=>{
-    const report=window.NomadSceneFPS?.paint();
+  $('fps-copy').addEventListener('click',()=>copy(false));
+  $('fps-json').addEventListener('click',()=>copy(true));
+  async function copy(json) {
+    const meter=window.NomadSceneFPS;
+    if (!meter) return;
+    const report=json ? meter.journal.json() : [meter.paint(),meter.journal.textReport()].filter(Boolean).join('\n');
     if (!report) return;
     local.hidden=true;
     try {
@@ -159,7 +304,7 @@
       local.select();
       feedback.textContent=language()[11];
     }
-  });
+  }
   document.addEventListener('nomad-languages-apply',translate);
   document.addEventListener('visibilitychange',()=>window.NomadSceneFPS?.transition());
   window.addEventListener('pagehide',()=>window.NomadSceneFPS?.stop());

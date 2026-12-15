@@ -696,6 +696,7 @@ export async function makeTableRenderer({
     const {signal} = controller;
     const {id, level = 0, illustration} = entry.snapshot;
     const printScale = Math.max(entry.scale || 0,entry.detail);
+    window.NomadSceneFPS?.journal.texture(Boolean(entry.model));
     if (stats) stats[entry.model ? 'upgrades' : 'loads']++;
     const work = entry.model
       ? entry.model.update({signal,level,illustration,printScale}).then(changed => {
@@ -1061,6 +1062,7 @@ export async function makeTableRenderer({
   function render(now) {
     frame = 0;
     if (dead || !hasLayout) return;
+    window.NomadSceneFPS?.journal.begin();
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
     if (!width || !height) return;
@@ -1203,7 +1205,18 @@ export async function makeTableRenderer({
       // Start the remaining artwork after the first scene has been presented.
       if (collectionBook || [...cards.values()].some(entry => !entry.model)) invalidate();
     }
-    window.NomadSceneFPS?.present(Boolean(frame));
+    if (window.NomadSceneFPS) {
+      let visibleCards=0, sheets=0;
+      for (const entry of cards.values()) if (entry.inView && entry.pivot?.visible) visibleCards++;
+      const area=bounds.world;
+      for (const sheet of activePapers) {
+        const r=sheet.sheetBounds;
+        if (sheet.progress>.002 && r && r.x+r.width>area.x && r.y+r.height>area.y &&
+            r.x<area.x+area.width && r.y<area.y+area.height) sheets++;
+      }
+      window.NomadSceneFPS.present(Boolean(frame),{scene:destination,zoom:pose.zoom,
+        cards:visibleCards,sheets,width:canvas.width,height:canvas.height,textures:renderer.info.memory.textures});
+    }
   }
 
   const resize = new ResizeObserver(invalidate);

@@ -4263,7 +4263,18 @@
     if (viewport.scrollLeft || viewport.scrollTop) viewport.scrollTo(0,0);
   }, {passive:true});
 
-  viewport.addEventListener('wheel', event => {
+  function timedInput(handle) {
+    return event=>{
+      const meter=window.NomadSceneFPS;
+      if (!meter) return handle(event);
+      const began=performance.now(), mode=gesture?.mode;
+      try { return handle(event); }
+      finally {
+        meter.journal.input(event,gesture?.mode||mode,began,viewport.dataset.view,camera.pose?.zoom??0);
+      }
+    };
+  }
+  viewport.addEventListener('wheel', timedInput(event => {
     if (!event.ctrlKey && !event.shiftKey && scrollableSheet(event.target)) return;
     event.preventDefault();
     pointer = scenePoint(event);
@@ -4273,7 +4284,7 @@
     const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
     camera.set(camera.anchored(camera.toWorld(pointer), pointer, camera.pose.zoom * Math.exp(-clamp(amount, -300, 300) * .0023)));
     if (!openPaper && view !== 'salt') setView('free');
-  }, { passive: false });
+  }), { passive: false });
 
   function touchPair() {
     const [a, b] = pointers.values();
@@ -4359,7 +4370,7 @@
     return front;
   }
 
-  viewport.addEventListener('pointerdown', event => {
+  viewport.addEventListener('pointerdown', timedInput(event => {
     if ((event.button < 0 || event.button > 2) || pointers.size >= 2) return;
     const point = scenePoint(event);
     const extendedGrip = compactGrid.enabled && event.target.closest('#table-tabs [data-tab="article"]');
@@ -4518,7 +4529,7 @@
         drawCards();
       }
     }, catchDelay);
-  });
+  }));
 
   function atCard(card, point) {
     return document.elementFromPoint(point.x, point.y)?.closest('[data-card]') === nodes.get(card.id);
@@ -4716,7 +4727,7 @@
     return { x: dx * gain, y: dy * gain };
   }
 
-  viewport.addEventListener('pointermove', event => {
+  viewport.addEventListener('pointermove', timedInput(event => {
     pointer = scenePoint(event);
     if (nativePaperPointer?.id === event.pointerId) nativePaperPointer.point = pointer;
     if (!gesture || !pointers.has(event.pointerId)) {
@@ -4837,7 +4848,7 @@
       }
     }
     else if (gesture.mode === 'pan') camera.set(camera.anchored(gesture.origin, pointer, gesture.pose.zoom));
-  });
+  }));
 
   function endMove(releaseTime, releasePoint) {
     const released = releaseTime !== undefined;
@@ -5005,7 +5016,7 @@
     updateDock();
   }
 
-  viewport.addEventListener('pointerup', endPointer);
+  viewport.addEventListener('pointerup', timedInput(endPointer));
   viewport.addEventListener('click', event => {
     if (event.detail && handledPointer?.object && performance.now()-handledPointer.time<450 &&
         Math.hypot(event.clientX-handledPointer.x,event.clientY-handledPointer.y)<14) {
@@ -5044,8 +5055,8 @@
     if (!allowsNativeSelection(event.target) && (sceneObjectTouch() || event.target.closest('[data-collection-cover], [data-scene-fold]')
       || !event.target.closest('button:not(.board-card)'))) event.preventDefault();
   });
-  viewport.addEventListener('pointercancel', endPointer);
-  viewport.addEventListener('lostpointercapture', endPointer);
+  viewport.addEventListener('pointercancel', timedInput(endPointer));
+  viewport.addEventListener('lostpointercapture', timedInput(endPointer));
   window.addEventListener('blur',()=>{
     if(gesture?.mode!=='grid-article')return;
     const {id}=gesture;
@@ -5428,7 +5439,7 @@
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=2.0.18').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=2.0.19').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
