@@ -3,8 +3,8 @@ export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
 export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=elements1';
 export { paperActions } from './paper-actions.js';
-export { overviewFormat } from './module-paper-content.js?v=2.0.20';
-import { sequentialRanges, availableModuleRanges, moduleChoices, layoutFor, modulePage } from './module-paper-content.js?v=2.0.20';
+export { overviewFormat } from './module-paper-content.js?v=2.0.21';
+import { sequentialRanges, availableModuleRanges, moduleChoices, layoutFor, modulePage } from './module-paper-content.js?v=2.0.21';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, projectRun, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 
 const labels = {
@@ -577,74 +577,64 @@ export function createWorldGrowth({
         return;
       }
       if(!session.rows){
+        session.visibleGroup=null;
         session.landing={...run,at};
         const choices=proposeModule(anchor,side,plan.stages+1,true,session.landing);
         if(!choices.length){line.dataset.blocked='';return;}
         delete line.dataset.blocked;
-        session.choices=choices;
-        const retained=choices.findIndex(c=>c.page.sourceId===session.topic);
-        session.middle=retained<0?Math.floor(choices.length/2):retained;
-        session.selected=-1;
-        session.rows=printTopics(rect,side,choices,axis.scale,at,session.middle,anchor.id);
-      }
-      const {choices,middle}=session;
-      const step=vertical?30:58;
-      // Freeze the start while extending. Return to the shallow strip to
-      // pick another subject without releasing the tab.
-      const offset=(tangent-session.origin)*axis.scale/step;
-      const settled=session.selected>=0 && (depth>=23 || Math.abs(middle+offset-session.selected)<.59);
-      const selected=settled?session.selected:Math.max(0,Math.min(choices.length-1,middle+Math.round(offset)));
-      if(session.selected!==selected){
-        session.selected=selected;
-        session.topic=choices[selected].page.sourceId;
-        session.sequence=sequentialRanges(available(),choices[selected].page.ranges[0]);
-        session.cache=new Map([[1,choices[selected]]]);
+        const remaining=available();
+        session.runsByTopic=choices.map(c=>sequentialRanges(remaining,c.page.ranges[0]));
+        session.limit=Math.max(1,...session.runsByTopic.map(r=>r.length));
+        session.groups=new Map([[1,choices]]);
         session.count=1;
+        session.index=choices.findIndex(c=>c.page.sourceId===session.topic);
+        if(session.index<0)session.index=Math.floor(choices.length/2);
+      }
+      // Depth selects a window size. Lateral motion selects the window,
+      // even after crossing the release threshold. Never bridge a printed gap.
+      const {groups,limit,landing}=session;
+      const stride=Math.min(36,Math.max(20,150/Math.max(1,limit-1)));
+      let count=session.count;
+      while(count<limit && depth>=23+stride*count+3)count++;
+      while(count>1 && depth<23+stride*(count-1)-3)count--;
+      if(!groups.has(count)){
+        const options=[];
+        for(const run of session.runsByTopic){
+          if(run.length<count)continue;
+          const [option]=proposeModule(anchor,side,plan.stages+1,true,landing,run.slice(0,count));
+          if(option)options.push(option);
+        }
+        groups.set(count,options);
+      }
+      const choices=groups.get(count);
+      session.count=count;
+      if(!choices.length){
+        line.dataset.blocked='';
+        topicStrip.hidden=pullOutline.hidden=true;
+        session.visibleGroup=null;
+        return;
+      }
+      delete line.dataset.blocked;
+      const offset=(tangent-session.origin)*axis.scale/(vertical?30:58);
+      const pos=(count===1?session.index:Math.floor(choices.length/2))+offset;
+      const clamp=i=>Math.max(0,Math.min(choices.length-1,i));
+      const selected=choices===session.visibleGroup && Math.abs(pos-session.selected)<.59
+        ?session.selected:clamp(Math.round(pos));
+      const choice=choices[selected];
+      if(session.visibleGroup!==choices){
+        session.visibleGroup=choices;
+        session.rows=printTopics(rect,side,choices,axis.scale,at,selected,anchor.id,count,limit);
+      }else if(session.selected!==selected){
         session.rows.forEach((row,i)=>row.setAttribute('aria-selected',String(i===selected)));
       }
-      const ready=depth>=(choices.length===1?12:23);
-      topicStrip.hidden=ready || choices.length===1;
-      if(!ready && choices.length>1){pullOutline.hidden=true;session.count=1;return;}
-      const {sequence,cache,landing}=session;
-      let count=session.count;
-      // Screen pixels, independent of zoom. Hysteresis keeps a stationary
-      // finger on the same page even at the boundary between two sizes.
-      const stride=Math.min(36,Math.max(20,150/Math.max(1,sequence.length-1)));
-      while(count<sequence.length && depth>=23+stride*count+3)count++;
-      while(count>1 && depth<23+stride*(count-1)-3)count--;
-      while(count>1){
-        if(!cache.has(count)){
-          const [next]=proposeModule(anchor,side,plan.stages+1,true,landing,sequence.slice(0,count));
-          cache.set(count,next);
-        }
-        if(cache.get(count))break;
-        count--;
-      }
-      session.count=count;
-      const choice=cache.get(count);
-      const {page,placement}=choice;
+      session.selected=selected;
+      session.topic=choice.page.sourceId;
       if(session.preview!==choice || pullOutline.hidden){
         session.preview=choice;
-        showOutline(placement.rect,page.format);
+        showOutline(choice.placement.rect,choice.page.format);
         pullOutline.dataset.count=count;
-        const caption=document.createElement('div');
-        const label=({ru:'Разделов',en:'Sections',id:'Bagian',es:'Secciones'})[locale] ?? 'Sections';
-        caption.textContent=label+' · '+count+'\n'+page.blocks.map(b=>b.title).join('\n');
-        Object.assign(caption.style,{position:'absolute',left:'6px',right:'6px',
-          [placement.side==='top'?'bottom':'top']:'6px',whiteSpace:'pre-line',overflowWrap:'anywhere',
-          background:'#fff8eae8',color:'#30271c',padding:'6px',borderRadius:'5px',
-          font:'600 '+Math.min(30,Math.max(16,12/axis.scale))+'px/1.2 system-ui'});
-        pullOutline.replaceChildren(caption);
-        if(caption.offsetHeight>page.height-20)
-          caption.style.fontSize=Math.max(13,parseFloat(caption.style.fontSize)*(page.height-20)/caption.offsetHeight)+'px';
-        // A long leaf may reach far above the viewport. Keep its index
-        // next to the joint, within the contour.
-        if(placement.side==='left' || placement.side==='right'){
-          const y=landing.at-placement.rect.y-caption.offsetHeight/2;
-          caption.style.top=Math.max(6,Math.min(y,page.height-caption.offsetHeight-16))+'px';
-        }
       }
-      if(ready)return choice;
+      return choice;
     }
     return {
       begin(side,start,tab){
@@ -678,33 +668,45 @@ export function createWorldGrowth({
     };
   }
 
-  function printTopics(rect,side,choices,scale,at,middle,anchorId) {
+  function printTopics(rect,side,choices,scale,at,middle,anchorId,count,limit) {
     const {dx,dy}=model.edges[side];
     const track=document.createElement('div');
     track.className='topic-pull-track';
     const horizontal = Boolean(dy);
     const compact = innerWidth <= 660;
-    track.toggleAttribute('data-compact', compact || choices.length>5);
+    track.toggleAttribute('data-compact', choices.length>5);
     const rows=choices.map(({page},index)=>{
       const row=makeTopicOption(page.blocks);
-      const label=document.createElement('span');
-      label.className='topic-pull-label';
-      label.textContent=row.textContent.replace(/(^|\s)(\p{L}) (?=\p{L})/gu,'$1$2\u00a0');
       row.setAttribute('aria-label',row.textContent);
       row.setAttribute('aria-selected',String(index===middle));
-      row.replaceChildren(label);
+      row.replaceChildren(...page.blocks.map(block=>{
+        const label=document.createElement('span');
+        label.className='topic-pull-label';
+        label.textContent=block.title.replace(/(^|\s)(\p{L}) (?=\p{L})/gu,'$1$2\u00a0');
+        return label;
+      }));
       track.append(row);
       return row;
     });
+    const meter=document.createElement('footer');
+    meter.className='topic-depth';
+    meter.textContent=({ru:'Разделов',en:'Sections',id:'Bagian',es:'Secciones'}[locale] ?? 'Sections')+' · '+count;
+    for(let i=1;i<=limit;i++){
+      const mark=document.createElement('i');
+      if(i===count)mark.setAttribute('aria-current','step');
+      meter.append(mark);
+    }
+    track.append(meter);
     const z=Math.max(rect.elevation,...choices.map(c=>c.placement.rect.elevation))+2;
-    const factor=Math.max(.7,Math.min(2.4,.58/scale));
+    const factor=Math.max(.45,Math.min(1.65,.42/scale));
     const projected = Math.max(.25, factor * scale);
     const columns = horizontal ? Math.min(track.hasAttribute('data-compact') ? 3 : 5, rows.length) : 1;
-    const available = horizontal ? Math.min(innerWidth - 24, compact ? 282 : 475) : Math.min(innerWidth - 24, compact ? 163 : 212);
-    const width = Math.min(available / projected, columns * (horizontal ? 177 : 300));
+    const available = horizontal ? Math.min(innerWidth - 24, compact ? 292 : 355) : Math.min(innerWidth - 24, compact ? 120 : 145);
+    const width = Math.min(available / projected, columns * (horizontal ? (rows.length===1?300:177) : 285));
+    track.style.setProperty('--topic-columns',columns);
     const labelWidth = width / columns;
     track.style.setProperty('--topic-width',width+'px');
-    track.style.setProperty('--topic-font',Math.max(16,Math.min(22,(labelWidth-20)/7))+'px');
+    track.style.setProperty('--topic-font',Math.max(16,Math.min(21,(labelWidth-14)/7))+'px');
     topicStrip.dataset.side=side;
     Object.assign(topicStrip.style,{
       left:(dx?rect.x+rect.width*(dx+1)/2:at)+'px',top:(dy?rect.y+rect.height*(dy+1)/2:at)+'px',
@@ -725,12 +727,15 @@ export function createWorldGrowth({
     let box=track.getBoundingClientRect();
     probes.forEach(node=>node.remove());
     const margin=10;
-    if(box.width>innerWidth-margin*2){
-      track.style.setProperty('--topic-width',(width*(innerWidth-margin*2)/box.width-3)+'px');
+    const ruler=document.querySelector('.zoom-ruler')?.getBoundingClientRect();
+    const right=ruler?.width && ruler.left>innerWidth/2 &&
+      box.top<ruler.bottom && box.bottom>ruler.top ? ruler.left : innerWidth;
+    if(box.width>right-margin*2){
+      track.style.setProperty('--topic-width',(width*(right-margin*2)/box.width-3)+'px');
       box=track.getBoundingClientRect();
     }
     const offset=(lo,hi,limit)=>Math.max(margin-lo,Math.min(0,limit-margin-hi));
-    const screenX=offset(box.left,box.right,innerWidth);
+    const screenX=offset(box.left,box.right,right);
     let screenY=offset(box.top,box.bottom,innerHeight);
     const paper=(anchorId==='root'?rootElement:entries.get(anchorId)?.element)?.getBoundingClientRect();
     if(!horizontal && paper && screenX &&

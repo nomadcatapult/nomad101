@@ -3681,7 +3681,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=2.0.20').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=2.0.21').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }

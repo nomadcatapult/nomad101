@@ -263,13 +263,16 @@
   display:flex; align-items:center; min-height:44px; min-width:44px; max-width:105px;
   background:transparent; border:0; padding:0 5px; font:600 .8rem system-ui; color:inherit; white-space:nowrap;
 }
-#table-toolbox[data-context-layout] .dock-d03-hint:not(:empty),
 #table-toolbox[data-context-layout] .table-dock-status:not(:empty) {
   position:static; text-align:center; padding:4px 8px; overflow:auto; max-height:15vh;
   overflow-wrap:normal; font:600 .78rem/1.25 system-ui; border:0; color:inherit;
 }
-#table-toolbox[data-context-layout][data-notice] .dock-d03-hint,
-#table-toolbox[data-context-layout] .dock-d03-hint:empty {display:none}
+/* Reserve the same baseline before, during and after a hint. */
+#table-toolbox[data-context-layout] .dock-d03-hint {
+  display:block; flex:none; min-width:0; height:1.45em;
+  padding:0 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  text-align:center; font:600 .78rem/1.45 system-ui;
+}
 #table-toolbox[data-context-layout] #salt-context:not([hidden]) {flex-wrap:wrap;gap:2px}
 @media (prefers-reduced-motion:reduce) {
   #table-toolbox[data-context-layout]:not(.is-panel-collapsed),#table-toolbox[data-context-layout] * {

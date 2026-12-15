@@ -232,16 +232,31 @@
   if (document.readyState === 'complete') connect();
   else document.addEventListener('DOMContentLoaded',connect,{once:true});
   window.NomadLocale?.subscribe(reconcile);
-  handle.after(overflowHint);
+  navigation.before(overflowHint);
   rangeAction.querySelector('svg').insertAdjacentHTML('beforeend','<path class="dock-return-arrow" d="M9 4 2 11l7 7M3 11h12q6 0 6 8"/>');
-  const show = event => {
-    const button = event.target.closest('button[data-dock-hint]');
-    if (!button || (event.type === 'pointerover' ? event.pointerType !== 'mouse' : !button.matches(':focus-visible'))) return;
-    if (event.type === 'focusin') button.scrollIntoView({block:'nearest',inline:'nearest'});
+  const hintTarget = event => event.target.closest('button[data-dock-hint]');
+  function show(event) {
+    const button = hintTarget(event);
+    if (!button || button.disabled) return;
+    if (event.type === 'focusin') {
+      if (!button.matches(':focus-visible')) return;
+      button.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
     overflowHint.textContent = button.dataset.dockHint;
-  };
-  for (const type of ['pointerover','focusin']) dock.addEventListener(type,show);
-  for (const type of ['pointerout','focusout','pointerdown']) dock.addEventListener(type,() => { overflowHint.textContent = ''; });
+  }
+  dock.addEventListener('focusin',show);
+  dock.addEventListener('pointerover',event => {
+    if (event.pointerType === 'mouse' && !hintTarget(event)?.contains(event.relatedTarget)) show(event);
+  });
+  dock.addEventListener('pointerdown',show);
+  function clearHint(event) {
+    const button = hintTarget(event);
+    if (button && !button.contains(event.relatedTarget)) overflowHint.textContent = '';
+  }
+  for (const type of ['pointerout','focusout','pointercancel']) dock.addEventListener(type,clearHint);
+  dock.addEventListener('pointerup',event => {
+    if (event.pointerType !== 'mouse') clearHint(event);
+  });
   // Fixed icon order even when history becomes available.
   if (undo) settings.before(undo);
   reconcile();
