@@ -278,3 +278,113 @@
   }
   window.NomadJournalPath={begin,extent,perimeter,guide};
 })();
+
+// One owner per corner. Leave the normal paper touch path available for pinch.
+window.NomadPaperCorner = function(button, sheet, repaint, fold) {
+  const motion=matchMedia('(prefers-reduced-motion: reduce)');
+  const rest=.1+.87*Math.random();
+  const threshold=38;
+  let drag,frame,timer,settled=false,closing=false;
+  delete button.dataset.growthStep;
+  button.style.touchAction='none';
+  function draw(value){
+    const next=String(Math.round(value*100)/100);
+    if(sheet.dataset.crease===next)return;
+    sheet.dataset.crease=next;
+    sheet.style.setProperty('--turn-size',(8+22*Number(next))+'px');
+    sheet.style.setProperty('--turn-shadow',String(.06+.34*Number(next)));
+    if(sheet.isConnected && sheet.classList.contains('has-webgl-paper'))repaint?.();
+  }
+  function stop(){
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+  }
+  function ease(to,duration){
+    stop();
+    if(motion.matches){draw(to);return;}
+    const start=performance.now(),from=Number(sheet.dataset.crease);
+    function tick(now){
+      if(!sheet.isConnected)return;
+      const t=Math.min(1,Math.max(0,(now-start)/duration));
+      draw(from+(to-from)*t*t*(3-2*t));
+      if(t<1)frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  function settle(){
+    if(settled || !sheet.isConnected)return;
+    settled=true;
+    if(!drag && !closing)ease(rest,230);
+  }
+  function cancel(){
+    if(!drag)return;
+    const {id}=drag;
+    drag=undefined;
+    document.removeEventListener('pointerdown',second,true);
+    window.removeEventListener('blur',cancel);
+    if(button.hasPointerCapture(id))button.releasePointerCapture(id);
+    ease(rest,155);
+  }
+  function second(e){if(e.pointerId!==drag?.id)cancel();}
+  function commit(keyboard){
+    if(closing || !sheet.isConnected || button.hidden)return;
+    cancel();
+    stop();
+    closing=true;
+    if(fold(keyboard)===false){closing=false;ease(rest,155);}
+  }
+  function distance(e){
+    return (e.clientX-drag.x)*drag.dx+(e.clientY-drag.y)*drag.dy;
+  }
+  button.addEventListener('pointerdown',e=>{
+    if(e.button!==0 || !e.isPrimary || e.altKey || drag || closing)return;
+    const rect=sheet.getBoundingClientRect(),corner=button.getBoundingClientRect();
+    const dx=rect.left+rect.width/2-corner.left-corner.width/2;
+    const dy=rect.top+rect.height/2-corner.top-corner.height/2;
+    const length=Math.max(1,Math.hypot(dx,dy));
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,dx:dx/length,dy:dy/length};
+    button.setPointerCapture(e.pointerId);
+    document.addEventListener('pointerdown',second,true);
+    window.addEventListener('blur',cancel);
+    if(!motion.matches)draw(rest+.16);
+    ease(rest+.38,115);
+  });
+  button.addEventListener('pointermove',e=>{
+    if(e.pointerId!==drag?.id)return;
+    const delta=distance(e);
+    if(!drag.moved && Math.abs(delta)<3)return;
+    drag.moved=true;
+    drag.target=rest+.38+.84*Math.min(1.2,Math.max(-.38,delta/threshold));
+    if(!drag.pending){
+      stop();
+      drag.pending=true;
+      frame=requestAnimationFrame(()=>{
+        if(!drag)return;
+        drag.pending=false;
+        draw(drag.target);
+      });
+    }
+  });
+  button.addEventListener('pointerup',e=>{
+    if(e.pointerId!==drag?.id)return;
+    const inward=distance(e),tap=Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<7;
+    if(inward>=threshold){commit(false);return;}
+    cancel();
+    if(tap){
+      stop();
+      draw(rest+.42);
+      timer=setTimeout(()=>ease(rest,175),135);
+    }
+  });
+  for(const name of ['pointercancel','lostpointercapture'])button.addEventListener(name,e=>{
+    if(e.pointerId===drag?.id)cancel();
+  });
+  button.addEventListener('keydown',e=>{
+    if(e.key==='Escape')cancel();
+    if(e.repeat && ['Enter',' '].includes(e.key))e.preventDefault();
+  });
+  button.addEventListener('click',e=>{
+    if(e.detail===0 && !e.pointerType)commit(true);
+  });
+  return {settle,cancel};
+};

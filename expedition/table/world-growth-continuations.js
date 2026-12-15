@@ -829,10 +829,12 @@ export function createWorldGrowth({
       marker.stamp.textContent='';
       marker.element.hidden=true;
       element.append(marker.element);
-      marker.element.addEventListener('nomad-paper-pull',()=>foldModules(panel.id));
-      marker.element.addEventListener('click',event=>{
-        if (!animating && entries.has(panel.id)) foldModules(panel.id,{keyboard:!event.detail});
-      });
+      entry.cornerControl=window.NomadPaperCorner(marker.element,element,()=>{
+        // Invalidate only this leaf. The renderer caches snapshots by identity.
+        snapshots=snapshots.map(sheet=>sheet.ink===entry.surface ? {...sheet} : sheet);
+        onLayout?.();
+      },
+        keyboard=>entries.has(panel.id) && foldModules(panel.id,{keyboard}));
     }
     if (model) {
       const read=()=>worldBounds(panel);
@@ -889,7 +891,7 @@ export function createWorldGrowth({
         const settled=!hidden && !entry.dynamic && entry.progress>=.999;
         handle(entry.panel.id,entry.rail,entry.element);
         entry.fold.element.hidden=!settled;
-        if(settled) placeModuleFold(entry,rows,nearby);
+        if(settled){placeModuleFold(entry,rows,nearby);entry.cornerControl.settle();}
       }
       return;
     } else if(model){
@@ -1116,6 +1118,7 @@ export function createWorldGrowth({
       row.end=elapsedEnd;
     }
     function remove(entry) {
+      entry.cornerControl?.cancel();
       entry.rail.dispose();
       entry.loose.dispose();
       entry.element.remove();
@@ -1529,7 +1532,7 @@ export function createWorldGrowth({
       if (topicStrip) topicStrip.remove();
       forward.element.remove();
       back.element.remove();
-      for (const entry of entries.values()) {entry.rail?.dispose();entry.loose?.dispose();entry.element.remove();}
+      for (const entry of entries.values()) {entry.cornerControl?.cancel();entry.rail?.dispose();entry.loose?.dispose();entry.element.remove();}
       entries.clear();
       snapshots = [];
     },

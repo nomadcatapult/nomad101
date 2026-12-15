@@ -127,6 +127,20 @@
       }
     }
 
+    // Covered neighbours are constrained until release. Fade the stored
+    // impulse during a pause without scheduling frames for a stationary grip.
+    function dampCovered() {
+      const now = performance.now();
+      const idle = now - (held.lastMotion ?? now) - frameMs;
+      held.lastMotion = now;
+      if (idle <= 0) return;
+      const factor = Math.pow(.79, idle / frameMs);
+      for (const card of held.occluders.keys()) {
+        card.vx *= factor;
+        card.vy *= factor;
+      }
+    }
+
     function drag(id, x, y, elapsedMs = frameMs) {
       if (held?.card.id !== id || !Number.isFinite(x) || !Number.isFinite(y)) return false;
       const { card, occluders } = held;
@@ -136,6 +150,7 @@
       if (distance === 0) return true;
 
       if (occluders.size) {
+        dampCovered();
         const ms = Number.isFinite(elapsedMs) ? Math.max(8, elapsedMs) : frameMs;
         const speed = distance / ms;
         const cardAxes = axes(card.angle);
@@ -181,6 +196,7 @@
 
     function end(id) {
       if (held?.card.id !== id) return false;
+      if (held.occluders.size) dampCovered();
       for (const neighbor of held.occluders.keys()) release(neighbor);
       held = null;
       if (moving.size) schedule();

@@ -13,6 +13,10 @@
 
   function create({ grip, heading = 0, width = 190, height = 304 }) {
     const initialHeading = finite(heading);
+    // A card can inherit a board's rotation. Keep its local heading through
+    // pickup and landing, while retaining the normal limits for loose cards.
+    const reference = Math.abs(initialHeading) > restLimit ? initialHeading : 0;
+    const constrain = (angle,limit) => clamp(angle,reference-limit,reference+limit);
     const gripX = clamp(finite(grip?.x) * 2 / Math.max(1, finite(width, 190)), -1, 1);
     const gripY = clamp(finite(grip?.y) * 2 / Math.max(1, finite(height, 304)), -1, 1);
     let velocityX = 0;
@@ -39,7 +43,7 @@
       torque = clamp(.77 * (gripX * pullY - gripY * pullX), -1, 1);
       pulled = clamp(pulled + .041 * (gripX * y - gripY * x), -8, 8);
       const yawTarget = (.38 + .62 * airborne) * clamp(pulled + 7.2 * torque, -yawLimit, yawLimit);
-      const nextHeading = clamp(initialHeading + follow(pose.yaw, yawTarget, deltaTime, 63), -heldLimit, heldLimit);
+      const nextHeading = constrain(initialHeading + follow(pose.yaw, yawTarget, deltaTime, 63), heldLimit);
       const pitch = airborne * clamp(2.35 * gripY + 4.55 * pullY, -tiltLimit, tiltLimit);
       const roll = airborne * clamp(-2.65 * gripX - 4.55 * pullX, -tiltLimit, tiltLimit);
       pose = {
@@ -53,7 +57,7 @@
 
     function release() {
       const start = pose;
-      const landed = clamp(initialHeading + .83 * start.yaw + .9 * torque, -restLimit, restLimit);
+      const landed = constrain(initialHeading + .83 * start.yaw + .9 * torque, restLimit);
       const target = { heading: landed, yaw: landed - initialHeading, tiltX: 0, tiltY: 0 };
       const momentum = torque;
 
@@ -64,7 +68,7 @@
         const weight = (1 - t) ** 2;
         const settle = weight * Math.cos(t * Math.PI * 1.28);
         const carry = 1.8 * momentum * weight * Math.sin(t * Math.PI);
-        const current = clamp(landed + (start.heading - landed) * settle + carry, -heldLimit, heldLimit);
+        const current = constrain(landed + (start.heading - landed) * settle + carry, heldLimit);
         return { heading: current, yaw: current - initialHeading,
           tiltX: start.tiltX * settle, tiltY: start.tiltY * settle };
       }

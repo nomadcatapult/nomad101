@@ -3,10 +3,10 @@
 (() => {
   const key = 'nomad101.table.fps.v1';
   const text = {
-    ru:['Диагностика FPS','Сбросить','Копировать','Простой','Потеря WebGL','Запуск','Кадры сцены за 1 с. Интервалы за 10 активных секунд, мс. DOM ≈ обновления плоского стола.','Худший','Паузы','Потери WebGL','Скопировано','Скопируй текст ниже','Сброшено','Кадров','мс'],
-    en:['FPS diagnostics','Reset','Copy','Idle','WebGL lost','Starting','Scene frames per second. Intervals over 10 active seconds, in ms. DOM ≈ flat table updates.','Worst','Pauses','WebGL losses','Copied','Copy the text below','Reset complete','Frames','ms'],
+    ru:['Диагностика FPS','Сбросить','Копировать','Простой','Потеря WebGL','Запуск','Кадры сцены за 1 с. Паузы за 10 активных секунд без покоя до запроса, мс. DOM ≈ обновления плоского стола.','Худший','Паузы','Потери WebGL','Скопировано','Скопируй текст ниже','Сброшено','Кадров','мс'],
+    en:['FPS diagnostics','Reset','Copy','Idle','WebGL lost','Starting','Scene frames per second. Pauses over 10 active seconds excluding idle time before requests, in ms. DOM ≈ flat table updates.','Worst','Pauses','WebGL losses','Copied','Copy the text below','Reset complete','Frames','ms'],
     es:['Diagnóstico de FPS','Reiniciar','Copiar','Inactivo','WebGL perdido','Inicio','Fotogramas por segundo. Intervalos de 10 segundos activos en ms. DOM ≈ cambios de la mesa plana.','Peor','Pausas','Pérdidas de WebGL','Copiado','Copia el texto de abajo','Reiniciado','Fotogramas','ms'],
-    id:['Diagnostik FPS','Atur ulang','Salin','Diam','WebGL hilang','Memulai','Bingkai per detik. Interval selama 10 detik aktif dalam ms. DOM ≈ pembaruan meja datar.','Terburuk','Jeda','Kehilangan WebGL','Disalin','Salin teks di bawah','Diatur ulang','Bingkai','ms'],
+    id:['Diagnostik FPS','Atur ulang','Salin','Diam','WebGL hilang','Memulai','Bingkai per detik. Jeda selama 10 detik aktif tanpa waktu diam sebelum permintaan, dalam ms. DOM ≈ pembaruan meja datar.','Terburuk','Jeda','Kehilangan WebGL','Disalin','Salin teks di bawah','Diatur ulang','Bingkai','ms'],
   };
   const $ = id => document.getElementById(id);
   const toggle = $('fps-toggle'), panel = $('fps-settings'), hud = $('scene-fps');
@@ -14,13 +14,13 @@
   const language = () => text[window.NomadLocale.current().primary] ?? text.en;
   const startup = () => document.documentElement.dataset.tableStartup || 'flat';
   const quiet = 200;
-  // Active time is the sum of intervals between adjacent presentations.
+  // Only a continuing gesture can charge the interval before a new request.
   // A requested frame is still work even if it takes longer than quiet.
   const labels = {
-    ru:['Зависания','Кадр / ожидание / рендер / очередь ввода / жест, мс','До перезагрузки','Копировать JSON','Карты / листы · буфер · текстуры / загрузки / обновления'],
-    en:['Stalls','Gap / wait / render / input queue / handler, ms','Before reload','Copy JSON','Cards / sheets · buffer · textures / loads / upgrades'],
-    es:['Bloqueos','Intervalo / espera / render / cola de entrada / gesto, ms','Antes de recargar','Copiar JSON','Tarjetas / hojas · búfer · texturas / cargas / mejoras'],
-    id:['Macet','Jarak / tunggu / render / antrean input / gestur, ms','Sebelum muat ulang','Salin JSON','Kartu / lembar · buffer · tekstur / pemuatan / peningkatan'],
+    ru:['Зависания','Интервал / до запроса / ожидание / рендер / очередь ввода / жест, мс','До перезагрузки','Копировать JSON','Карты / листы · буфер · текстуры / загрузки / обновления'],
+    en:['Stalls','Raw gap / before request / wait / render / input queue / handler, ms','Before reload','Copy JSON','Cards / sheets · buffer · textures / loads / upgrades'],
+    es:['Bloqueos','Intervalo / antes de solicitar / espera / render / cola de entrada / gesto, ms','Antes de recargar','Copiar JSON','Tarjetas / hojas · búfer · texturas / cargas / mejoras'],
+    id:['Macet','Jarak / sebelum permintaan / tunggu / render / antrean input / gestur, ms','Sebelum muat ulang','Salin JSON','Kartu / lembar · buffer · tekstur / pemuatan / peningkatan'],
   };
   const words = () => labels[window.NomadLocale.current().primary] ?? labels.en;
   const version = () => window.NOMAD_BUILD?.version ?? window.NOMAD_CONTENT.version;
@@ -62,10 +62,11 @@
     }
     const history = new Array(48), worst = [];
     let cursor=0, pending=[], saveTimer, latest, previous, total=0;
+    let lastPresented, lastGap, moving=false, continued=false, moved=false;
     let start, inputAt, inputMode, pointer, loads=0, upgrades=0, state, boundary='start';
     const round = n => Math.round(n*10)/10;
     // Only accept the scalar fields produced here, even after storage was edited.
-    const fields = 'n ms gap wait render queue handler zoom cards sheets width height textures loads upgrades incident related'.split(' ');
+    const fields = 'n ms gap rawGap beforeRequest work wait render queue handler zoom cards sheets width height textures loads upgrades incident related'.split(' ');
     const tokens = 'kind mode scene gesture pointer boundary'.split(' ');
     function clean(row) {
       const result = {};
@@ -74,6 +75,7 @@
       if (row?.stages) result.stages=Object.fromEntries(stages.map(k=>[k,Number.isFinite(row.stages[k])?row.stages[k]:0]));
       if (Array.isArray(row?.first)) result.first=objects.filter(k=>row.first.includes(k));
       if (typeof row?.active==='boolean') result.active=row.active;
+      for (const k of ['gestureActive','continuous']) if (typeof row?.[k]==='boolean') result[k]=row[k];
       if (typeof row?.copied==='boolean') result.copied=row.copied;
       return result;
     }
@@ -130,8 +132,14 @@
       history[cursor++%history.length]=event;
     }
     function mark(kind) {
-      start=inputAt=state=anchor=times=first=copied=undefined;
+      // A late idle timer can run after input but before its invalidation.
+      const pendingMove=kind==='idle' && moved && performance.now()-inputAt<=quiet;
+      start=state=anchor=times=first=copied=undefined;
+      if (!pendingMove) inputAt=undefined;
       loads=upgrades=0;
+      if (kind!=='idle') lastPresented=undefined;
+      continued=false;
+      if (!pendingMove) moving=moved=false;
       boundary=kind;
       record({kind,mode:code(startup())});
     }
@@ -142,11 +150,21 @@
       inputAt=now;
       pointer=code(event.pointerType||event.type);
       inputMode=code(mode||event.type);
+      // timedInput also passes the previous mode on release. The event
+      // type takes precedence so a stale pan label cannot charge idle time.
+      if (['pointerup','pointercancel','lostpointercapture','pointerdown'].includes(event.type)) {
+        moving=continued=moved=false;
+      }
+      if (event.type==='wheel' || event.type==='pointermove') {
+        moving=event.type==='wheel' || Boolean(mode && mode!=='pending');
+        moved=moving;
+        if (!moving) continued=false;
+      }
       // Merge only queued input created inside the preceding slow frame.
       // Never suppress a slow handler or a delay spanning another presentation.
       const parent=anchor && stamp>=anchor.from && stamp<=anchor.end &&
         began>=anchor.end && began-anchor.end<=quiet && now-began<=100 ? anchor.event : undefined;
-      record({...state,kind:'input',active:!boundary,mode:code(startup()),scene:code(scene),zoom:round(zoom*100),
+      record({...state,kind:'input',active:!boundary,gestureActive:moving,mode:code(startup()),scene:code(scene),zoom:round(zoom*100),
         gesture:inputMode,pointer,queue:round(queue),handler:round(now-began),boundary},Math.max(queue,now-began),parent);
     }
     function frame(now,last,requested,details) {
@@ -157,7 +175,16 @@
         record({kind:'resize',width:details.width,height:details.height});
       const fresh=inputAt!==undefined && (requested??began)-inputAt<250;
       state=details ? {...details,scene:code(details.scene),zoom:round(details.zoom*100),loads,upgrades} : undefined;
-      const duration=Math.max(gap,wait+render);
+      const rawGap=lastPresented===undefined ? undefined : now-lastPresented;
+      const beforeRequest=lastPresented===undefined || requested===undefined ? undefined
+        : Math.max(0,requested-lastPresented);
+      const work=wait+render;
+      const gestureActive=moving && fresh && moved;
+      const continuous=gestureActive && continued && last!==undefined;
+      const duration=continuous ? Math.max(gap,work) : work;
+      continued=gestureActive;
+      moved=false;
+      lastPresented=now;
       if (times) {
         stage('callbacks',now);
         // Round cumulative endpoints so displayed stages still sum to render.
@@ -169,17 +196,24 @@
         }
       }
       const event={...state,kind:'frame',mode:code(startup()),active:last!==undefined,
+        rawGap:rawGap===undefined ? undefined : round(rawGap),
+        beforeRequest:beforeRequest===undefined ? undefined : round(beforeRequest),
+        work:round(work),gestureActive,continuous,
         stages:times,first,copied,gap:round(gap),wait:round(wait),render:round(render),
         gesture:fresh?inputMode:undefined,pointer:fresh?pointer:undefined,boundary};
       record(event,duration);
-      anchor=duration>100 ? {from:now-duration,end:now,event} : undefined;
+      // Keep the last long, uncharged in-session gap for diagnosis even
+      // after it leaves the short ring. Do not persist it as an incident.
+      if (gap>100 && duration<=100) lastGap=event;
+      anchor=work>100 ? {from:now-work,end:now,event} : undefined;
       times=first=copied=undefined;
       boundary=start=undefined;
       loads=upgrades=0;
+      return duration;
     }
     function reset() {
       clearTimeout(saveTimer);
-      saveTimer=latest=previous=undefined;
+      saveTimer=latest=previous=lastGap=undefined;
       pending=[];
       cursor=total=incidents=worst.length=0;
       seen.clear();
@@ -191,7 +225,7 @@
       if (!total && !previous) return '';
       const t=words();
       const line=({event:e,before,after})=>{
-        const metrics=[e.gap,e.wait,e.render,e.queue,e.handler].map(v=>v??'-').join('/');
+        const metrics=[e.rawGap??e.gap,e.beforeRequest,e.wait,e.render,e.queue,e.handler].map(v=>v??'-').join('/');
         const scene=[e.mode,e.scene,e.gesture,e.pointer,e.boundary==='idle'?undefined:e.boundary].filter(Boolean).join(' ');
         const sizes=[...before,e,...after].filter(r=>r.width).map(r=>r.width+'×'+r.height);
         const size=sizes.filter((v,i)=>v!==sizes[i-1]).join('→');
@@ -199,21 +233,21 @@
         return '#'+e.n+(e.related?' (+'+e.related+')':'')+' '+metrics+' '+scene+' '+(e.zoom??'-')+'% '+
           (e.cards??'-')+'/'+(e.sheets??'-')+' '+(size||'-')+' '+
           (e.textures??'-')+'/'+(e.loads??'-')+'/'+(e.upgrades??'-')+
-          (e.active?' active':' idle')+(e.copied?' 2D':'')+split+(e.first?' first='+e.first.join(','):'');
+          (e.active?' active':' idle')+(e.gestureActive?' gesture':'')+(e.continuous?' continuous':'')+(e.copied?' 2D':'')+split+(e.first?' first='+e.first.join(','):'');
       };
       return ['Nomad101 '+version()+' · '+countText(),t[1],t[4],...worst.map(line),
         ...(previous?[t[2]+' '+line(previous)]:[])].join('\n');
     }
     return {input,frame,mark,reset,textReport,cancelSave,summary:()=>total || previous ? countText()+(previous?" · "+words()[2]:"") : "",begin,stage,visible,
       texture(upgrade){if(upgrade) upgrades++;else loads++;},
-      json:()=>JSON.stringify({version:version(),total,incidents,worst,latest,previous,events:recent(48)})};
+      json:()=>JSON.stringify({version:version(),total,incidents,worst,latest,previous,lastGap,events:recent(48)})};
   }
 
   function createMeter() {
     const journal=createJournal();
     let last, requested, timer, flatFrame, lost = false, losses = 0, frames = 0;
     let elapsed = 0, head = 0, refreshed = -Infinity;
-    const intervals = [];
+    const intervals = [], cadence = [];
     function summary() {
       const values = intervals.slice(head);
       let span = 0, count = 0, over50 = 0, over100 = 0;
@@ -222,9 +256,10 @@
         if (ms > 50) over50++;
         if (ms > 100) over100++;
         if (span < 1000) {
-          const part = Math.min(ms,1000-span);
+          const gap = cadence[head+i];
+          const part = Math.min(gap,1000-span);
           span += part;
-          count += part/ms;
+          count += part/gap;
         }
       }
       values.sort((a,b)=>a-b);
@@ -269,16 +304,20 @@
     function present(queued,details) {
       if (document.hidden || lost || startup()==='pending') { stop(); return; }
       const now=performance.now();
-      if (last!==undefined && (requested ?? now)-last<=quiet && now>last) {
-        const ms=now-last;
-        intervals.push(ms);
-        elapsed+=ms;
-        // Retain the interval straddling the left boundary, including long stalls.
-        while (elapsed-intervals[head]>=10000) elapsed-=intervals[head++];
-        if (head>=512) { intervals.splice(0,head); head=0; }
-      }
       const active=last!==undefined && (requested??now)-last<=quiet;
-      journal.frame(now,active?last:undefined,requested,details);
+      const ms=journal.frame(now,active?last:undefined,requested,details);
+      if (ms>0 && (active || ms>100)) {
+        // FPS uses actual presentation cadence. The stall distribution
+        // excludes unscheduled rest, even inside the 200 ms quiet window.
+        const gap=active ? now-last : ms;
+        intervals.push(ms);
+        cadence.push(gap);
+        elapsed+=gap;
+        // Retain the interval straddling the left boundary, including long stalls.
+        while (elapsed-cadence[head]>=10000) elapsed-=cadence[head++];
+        if (head>=512) { intervals.splice(0,head); cadence.splice(0,head); head=0; }
+      }
+
       frames++;
       last=now;
       requested=queued ? now : undefined;
@@ -303,7 +342,7 @@
     function reset() {
       stop();
       journal.reset();
-      intervals.length=head=elapsed=losses=frames=0;
+      intervals.length=cadence.length=head=elapsed=losses=frames=0;
       paint();
     }
     function transition() {

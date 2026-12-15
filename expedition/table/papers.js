@@ -399,10 +399,10 @@
   }
 
   const stationery={
-    ru:['Чтение и печать','Свернуть статью. Нажмите или потяните угол к середине листа','Открыть внешний источник?','Открыть','Отмена'],
-    en:['Read and print','Fold the article. Tap or drag the corner inward','Open this external source?','Open','Cancel'],
-    es:['Lectura e impresión','Plegar el artículo. Pulsa o arrastra la esquina hacia dentro','¿Abrir esta fuente externa?','Abrir','Cancelar'],
-    id:['Baca dan cetak','Lipat artikel. Ketuk atau tarik sudut ke dalam','Buka sumber eksternal ini?','Buka','Batal'],
+    ru:['Чтение и печать','Свернуть статью. Потяните угол к середине листа','Открыть внешний источник?','Открыть','Отмена'],
+    en:['Read and print','Fold the article. Drag the corner inward','Open this external source?','Open','Cancel'],
+    es:['Lectura e impresión','Plegar el artículo. Arrastra la esquina hacia dentro','¿Abrir esta fuente externa?','Abrir','Cancelar'],
+    id:['Baca dan cetak','Lipat artikel. Tarik sudut ke dalam','Buka sumber eksternal ini?','Buka','Batal'],
   };
   const labels=()=>stationery[locale.current().primary] ?? stationery.en;
   let pending;
@@ -484,7 +484,6 @@
     close.className='paper-turn';
     close.title=fold;
     close.setAttribute('aria-label',fold);
-    close.dataset.growthStep='previous';
     close.dataset.boardInteractive='';
     close.removeAttribute('data-paper-control');
     const axis=document.createElement('span');
@@ -509,12 +508,9 @@
     return close;
   }
 
-  // Keep the proportions in sheet space, independent of the camera, the
-  // chosen corner, the order in which sections were opened and the locale.
-  function crease(element,articleId,leafId){
-    let seed=2166136261;
-    for(const ch of articleId+'/'+leafId)seed=Math.imul(seed^ch.charCodeAt(0),16777619);
-    const value=((seed>>>0)%101)/100;
+  // The free edge lifts only after the paper lands.
+  function crease(element){
+    const value=0;
     element.dataset.crease=String(value);
     element.style.setProperty('--turn-size',(8+22*value)+'px');
     element.style.setProperty('--turn-shadow',String(.06+.34*value));
@@ -683,8 +679,8 @@
     }
 
     const fold=()=>onClose ? onClose() : dispose();
-    close.addEventListener('nomad-paper-pull',fold);
-    close.addEventListener('click',event=>{if(branch || !event.detail)fold();});
+    const cornerControl=branch || measureOnly ? null : window.NomadPaperCorner(close,paper,()=>{snapshot=undefined;onLayout?.();},fold);
+    if(branch)close.addEventListener('click',fold);
     paper.querySelector('[data-paper-map]')?.addEventListener('click', () => onShowMap?.(article.id));
     for (const button of paper.querySelectorAll('[data-paper-article]')) {
       button.addEventListener('click', () => onOpenArticle?.(button.dataset.paperArticle));
@@ -897,6 +893,7 @@
         growth?.setControlsReady(false);
       }
       else {
+        cornerControl?.settle();
         growth?.setRootReady(true);
         growth?.setControlsReady(true);
       }
@@ -942,8 +939,10 @@
     });
     measure();
     if (sectionSet && !typed) mountGrowth();
+    if(cornerControl)requestAnimationFrame(()=>{if(progress===1)cornerControl.settle();});
 
     function dispose() {
+      cornerControl?.cancel();
       if (lowerFrame) cancelAnimationFrame(lowerFrame);
       if(pending && pending.note.parentElement?.dataset.paperCard===article.id)dismissSource();
       observer?.disconnect?.();

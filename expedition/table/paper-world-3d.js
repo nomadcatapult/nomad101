@@ -128,10 +128,10 @@ export async function createWorldPaper(THREE, renderer) {
     if(!button || !button.dataset.corner)return;
     const sx=button.dataset.corner==='left'?1:-1;
     const sy=button.dataset.vertical==='top'?-1:1;
-    const key=sx+'/'+sy;
+    const curl=Number(button.parentElement.dataset.crease ?? 1);
+    const key=sx+'/'+sy+'/'+curl;
     if(entry.corner===key)return;
     entry.corner=key;
-    const curl=Number(button.parentElement.dataset.crease ?? 1);
     const size=8+22*curl;
     const positions=sheet.geometry.attributes.position;
     entry.original ??= positions.array.slice();
@@ -144,8 +144,7 @@ export async function createWorldPaper(THREE, renderer) {
     }
     positions.needsUpdate=true;
     sheet.geometry.computeVertexNormals();
-    clearMesh(entry.turn);
-    clearMesh(entry.shadow);
+
     const points=[],colors=[];
     function point(t,end) {
       // Round the exposed tip and curl both loose edges above the sheet.
@@ -162,11 +161,24 @@ export async function createWorldPaper(THREE, renderer) {
       point(a,0);point(a,1);point(b,0);
       if(i<15){point(b,0);point(a,1);point(b,1);}
     }
-    const g=new THREE.BufferGeometry();
-    g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
-    g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    // The crease has fixed topology. Reuse the buffers during a pull.
+    function geometry(mesh,positions,colors,channels){
+      if(!mesh){
+        const g=new THREE.BufferGeometry();
+        g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+        g.setAttribute('color',new THREE.Float32BufferAttribute(colors,channels));
+        return g;
+      }
+      const g=mesh.geometry;
+      g.attributes.position.array.set(positions);
+      g.attributes.color.array.set(colors);
+      g.attributes.position.needsUpdate=g.attributes.color.needsUpdate=true;
+      g.boundingSphere=null;
+      return g;
+    }
+    const g=geometry(entry.turn,points,colors,3);
     g.computeVertexNormals();
-    entry.turn=makeMesh(g,cornerFace);
+    if(!entry.turn)spread.add(entry.turn=makeMesh(g,cornerFace));
     // A soft contact shadow also works with renderer shadows disabled.
     const vertices=[],tints=[];
     function shade(u,v,opacity){
@@ -178,11 +190,8 @@ export async function createWorldPaper(THREE, renderer) {
       point(0,size,0);point(size,size,.04+.25*curl);point(size+size/5,size+size/5,0);
       point(0,size,0);point(size+size/5,size+size/5,0);point(0,size+size/15,0);
     }
-    const shadow=new THREE.BufferGeometry();
-    shadow.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-    shadow.setAttribute('color',new THREE.Float32BufferAttribute(tints,4));
-    entry.shadow=new THREE.Mesh(shadow,turnShadow);
-    spread.add(entry.turn,entry.shadow);
+    const shadow=geometry(entry.shadow,vertices,tints,4);
+    if(!entry.shadow)spread.add(entry.shadow=new THREE.Mesh(shadow,turnShadow));
     button.dataset.meshFold='';
   }
 

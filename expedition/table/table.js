@@ -238,6 +238,9 @@
   let inkCards = [];
   const inkMask = new WeakMap();
   const journals = new Map();
+  // A route or camera change can persist before article modules finish loading.
+  const restoringJournals = new Map();
+  let restoringActive;
   let journalTug;
   const foldingPapers = new Set();
   const paperFrames = new Map();
@@ -3681,7 +3684,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=2.0.21').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=2.0.22').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -4005,7 +4008,10 @@
       return;
     }
     openPaper = Object.assign(panel, { mode, id: article.id, backToSalt: returnToSalt });
-    if (mode === 'article') journals.set(article.id, panel);
+    if (mode === 'article') {
+      restoringJournals.delete(article.id);
+      journals.set(article.id, panel);
+    }
     if (!existing) panel.setProgress(0);
     setView('paper');
     drawCards();
@@ -4053,11 +4059,12 @@
   function captureScene() {
     const flightTarget = stationFlight?.destination === view ? stationFlight.target : undefined;
     return {pose: {...(flightTarget || camera.pose)}, view, flatView,
-      hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id,
+      hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id ?? (restoringJournals.has(restoringActive) ? restoringActive : undefined),
       bookActive:collectionBook.active, bookSelection:collectionBook.selectedSlot,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
         .map(panel => ({id: panel.id, origin: panel.origin, backToSalt: panel.backToSalt,
-          insertOpen:panel.insertOpen, lowerOpen:panel.lowerOpen, growth:panel.growth?.position}))};
+          insertOpen:panel.insertOpen, lowerOpen:panel.lowerOpen, growth:panel.growth?.position}))
+        .concat([...restoringJournals.values()])};
   }
 
   function showRouteScene(route, saved, initial = false, preserveBookPose = false, historyTraversal = false) {
@@ -4070,7 +4077,8 @@
     const restoring = initial && (saved || loadType === 'reload' || loadType === 'back_forward');
     const explicitArticle = initial && byId.has(route.card) && new URLSearchParams(location.search).get('article') === '1';
     const allowOpenBook = !historyTraversal && (openingBook || !(restoring && binding.open === false));
-    if (initial && openingBook && !collectionBook.open) saved = undefined;
+    const reopenBook = initial && openingBook && !collectionBook.open;
+    if (reopenBook && !volatile) saved = undefined;
     if (explicitArticle && !saved?.journals?.some(item => item.id === route.card)) saved = undefined;
     const legacyBook = openingBook && saved && typeof binding.open !== 'boolean';
     if (legacyBook) {
@@ -4082,6 +4090,15 @@
     if (saved && ['desk', 'free', 'map', 'salt', 'paper', 'periodic', 'book'].includes(saved.view)
       && ['x','y','zoom','zoomTilt','side','manualPitch','roll'].every(key => Number.isFinite(saved.pose?.[key]))
       && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
+      if (initial && Array.isArray(saved.journals)) {
+        for (const item of saved.journals) {
+          if (!byId.has(item?.id) || ![item.origin?.x, item.origin?.y].every(Number.isFinite)) continue;
+          // With storage blocked only restore sheets that still have their source on the desk.
+          if (volatile && !cards.some(card => card.id === item.id && card.x === item.origin.x && card.y === item.origin.y)) continue;
+          restoringJournals.set(item.id,item);
+        }
+        restoringActive = saved.active;
+      }
       select(byId.has(saved.selected) ? getCard(saved.selected) : undefined);
       if (saved.mappedArticle && (byId.has(saved.mappedArticle) || map.hasEntry(saved.mappedArticle))) {
         mappedArticle = saved.mappedArticle;
@@ -4102,18 +4119,19 @@
         hideZoomForBook = compact();
         syncZoomPanel();
       }
-      if (typeof saved.bookActive === 'boolean') {
+      if (reopenBook) openCollectionBook(bookSlot,false);
+      else if (typeof saved.bookActive === 'boolean') {
         if (saved.bookActive && collectionBook.open) {
           activateBook();
           if (collectionBook.pocketRect(saved.bookSelection)) collectionBook.select(saved.bookSelection);
         } else releaseBookFocus();
       } else if (openingBook && (collectionBook.open || allowOpenBook)) openCollectionBook(bookSlot,!initial);
-      if (initial && Array.isArray(saved.journals)) {
-        const entries = saved.journals.filter(item => byId.has(item.id) && [item.origin?.x, item.origin?.y].every(Number.isFinite))
+      if (initial && restoringJournals.size) {
+        const entries = [...restoringJournals.values()]
           .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null));
         Promise.all([Promise.all(entries),loadGrowth()]).then(([loaded]) => {
             for (const entry of loaded) {
-              if (!entry || journals.has(entry.item.id)) continue;
+              if (!entry || !restoringJournals.delete(entry.item.id) || journals.has(entry.item.id)) continue;
               const panel = mountSheet('article', entry.article, {...entry.item.origin, stockUnit:entry.item.origin.stockUnit ?? 38}, entry.item.growth);
               if (!panel) continue;
               panel.setProgress(1);
@@ -4127,6 +4145,7 @@
               if (entry.item.growth) panel.growth?.restore(entry.item.growth,offset);
               if (!openPaper && panel.id === saved.active) openPaper = panel;
             }
+            restoringJournals.clear();
             drawCards();
             setView(view);
             if (view === 'paper' && openPaper && openPaper.id === saved.active) {
@@ -5430,7 +5449,7 @@
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=2.0.20').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=2.0.22').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
