@@ -103,3 +103,16 @@
   .board-card .board-card-face::after { transition-property: none; }
   .board-card[data-journal-tugging] > .board-card-face { translate: none; rotate: none; }
 }
+
+.journal-dock-guide {
+  position:absolute; inset:0; width:100%; height:100%; z-index:9;
+  fill:none; stroke-linecap:round; pointer-events:none;
+}
+.journal-dock-guide .rim { stroke:#144b46; stroke-width:3.5; opacity:.83; }
+.journal-dock-guide .line { stroke:#a5ffe0; stroke-width:1.7; }
+.journal-dock-guide .ghost {
+  stroke:#175f55; stroke-width:2; stroke-dasharray:6 4;
+  fill:#86ffce42; stroke-linejoin:round; filter:drop-shadow(0 0 2px #fff6d1);
+}
+.journal-dock-guide[data-blocked] .rim { stroke:#9a4125; }
+.journal-dock-guide[data-blocked] .line { stroke:#ffe4a9; }

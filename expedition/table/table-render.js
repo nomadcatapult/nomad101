@@ -109,6 +109,29 @@ export async function makeTableRenderer({
   if (!context) throw new Error('WebGL2 unavailable');
 
   const renderer = new THREE.WebGLRenderer({canvas, context, ...attributes});
+  // The studio reflection uses a 256px equirectangular canvas. r184
+  // compiles the GGX convolution only at its first draw. Submit its link
+  // during setup without rendering, fetching a page or reading program status.
+  let reflectionWarmup;
+  function prepareReflection() {
+    if (THREE.REVISION !== '184') return;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    try {
+      pmrem._setSize(64);
+      pmrem._allocateTargets().dispose();
+      // Match the linear output of the real prefilter, not the screen.
+      const target = new THREE.WebGLRenderTarget(1,1,{depthBuffer:false});
+      try {
+        renderer.setRenderTarget(target);
+        pmrem._compileMaterial(pmrem._ggxMaterial);
+      } finally {
+        renderer.setRenderTarget(null);
+        target.dispose();
+      }
+      reflectionWarmup = pmrem;
+    } catch { pmrem.dispose(); }
+  }
+  prepareReflection();
   const mobile = viewport.clientWidth <= 660;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe8dbc0);
@@ -126,6 +149,7 @@ export async function makeTableRenderer({
       viewport.dataset.view === 'map' ? map.print.decode() : undefined,
     ]);
   } catch (error) {
+    reflectionWarmup?.dispose();
     renderer.dispose();
     throw error;
   }
@@ -255,6 +279,8 @@ export async function makeTableRenderer({
   let renderedBook;
   let bookLowDetail = false;
   let bookLoaded;
+  // A lighting variant is needed only once per context.
+  const preparedViews = new Set();
   let bookPending = false;
   let bookWarming = false;
   let bookPrepared = false;
@@ -454,7 +480,7 @@ export async function makeTableRenderer({
         || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       bookPending = true;
-      import('./collection-book-3d.js?v=folio-depth1').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=2.0.20').then(({createCollectionBook3D}) => {
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate);
       }).then(model => {
         if (dead) { model?.dispose(); return; }
@@ -1062,7 +1088,8 @@ export async function makeTableRenderer({
   function render(now) {
     frame = 0;
     if (dead || !hasLayout) return;
-    window.NomadSceneFPS?.journal.begin();
+    const trace=window.NomadSceneFPS?.journal;
+    trace?.begin();
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
     if (!width || !height) return;
@@ -1073,7 +1100,9 @@ export async function makeTableRenderer({
     const compact = width <= 660;
     const destination = viewport.dataset.view;
     const compactStationFlight = compact && camera.flying && (destination === 'map' || destination === 'periodic');
+    trace?.stage('book');
     const bookInFrame = updateCollectionBook(width, height);
+    trace?.stage('objects');
     trackCamera(width,height,now);
     for (const entry of cards.values()) if (entry.lastPose !== pose || !sameProjection(entry.lastData,entry.snapshot)
         || width !== renderWidth || height !== renderHeight || entry.lastTravel !== travelingCard?.id
@@ -1084,7 +1113,9 @@ export async function makeTableRenderer({
       classify(entry,width,height,now,pose);
     }
     const ratio = frameRatio(width, height, pose, now);
+    trace?.stage('textures');
     if (scheduleCards(now)) return;
+    trace?.stage('objects');
     if (width !== renderWidth || height !== renderHeight || ratio !== renderRatio) {
       renderWidth = width;
       renderHeight = height;
@@ -1094,9 +1125,12 @@ export async function makeTableRenderer({
     }
     camera.paintWorld();
     updateCamera(width, height, pose, optics);
+    trace?.stage('book');
     bookLoaded?.refine(view, width, height, ratio, pose, now >= detailAfter);
+    trace?.stage('map');
     positionMap();
     // Plant contact shadows render with their instances and do not enter the scene shadow map.
+    trace?.stage('objects');
     plantRenderer?.update({...planting,camera:view,reduced:reduceMotion.matches});
     if (worldPaper.layout(activePapers)) {
       for (const sheet of activePapers) sheet.paint();
@@ -1122,24 +1156,29 @@ export async function makeTableRenderer({
     if (nacl?.animate(now, reduceMotion.matches)) shadowsDirty = true;
     if (nacl?.animating) invalidate();
     layoutTabs();
+    trace?.stage('map');
     const bounds = mapFraming(width, height);
     const {visible, coversView} = bounds;
     const mapState = foldingMap?.state;
+    trace?.stage('objects');
     if (props.update(bounds.world,mapState?.progress ?? (getMapPose().folded ? 0 : 1))) {
       shadowsDirty = true;
     }
+    trace?.stage('map');
     const mapFlight = viewport.dataset.view === 'map' && camera.flying;
     const folded = mapState && (mapState.moving || !mapState.open);
     const visiblePacket = Boolean(folded && visible);
     const mapOverview = compact && !visiblePacket && !(mapGripHighlighted && pose.zoom > .22)
       && (visible && pose.zoom < .31 || mapFlight)
       && ![...cards.values()].some(({snapshot}) => snapshot.held);
+    trace?.stage('book');
     const bookAnimating = collectionBook?.animating || viewport.dataset.view === 'book' && camera.flying;
     if (bookLoaded && useBookCasters !== !compact) {
       useBookCasters = !compact;
       for (const caster of bookCasters) caster.castShadow = useBookCasters;
       shadowsDirty = true;
     }
+    trace?.stage('map');
     if (foldingMap) {
       if (foldingMap.group.visible !== visiblePacket) shadowsDirty = true;
       foldingMap.group.visible = visiblePacket;
@@ -1148,6 +1187,7 @@ export async function makeTableRenderer({
         foldingMap.refreshPrint();
       }
     }
+    trace?.stage('objects');
     const liveDesktopBook = !compact && collectionBook?.animating && bookLoaded?.root.visible;
     const reuseShadow = bookAnimating && !visiblePacket && !liveDesktopBook;
     const shadows = !compactStationFlight && !mapOverview &&
@@ -1157,16 +1197,35 @@ export async function makeTableRenderer({
     if (shadows && !key.shadow.map) renderer.shadowMap.needsUpdate = true;
     floor.visible = folded || !coversView || !mapPaper.ready;
     floor.material = mapOverview || compact && bookAnimating ? overviewStock : paper.material;
+    trace?.stage('book');
     const liveBookShadow = Boolean(compact && bookLoaded?.root.visible && floor.visible);
     if (liveBookShadow) bookShadow ??= createCollectionBookShadow(THREE, scene, keyOffset);
     bookShadow?.update(collectionBook, liveBookShadow, strapPull);
+    trace?.stage('map');
     if (map.wantsTiles) map.tiles.update(visible && !folded ? bounds : undefined);
     const inkReveal = map.inkReveal(now, visible && !folded && mapPaper.ready);
     if (mapPaper.update({visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
+    trace?.stage('draw');
     try {
+      // Submit links together before Three starts querying program status.
+      // Limit this to the first visible pass of each lighting / binding state.
+      // A temporary list avoids reparenting meshes or visiting the closed pages.
+      const variant = Number(shadows) + (bookLoaded?.root.visible ? 2 : 0);
+      if (!preparedViews.has(variant)) {
+        const batch = new THREE.Group();
+        scene.traverseVisible(object => {
+          if (object.isMesh && !object.children.length) batch.children.push(object);
+        });
+        renderer.compile(batch,view,scene);
+        preparedViews.add(variant);
+      }
       renderer.render(scene, view);
-      presentation?.drawImage(canvas,0,0);
+      if (presentation) {
+        trace?.stage('copy');
+        presentation.drawImage(canvas,0,0);
+      }
+      trace?.stage('callbacks');
       if (stats) {
         stats.frames++;
         stats.textures = renderer.info.memory.textures;
@@ -1214,6 +1273,8 @@ export async function makeTableRenderer({
         if (sheet.progress>.002 && r && r.x+r.width>area.x && r.y+r.height>area.y &&
             r.x<area.x+area.width && r.y<area.y+area.height) sheets++;
       }
+      trace?.visible(visible && (visiblePacket || mapPaper.ready),bookLoaded?.root.visible,
+        visibleCards,sheets,visiblePlants.length,Boolean(presentation));
       window.NomadSceneFPS.present(Boolean(frame),{scene:destination,zoom:pose.zoom,
         cards:visibleCards,sheets,width:canvas.width,height:canvas.height,textures:renderer.info.memory.textures});
     }
@@ -1232,6 +1293,8 @@ export async function makeTableRenderer({
   function suspend() {
     if (lost || dead) return;
     lost = true;
+    reflectionWarmup?.dispose();
+    reflectionWarmup = undefined;
     window.NomadSceneFPS?.context(true);
     if (stats) stats.losses++;
     for (const entry of cards.values()) entry.job?.abort();
@@ -1244,6 +1307,8 @@ export async function makeTableRenderer({
     if (!lost || dead) return;
     clearTimeout(recoveryTimer);
     lost = false;
+    preparedViews.clear();
+    prepareReflection();
     window.NomadSceneFPS?.context(false);
     if (stats) stats.restores++;
     renderWidth = 0;
@@ -1304,6 +1369,7 @@ export async function makeTableRenderer({
     nacl?.dispose();
     bookLoaded?.dispose();
     key.shadow.dispose();
+    reflectionWarmup?.dispose();
     renderer.dispose();
   }
 

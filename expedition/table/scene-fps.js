@@ -27,18 +27,54 @@
   const journalKey = key+'.stall.1';
   const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch touch-roll card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
   const code = value => codes.has(value) ? value : 'unknown';
+  const stages=['objects','map','book','textures','draw','copy','callbacks'];
+  const objects=['map','book','cards','sheets','plants'];
+  const counts={
+    ru:['События','Инциденты'], en:['Events','Incidents'],
+    es:['Eventos','Incidentes'], id:['Peristiwa','Insiden'],
+  };
   function createJournal() {
+    let incidents=0, anchor, phase, tick, times, first, copied;
+    const seen=new Set();
+    function begin() {
+      start=tick=performance.now();
+      phase='objects';
+      times={objects:0,map:0,book:0,textures:0,draw:0,copy:0,callbacks:0};
+    }
+    // A single monotonic cursor assigns each interval to exactly one stage.
+    function stage(next,now=performance.now()) {
+      if (!times) return;
+      times[phase]+=now-tick;
+      tick=now;
+      phase=next;
+    }
+    function visible(map,book,cards,sheets,plants,copy) {
+      copied=copy;
+      const flags=[map,book,cards,sheets,plants];
+      for (let i=0;i<flags.length;i++) if (flags[i] && !seen.has(objects[i])) {
+        seen.add(objects[i]);
+        (first??=[]).push(objects[i]);
+      }
+    }
+    function countText() {
+      const t=counts[window.NomadLocale.current().primary]??counts.en;
+      return t[0]+' >100 ms ×'+total+' · '+t[1]+' ×'+incidents;
+    }
     const history = new Array(48), worst = [];
     let cursor=0, pending=[], saveTimer, latest, previous, total=0;
     let start, inputAt, inputMode, pointer, loads=0, upgrades=0, state, boundary='start';
     const round = n => Math.round(n*10)/10;
     // Only accept the scalar fields produced here, even after storage was edited.
-    const fields = 'n ms gap wait render queue handler zoom cards sheets width height textures loads upgrades'.split(' ');
+    const fields = 'n ms gap wait render queue handler zoom cards sheets width height textures loads upgrades incident related'.split(' ');
     const tokens = 'kind mode scene gesture pointer boundary'.split(' ');
     function clean(row) {
       const result = {};
       for (const k of fields) if (Number.isFinite(row?.[k])) result[k]=row[k];
       for (const k of tokens) if (row?.[k]) result[k]=code(row[k]);
+      if (row?.stages) result.stages=Object.fromEntries(stages.map(k=>[k,Number.isFinite(row.stages[k])?row.stages[k]:0]));
+      if (Array.isArray(row?.first)) result.first=objects.filter(k=>row.first.includes(k));
+      if (typeof row?.active==='boolean') result.active=row.active;
+      if (typeof row?.copied==='boolean') result.copied=row.copied;
       return result;
     }
     try {
@@ -65,7 +101,7 @@
       for(let i=Math.min(count,cursor);i>0;i--) result.push(history[(cursor-i)%history.length]);
       return result;
     }
-    function record(event, duration=0) {
+    function record(event, duration=0, parent) {
       event.n=cursor+1;
       if (pending.length) {
         for (const incident of pending) incident.after.push(event);
@@ -75,6 +111,15 @@
       if (duration>100) {
         event.ms=round(duration);
         total++;
+        if (parent) {
+          event.incident=parent.n;
+          parent.related=(parent.related||0)+1;
+          scheduleSave();
+          history[cursor++%history.length]=event;
+          return;
+        }
+        incidents++;
+        event.incident=event.n;
         latest={before:recent(2),event,after:[]};
         pending.push(latest);
         worst.push(latest);
@@ -85,7 +130,7 @@
       history[cursor++%history.length]=event;
     }
     function mark(kind) {
-      start=inputAt=state=undefined;
+      start=inputAt=state=anchor=times=first=copied=undefined;
       loads=upgrades=0;
       boundary=kind;
       record({kind,mode:code(startup())});
@@ -97,8 +142,12 @@
       inputAt=now;
       pointer=code(event.pointerType||event.type);
       inputMode=code(mode||event.type);
-      record({...state,kind:'input',mode:code(startup()),scene:code(scene),zoom:round(zoom*100),
-        gesture:inputMode,pointer,queue:round(queue),handler:round(now-began),boundary},Math.max(queue,now-began));
+      // Merge only queued input created inside the preceding slow frame.
+      // Never suppress a slow handler or a delay spanning another presentation.
+      const parent=anchor && stamp>=anchor.from && stamp<=anchor.end &&
+        began>=anchor.end && began-anchor.end<=quiet && now-began<=100 ? anchor.event : undefined;
+      record({...state,kind:'input',active:!boundary,mode:code(startup()),scene:code(scene),zoom:round(zoom*100),
+        gesture:inputMode,pointer,queue:round(queue),handler:round(now-began),boundary},Math.max(queue,now-began),parent);
     }
     function frame(now,last,requested,details) {
       const began=start??now;
@@ -108,8 +157,23 @@
         record({kind:'resize',width:details.width,height:details.height});
       const fresh=inputAt!==undefined && (requested??began)-inputAt<250;
       state=details ? {...details,scene:code(details.scene),zoom:round(details.zoom*100),loads,upgrades} : undefined;
-      record({...state,kind:'frame',mode:code(startup()),gap:round(gap),wait:round(wait),render:round(render),
-        gesture:fresh?inputMode:undefined,pointer:fresh?pointer:undefined,boundary},Math.max(gap,wait+render));
+      const duration=Math.max(gap,wait+render);
+      if (times) {
+        stage('callbacks',now);
+        // Round cumulative endpoints so displayed stages still sum to render.
+        let sum=0;
+        for (const k of stages) {
+          const before=round(sum);
+          sum+=times[k];
+          times[k]=round(round(sum)-before);
+        }
+      }
+      const event={...state,kind:'frame',mode:code(startup()),active:last!==undefined,
+        stages:times,first,copied,gap:round(gap),wait:round(wait),render:round(render),
+        gesture:fresh?inputMode:undefined,pointer:fresh?pointer:undefined,boundary};
+      record(event,duration);
+      anchor=duration>100 ? {from:now-duration,end:now,event} : undefined;
+      times=first=copied=undefined;
       boundary=start=undefined;
       loads=upgrades=0;
     }
@@ -117,7 +181,8 @@
       clearTimeout(saveTimer);
       saveTimer=latest=previous=undefined;
       pending=[];
-      cursor=total=worst.length=0;
+      cursor=total=incidents=worst.length=0;
+      seen.clear();
       history.fill(undefined);
       mark('reset');
       try {sessionStorage.removeItem(journalKey);} catch {}
@@ -127,19 +192,21 @@
       const t=words();
       const line=({event:e,before,after})=>{
         const metrics=[e.gap,e.wait,e.render,e.queue,e.handler].map(v=>v??'-').join('/');
-        const scene=[e.mode,e.scene,e.gesture,e.pointer,e.boundary].filter(Boolean).join(' ');
+        const scene=[e.mode,e.scene,e.gesture,e.pointer,e.boundary==='idle'?undefined:e.boundary].filter(Boolean).join(' ');
         const sizes=[...before,e,...after].filter(r=>r.width).map(r=>r.width+'×'+r.height);
         const size=sizes.filter((v,i)=>v!==sizes[i-1]).join('→');
-        return '#'+e.n+' '+metrics+' '+scene+' '+(e.zoom??'-')+'% '+
+        const split=e.stages ? ' '+stages.map(k=>k+'='+e.stages[k]).join(' ') : '';
+        return '#'+e.n+(e.related?' (+'+e.related+')':'')+' '+metrics+' '+scene+' '+(e.zoom??'-')+'% '+
           (e.cards??'-')+'/'+(e.sheets??'-')+' '+(size||'-')+' '+
-          (e.textures??'-')+'/'+(e.loads??'-')+'/'+(e.upgrades??'-');
+          (e.textures??'-')+'/'+(e.loads??'-')+'/'+(e.upgrades??'-')+
+          (e.active?' active':' idle')+(e.copied?' 2D':'')+split+(e.first?' first='+e.first.join(','):'');
       };
-      return ['Nomad101 '+version()+' · '+t[0]+' >100 ms ×'+total,t[1],t[4],...worst.map(line),
+      return ['Nomad101 '+version()+' · '+countText(),t[1],t[4],...worst.map(line),
         ...(previous?[t[2]+' '+line(previous)]:[])].join('\n');
     }
-    return {input,frame,mark,reset,textReport,cancelSave,summary:()=>total || previous ? words()[0]+" >100 ms ×"+total+(previous?" · "+words()[2]:"") : "",begin(){start=performance.now();},
+    return {input,frame,mark,reset,textReport,cancelSave,summary:()=>total || previous ? countText()+(previous?" · "+words()[2]:"") : "",begin,stage,visible,
       texture(upgrade){if(upgrade) upgrades++;else loads++;},
-      json:()=>JSON.stringify({version:version(),total,worst,latest,previous,events:recent(48)})};
+      json:()=>JSON.stringify({version:version(),total,incidents,worst,latest,previous,events:recent(48)})};
   }
 
   function createMeter() {

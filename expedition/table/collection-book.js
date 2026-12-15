@@ -197,6 +197,7 @@
     let state = { open:false, ids:[], homes:[], visibleSlots:[], page:0, pageCount:1, selected:null };
     let progress = 0;
     let moving = false;
+    let printRevision = 0;
     let focused = 0;
     const {slotsPerPage:perPage, columnsPerPage:columns, rowsPerPage:rows} = window.NomadCollectionBookLayout;
     const entries = new Map();
@@ -259,8 +260,81 @@
         event.stopPropagation();
         liveSlots[index + offsets[event.key]]?.slot.focus({preventScroll:true});
       });
-      return {slot, art, markers, key:undefined};
+      return {slot, art, markers, face:undefined};
     });
+    const detailsShown = new Map();
+    let detailTimer, detailGeneration = 0, detailBusy = false, watchingCamera = false;
+    const cameraChanges = new MutationObserver(scheduleDetail);
+    const closeRange = () => state.open && !state.webgl && !moving && !state.batchMask &&
+      !document.hidden && Number(world.dataset.zoom) >= 1.55;
+    function releaseDetail(entry) {
+      const face = detailsShown.get(entry);
+      if (face === entry.face && face?.canvas && entry.art.firstChild !== face.canvas) {
+        entry.art.replaceChildren(face.canvas);
+      }
+      detailsShown.delete(entry);
+    }
+    function scheduleDetail() {
+      const generation = ++detailGeneration;
+      clearTimeout(detailTimer);
+      if (!closeRange()) {
+        for (const entry of detailsShown.keys()) releaseDetail(entry);
+        return;
+      }
+      detailTimer = setTimeout(async () => {
+        if (detailBusy || generation !== detailGeneration) return;
+        const holding = () => Boolean(document.querySelector('#table-viewport:is(:active,.is-panning)'));
+        if (holding()) { scheduleDetail(); return; }
+        const ranked = [];
+        for (const entry of liveSlots) {
+          if (!entry.face?.detail || entry.art.hidden || !entry.art.firstChild) continue;
+          const r = entry.art.getBoundingClientRect();
+          const width = Math.min(r.right, innerWidth) - Math.max(0, r.left);
+          const height = Math.min(r.bottom, innerHeight) - Math.max(0, r.top);
+          if (width > 0 && height > 0) ranked.push({entry, area:width * height});
+        }
+        const nearest = ranked.sort((a,b) => b.area - a.area).slice(0,4).map(item => item.entry);
+        for (const [entry, face] of detailsShown) {
+          if (!nearest.includes(entry) || face !== entry.face) releaseDetail(entry);
+        }
+        detailBusy = true;
+        try {
+          for (const entry of nearest) {
+            if (detailsShown.has(entry)) continue;
+            const face = entry.face;
+            const current = () => generation === detailGeneration && closeRange() && !holding() &&
+              face === entry.face && !entry.art.hidden;
+            if (!current()) break;
+            const picture = await face.detail(current);
+            if (!current()) break;
+            detailsShown.set(entry, face);
+            if (!picture) continue;
+            picture.classList.add('collection-book-image');
+            picture.setAttribute('aria-hidden','true');
+            entry.art.replaceChildren(picture);
+          }
+        } finally {
+          detailBusy = false;
+          if (generation !== detailGeneration && closeRange()) scheduleDetail();
+        }
+      }, 300);
+    }
+    function watchDetail() {
+      const watch = state.open && !state.webgl;
+      if (watch !== watchingCamera) {
+        watchingCamera = watch;
+        if (watch) {
+          cameraChanges.observe(world,{attributes:true,attributeFilter:['style','data-zoom']});
+          window.addEventListener('resize',scheduleDetail);
+          document.addEventListener('visibilitychange',scheduleDetail);
+        } else {
+          cameraChanges.disconnect();
+          window.removeEventListener('resize',scheduleDetail);
+          document.removeEventListener('visibilitychange',scheduleDetail);
+        }
+      }
+      scheduleDetail();
+    }
     root.append(cover, spread);
     const bookTabs = window.NomadCollectionBookTabs?.mount({root,spread,rect,slots,language,onCategory,corners,hit,spreadMarkers});
     world.append(root);
@@ -356,12 +430,14 @@
       const changed = moving !== animating;
       progress = value;
       moving = animating;
+      if (changed && !state.webgl) scheduleDetail();
       if (changed || !state.webgl) presentPose();
     }
 
     function render(nextState) {
       const previousRevision = state.navigation?.revision;
       state = {...state, ...nextState};
+      watchDetail();
       const {open, active, ids, homes, page, pageCount, hovered, selected, webgl, canPlace, articleOpen, carrying, carrySlot,
         eligibleSlot, extracting} = state;
       const showContext = open && active;
@@ -381,7 +457,12 @@
       }
       dock.toggleAttribute('data-book-selected', showContext);
       if (!showContext && !list.hidden) showList(false);
-      if (!open) { store.hidden = true; return; }
+      if (!open) {
+        printRevision++;
+        for (const entry of liveSlots) if (!entry.art.firstChild) entry.face = undefined;
+        store.hidden = true;
+        return;
+      }
 
       const inFlight = Boolean(state.batchMask);
       const pocketsLocked = inFlight || state.editionChanging;
@@ -418,24 +499,21 @@
 
       if (!homes[address(focused)]) focused = Math.max(0,state.visibleSlots.findIndex(Number.isInteger));
       if (!homes[address(focused)]) focused = Math.max(0,state.visibleSlots.findIndex(slot => homes[slot]));
+      let printsChanged = false;
+      const missing = [];
       for (const [index, entry] of liveSlots.entries()) {
         const absolute = address(index);
         const {slot, art} = entry;
         const id = homes[absolute];
         const away = Boolean(id && !ids[absolute]);
         const face = id && open && !webgl ? officialFace(id) : undefined;
-        const key = JSON.stringify([id,away,face?.key]);
         const {label} = slotData(absolute ?? index, id, away);
-        if (entry.key !== key) {
-          entry.key = key;
+        if (entry.face !== face) {
+          entry.face = face;
           art.replaceChildren();
-          face?.ready.then(print => {
-            if (!print || entry.key !== key) return;
-            print.classList.add('collection-book-image');
-            print.setAttribute('aria-hidden', 'true');
-            art.append(print);
-          });
+          printsChanged = true;
         }
+        if (face && !art.firstChild) missing.push(entry);
         art.hidden = !id || webgl || extracting === absolute || Boolean(state.batchMask?.[index]);
         slot.disabled = Boolean(pocketsLocked || (!id && active));
         slot.tabIndex = id && focused === index ? 0 : -1;
@@ -449,6 +527,12 @@
         slot.toggleAttribute('data-card-on-desk', away);
         slot.toggleAttribute('data-placeable', away && (carrying ? carrySlot === absolute : canStore && eligibleSlot === absolute));
         slot.toggleAttribute('data-drop-target', away && hovered === absolute);
+      }
+      if (printsChanged) {
+        const revision = ++printRevision;
+        placePrintBatch(missing, () => revision === printRevision, () => {
+          if (closeRange()) scheduleDetail();
+        });
       }
       renderList();
       if (editionChanged) {
@@ -499,6 +583,37 @@
         if (Number.isInteger(index)) liveSlots[state.visibleSlots.indexOf(index)]?.slot.focus({preventScroll:true});
       },
     };
+  }
+
+  function placePrintBatch(entries, current, onPaint) {
+    let remaining = entries.length;
+    let timer;
+    const ready = [];
+    function flush() {
+      clearTimeout(timer);
+      timer = undefined;
+      if (!current()) { ready.length = 0; return; }
+      let changed = false;
+      for (const {entry, face, picture} of ready.splice(0)) {
+        if (entry.face !== face || entry.art.firstChild) continue;
+        picture.classList.add('collection-book-image');
+        picture.setAttribute('aria-hidden','true');
+        entry.art.append(picture);
+        changed = true;
+      }
+      if (changed) onPaint();
+    }
+    for (const entry of entries) {
+      const face = entry.face;
+      const received = picture => {
+        if (!current()) return;
+        if (picture) ready.push({entry, face, picture});
+        if (!--remaining) flush();
+        else if (ready.length && timer === undefined) timer = setTimeout(flush, 180);
+      };
+      if (face.canvas) received(face.canvas);
+      else face.ready.then(received, () => received(undefined));
+    }
   }
 
   window.NomadCollectionBook = {mount,labelsFor};

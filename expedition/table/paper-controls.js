@@ -171,7 +171,6 @@
   const eps = 1e-5;
   const clamp = (n,a,b) => Math.max(a,Math.min(n,b));
   const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
-  const mix = (a,b,t) => ({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
   function extent(angle=0) {
     const a=angle*Math.PI/180, c=Math.abs(Math.cos(a)), s=Math.abs(Math.sin(a));
     return {x:95*c+152*s,y:152*c+95*s};
@@ -191,7 +190,7 @@
       if(side==='right') b.X+=48;
       if(side==='top') b.y-=48;
       if(side==='down') b.Y+=48;
-      return b;
+      return {...b,sheet};
     });
     const all=[...boxes,...obstacles.map(r=>inflate(r,half,3,3))];
     for(const box of boxes) for(const [axis,n,sign] of [['x','y',-1],['x','y',1],['y','x',-1],['y','x',1]]) {
@@ -203,90 +202,79 @@
         const lo=b[axis], hi=b[axis.toUpperCase()];
         spans=spans.flatMap(([a,z])=>[[a,Math.min(z,lo)],[Math.max(a,hi),z]].filter(([l,h])=>h-l>eps));
       }
-      for(const [lo,hi] of spans) edges.push({axis,n,sign,fixed,lo,hi});
+      for(const [lo,hi] of spans) edges.push({axis,n,sign,fixed,lo,hi,sheet:box.sheet});
     }
     return edges;
   }
   const project=(e,p)=>({[e.axis]:clamp(p[e.axis],e.lo,e.hi),[e.n]:e.fixed});
-  // Slab intersection, including a swept test for a single large pointer event.
-  // Starting inside a pre-existing obstruction permits moving out, never deeper.
-  function safe(a,b,blocks) {
-    let limit=1;
-    for(const box of blocks) {
-      let enter=-Infinity,exit=Infinity;
-      for(const axis of ['x','y']) {
-        const lo=box[axis]+eps,hi=box[axis.toUpperCase()]-eps;
-        const d=b[axis]-a[axis];
-        if(Math.abs(d)<eps) {
-          if(a[axis]<=lo || a[axis]>=hi) {exit=-Infinity;break;}
-        } else {
-          const l=(lo-a[axis])/d,h=(hi-a[axis])/d;
-          enter=Math.max(enter,Math.min(l,h));
-          exit=Math.min(exit,Math.max(l,h));
-        }
-      }
-      if(exit<=Math.max(enter,0) || enter>=limit) continue;
-      if(enter<0) {
-        const depth=p=>Math.min(p.x-box.x,box.X-p.x,p.y-box.y,box.Y-p.y);
-        if(depth(mix(a,b,.001))<=depth(a)+eps) continue;
-      }
-      limit=Math.max(0,enter);
-    }
-    return mix(a,b,limit);
-  }
   function begin(card,sheets,obstacles) {
     const half=extent(card.angle);
-    const edges=perimeter(sheets,obstacles,half);
-    const blocks=[...sheets,...obstacles].map(r=>inflate(r,half,1,1));
+    const edges=perimeter(sheets,[],half);
+    const free=perimeter(sheets,obstacles,half);
+    const blocked=obstacles.map(r=>inflate(r,half,3,3));
     const start={x:card.x,y:card.y};
-    let point=start, last=start, rest=start;
-    const near=edges.map(edge=>({edge,p:project(edge,start)})).sort((a,b)=>dist(a.p,start)-dist(b.p,start));
-    const first=near.find(({p})=>dist(safe(start,p,blocks),p)<eps);
-    if(!first) return {move:()=>start,settle:()=>start};
-    let {edge,p:anchor}=first;
-    const offset={x:start.x-anchor.x,y:start.y-anchor.y};
-    const lead=dist(start,anchor);
-    let travel=0;
+    let rest;
     function move(target) {
-      let budget=dist(last,target);
-      last=target;
-      travel+=budget;
-      // Old saves can have a non-standard initial gap. Ease into the rail
-      // without snapping the card centre to the pointer on first movement.
-      const blend=lead ? Math.max(0,1-travel/Math.max(50,lead*2)) : 0;
-      const aim={x:target.x-offset.x*blend,y:target.y-offset.y*blend};
-      for(let turn=0;turn<=edges.length && budget>eps;turn++) {
-        let best,score=eps;
-        for(const candidate of edges) {
-          const q=project(candidate,anchor);
-          if(dist(q,anchor)>eps) continue;
-          const end=project(candidate,aim),length=dist(anchor,end);
-          if(length<eps) continue;
-          const gain=dist(anchor,aim)-dist(end,aim);
-          if(gain>score){best={candidate,end,length};score=gain;}
-        }
-        if(!best) break;
-        edge=best.candidate;
-        const next=mix(anchor,best.end,Math.min(1,budget/best.length));
-        const nextPoint={x:next.x+offset.x*blend,y:next.y+offset.y*blend};
-        const reached=safe(point,nextPoint,blocks);
-        if(dist(reached,nextPoint)>eps) {point=reached;break;}
-        point=nextPoint;
-        anchor=next;
-        budget-=best.length;
+      let score=Infinity;
+      rest=undefined;
+      for(const e of edges) {
+        const p=project(e,target), distance=dist(target,p);
+        if(distance<score) {score=distance;rest=p;}
       }
-      const pull=Math.max(0,(aim[edge.n]-anchor[edge.n])*edge.sign);
-      const normal=edge.sign*18*-Math.expm1(-pull/24);
-      const wanted={x:anchor.x+offset.x*blend,y:anchor.y+offset.y*blend};
-      wanted[edge.n]+=normal;
-      point=safe(point,wanted,blocks);
-      // A previously detached or moved leaf can strand a card far from the
-      // next component. Never hide a long teleport in the release animation.
-      const settleDistance=dist(point,anchor);
-      rest=safe(point,settleDistance>28 ? mix(point,anchor,28/settleDistance) : anchor,blocks);
-      return point;
+      // Never jump across an occupied interval on release.
+      if(rest && blocked.some(b=>rest.x>b.x+eps && rest.x<b.X-eps &&
+        rest.y>b.y+eps && rest.y<b.Y-eps)) rest=undefined;
+      return target;
     }
-    return {move,settle:()=>rest};
+    return {move,free,preview:()=>rest,settle:()=>rest??start};
   }
-  window.NomadJournalPath={begin,extent,perimeter};
+
+  function guide(viewport,camera,card,path) {
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('aria-hidden','true');
+    svg.classList.add('journal-dock-guide');
+    const stroke=className=>{
+      const el=document.createElementNS(ns,'path');
+      el.setAttribute('class',className);
+      svg.append(el);
+      return el;
+    };
+    const rim=stroke('rim'),line=stroke('line'),ghost=stroke('ghost');
+    viewport.append(svg);
+    const screen=(point,z)=>{
+      const {x,y}=camera.toScreen(point,z);
+      return x+' '+y;
+    };
+    const a=card.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    function outline(){
+      let d='';
+      for(const e of path.free) {
+        const r=e.sheet;
+        const lo=Math.max(e.lo,r[e.axis]),hi=Math.min(e.hi,r[e.axis]+r[e.axis==='x'?'width':'height']);
+        if(hi<=lo) continue;
+        const edge=r[e.n]+(e.sign>0?r[e.n==='x'?'width':'height']:0)+e.sign*2;
+        const at=t=>screen({[e.n]:edge,[e.axis]:t},r.elevation);
+        d+='M'+at(lo)+'L'+at(hi);
+      }
+      rim.setAttribute('d',d);
+      line.setAttribute('d',d);
+    }
+    let pose,width,height;
+    function paint(){
+      if(pose!==camera.pose || width!==innerWidth || height!==innerHeight) {
+        pose=camera.pose;
+        width=innerWidth;
+        height=innerHeight;
+        outline();
+      }
+      const p=path.preview();
+      const box=p ? [[-95,-152],[95,-152],[95,152],[-95,152]].map(([x,y])=>
+        screen({x:p.x+c*x-s*y,y:p.y+s*x+c*y},0)) : [];
+      ghost.setAttribute('d',p?'M'+box.join('L')+'Z':'');
+      svg.toggleAttribute('data-blocked',!p);
+    }
+    return {paint,remove:()=>svg.remove()};
+  }
+  window.NomadJournalPath={begin,extent,perimeter,guide};
 })();

@@ -73,7 +73,7 @@
   width: 320px;
   display: grid;
   gap: 8px;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   text-wrap: balance;
 }
 .topic-pull-strip[data-side='right'] .topic-pull-track { left: 19px; bottom: 22px; }
@@ -401,30 +401,48 @@
 .article-perimeter-grip[data-side='left'] { rotate:180deg; }
 .article-perimeter-grip[data-side='top'] { rotate:-90deg; }
 .topic-pull-strip .topic-pull-track {
-  width:max-content; max-width:302px;
-  gap:3px; font:600 18px/1.18 Georgia,serif;
+  width:var(--topic-width, 220px);
+  gap:5px; font:600 var(--topic-font, 20px)/1.16 Georgia,serif;
   text-shadow:none; text-align:start;
 }
 .topic-pull-strip[data-side='right'] .topic-pull-track { left:0;bottom:auto;top:50%;translate:0 -50%; }
 .topic-pull-strip[data-side='left'] .topic-pull-track { right:0;bottom:auto;top:50%;translate:0 -50%; }
 .topic-pull-strip:is([data-side='top'],[data-side='down']) .topic-pull-track {
-  left:0; translate:-50% 0; grid-template-columns:repeat(var(--topic-cols,3),minmax(88px,130px)); max-width:420px;
+  left:0; translate:-50% 0;
+  grid-auto-flow:column; grid-auto-columns:minmax(0,1fr);
 }
 .topic-pull-strip[data-side='top'] .topic-pull-track { bottom:0; }
 .topic-pull-strip[data-side='down'] .topic-pull-track { top:0; }
 .topic-pull-strip .topic-pull-track > div {
-  padding:9px 16px;
+  min-width:0;
+  padding:8px 10px;
   background:#ebdbb8 url('../../assets/design/card-3d/studio-stock.webp') center/380px;
   background-blend-mode:multiply;
   border-radius:2px 7px 6px 1px;
   color:#54432e;
   box-shadow:inset 5px 0 7px #62482230,1px 2px 4px #38240e55;
-  rotate:clamp(-5deg,calc(var(--leaf-index) * 1.6deg),5deg);
   opacity:1;
 }
 .topic-pull-strip .topic-pull-track [aria-selected='true'] {
   color:#26462c; background-color:#fff6d8; box-shadow:inset 0 -4px #647e50,1px 3px 6px #36220766; z-index:1;
 }
+/* Keep the chosen option and its immediate neighbours in the compact strip. */
+.topic-pull-track[data-compact]:has([aria-selected='true']) > :not(
+  [aria-selected='true'], :has(+ [aria-selected='true']), [aria-selected='true'] + *
+) { display:none; }
+
+.topic-pull-label {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  overflow-wrap:normal;
+  word-break:normal;
+  hyphens:none;
+  text-overflow:ellipsis;
+  text-wrap:balance;
+}
+
 .table-paper.has-webgl-paper .module-fold-tab[data-mesh-fold] .world-growth-stamp {
   opacity:0;
 }

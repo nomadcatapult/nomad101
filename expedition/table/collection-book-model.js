@@ -2,7 +2,7 @@ import { create as createLeaves } from './collection-book-leaves.js?v=folio-dept
 
 /* A hollow-back, cloth-bound field album. Distances are millimetres; Z is up.
  Built in the open pose. The front case rotates around its Y-axis shoulder. */
-export function create(T, materials) {
+export function create(T, materials, brassEnvironment) {
   const {strapLength, studT, capProfile, socketProfile, tonguePath:closurePath, tongueRelease, tonguePly,
     frontCasePose} = globalThis.NomadCollectionBookLayout;
   const root = new T.Group();
@@ -461,7 +461,7 @@ export function create(T, materials) {
     const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;tex.mapping=T.EquirectangularReflectionMapping;
     return tex;
   }
-  const env=metalReflection();
+  const env=brassEnvironment || metalReflection();
   const brass=mat(0xc59b66,{metalness:.80,roughness:.39,envMap:env,envMapIntensity:.78,vertexColors:true,side:T.DoubleSide});
   const socket=mat(0x9c8050,{metalness:.7,roughness:.43,envMap:env,envMapIntensity:.72,vertexColors:true,side:T.DoubleSide});
   function turned(parent,name,profile,alloy){

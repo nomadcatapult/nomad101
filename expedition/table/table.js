@@ -1765,8 +1765,10 @@
         }
       }
       const pocketTransfer = Boolean(pulled || card.bookGrow);
-      const { restingTop: resting, top: elevation, depth, tiltX, tiltY } = slot;
+      const { restingTop: resting, depth } = slot;
       const lockTug = lockMotion?.card === card ? lockMotion : undefined;
+      const elevation=Math.max(slot.top,lockTug?.elevation??slot.top);
+      const tiltX=lockTug?0:slot.tiltX,tiltY=lockTug?0:slot.tiltY;
       const journalOpen = hasOpenJournal(card.id);
       const stable = tableRenderer && readyMeshes.has(card.id) && !held && !active && !stack &&
         !pocketTransfer && !lockTug && !slot.onPaper && !slot.periodicPaper && !slot.landing &&
@@ -1779,10 +1781,10 @@
         if (stable) paintedCards.set(node,{x:card.x,y:card.y,angle:card.angle,index,covered:slot.covered,
           dim:treeFocusActive,resting,elevation,depth,tiltX,tiltY});
         else paintedCards.delete(node);
-        node.style.left = `${card.x}px`;
-        node.style.top = `${card.y}px`;
+        node.style.left = `${card.x+(lockTug?.x??0)}px`;
+        node.style.top = `${card.y+(lockTug?.y??0)}px`;
         node.style.setProperty('--card-angle', `${card.angle}deg`);
-        node.style.zIndex = isPeek ? 150 : 10 + index;
+        node.style.zIndex = lockTug ? 180 : isPeek ? 150 : 10 + index;
         node.dataset.x = String(card.x);
         node.dataset.y = String(card.y);
         if (journalOpen) node.dataset.journal = 'open';
@@ -1806,11 +1808,11 @@
         node.classList.toggle('is-lifted', Boolean(pulled) || held && gesture.liftStarted !== undefined);
         node.classList.toggle('is-raised', Boolean(pulled) || held && elevation > gesture.floor + liftHeight * .5);
         node.classList.toggle('is-held-under', held && heldUnder);
-        drawJournalTug(node, card, tiltX, tiltY, lockTug);
+        node.toggleAttribute('data-journal-tugging',Boolean(lockTug));
         node.classList.toggle('is-dim', treeFocusActive && !active);
         node.setAttribute('aria-pressed', String(active));
         node.classList.toggle('has-mesh', Boolean(tableRenderer && readyMeshes.has(card.id)));
-        node.classList.toggle('is-on-paper', Boolean(slot.onPaper));
+        node.classList.toggle('is-on-paper', Boolean(slot.onPaper || lockTug));
         node.classList.toggle('is-on-periodic', Boolean(slot.periodicPaper));
         if (tableRenderer) syncMeshPrint(card.id);
       }
@@ -1823,7 +1825,7 @@
           pocketTransfer, inSleeve:Boolean(pulled?.inSleeve || pulled?.deposit),
           selected: active, held, dynamic:held || Boolean(card.landing) || throwFlight?.card === card,
           dim: treeFocusActive && !active,
-          lockTugX: lockTug?.x ?? 0, lockTugY: lockTug?.y ?? 0, lockTugTurn: lockTug?.turn ?? 0,
+          lockTugX: lockTug?.x ?? 0, lockTugY: lockTug?.y ?? 0, lockTugTurn: 0,
           ...cardPrintData(card.id),
         });
       }
@@ -2136,10 +2138,10 @@
   function journalGeometry(panel) {
     const root=panel.layout();
     const parts=[root,...(panel.growth?.snapshots()??[])];
-    return parts.map(({sheetBounds,ink},index)=>{
+    return parts.map(({sheetBounds,ink,elevation},index)=>{
       const sheet=ink?.parentElement;
       const grip=sheet?.querySelector(':scope > [data-a08-edge]:not([hidden])')?.dataset.a08Edge;
-      return {...(index ? sheetBounds : panel.sheetBounds),grip};
+      return {...(index ? sheetBounds : panel.sheetBounds),grip,elevation:elevation??2.4};
     });
   }
 
@@ -2153,30 +2155,29 @@
         const half=window.NomadJournalPath.extent(other.angle);
         obstacles.push({x:other.x-half.x,y:other.y-half.y,width:2*half.x,height:2*half.y});
       }
-      const elevation=Number(nodes.get(card.id).dataset.elevation)||0;
-      const path=window.NomadJournalPath.begin(card,journalGeometry(panel),obstacles);
+      const sheets=journalGeometry(panel);
+      const elevation=Math.max(Number(nodes.get(card.id).dataset.elevation)||0,
+        ...sheets.map(r=>r.elevation))+liftHeight;
+      const path=window.NomadJournalPath.begin(card,sheets,obstacles);
       journalTug={card,gesture:current,start:deskPoint(card),elevation,path,
+        guide:window.NomadJournalPath.guide(viewport,camera,card,path),
         grab:camera.toWorld(current.start,elevation)};
     }
     const {start,grab,elevation,path}=journalTug;
     const at=camera.toWorld(point,elevation);
     const next=path.move({x:start[0]+at.x-grab.x,y:start[1]+at.y-grab.y});
-    card.x=next.x;
-    card.y=next.y;
+    journalTug.point=next;
     animateBodies();
   }
 
   function releaseJournalTug(current,released) {
     if(!journalTug || journalTug.gesture!==current || journalTug.releasedAt!==undefined) return;
-    const {card,start,path}=journalTug;
-    if(!released || !journals.has(card.id)) {
-      [card.x,card.y]=start;
-      journalTug=undefined;
-    } else {
-      const rest=path.settle();
-      // Persist the physical rest immediately. Only the small residual offset
-      // decays in the shared WebGL/DOM pose, so even an immediate reload is safe.
-      journalTug={card,x:card.x-rest.x,y:card.y-rest.y,releasedAt:performance.now()};
+    const {card,start,path,point,elevation,guide}=journalTug;
+    guide.remove();
+    const accepted=released && journals.has(card.id) && path.preview();
+    const rest=accepted || {x:start[0],y:start[1]};
+    journalTug={card,x:point.x-rest.x,y:point.y-rest.y,elevation,releasedAt:performance.now()};
+    if(accepted) {
       card.x=rest.x;
       card.y=rest.y;
       savePositions();
@@ -2186,7 +2187,12 @@
   }
 
   function sampleJournalTug(now) {
-    if(journalTug?.releasedAt===undefined) return;
+    if(!journalTug) return;
+    if(journalTug.releasedAt===undefined) {
+      journalTug.guide.paint();
+      const {card,point,elevation}=journalTug;
+      return {card,x:point.x-card.x,y:point.y-card.y,elevation};
+    }
     const {card,x,y,releasedAt}=journalTug;
     const progress=motion.matches ? 1 : clamp((now-releasedAt)/155,0,1);
     if(progress===1 || !journals.has(card.id) || (gesture?.card===card && gesture.mode==='pending')) {
@@ -2194,33 +2200,17 @@
       return;
     }
     animateBodies();
+    // Clear the paper before descending, including a long cancelled crossing.
     const decay=(1-progress)**3;
-    return {card,x:x*decay,y:y*decay,turn:0};
-  }
-
-  function drawJournalTug(node, card, tiltX, tiltY, tug) {
-    if (tug) {
-      const pose = { angle:card.angle, tiltX, tiltY };
-      const horizontal = faceOffset(pose, {x:1, y:0});
-      const vertical = faceOffset(pose, {x:0, y:1});
-      const determinant = horizontal.x * vertical.y - horizontal.y * vertical.x;
-      const x = Math.abs(determinant) < .01 ? 0 : (tug.x * vertical.y - tug.y * vertical.x) / determinant;
-      const y = Math.abs(determinant) < .01 ? 0 : (horizontal.x * tug.y - horizontal.y * tug.x) / determinant;
-      node.setAttribute('data-journal-tugging', '');
-      node.style.setProperty('--journal-tug-x', `${x}px`);
-      node.style.setProperty('--journal-tug-y', `${y}px`);
-      node.style.setProperty('--journal-tug-turn', `${tug.turn}deg`);
-    } else if (node.hasAttribute('data-journal-tugging')) {
-      node.removeAttribute('data-journal-tugging');
-      for (const property of ['--journal-tug-x', '--journal-tug-y', '--journal-tug-turn']) node.style.removeProperty(property);
-    }
+    const height=1-Math.max(0,2*progress-1)**2;
+    return {card,x:x*decay,y:y*decay,elevation:journalTug.elevation*height};
   }
 
   function updateTabs(physical, sheet, now) {
     const resting = physical.get(selected);
     const alignAvailable = canAlign(selected);
     $('#selection-actions [data-align]').hidden = !alignAvailable;
-    const idle = resting && mapTravel?.card !== selected && !selected.turn && !selected.bookGrow && !resting.settling
+    const idle = resting && journalTug?.card!==selected && mapTravel?.card !== selected && !selected.turn && !selected.bookGrow && !resting.settling
       && !resting.landing && throwFlight?.card !== selected
       && !(gesture?.card === selected && (gesture.mode === 'card' || gesture.caughtThrow));
     const covered = idle && [...physical].some(([card, pose]) => card !== selected
@@ -3691,7 +3681,7 @@
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=2.0.18').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=2.0.20').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -4194,7 +4184,7 @@
     pendingArticle = undefined;
     if (!panel || foldingPapers.has(panel)) return;
     if (panel.mode === 'article' && journalTug?.card.id===panel.id) {
-      releaseJournalTug(journalTug.gesture,true);
+      releaseJournalTug(journalTug.gesture,false);
       journalTug=undefined;
     }
     if (panel.mode === 'article') { journals.delete(panel.id); markRead(panel.id); }
@@ -4891,6 +4881,7 @@
       return;
     }
     clearTimeout(gesture?.catchTimer);
+    if(released && gesture?.mode==='journal-path' && releasePoint) pullJournal(gesture,releasePoint);
     releaseJournalTug(gesture, released);
     collectionBook.showCarry(null, false);
     if (gesture?.mode === 'book-extract') {
@@ -5439,7 +5430,7 @@
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=2.0.19').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=2.0.20').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,

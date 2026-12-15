@@ -1,5 +1,5 @@
-import { create as createBook } from './collection-book-model.js?v=folio-depth1';
-import { createBookMaterials } from './collection-book-materials.js?v=book-recovery1';
+import { create as createBook } from './collection-book-model.js?v=2.0.20';
+import { createBookMaterials } from './collection-book-materials.js?v=2.0.20';
 
 const {scale:unitsPerMillimetre, miniatureScale, columnsPerPage, rowsPerPage} = globalThis.NomadCollectionBookLayout;
 const tileWidth = 160;
@@ -70,6 +70,23 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
     invalidate?.();
   }
 
+  const waiting = new Map();
+  const staged = new Map();
+
+  let firstEdition = true;
+  function commitPrints() {
+    if (disposed || !staged.size) return;
+    // On a cold spread expose the first finished card, then groups of six.
+    // Subsequent edition changes still exchange all faces atomically.
+    if (waiting.size && (!firstEdition || (painted.some(Boolean) && staged.size < 6))) return;
+    if (!waiting.size) firstEdition = false;
+    for (const [index, print] of staged) painted[index] = print;
+    staged.clear();
+    refreshIndices();
+    dirty = true;
+    upload();
+  }
+
   function set(edition, first) {
     let changed = false;
     for (let index = 0; index < seats.length; index++) {
@@ -78,22 +95,34 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
       if (entries[index] === key) continue;
       entries[index] = key;
       painted[index] = null;
+      waiting.delete(index);
+      staged.delete(index);
       changed = true;
       if (!key) continue;
-      const redraw = picture => {
-        if (!picture || disposed || entries[index] !== key) return;
+      const paint = picture => {
+        if (!picture || disposed) return;
         const x = index % columnsPerPage * tileWidth;
         const y = Math.floor(index / columnsPerPage) * tileHeight;
         drawPrint(context,picture,x,y,tileWidth,tileHeight,entry.away);
-        painted[index] = {id:entry.id,seat:seats[index],picture,key,away:entry.away,detail:entry.face.detail};
-        refreshIndices();
-        dirty = true;
-        upload();
+        staged.set(index,{id:entry.id,seat:seats[index],picture,key,away:entry.away,detail:entry.face.detail});
       };
-      if (entry.face.canvas) redraw(entry.face.canvas);
-      else entry.face.ready.then(redraw);
+      if (entry.face.canvas) paint(entry.face.canvas);
+      else {
+        const face = entry.face;
+        waiting.set(index,face);
+        const finish = picture => {
+          if (disposed || waiting.get(index) !== face || entries[index] !== key) return;
+          waiting.delete(index);
+          paint(picture);
+          commitPrints();
+        };
+        face.ready.then(finish,() => finish(null));
+      }
     }
-    if (changed) refreshIndices();
+    if (changed) {
+      if (waiting.size || !staged.size) refreshIndices();
+      commitPrints();
+    }
   }
 
   function refreshIndices() {
@@ -155,41 +184,39 @@ function createDetailTile(THREE, geometry, anisotropy, profile) {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'Collection journal close-up print';
   let key;
-  let complete = false;
   let pending;
   const tile = {
     mesh,
     canvas,
+    get cachedKey() { return key; },
     place(print) {
-      const {seat,picture,key:next,away} = print;
-      if (key !== next) {
-        drawPrint(context,picture,0,0,width,height,away);
-        texture.needsUpdate = true;
-        key = next;
-        complete = false;
-      }
+      const {seat} = print;
+      // Leave the atlas under this seat until its final detail texture is ready.
+      mesh.visible = key === print.key;
       tile.print = print;
       mesh.scale.set(seat.userData.width,seat.userData.height,1);
       mesh.position.copy(seat.position);
       mesh.position.z += .62 * miniatureScale;
       seat.parent.add(mesh);
     },
-    refine(allowed, invalidate) {
+    refine(allowed, onReady) {
       const print = tile.print;
-      if (complete || pending || !print?.detail) return;
+      if (!print || key === print.key || pending || !allowed()) return;
       const job = pending = {};
       const current = () => pending === job && tile.print === print && allowed();
-      print.detail(current).then(picture => {
+      function finish(picture) {
         if (pending !== job) return;
         const accepted = current();
         pending = undefined;
         if (!accepted) return;
-        complete = true;
-        if (!picture) return;
-        drawPrint(context,picture,0,0,width,height,print.away);
+        drawPrint(context,picture || print.picture,0,0,width,height,print.away);
+        key = print.key;
         texture.needsUpdate = true;
-        invalidate?.();
-      });
+        mesh.visible = true;
+        onReady();
+      }
+      if (print.detail) print.detail(current).then(finish,() => finish(null));
+      else finish(print.picture);
     },
     detach() {
       pending = undefined;
@@ -221,8 +248,8 @@ function screenArea(seat, camera, width, height, ratio, point, wasDetailed) {
 }
 
 export async function createCollectionBook3D(THREE, renderer, scene, invalidate) {
-  const {materials, textures, anisotropy} = await createBookMaterials(THREE, renderer);
-  const model = createBook(THREE, materials);
+  const {materials, textures, anisotropy, brassEnvironment} = await createBookMaterials(THREE, renderer);
+  const model = createBook(THREE, materials, brassEnvironment);
   const root = new THREE.Group();
   root.name = 'Collection journal on the table';
   root.visible = false;
@@ -236,6 +263,10 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   let animating = false;
   let reducedGeometry;
   let prepared;
+  let firstShaderPass;
+  let shadersReady = false;
+  let presented = false;
+  let openingRequested = false;
   let disposed = false;
   let editionRevision;
   let editionRequest;
@@ -251,8 +282,13 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   const allowPromotion = () => canPromoteDetail && !disposed && !editionRequest;
 
   function publishDetails() {
-    const visible = new Set(detailTiles.filter(tile => tile.print).map(tile => tile.print.seat));
+    const visible = new Set(detailTiles.filter(tile => tile.print && tile.mesh.visible).map(tile => tile.print.seat));
     for (const page of pagePrints) page.showDetails(visible);
+  }
+
+  function detailReady() {
+    publishDetails();
+    invalidate?.();
   }
 
   function clearDetails() {
@@ -265,6 +301,21 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   }
 
   function refine(camera, width, height, ratio, pose, idle) {
+    // The table supplies its live camera here before drawing the next frame.
+    // Start linking on demand. The existing flat binding remains available
+    // until Three can draw the mesh without waiting on its first program.
+    if (root.visible && !presented && openingRequested && !shadersReady) {
+      root.visible = false;
+      firstShaderPass ??= Promise.resolve().then(() => {
+        if (!disposed) return renderer.compileAsync(root,camera,scene);
+      }).catch(() => {
+        // A normal draw can still compile with the current context.
+      }).then(() => {
+        shadersReady = true;
+        if (!disposed) invalidate?.();
+      });
+    }
+    if (root.visible) presented = true;
     if (root.visible && open >= .999 && !animating) {
       globalThis.NomadCollectionBookTabs?.project(camera,renderer.domElement,pose,root,width,height);
     }
@@ -299,16 +350,17 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
     for (const tile of detailTiles) if (tile.print && !requested.includes(tile.print)) {
       tile.detach();
     }
-    for (const tile of detailTiles) tile.refine(allowPromotion,invalidate);
+    for (const tile of detailTiles) tile.refine(allowPromotion,detailReady);
     publishDetails();
     function fill() {
       detailFrame = 0;
       const next = requested.find(print => !detailTiles.some(tile => tile.print === print));
       if (!next) return;
-      const tile = detailTiles.find(item => !item.print) || createDetailTile(THREE,detailGeometry,anisotropy,profile);
+      const tile = detailTiles.find(item => !item.print && item.cachedKey === next.key)
+        || detailTiles.find(item => !item.print) || createDetailTile(THREE,detailGeometry,anisotropy,profile);
       if (!detailTiles.includes(tile)) detailTiles.push(tile);
       tile.place(next);
-      tile.refine(allowPromotion,invalidate);
+      tile.refine(allowPromotion,detailReady);
       publishDetails();
       invalidate?.();
       detailFrame = requestAnimationFrame(fill);
@@ -400,14 +452,15 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
       clearDetails();
       return;
     }
+    openingRequested = Boolean(layout.target);
     root.visible = layout.visible !== false;
     const progress = layout.open ?? 0;
     const moving = Boolean(layout.animating) && progress > .0001 && progress < .9999;
     const reduceGeometry = moving || Boolean(layout.lowDetail);
     if (animating !== moving) {
-      for (const page of pagePrints) page.pauseUploads(moving);
+      for (const page of pagePrints) page.pauseUploads(moving && progress < open);
     }
-    if (!moving) changeEdition(layout);
+    if (!moving || (layout.target && (editionRevision === undefined || editionRevision === layout.navigation?.revision))) changeEdition(layout);
     if (!root.visible) return;
     root.position.set(layout.x, -layout.y, layout.elevation ?? 0);
     root.rotation.z = -(layout.yaw ?? 0) * Math.PI / 180;
@@ -434,7 +487,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
       for (const map of maps) renderer.initTexture(map);
       // Three visits the folded-away detail and uses the main scene's lights.
       // Neither the hinge angle nor the visibility of a mesh changes here.
-      return renderer.compileAsync(root, camera, lightingScene);
+      return firstShaderPass ?? renderer.compileAsync(root, camera, lightingScene);
     });
     return prepared;
   }
@@ -463,7 +516,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   }
 
   function pocketPrint(id) {
-    return detailTiles.find(tile => tile.print?.id === id && !tile.print.away)?.canvas;
+    return detailTiles.find(tile => tile.mesh.visible && tile.print?.id === id && !tile.print.away)?.canvas;
   }
 
   function setStrapGrip(state) {

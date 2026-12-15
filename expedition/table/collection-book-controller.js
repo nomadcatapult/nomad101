@@ -51,44 +51,159 @@
     const printing = [];
     let activePrints = 0;
 
+    const sparePrints = 4;
+    let visiblePrints = new Set();
+    const transferPrints = new Set();
+    let warmKey;
+    let idleTicket;
+    let afterPrints;
+    let printVersion = 0;
+    const idle = window.requestIdleCallback?.bind(window) ?? (fn => setTimeout(fn, 240));
+    const cancelIdle = window.cancelIdleCallback?.bind(window) ?? clearTimeout;
+
     function runPrints() {
       while (activePrints < 2 && printing.length) {
-        const {paint, resolve} = printing.shift();
+        const job = printing.shift();
         activePrints++;
-        Promise.resolve().then(paint).then(resolve,() => resolve(undefined)).finally(() => {
+        Promise.resolve().then(job.paint).then(job.resolve, () => job.resolve(undefined)).finally(() => {
           activePrints--;
           runPrints();
         });
       }
+      if (!activePrints && afterPrints) {
+        idleTicket = idle(afterPrints);
+        afterPrints = undefined;
+      }
     }
 
-    function queuePrint(paint, detail = false) {
+    // Foreground thumbnails first, then detail tiles, then speculative thumbnails.
+    function queuePrint(id, priority, paint) {
       return new Promise(resolve => {
-        const at = detail ? -1 : printing.findIndex(job => job.detail);
-        printing.splice(at < 0 ? printing.length : at,0,{paint,resolve,detail});
+        const at = printing.findIndex(job => job.priority > priority);
+        printing.splice(at < 0 ? printing.length : at, 0, {id, priority, paint, resolve});
         runPrints();
       });
     }
 
-    const renderPrint = data => window.NomadCardPrint.render({...data,printScale:.5,strongPrint:true});
+    function trimPrints() {
+      // Offscreen canvases stay reusable. Drop references without clearing a
+      // canvas that may still be drawn by the outgoing edition or a desk card.
+      const spare = [...prints.keys()].filter(id => !visiblePrints.has(id) && !transferPrints.has(id));
+      const limit = opened ? sparePrints : slotsPerSpread + sparePrints;
+      for (const id of spare.slice(0, Math.max(0, spare.length - limit))) prints.delete(id);
+    }
 
-    function officialFace(id) {
+    const renderPrint = data => window.NomadCardPrint.render({...data, printScale:.5, strongPrint:true});
+
+    function officialFace(id, priority = 0) {
       const data = printFor(id);
-      const key = JSON.stringify(data);
+      const illustration = thumb(id) || data.illustration;
+      const key = JSON.stringify({...data, illustration});
       const cached = prints.get(id);
-      if (cached?.key === key) return cached;
-      const entry = {key, detail: isCurrent => queuePrint(async () => {
+      if (cached?.sourceKey === key) {
+        const queued = printing.find(job => job.id === id && job.priority > priority && job.priority === 2);
+        if (queued) {
+          queued.priority = priority;
+          printing.sort((a, b) => a.priority - b.priority);
+        }
+        prints.delete(id);
+        prints.set(id, cached);
+        return cached;
+      }
+      const entry = {sourceKey:key, key:String(++printVersion), detail:isCurrent => queuePrint(id, 1, async () => {
         if (!isCurrent()) return;
         const article = await window.NomadExpeditionArticle?.load(id);
         const source = article?.images?.[0];
-        if (!source || !isCurrent()) return;
-        const illustration = new URL(source,catalogueRoot).href;
-        if (data.illustration && illustration === new URL(data.illustration,location.href).href) return;
-        return renderPrint({...data,illustration,requireArtwork:true});
-      },true)};
-      prints.set(id,entry);
-      entry.ready = queuePrint(async () => (entry.canvas = await renderPrint(data)));
+        if (!isCurrent()) return;
+        const full = source ? new URL(source, catalogueRoot).href : printFor(id).illustration;
+        if (!full || (illustration && full === new URL(illustration, location.href).href)) return;
+        return renderPrint({...data, illustration:full, requireArtwork:true});
+      })};
+      prints.set(id, entry);
+      trimPrints();
+      entry.ready = queuePrint(id, priority, async () => {
+        if (prints.get(id) !== entry) return;
+        try {
+          entry.canvas = await renderPrint({...data, illustration, requireArtwork:Boolean(illustration)});
+        } catch (error) {
+          if (!data.illustration || data.illustration === illustration || prints.get(id) !== entry) throw error;
+          entry.canvas = await renderPrint({...data, requireArtwork:true});
+        }
+        return entry.canvas;
+      }).then(canvas => {
+        if (!canvas && prints.get(id) === entry) {
+          prints.delete(id);
+          uiKey = undefined;
+        }
+        return canvas;
+      });
       return entry;
+    }
+
+    const tableReady = () => document.readyState !== 'loading' &&
+      ['flat','webgl'].includes(document.documentElement.dataset.tableStartup);
+    let quietTimer;
+    function prewarmVisible() {
+      if (idleTicket !== undefined || document.hidden || !tableReady()) return;
+      const {slots, pockets} = placements.snapshot();
+      const homes = slots || pockets;
+      const indices = opened
+        ? activeSlots.slice((page + 1) * slotsPerSpread, (page + 2) * slotsPerSpread)
+        : visibleSlots;
+      const ids = indices.map(slot => homes[slot]).filter(Boolean).slice(0, sparePrints);
+      if (!ids.length) return;
+      const nextKey = JSON.stringify([languageFor(), ids]);
+      if (warmKey === nextKey) return;
+      warmKey = nextKey;
+      let lastCamera = world.style.transform;
+      function next() {
+        idleTicket = undefined;
+        if (nextKey !== warmKey || !ids.length) return;
+        if (document.hidden || !tableReady()) { warmKey = undefined; return; }
+        const camera = world.style.transform;
+        if (camera !== lastCamera || document.querySelector('#table-viewport:is(:active,.is-panning)')) {
+          lastCamera = camera;
+          quietTimer = setTimeout(() => { if (nextKey === warmKey) idleTicket = idle(next); }, 200);
+          return;
+        }
+        if (activePrints || printing.length) {
+          afterPrints = next;
+          return;
+        }
+        officialFace(ids.shift(), 2).ready.then(() => {
+          if (ids.length && nextKey === warmKey && idleTicket === undefined) idleTicket = idle(next);
+        });
+      }
+      idleTicket = idle(next);
+    }
+
+    function updatePrintDemand(slots) {
+      const wanted = new Set(opened ? visibleSlots.map(slot => slots[slot]).filter(Boolean) : []);
+      if (wanted.size === visiblePrints.size && [...wanted].every(id => visiblePrints.has(id))) return;
+      visiblePrints = wanted;
+      warmKey = undefined;
+      clearTimeout(quietTimer);
+      afterPrints = undefined;
+      if (idleTicket !== undefined) cancelIdle(idleTicket);
+      idleTicket = undefined;
+      for (let i = printing.length - 1; i >= 0; i--) {
+        const job = printing[i];
+        if (wanted.has(job.id) || transferPrints.has(job.id)) continue;
+        printing.splice(i, 1);
+        job.resolve(undefined);
+        if (job.priority !== 1) prints.delete(job.id);
+      }
+      trimPrints();
+    }
+
+    // Table transfers can request the following page before the folios turn.
+    function transferFace(id) {
+      if (!visiblePrints.has(id)) {
+        transferPrints.delete(id);
+        transferPrints.add(id);
+        if (transferPrints.size > slotsPerSpread) transferPrints.delete(transferPrints.values().next().value);
+      }
+      return officialFace(id);
     }
 
     let lockedEdition = null, focusAfterEdition = null, lastWebGLEdition = -1;
@@ -131,6 +246,23 @@
       },
       onEditionReady:number => finishEdition(number,false),
     });
+    const warmCover = () => { if (!opened) prewarmVisible(); };
+    for (const control of [view.element.querySelector('[data-collection-cover]'), dock.querySelector('#dock-navigation [data-flight="book"]')]) {
+      if (!control) continue;
+      control.addEventListener('focusin', warmCover);
+      control.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') warmCover(); });
+      control.addEventListener('pointerdown', warmCover, {passive:true});
+    }
+    const startup = new MutationObserver(readyToWarm);
+    function readyToWarm() {
+      if (!tableReady()) return;
+      startup.disconnect();
+      setTimeout(warmCover, 550);
+    }
+    startup.observe(document.documentElement, {attributes:true, attributeFilter:['data-table-startup']});
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', readyToWarm, {once:true});
+    readyToWarm();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) prewarmVisible(); });
 
     // The physical shelf contains permanent home addresses. Only the printed
     // edition is paginated and filtered, including homes whose card is on the desk.
@@ -169,6 +301,7 @@
       pageCount = Math.max(1, Math.ceil(activeSlots.length / slotsPerSpread));
       page = Math.min(page, pageCount-1);
       visibleSlots = Array.from({length:slotsPerSpread}, (_, index) => activeSlots[page*slotsPerSpread+index] ?? null);
+      updatePrintDemand(slots);
       const batchMask = batchFlight && visibleSlots.map(slot =>
         Number.isInteger(slot) && batchFlight.ids.has(slots[slot]));
       const keyNavigation = [category, page, revision, Boolean(batchFlight)].join('/');
@@ -194,7 +327,7 @@
       const visible = visibleSlots.map((slot, index) => {
         const id = slots[slot];
         if (!id || slot === extracting || batchMask?.[index]) return null;
-        return {id, away:!ids[slot], face:opened || progress > .002 ? officialFace(id) : undefined};
+        return {id, away:!ids[slot], face:opened ? officialFace(id) : progress > .002 ? prints.get(id) : undefined};
       });
       const key = JSON.stringify(visible.map(item => item && [item.id,item.away,item.face?.key]));
       if (key !== contentsKey) {
@@ -202,6 +335,7 @@
         content = visible;
       }
       publish();
+      if (opened) prewarmVisible();
     }
 
     function publish() {
@@ -279,8 +413,9 @@
     // A flight borrows the permanent shelf addresses without turning a user
     // page or changing placements. Only the first portion saves the selection.
     function setBatchFlight(pageNumber, idsArray = []) {
+      transferPrints.clear();
       if (pageNumber === null) {
-        if (!batchFlight) return;
+        if (!batchFlight) { trimPrints(); return; }
         ({category, page, selected} = batchFlight.previous);
         if (!members.has(category)) category = 'all';
         batchFlight = null;
@@ -400,7 +535,8 @@
       get snapshot() { return snapshot; },
       get surface() { return surface(progress >= 1 ? pages : cover); },
       get frame() { return footprint(openBounds); },
-      refresh, select, clearSelection, setOpen, restoreBinding, setActive, setPage, setCategory, setBatchFlight, officialFace,
+      refresh, select, clearSelection, setOpen, restoreBinding, setActive, setPage, setCategory, setBatchFlight,
+      officialFace:transferFace, prewarmVisible,
       setWorldPose(next) {
         if (!next || next === worldPose) return;
         worldPose = next;
