@@ -1,0 +1,390 @@
+// Per-renderer card textures, visibility priorities and scene transforms.
+export const boardHeight = 304;
+const boardWidth = 190;
+const foilRiseMs = 115;
+const foilFallMs = 320;
+const cardCorners = [
+  {x: -boardWidth / 2, y: -boardHeight / 2}, {x: boardWidth / 2, y: -boardHeight / 2},
+  {x: -boardWidth / 2, y: boardHeight / 2}, {x: boardWidth / 2, y: boardHeight / 2},
+];
+
+function textureDetail(zoom) {
+  // Even half a print is 475 px across for a 190 CSS px card.
+  // Keep glyph sampling independent of transient floor / shadow quality.
+  if (zoom >= 2.2) return 1.5;
+  if (zoom >= 1.1) return 1;
+  return .5;
+}
+
+function sameProjection(a,b) {
+  return a === b || a && a.x === b.x && a.y === b.y && a.angle === b.angle &&
+    a.tiltX === b.tiltX && a.tiltY === b.tiltY && a.elevation === b.elevation &&
+    a.scale === b.scale && a.dom === b.dom && a.held === b.held && a.selected === b.selected &&
+    a.pocketTransfer === b.pocketTransfer && a.bottom === b.bottom && a.depth === b.depth;
+}
+
+export function createCardLayer({
+  THREE, cards, camera, scene, boards, mobile, viewport, reduceMotion, stats,
+  cardSurfaceAngles, cardSurfacePoint, invalidate, unavailable, markShadowsDirty,
+  onCardError, onCardEvicted, onCardPrintChanged, frame,
+}) {
+  // Only completed prints owned by live models. The texture wrappers remain
+  // independent so Three can release the shared Source after its last user.
+  const faces = new Map();
+  function faceKey(data, scale) {
+    return JSON.stringify([data.title, data.latin, data.category, data.categoryLabel,
+      data.nameLines, data.illustration, data.level ?? 0, scale]);
+  }
+
+  function forgetFace(entry) {
+    const face = entry.face;
+    if (face && --face.users === 0) faces.delete(face.key);
+    entry.face = entry.domCopy = entry.painted = undefined;
+  }
+
+  function rememberFace(entry, key) {
+    const map = entry.model.print.map;
+    let face = faces.get(key);
+    if (!face) {
+      face = {key,source:map.source,users:0};
+      faces.set(key,face);
+    } else {
+      map.source = face.source;
+    }
+    face.users++;
+    entry.face = face;
+  }
+
+  function loadCard(entry, signal) {
+    const data = entry.snapshot;
+    entry.scale = data.pocketPrint ? .5 : entry.detail;
+    entry.level = data.level ?? 0;
+    entry.illustration = data.illustration;
+    const key = data.pocketPrint ? null : faceKey(data,entry.scale);
+    const cached = faces.get(key);
+    return boards.card({signal,
+      id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
+      illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
+      width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint ?? cached?.source.data,
+    }).then(model => {
+      if (frame.dead || signal.aborted || cards.get(data.id) !== entry) {
+        model.dispose();
+        return;
+      }
+      entry.model = model;
+      if (key) rememberFace(entry,key);
+      entry.pivot = new THREE.Group();
+      entry.pivot.name = data.id;
+      entry.surface = new THREE.Group();
+      entry.surface.add(model.board, model.foil);
+      entry.pivot.add(entry.surface);
+      model.board.castShadow = model.board.receiveShadow = true;
+      entry.printColor = model.print.color.clone();
+      scene.add(entry.pivot);
+      markShadowsDirty();
+      invalidate();
+    });
+  }
+
+  function removeCard(entry) {
+    entry.job?.abort();
+    if (!entry.pivot) return;
+    forgetFace(entry);
+    entry.pivot.removeFromParent();
+    entry.model.dispose();
+    entry.model = entry.pivot = entry.surface = entry.printColor = undefined;
+    entry.failedUpdate = undefined;
+    entry.announced = false;
+    markShadowsDirty();
+  }
+
+  // Only cold faces count towards the standby budget. Never evict a hand,
+  // transfer, paper canvas or visible face to satisfy a memory target.
+  const coldBudget = (mobile ? 8 : 24) * 1024 * 1024;
+  const slots = mobile ? 2 : 4;
+  let previousCenter;
+  let direction = {x:0,y:0};
+  let directionUntil = 0;
+
+  function classify(entry, width, height, now, pose) {
+    const data = entry.snapshot;
+    const grabbed = data.held || data.pocketTransfer || data.id === travelingCard?.id;
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    const scale = data.scale ?? 1;
+    if (!data.dom) for (const corner of cardCorners) {
+      const world = cardSurfacePoint(data, {x:corner.x * scale, y:corner.y * scale});
+      const {x,y} = camera.toScreen(world, world.z);
+      left = Math.min(left,x); right = Math.max(right,x);
+      top = Math.min(top,y); bottom = Math.max(bottom,y);
+    }
+    entry.inView = right > 0 && left < width && bottom > 0 && top < height;
+    const dx = Math.max(0,left-width) - Math.max(0,-right);
+    const dy = Math.max(0,top-height) - Math.max(0,-bottom);
+    entry.distance = Math.hypot(dx,dy);
+    const ahead = frame.presented && now < directionUntil && entry.distance < Math.min(width,height)*.55
+      && direction.x*dx + direction.y*dy > 0;
+    entry.rank = grabbed ? 0 : entry.inView ? (data.selected ? 1 : 2) : ahead ? 3 : 4;
+    entry.detail = textureDetail(pose.zoom * scale);
+  }
+
+  function startPrint(entry) {
+    const controller = new AbortController();
+    entry.job = controller;
+    const {signal} = controller;
+    const {id, level = 0, illustration} = entry.snapshot;
+    const printScale = Math.max(entry.scale || 0,entry.detail);
+    window.NomadSceneFPS?.journal.texture(Boolean(entry.model));
+    if (stats) stats[entry.model ? 'upgrades' : 'loads']++;
+    const work = entry.model
+      ? entry.model.update({signal,level,illustration,printScale}).then(changed => {
+          if (!changed || frame.dead || signal.aborted) return;
+          forgetFace(entry);
+          Object.assign(entry,{level,illustration,scale:printScale});
+          onCardPrintChanged?.(id);
+        })
+      : loadCard(entry,signal);
+    work.catch(error => {
+      if (signal.aborted || frame.dead) return;
+      if (entry.model) entry.failedUpdate = {level,illustration,printScale};
+      else entry.failed = true;
+      onCardError?.(id,error);
+    }).finally(() => {
+      if (entry.job === controller) entry.job = undefined;
+      invalidate();
+    });
+  }
+
+  function trackCamera(width,height,now) {
+    const center = camera.toWorld({x:width/2,y:height/2});
+    if (previousCenter) {
+      const old = camera.toScreen(previousCenter);
+      const x = width/2-old.x, y = height/2-old.y;
+      if (Math.hypot(x,y) > .25) {
+        direction = {x,y};
+        directionUntil = now + 160;
+      }
+    }
+    previousCenter = center;
+  }
+
+  function scheduleCards(now) {
+    const queue = [], cold = [];
+    let waiting = false, pendingReturn = false, bytes = 0;
+    for (const entry of cards.values()) {
+      const data = entry.snapshot;
+      if (entry.rank < 3) entry.used = now;
+      if (entry.model) {
+        const image = entry.model.print.map.image;
+        entry.bytes = image.width * image.height * 4;
+        bytes += entry.bytes;
+        if (entry.rank >= 3 && !data.dom && !data.dynamic) cold.push(entry);
+      }
+      if (entry.rank < 3 && !entry.model) {
+        if (!frame.presented && entry.failed) { unavailable(); return true; }
+        waiting = true;
+        // The controller masks all pockets on the returning page together.
+        // Present that mask only with the corresponding cloned faces. Keep
+        // normal slot limits and never wait for network or unrelated prints.
+        if (data.batchReturn && data.pocketPrint && !entry.failed) pendingReturn = true;
+      }
+      if (entry.failed || entry.rank === 4) continue;
+      const changed = entry.level !== (data.level ?? 0) || entry.illustration !== data.illustration;
+      const sharper = entry.detail > entry.scale && !data.held && !camera.flying && now >= frame.detailAfter;
+      const failure = entry.failedUpdate;
+      if (failure && failure.level === (data.level ?? 0) && failure.illustration === data.illustration
+          && failure.printScale === Math.max(entry.scale,entry.detail)) continue;
+      if (!entry.model || entry.job || (entry.rank < 3 && !data.pocketTransfer && (changed || sharper))) queue.push(entry);
+    }
+    cold.sort((a,b) => a.rank-b.rank || (b.used || 0)-(a.used || 0) || a.distance-b.distance);
+    queue.sort((a,b) => a.rank-b.rank || Number(!!a.model)-Number(!!b.model)
+      || Number(!!b.job)-Number(!!a.job) || a.distance-b.distance);
+    const ahead = queue.find(entry => entry.rank === 3 && !entry.model);
+    const reserve = !waiting && ahead ? 950*1520*4*ahead.detail**2 : 0;
+    let cached = 0;
+    for (const entry of cold) {
+      const reserved = entry.rank === 4 && reserve <= coldBudget ? reserve : 0;
+      if (cached + entry.bytes + reserved <= coldBudget) {
+        cached += entry.bytes;
+        continue;
+      }
+      bytes -= entry.bytes;
+      removeCard(entry);
+      onCardEvicted?.(entry.snapshot.id);
+      if (stats) stats.evictions++;
+    }
+    const active = new Set();
+    for (const entry of queue) {
+      if (active.size >= slots) break;
+      if (entry.rank === 3) {
+        // A single speculative face, reserved at final resolution.
+        if (waiting || entry.model || cached + reserve > coldBudget) break;
+        active.add(entry);
+        break;
+      }
+      active.add(entry);
+    }
+    for (const entry of cards.values()) if (entry.job && !active.has(entry) && !entry.job.signal.aborted) {
+      entry.job.abort();
+      if (stats) stats.cancelled++;
+    }
+    // A hit requires geometry only. During cold entry allow a short extra
+    // slice without increasing concurrent decodes or speculative loads.
+    const until = !frame.presented ? performance.now() + 5 : 0;
+    for (const entry of active) if (!entry.job) startPrint(entry);
+    if (!frame.presented && waiting && faces.size) {
+      for (const entry of queue) {
+        if (active.size >= slots + 6 || performance.now() >= until) break;
+        if (active.has(entry) || entry.model || entry.job || entry.rank >= 3) continue;
+        if (!faces.has(faceKey(entry.snapshot,entry.detail))) break;
+        active.add(entry);
+        startPrint(entry);
+      }
+    }
+    if (stats) {
+      for (const {users,source} of faces.values()) {
+        bytes -= (users - 1) * source.data.width * source.data.height * 4;
+      }
+      Object.assign(stats,{bytes,cached,active:active.size,queued:queue.length-active.size});
+    }
+    return pendingReturn || (!frame.presented && waiting);
+  }
+
+  function syncCards(snapshots) {
+    const current = new Set();
+    for (const snapshot of snapshots) {
+      current.add(snapshot.id);
+      let entry = cards.get(snapshot.id);
+      if (entry) entry.snapshot = snapshot;
+      else {
+        cards.set(snapshot.id, {snapshot, announced: false});
+      }
+    }
+    for (const [id, entry] of cards) {
+      if (!current.has(id)) {
+        cards.delete(id);
+        removeCard(entry);
+      }
+    }
+  }
+
+  function classifyCards(width, height, now, pose) {
+    trackCamera(width,height,now);
+    for (const entry of cards.values()) if (entry.lastPose !== pose || !sameProjection(entry.lastData,entry.snapshot)
+        || width !== frame.renderWidth || height !== frame.renderHeight || entry.lastTravel !== travelingCard?.id
+        || entry.rank >= 3) {
+      entry.lastPose = pose;
+      entry.lastData = entry.snapshot;
+      entry.lastTravel = travelingCard?.id;
+      classify(entry,width,height,now,pose);
+    }
+  }
+
+  function updateFoil(entry, lit, optics, elevation, now) {
+    const {snapshot: data, model: {foil}} = entry;
+    const target = lit ? 1 : 0;
+    let blend = entry.foilBlend ?? 0;
+    if (reduceMotion.matches) {
+      blend = target;
+      entry.foilTransition = undefined;
+    } else if (target !== (entry.foilTarget ?? 0)) {
+      // Reverse from the last painted value, including a release before the rise completed.
+      entry.foilTransition = blend === target ? undefined : {
+        from: blend, start: now, duration: lit ? foilRiseMs : foilFallMs,
+      };
+    }
+    const transition = entry.foilTransition;
+    if (transition) {
+      const t = Math.max(0, Math.min(1, (now - transition.start) / transition.duration));
+      blend = transition.from + (target - transition.from) * (1 - (1 - t) ** 2);
+      if (t === 1) entry.foilTransition = undefined;
+    }
+    entry.foilBlend = blend;
+    entry.foilTarget = target;
+    if (entry.foilTransition) invalidate();
+
+    if (lit) {
+      const pitch = data.tiltX ?? 0;
+      const roll = data.tiltY ?? 0;
+      const sheen = Math.min(1, Math.hypot(pitch, roll) / 8 + .35 * Math.abs(optics.sin));
+      entry.foilStrength = .28 + .31 * sheen;
+      const screen = camera.toScreen(data, elevation);
+      foil.material.map.offset.set(.014 * roll + .38 * (screen.x / frame.renderWidth - .5),
+        -.012 * pitch - .22 * (screen.y / frame.renderHeight - .5));
+    }
+    foil.material.opacity = blend * (entry.foilStrength ?? 0);
+    foil.visible = foil.material.opacity > .003;
+  }
+
+  let travelingCard;
+  function setTravelCard(id,pose) {
+    if (!pose && travelingCard) markShadowsDirty();
+    travelingCard = pose && {id,pose};
+    invalidate();
+  }
+
+  function updateCard(entry, optics, now) {
+    const {snapshot, model, pivot, surface} = entry;
+    const transit = travelingCard?.id === snapshot.id ? travelingCard.pose : undefined;
+    const data = transit ? {...snapshot,...transit} : snapshot;
+    const last = entry.painted;
+    if (!transit && !data.dynamic && !data.held && !data.flex && !entry.foilTransition &&
+        last && sameProjection(last,data) && last.dim === data.dim && last.lockTugX === data.lockTugX &&
+        last.lockTugY === data.lockTugY && last.lockTugTurn === data.lockTugTurn) return;
+    entry.painted = transit || data.held || data.flex || data.dynamic ? undefined : data;
+    const visible = !data.dom;
+    if (pivot.visible !== visible) markShadowsDirty();
+    pivot.visible = visible;
+    if (!visible) {
+      entry.foilBlend = 0;
+      entry.foilTarget = 0;
+      entry.foilTransition = undefined;
+      model.foil.material.opacity = 0;
+      model.foil.visible = false;
+      return;
+    }
+
+    const depth = Math.max(.18, data.depth ?? 2.65);
+    const elevation = data.elevation ?? (data.bottom ?? .04) + depth;
+    const scale = data.scale ?? 1;
+    const {yaw, tiltX, tiltY} = cardSurfaceAngles(data);
+    const x = data.x + (data.lockTugX ?? 0);
+    const y = -data.y - (data.lockTugY ?? 0);
+    const rotation = -yaw - (data.lockTugTurn ?? 0) * Math.PI / 180;
+    if (!transit && (pivot.position.x !== x || pivot.position.y !== y || pivot.position.z !== elevation ||
+      pivot.rotation.z !== rotation || surface.rotation.x !== -tiltX || surface.rotation.y !== tiltY
+      || model.board.scale.z !== depth || pivot.scale.x !== scale)) markShadowsDirty();
+    pivot.position.set(x, y, elevation);
+    pivot.rotation.z = rotation;
+    pivot.scale.set(scale, scale, 1);
+    surface.rotation.set(-tiltX, tiltY, 0, 'XYZ');
+    // Let depth testing reject fragments under the top of an opaque pile.
+    model.board.renderOrder = -elevation;
+    model.board.position.z = -depth / 2;
+    model.board.scale.z = depth;
+    if (model.flex(reduceMotion.matches ? null : data.flex, depth)) markShadowsDirty();
+    model.print.color.copy(entry.printColor).multiplyScalar(data.dim ? .71 : 1);
+    model.foil.position.z = .04;
+    updateFoil(entry, data.held && !data.inSleeve && !data.dim, optics, elevation, now);
+
+  }
+
+  function cardPrint(id) {
+    const entry = cards.get(id);
+    const image = entry?.model?.print.map.image;
+    if (!image || !entry.face) return image;
+    // An HTML canvas has only one parent. A second overlay must not
+    // steal the first face when two identical cards lie on paper.
+    if (entry.domCopy?.isConnected) return entry.domCopy;
+    entry.domCopy = undefined;
+    if (!image.parentNode || image.closest('[data-card]')?.dataset.card === id) return image;
+    if (!viewport.querySelector(`.board-card.is-on-paper[data-card="${CSS.escape(id)}"]`)) return image;
+    const copy = document.createElement('canvas');
+    copy.width = image.width;
+    copy.height = image.height;
+    copy.getContext('2d').drawImage(image,0,0);
+    entry.domCopy = copy;
+    return copy;
+  }
+
+  return {syncCards, classifyCards, scheduleCards, updateCard, removeCard, setTravelCard, cardPrint};
+}

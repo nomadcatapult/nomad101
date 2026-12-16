@@ -1,0 +1,297 @@
+import { sequentialRanges } from './module-paper-content.js?v=2.0.21';
+import { projectRun } from './module-paper-grid.js?v=compact-release1';
+
+const topicLabels = {ru:'Темы листа',en:'Sheet topics',id:'Topik lembar',es:'Temas de la hoja'};
+
+export function mountTopicPreview(layer, locale, modules) {
+  const pullOutline = modules && document.createElement('div');
+  if (pullOutline) {
+    pullOutline.className='a08-snap-preview a08-pull-preview';
+    pullOutline.hidden=true;
+    pullOutline.setAttribute('role','status');
+    layer.parentElement.append(pullOutline);
+  }
+  const topicStrip=modules && document.createElement('div');
+  if(topicStrip) {
+    topicStrip.className='topic-pull-strip';
+    topicStrip.hidden=true;
+    topicStrip.lang=locale;
+    topicStrip.setAttribute('role','listbox');
+    topicStrip.setAttribute('aria-label',topicLabels[locale] ?? topicLabels.ru);
+    // The print and the outline share the board camera, including its perspective.
+    layer.parentElement.append(topicStrip);
+  }
+  return {pullOutline, topicStrip};
+}
+
+// Each rail has its own gesture session but uses the same preview for the whole paper.
+export function createTopicGesture({
+  layer, locale, model, articleId, a08, pullOutline, topicStrip,
+  anchorFor, outline, proposeModule, available, readPlan,
+}) {
+  function showOutline(pose,format) {
+    const {x,y,width,height,elevation}=pose;
+    Object.assign(pullOutline.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,
+      transform:`translateZ(calc(${elevation+.3}px + var(--topic-outline-lift, 0px)))`});
+    if(format) pullOutline.dataset.topicFormat=format;
+    pullOutline.hidden=false;
+  }
+
+  function topicGesture(which) {
+    let session;
+    function hide(){
+      pullOutline.hidden=topicStrip.hidden=true;
+      delete pullOutline.dataset.topicFormat;
+      delete pullOutline.dataset.count;
+      pullOutline.replaceChildren();
+      topicStrip.replaceChildren();
+      if(session)session.boxes=undefined;
+    }
+    function move(initial,forward,along,event){
+      if(!session||!event)return;
+      const current=session.run;
+      const p=a08.toWorld(event,current.row.rect.elevation);
+      // Keep the original edge until the pointer retracts to the seam.
+      // The menu can overlap another page, especially on a narrow screen.
+      const hit=session.rows ? {run:current,at:session.landing.at}
+        : projectRun(session.runs,p,current,session.scale);
+      const {run,at}=hit;
+      const {row:anchor,side,a,n,fixed,sign,lo,hi}=run;
+      const {rect}=anchor;
+      const axis=a08.axis(rect,side);
+      const vertical=a==='y';
+      if(session.run!==run){
+        hide();
+        delete session.line.dataset.blocked;
+        session.run=run;
+        session.rows=undefined;
+        session.inset=0;
+      }
+      const depth=((p[n]-fixed)*sign-session.inset)*axis.scale;
+      const {grip,line}=session;
+      grip.dataset.side=side;
+      const z=rect.elevation+2;
+      const place=(element,across,along)=>{
+        element.style.left=(vertical?across:along)+'px';
+        element.style.top=(vertical?along:across)+'px';
+        element.style.translate='-50% -50% '+z+'px';
+      };
+      place(grip,fixed+sign*21,at);
+      place(line,fixed+sign*2,(lo+hi)/2);
+      line.style.width=(vertical?4:hi-lo)+'px';
+      line.style.height=(vertical?hi-lo:4)+'px';
+      line.dataset.anchor=anchor.id;
+      line.dataset.side=side;
+      if(depth<(session.rows?2:7)){
+        hide();session.rows=undefined;
+        delete line.dataset.blocked;
+        return;
+      }
+      if(!session.rows){
+        const foreign=document.elementsFromPoint(event.clientX,event.clientY)
+          .find(node=>node.matches('.table-paper[data-paper-card]'));
+        if(foreign && foreign.dataset.paperCard!==articleId)return;
+        session.visibleGroup=null;
+        session.landing={...run,at};
+        const choices=proposeModule(anchor,side,readPlan().stages+1,true,session.landing);
+        if(!choices.length){line.dataset.blocked='';return;}
+        delete line.dataset.blocked;
+        const remaining=available();
+        session.runsByTopic=choices.map(c=>sequentialRanges(remaining,c.page.ranges[0]));
+        session.limit=Math.max(1,...session.runsByTopic.map(r=>r.length));
+        session.groups=new Map([[1,choices]]);
+        session.count=1;
+
+      }
+      // Depth selects a window size. Lateral motion selects the window,
+      // even after crossing the release threshold. Never bridge a printed gap.
+      const {groups,limit,landing}=session;
+      const stride=Math.min(36,Math.max(20,150/Math.max(1,limit-1)));
+      let count=session.count;
+      while(count<limit && depth>=23+stride*count+3)count++;
+      // Moving back onto a visible label selects it, even when the menu was
+      // shifted by the ruler. Retracting to the grip always cancels above.
+      const onLabel=session.boxes?.some(b=>event.clientX>=b.left && event.clientX<=b.right &&
+        event.clientY>=b.top && event.clientY<=b.bottom);
+      if(!onLabel || depth<23+stride*(count-1)-stride*.6){
+        while(count>1 && depth<23+stride*(count-1)-3)count--;
+      }
+      if(!groups.has(count)){
+        const options=[];
+        for(const run of session.runsByTopic){
+          if(run.length<count)continue;
+          const [option]=proposeModule(anchor,side,readPlan().stages+1,true,landing,run.slice(0,count));
+          if(option)options.push(option);
+        }
+        groups.set(count,options);
+      }
+      const choices=groups.get(count);
+      session.count=count;
+      if(!choices.length){
+        line.dataset.blocked='';
+        topicStrip.hidden=pullOutline.hidden=true;
+        session.visibleGroup=null;
+        session.boxes=undefined;
+        return;
+      }
+      delete line.dataset.blocked;
+      const changed=session.visibleGroup!==choices;
+      if(changed){
+        session.visibleGroup=choices;
+        const middle=Math.floor(choices.length/2);
+        const centre=count===1 ? Math.min(32,depth+10) : 23+stride*(count-1)+stride/2;
+        session.rows=printTopics(rect,side,choices,axis.scale,at,middle,count,limit,
+          session.inset+centre/axis.scale);
+        session.boxes=session.rows.map(row=>row.getBoundingClientRect());
+      }
+      // All distances refer to displayed labels, including camera perspective,
+      // varying line counts and viewport clamping. Ignore the captured target.
+      let selected=-1,best=Infinity;
+      const x=event.clientX,y=event.clientY;
+      for(const [i,box] of session.boxes.entries()){
+        if(!box.width)continue;
+        const distance=Math.hypot(Math.max(box.left-x,0,x-box.right),Math.max(box.top-y,0,y-box.bottom));
+        if(distance<best){best=distance;selected=i;}
+      }
+      if(selected<0)return;
+      const choice=choices[selected];
+      if(changed || session.selected!==selected){
+        session.rows.forEach((row,i)=>row.setAttribute('aria-selected',String(i===selected)));
+      }
+      session.selected=selected;
+      if(session.preview!==choice || pullOutline.hidden){
+        session.preview=choice;
+        showOutline(choice.placement.rect,choice.page.format);
+        pullOutline.dataset.count=count;
+      }
+      return choice;
+    }
+    return {
+      begin(side,start,tab){
+        const rect=anchorFor(which).rect;
+        const grab=a08.toWorld({clientX:start.x,clientY:start.y},rect.elevation);
+        const runs=outline();
+        const scale=a08.axis(rect,side).scale;
+        const run=projectRun(runs.filter(r=>r.row.id===which && r.side===side),grab,null,scale)?.run;
+        if(!run)return;
+        const grip=document.createElement('i'),line=document.createElement('i');
+        grip.className='article-perimeter-grip';
+        line.className='article-edge-candidate';
+        for(const node of [line,grip]){
+          node.setAttribute('aria-hidden','true');
+          layer.append(node);
+        }
+        tab.style.opacity='0';
+        tab.style.pointerEvents='none';
+        session={tab,runs,run,grip,line,scale,inset:(grab[run.n]-run.fixed)*run.sign};
+        move(side,0,0,{clientX:start.x,clientY:start.y});
+      },
+      move,finish:move,
+      end(){
+        session?.tab.style.removeProperty('opacity');
+        session?.tab.style.removeProperty('pointer-events');
+        session?.grip.remove();
+        session?.line.remove();
+        session=undefined;
+        hide();
+      },
+    };
+  }
+
+  function printTopics(rect,side,choices,scale,at,middle,count,limit,reach) {
+    const {dx,dy}=model.edges[side];
+    const track=document.createElement('div');
+    track.className='topic-pull-track';
+    const horizontal = Boolean(dy);
+    const compact = innerWidth <= 660;
+    track.classList.add('topic-pull-grid');
+    const rows=choices.map(({page},index)=>{
+      const row=makeTopicOption(page.blocks);
+      row.setAttribute('aria-label',row.textContent);
+      row.setAttribute('aria-selected',String(index===middle));
+      row.replaceChildren(...page.blocks.map(block=>{
+        const label=document.createElement('span');
+        label.className='topic-pull-label';
+        label.textContent=block.title.replace(/(^|\s)(\p{L}) (?=\p{L})/gu,'$1$2\u00a0');
+        return label;
+      }));
+      track.append(row);
+      return row;
+    });
+    const meter=document.createElement('footer');
+    meter.className='topic-depth';
+    meter.textContent=({ru:'Разделов',en:'Sections',id:'Bagian',es:'Secciones'}[locale] ?? 'Sections')+' · '+count;
+    for(let i=1;i<=limit;i++){
+      const mark=document.createElement('i');
+      if(i===count)mark.setAttribute('aria-current','step');
+      meter.append(mark);
+    }
+    track.append(meter);
+    const z=Math.max(rect.elevation,...choices.map(c=>c.placement.rect.elevation))+2;
+    const factor=Math.max(.45,Math.min(1.65,.42/scale));
+    const projected = Math.max(.25, factor * scale);
+    const columns = horizontal ? Math.min(compact ? 4 : 5, rows.length) : 1;
+    if(horizontal)rows.forEach((row,i)=>row.style.gridRow=String(1+Math.floor(i/columns)));
+    const available = horizontal ? Math.min(innerWidth - 24, compact ? 292 : 355) : Math.min(innerWidth - 24, compact ? 120 : 145);
+    const width = Math.min(available / projected, columns * (horizontal ? (rows.length===1?300:177) : 285));
+    track.style.setProperty('--topic-columns',columns);
+    const labelWidth = width / columns;
+    track.style.setProperty('--topic-width',width+'px');
+    track.style.setProperty('--topic-font',Math.max(16,Math.min(21,(labelWidth-14)/7))+'px');
+    topicStrip.dataset.side=side;
+    Object.assign(topicStrip.style,{
+      left:(dx?rect.x+rect.width*(dx+1)/2+dx*reach:at)+'px',top:(dy?rect.y+rect.height*(dy+1)/2+dy*reach:at)+'px',
+      transform:'translateZ(calc('+z+'px + var(--topic-outline-lift, 0px))) scale('+factor+')',
+    });
+    track.style.gridAutoFlow='row';
+    track.style.inset='auto';
+    track.style.left=track.style.top='0px';
+    track.style.translate='-50% -50%';
+    topicStrip.replaceChildren(track);
+    topicStrip.hidden=false;
+
+    // Keep the visual strip inside the viewport without moving its gesture anchor.
+    // Measure the projected local axes once, as perspective can skew both.
+    const probes=Array.from({length:3},(_,i)=>{
+      const probe=document.createElement('i');
+      probe.style.cssText='position:absolute;width:0;height:0;left:'+(i===1?64:0)+'px;top:'+(i===2?64:0)+'px';
+      topicStrip.append(probe);
+      return probe;
+    });
+    const [o,x,y]=probes.map(node=>node.getBoundingClientRect());
+    let box=track.getBoundingClientRect();
+    probes.forEach(node=>node.remove());
+    const margin=10;
+    const ruler=document.querySelector('.zoom-ruler')?.getBoundingClientRect();
+    const right=ruler?.width && ruler.left>innerWidth/2 &&
+      box.top<ruler.bottom && box.bottom>ruler.top ? ruler.left : innerWidth;
+    if(box.width>right-margin*2){
+      track.style.setProperty('--topic-width',(width*(right-margin*2)/box.width-3)+'px');
+      box=track.getBoundingClientRect();
+    }
+    const offset=(lo,hi,limit)=>Math.max(margin-lo,Math.min(0,limit-margin-hi));
+    const screenX=offset(box.left,box.right,right);
+    const dockTop=document.getElementById('table-toolbox')?.getBoundingClientRect().top;
+    const screenY=offset(box.top,box.bottom,dockTop>box.height+2*margin ? dockTop : innerHeight);
+    const ax=(x.left-o.left)/64, ay=(x.top-o.top)/64;
+    const bx=(y.left-o.left)/64, by=(y.top-o.top)/64;
+    const determinant=ax*by-ay*bx;
+    if(Math.abs(determinant)>.002 && (screenX || screenY)){
+      const localX=(screenX*by-screenY*bx)/determinant;
+      const localY=(screenY*ax-screenX*ay)/determinant;
+      track.style.transform='translate('+localX+'px,'+localY+'px)';
+    }
+    return rows;
+  }
+
+  function makeTopicOption(blocks,disabled=false) {
+    const row=document.createElement('div');
+    row.dataset.topicOption=blocks.map(block=>block.id).join(',');
+    row.setAttribute('role','option');
+    row.setAttribute('aria-disabled',String(disabled));
+    row.textContent=blocks.map(block=>block.title).join(' + ');
+    return row;
+  }
+
+  return topicGesture;
+}

@@ -12,81 +12,17 @@ import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
+import { boardHeight, createCardLayer } from './render-split-cards.js';
+import { setupLighting, createShadowFitter } from './render-split-shadows.js';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
-const boardWidth = 190;
-const boardHeight = 304;
 const floorSize = 131072;
 const floorStep = floorSize / 4;
 const {x:lightX, y:lightY, z:lightHeight} = globalThis.NomadTableLight.key;
 const keyOffset = new THREE.Vector3(lightX, lightY, lightHeight);
 const tabTop = -.22;
 const tabDepth = 2.41;
-const foilRiseMs = 115;
-const foilFallMs = 320;
-const cardCorners = [
-  {x: -boardWidth / 2, y: -boardHeight / 2}, {x: boardWidth / 2, y: -boardHeight / 2},
-  {x: -boardWidth / 2, y: boardHeight / 2}, {x: boardWidth / 2, y: boardHeight / 2},
-];
-
-function makePeriodicCrystal(radius) {
-  const shade = [0x435e55,0x688775,0xa7b89b,0x7c9b82,0x536f65,0x30483e];
-  const ring = x => shade.map((_,i) => {
-    const a = i * Math.PI / 3;
-    return [x,-radius*Math.cos(a),radius*Math.sin(a)];
-  });
-  const left = ring(-22), right = ring(22);
-  const positions = [], colors = [];
-  const color = new THREE.Color();
-  function face(a,b,c,tint,light = 1) {
-    positions.push(...a,...b,...c);
-    color.setHex(tint).multiplyScalar(light);
-    for (let point = 0; point < 3; point++) colors.push(color.r,color.g,color.b);
-  }
-  for (const [i,tint] of shade.entries()) {
-    const next = (i+1) % shade.length;
-    face(left[i],right[i],right[next],tint);
-    face(left[i],right[next],left[next],tint);
-    face([-41,0,0],left[i],left[next],tint,.85);
-    face([41,0,0],right[next],right[i],tint,1.12);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  return new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));
-}
-
-function setupLighting(renderer, scene, mobile) {
-  scene.add(new THREE.HemisphereLight(0xfffaf1, 0xc9c6c3, 1.29));
-  const key = new THREE.DirectionalLight(0xfff3e3, 2.02);
-  key.position.copy(keyOffset);
-  key.castShadow = false;
-  key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
-  Object.assign(key.shadow.camera, {near: 10, far: 1850});
-  key.shadow.bias = -.00016;
-  key.shadow.normalBias = .09;
-  key.shadow.radius = 2.3;
-  key.shadow.intensity = .59;
-  scene.add(key, key.target);
-  const fill = new THREE.DirectionalLight(0xf2f6ff, .55);
-  fill.position.set(-270, -185, 305);
-  scene.add(fill);
-
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 1.14;
-  return key;
-}
-
-function textureDetail(zoom) {
-  // Even half a print is 475 px across for a 190 CSS px card.
-  // Keep glyph sampling independent of transient floor / shadow quality.
-  if (zoom >= 2.2) return 1.5;
-  if (zoom >= 1.1) return 1;
-  return .5;
-}
+import { makePeriodicCrystal } from './periodic-crystal.js';
 
 function disposeMesh(root) {
   root.traverse(object => {
@@ -136,7 +72,7 @@ export async function makeTableRenderer({
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
-  const key = setupLighting(renderer, scene, mobile);
+  const key = setupLighting(renderer, scene, mobile, THREE, keyOffset);
   const floorStock = {width: floorSize, height: floorSize, grid: boardHeight / .66};
   let paper;
   let boards;
@@ -297,7 +233,6 @@ export async function makeTableRenderer({
   let tabFrame;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const target = new THREE.Vector3();
-  const receiver = new THREE.Vector3();
   const tabRay = new THREE.Raycaster();
   const tabRayPoint = new THREE.Vector2();
   const alignPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -tabTop);
@@ -314,7 +249,6 @@ export async function makeTableRenderer({
   let hasLayout = false;
   let presented = false;
   let shadowsDirty = true;
-  let shadowKey = '';
   let renderWidth = 0;
   let renderHeight = 0;
   let renderRatio = 0;
@@ -617,225 +551,34 @@ export async function makeTableRenderer({
     return salt.hit(tabRay);
   }
 
-  // Only completed prints owned by live models. The texture wrappers remain
-  // independent so Three can release the shared Source after its last user.
-  const faces = new Map();
-  function faceKey(data, scale) {
-    return JSON.stringify([data.title, data.latin, data.category, data.categoryLabel,
-      data.nameLines, data.illustration, data.level ?? 0, scale]);
-  }
+  const {syncCards, classifyCards, scheduleCards, updateCard, removeCard, setTravelCard, cardPrint} = createCardLayer({
+    THREE, cards, camera, scene, boards, mobile, viewport, reduceMotion, stats,
+    cardSurfaceAngles, cardSurfacePoint, invalidate, unavailable,
+    onCardError, onCardEvicted, onCardPrintChanged,
+    markShadowsDirty() { shadowsDirty = true; },
+    frame: {
+      get dead() { return dead; },
+      get presented() { return presented; },
+      get detailAfter() { return detailAfter; },
+      get renderWidth() { return renderWidth; },
+      get renderHeight() { return renderHeight; },
+    },
+  });
 
-  function forgetFace(entry) {
-    const face = entry.face;
-    if (face && --face.users === 0) faces.delete(face.key);
-    entry.face = entry.domCopy = entry.painted = undefined;
-  }
+  const fitShadows = createShadowFitter({
+    THREE, key, keyOffset, camera, cards, renderer, mapRect, mapPose, getMapPose,
+    mapPaper, props, versionLabel, packageLabel, paperContactHeight,
+    dirty: {
+      get value() { return shadowsDirty; },
+      set value(next) { shadowsDirty = next; },
+    },
+  });
 
-  function rememberFace(entry, key) {
-    const map = entry.model.print.map;
-    let face = faces.get(key);
-    if (!face) {
-      face = {key,source:map.source,users:0};
-      faces.set(key,face);
-    } else {
-      map.source = face.source;
-    }
-    face.users++;
-    entry.face = face;
-  }
-
-  function loadCard(entry, signal) {
-    const data = entry.snapshot;
-    entry.scale = data.pocketPrint ? .5 : entry.detail;
-    entry.level = data.level ?? 0;
-    entry.illustration = data.illustration;
-    const key = data.pocketPrint ? null : faceKey(data,entry.scale);
-    const cached = faces.get(key);
-    return boards.card({signal,
-      id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
-      illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
-      width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint ?? cached?.source.data,
-    }).then(model => {
-      if (dead || signal.aborted || cards.get(data.id) !== entry) {
-        model.dispose();
-        return;
-      }
-      entry.model = model;
-      if (key) rememberFace(entry,key);
-      entry.pivot = new THREE.Group();
-      entry.pivot.name = data.id;
-      entry.surface = new THREE.Group();
-      entry.surface.add(model.board, model.foil);
-      entry.pivot.add(entry.surface);
-      model.board.castShadow = model.board.receiveShadow = true;
-      entry.printColor = model.print.color.clone();
-      scene.add(entry.pivot);
-      shadowsDirty = true;
-      invalidate();
+  function updateShadows(width, height, zoom) {
+    return fitShadows(width, height, zoom, {
+      foldingMap, activeNacl, activeSpecimen, bookLoaded, collectionBook,
+      visibleWoodBounds, woodRect, activePapers, activeSalt,
     });
-  }
-
-  function removeCard(entry) {
-    entry.job?.abort();
-    if (!entry.pivot) return;
-    forgetFace(entry);
-    entry.pivot.removeFromParent();
-    entry.model.dispose();
-    entry.model = entry.pivot = entry.surface = entry.printColor = undefined;
-    entry.failedUpdate = undefined;
-    entry.announced = false;
-    shadowsDirty = true;
-  }
-
-  // Only cold faces count towards the standby budget. Never evict a hand,
-  // transfer, paper canvas or visible face to satisfy a memory target.
-  const coldBudget = (mobile ? 8 : 24) * 1024 * 1024;
-  const slots = mobile ? 2 : 4;
-  let previousCenter;
-  let direction = {x:0,y:0};
-  let directionUntil = 0;
-
-  function classify(entry, width, height, now, pose) {
-    const data = entry.snapshot;
-    const grabbed = data.held || data.pocketTransfer || data.id === travelingCard?.id;
-    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    const scale = data.scale ?? 1;
-    if (!data.dom) for (const corner of cardCorners) {
-      const world = cardSurfacePoint(data, {x:corner.x * scale, y:corner.y * scale});
-      const {x,y} = camera.toScreen(world, world.z);
-      left = Math.min(left,x); right = Math.max(right,x);
-      top = Math.min(top,y); bottom = Math.max(bottom,y);
-    }
-    entry.inView = right > 0 && left < width && bottom > 0 && top < height;
-    const dx = Math.max(0,left-width) - Math.max(0,-right);
-    const dy = Math.max(0,top-height) - Math.max(0,-bottom);
-    entry.distance = Math.hypot(dx,dy);
-    const ahead = presented && now < directionUntil && entry.distance < Math.min(width,height)*.55
-      && direction.x*dx + direction.y*dy > 0;
-    entry.rank = grabbed ? 0 : entry.inView ? (data.selected ? 1 : 2) : ahead ? 3 : 4;
-    entry.detail = textureDetail(pose.zoom * scale);
-  }
-
-  function startPrint(entry) {
-    const controller = new AbortController();
-    entry.job = controller;
-    const {signal} = controller;
-    const {id, level = 0, illustration} = entry.snapshot;
-    const printScale = Math.max(entry.scale || 0,entry.detail);
-    window.NomadSceneFPS?.journal.texture(Boolean(entry.model));
-    if (stats) stats[entry.model ? 'upgrades' : 'loads']++;
-    const work = entry.model
-      ? entry.model.update({signal,level,illustration,printScale}).then(changed => {
-          if (!changed || dead || signal.aborted) return;
-          forgetFace(entry);
-          Object.assign(entry,{level,illustration,scale:printScale});
-          onCardPrintChanged?.(id);
-        })
-      : loadCard(entry,signal);
-    work.catch(error => {
-      if (signal.aborted || dead) return;
-      if (entry.model) entry.failedUpdate = {level,illustration,printScale};
-      else entry.failed = true;
-      onCardError?.(id,error);
-    }).finally(() => {
-      if (entry.job === controller) entry.job = undefined;
-      invalidate();
-    });
-  }
-
-  function trackCamera(width,height,now) {
-    const center = camera.toWorld({x:width/2,y:height/2});
-    if (previousCenter) {
-      const old = camera.toScreen(previousCenter);
-      const x = width/2-old.x, y = height/2-old.y;
-      if (Math.hypot(x,y) > .25) {
-        direction = {x,y};
-        directionUntil = now + 160;
-      }
-    }
-    previousCenter = center;
-  }
-
-  function scheduleCards(now) {
-    const queue = [], cold = [];
-    let waiting = false, pendingReturn = false, bytes = 0;
-    for (const entry of cards.values()) {
-      const data = entry.snapshot;
-      if (entry.rank < 3) entry.used = now;
-      if (entry.model) {
-        const image = entry.model.print.map.image;
-        entry.bytes = image.width * image.height * 4;
-        bytes += entry.bytes;
-        if (entry.rank >= 3 && !data.dom && !data.dynamic) cold.push(entry);
-      }
-      if (entry.rank < 3 && !entry.model) {
-        if (!presented && entry.failed) { unavailable(); return true; }
-        waiting = true;
-        // The controller masks all pockets on the returning page together.
-        // Present that mask only with the corresponding cloned faces. Keep
-        // normal slot limits and never wait for network or unrelated prints.
-        if (data.batchReturn && data.pocketPrint && !entry.failed) pendingReturn = true;
-      }
-      if (entry.failed || entry.rank === 4) continue;
-      const changed = entry.level !== (data.level ?? 0) || entry.illustration !== data.illustration;
-      const sharper = entry.detail > entry.scale && !data.held && !camera.flying && now >= detailAfter;
-      const failure = entry.failedUpdate;
-      if (failure && failure.level === (data.level ?? 0) && failure.illustration === data.illustration
-          && failure.printScale === Math.max(entry.scale,entry.detail)) continue;
-      if (!entry.model || entry.job || (entry.rank < 3 && !data.pocketTransfer && (changed || sharper))) queue.push(entry);
-    }
-    cold.sort((a,b) => a.rank-b.rank || (b.used || 0)-(a.used || 0) || a.distance-b.distance);
-    queue.sort((a,b) => a.rank-b.rank || Number(!!a.model)-Number(!!b.model)
-      || Number(!!b.job)-Number(!!a.job) || a.distance-b.distance);
-    const ahead = queue.find(entry => entry.rank === 3 && !entry.model);
-    const reserve = !waiting && ahead ? 950*1520*4*ahead.detail**2 : 0;
-    let cached = 0;
-    for (const entry of cold) {
-      const reserved = entry.rank === 4 && reserve <= coldBudget ? reserve : 0;
-      if (cached + entry.bytes + reserved <= coldBudget) {
-        cached += entry.bytes;
-        continue;
-      }
-      bytes -= entry.bytes;
-      removeCard(entry);
-      onCardEvicted?.(entry.snapshot.id);
-      if (stats) stats.evictions++;
-    }
-    const active = new Set();
-    for (const entry of queue) {
-      if (active.size >= slots) break;
-      if (entry.rank === 3) {
-        // A single speculative face, reserved at final resolution.
-        if (waiting || entry.model || cached + reserve > coldBudget) break;
-        active.add(entry);
-        break;
-      }
-      active.add(entry);
-    }
-    for (const entry of cards.values()) if (entry.job && !active.has(entry) && !entry.job.signal.aborted) {
-      entry.job.abort();
-      if (stats) stats.cancelled++;
-    }
-    // A hit requires geometry only. During cold entry allow a short extra
-    // slice without increasing concurrent decodes or speculative loads.
-    const until = !presented ? performance.now() + 5 : 0;
-    for (const entry of active) if (!entry.job) startPrint(entry);
-    if (!presented && waiting && faces.size) {
-      for (const entry of queue) {
-        if (active.size >= slots + 6 || performance.now() >= until) break;
-        if (active.has(entry) || entry.model || entry.job || entry.rank >= 3) continue;
-        if (!faces.has(faceKey(entry.snapshot,entry.detail))) break;
-        active.add(entry);
-        startPrint(entry);
-      }
-    }
-    if (stats) {
-      for (const {users,source} of faces.values()) {
-        bytes -= (users - 1) * source.data.width * source.data.height * 4;
-      }
-      Object.assign(stats,{bytes,cached,active:active.size,queued:queue.length-active.size});
-    }
-    return pendingReturn || (!presented && waiting);
   }
 
   function update(snapshots, plantLayout = [], nextTabs) {
@@ -843,200 +586,8 @@ export async function makeTableRenderer({
     tabFrame = nextTabs;
     if (dead) return;
     hasLayout = true;
-    const current = new Set();
-    for (const snapshot of snapshots) {
-      current.add(snapshot.id);
-      let entry = cards.get(snapshot.id);
-      if (entry) entry.snapshot = snapshot;
-      else {
-        cards.set(snapshot.id, {snapshot, announced: false});
-      }
-    }
-    for (const [id, entry] of cards) {
-      if (!current.has(id)) {
-        cards.delete(id);
-        removeCard(entry);
-      }
-    }
+    syncCards(snapshots);
     invalidate();
-  }
-
-  function updateFoil(entry, lit, optics, elevation, now) {
-    const {snapshot: data, model: {foil}} = entry;
-    const target = lit ? 1 : 0;
-    let blend = entry.foilBlend ?? 0;
-    if (reduceMotion.matches) {
-      blend = target;
-      entry.foilTransition = undefined;
-    } else if (target !== (entry.foilTarget ?? 0)) {
-      // Reverse from the last painted value, including a release before the rise completed.
-      entry.foilTransition = blend === target ? undefined : {
-        from: blend, start: now, duration: lit ? foilRiseMs : foilFallMs,
-      };
-    }
-    const transition = entry.foilTransition;
-    if (transition) {
-      const t = Math.max(0, Math.min(1, (now - transition.start) / transition.duration));
-      blend = transition.from + (target - transition.from) * (1 - (1 - t) ** 2);
-      if (t === 1) entry.foilTransition = undefined;
-    }
-    entry.foilBlend = blend;
-    entry.foilTarget = target;
-    if (entry.foilTransition) invalidate();
-
-    if (lit) {
-      const pitch = data.tiltX ?? 0;
-      const roll = data.tiltY ?? 0;
-      const sheen = Math.min(1, Math.hypot(pitch, roll) / 8 + .35 * Math.abs(optics.sin));
-      entry.foilStrength = .28 + .31 * sheen;
-      const screen = camera.toScreen(data, elevation);
-      foil.material.map.offset.set(.014 * roll + .38 * (screen.x / renderWidth - .5),
-        -.012 * pitch - .22 * (screen.y / renderHeight - .5));
-    }
-    foil.material.opacity = blend * (entry.foilStrength ?? 0);
-    foil.visible = foil.material.opacity > .003;
-  }
-
-  let travelingCard;
-  function setTravelCard(id,pose) {
-    if (!pose && travelingCard) shadowsDirty = true;
-    travelingCard = pose && {id,pose};
-    invalidate();
-  }
-
-  function updateCard(entry, optics, now) {
-    const {snapshot, model, pivot, surface} = entry;
-    const transit = travelingCard?.id === snapshot.id ? travelingCard.pose : undefined;
-    const data = transit ? {...snapshot,...transit} : snapshot;
-    const last = entry.painted;
-    if (!transit && !data.dynamic && !data.held && !data.flex && !entry.foilTransition &&
-        last && sameProjection(last,data) && last.dim === data.dim && last.lockTugX === data.lockTugX &&
-        last.lockTugY === data.lockTugY && last.lockTugTurn === data.lockTugTurn) return;
-    entry.painted = transit || data.held || data.flex || data.dynamic ? undefined : data;
-    const visible = !data.dom;
-    if (pivot.visible !== visible) shadowsDirty = true;
-    pivot.visible = visible;
-    if (!visible) {
-      entry.foilBlend = 0;
-      entry.foilTarget = 0;
-      entry.foilTransition = undefined;
-      model.foil.material.opacity = 0;
-      model.foil.visible = false;
-      return;
-    }
-
-    const depth = Math.max(.18, data.depth ?? 2.65);
-    const elevation = data.elevation ?? (data.bottom ?? .04) + depth;
-    const scale = data.scale ?? 1;
-    const {yaw, tiltX, tiltY} = cardSurfaceAngles(data);
-    const x = data.x + (data.lockTugX ?? 0);
-    const y = -data.y - (data.lockTugY ?? 0);
-    const rotation = -yaw - (data.lockTugTurn ?? 0) * Math.PI / 180;
-    if (!transit && (pivot.position.x !== x || pivot.position.y !== y || pivot.position.z !== elevation ||
-      pivot.rotation.z !== rotation || surface.rotation.x !== -tiltX || surface.rotation.y !== tiltY
-      || model.board.scale.z !== depth || pivot.scale.x !== scale)) shadowsDirty = true;
-    pivot.position.set(x, y, elevation);
-    pivot.rotation.z = rotation;
-    pivot.scale.set(scale, scale, 1);
-    surface.rotation.set(-tiltX, tiltY, 0, 'XYZ');
-    // Let depth testing reject fragments under the top of an opaque pile.
-    model.board.renderOrder = -elevation;
-    model.board.position.z = -depth / 2;
-    model.board.scale.z = depth;
-    if (model.flex(reduceMotion.matches ? null : data.flex, depth)) shadowsDirty = true;
-    model.print.color.copy(entry.printColor).multiplyScalar(data.dim ? .71 : 1);
-    model.foil.position.z = .04;
-    updateFoil(entry, data.held && !data.inSleeve && !data.dim, optics, elevation, now);
-
-  }
-
-  function updateShadows(width, height, zoom) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    const margin = 185 * zoom;
-    for (const {pivot, snapshot} of cards.values()) {
-      if (!pivot?.visible) continue;
-      const screen = camera.toScreen(snapshot, snapshot.elevation);
-      if (screen.x < -margin || screen.y < -margin || screen.x > width + margin || screen.y > height + margin) continue;
-      minX = Math.min(minX, pivot.position.x);
-      minY = Math.min(minY, pivot.position.y);
-      maxX = Math.max(maxX, pivot.position.x);
-      maxY = Math.max(maxY, pivot.position.y);
-    }
-    function includeRect({ x, y, width: wide, height: tall }, elevation, shadowTile = 0) {
-      const region = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }]
-        .map(point => camera.toWorld(point, elevation));
-      const left = Math.max(x, Math.min(...region.map(point => point.x)));
-      const right = Math.min(x + wide, Math.max(...region.map(point => point.x)));
-      const top = Math.max(y, Math.min(...region.map(point => point.y)));
-      const bottom = Math.min(y + tall, Math.max(...region.map(point => point.y)));
-      if (left < right && top < bottom) {
-        const start = (value, edge) => shadowTile ? Math.max(edge, Math.floor(value / shadowTile) * shadowTile) : value;
-        const end = (value, edge) => shadowTile ? Math.min(edge, Math.ceil(value / shadowTile) * shadowTile) : value;
-        minX = Math.min(minX, start(left, x)); maxX = Math.max(maxX, end(right, x + wide));
-        minY = Math.min(minY, -end(bottom, y + tall)); maxY = Math.max(maxY, -start(top, y));
-      }
-    }
-    const packet = foldingMap?.state;
-    if (packet && (packet.moving || !packet.open)) {
-      const footprint = packet.moving ? mapRect : foldingMap.getSurface();
-      includeRect(mapPose.bounds(footprint, getMapPose()), footprint.elevation);
-    } else if (mapPaper.ready) {
-      const corner = mapPaper.cornerGripPoint();
-      if (corner) includeRect({x:corner.x-120,y:corner.y-120,width:240,height:240},corner.z);
-    }
-    if (activeNacl) includeRect(activeNacl, activeNacl.elevation);
-    if (activeSpecimen) includeRect({x:activeSpecimen.x - 92,y:activeSpecimen.y - 70,width:184,height:140}, 60);
-    for (const object of props.group.children) {
-      if (object.visible) includeRect(object.userData.worldBounds, object.userData.worldBounds.elevation);
-    }
-    if (bookLoaded?.root.visible) {
-      const {x,y,width:wide,height:tall,elevation} = collectionBook.bounds;
-      if (width <= 660) {
-        // Use the whole bound so a camera pan does not refit the same stock edge on each frame.
-        minX = Math.min(minX,x); maxX = Math.max(maxX,x+wide);
-        minY = Math.min(minY,-y-tall); maxY = Math.max(maxY,-y);
-      } else includeRect(collectionBook.bounds,elevation);
-    }
-    // Keep the long worktop inside stable world-space shadow tiles while panning.
-    if (visibleWoodBounds) includeRect(visibleWoodBounds,woodRect.elevation,woodRect.width > 1000 ? 384 : 0);
-    if (versionLabel) includeRect(packageLabel,packageLabel.elevation);
-    for (const sheet of activePapers) if (sheet.progress > .005) {
-      const elevation = sheet.elevation ?? paperContactHeight;
-      includeRect(sheet.sheetBounds, elevation);
-    }
-    if (!activeSalt?.dom && activeSalt?.amount > .005) {
-      const {x, y, scale} = activeSalt;
-      const point = camera.toScreen(activeSalt);
-      const radius = scale * 7 * zoom;
-      if (point.x >= -radius && point.y >= -radius && point.x <= width + radius && point.y <= height + radius) {
-        minX = Math.min(minX, x - scale * 6); maxX = Math.max(maxX, x + scale * 5);
-        minY = Math.min(minY, -y - scale * 3); maxY = Math.max(maxY, -y + scale * 3);
-      }
-    }
-    if (minX === Infinity) return false;
-    receiver.set((minX + maxX) * .5, (minY + maxY) * .5, 0);
-    const span = Math.max(800, Math.hypot(maxX - minX, maxY - minY) + 500);
-    const snap = span / key.shadow.mapSize.x;
-    receiver.x = Math.round(receiver.x / snap) * snap;
-    receiver.y = Math.round(receiver.y / snap) * snap;
-    const next = `${receiver.x},${receiver.y},${span}`;
-    if (next !== shadowKey) {
-      shadowKey = next;
-      key.target.position.copy(receiver);
-      key.position.copy(receiver).add(keyOffset);
-      const half = span * .5;
-      Object.assign(key.shadow.camera, {left: -half, right: half, top: half, bottom: -half});
-      key.shadow.camera.updateProjectionMatrix();
-      shadowsDirty = true;
-    }
-    if (shadowsDirty) {
-      renderer.shadowMap.needsUpdate = true;
-      shadowsDirty = false;
-    }
-    return true;
   }
 
   function mapFraming(width, height) {
@@ -1078,13 +629,6 @@ export async function makeTableRenderer({
     shadowsDirty = true;
   }
 
-  function sameProjection(a,b) {
-    return a === b || a && a.x === b.x && a.y === b.y && a.angle === b.angle &&
-      a.tiltX === b.tiltX && a.tiltY === b.tiltY && a.elevation === b.elevation &&
-      a.scale === b.scale && a.dom === b.dom && a.held === b.held && a.selected === b.selected &&
-      a.pocketTransfer === b.pocketTransfer && a.bottom === b.bottom && a.depth === b.depth;
-  }
-
   function render(now) {
     frame = 0;
     if (dead || !hasLayout) return;
@@ -1103,15 +647,7 @@ export async function makeTableRenderer({
     trace?.stage('book');
     const bookInFrame = updateCollectionBook(width, height);
     trace?.stage('objects');
-    trackCamera(width,height,now);
-    for (const entry of cards.values()) if (entry.lastPose !== pose || !sameProjection(entry.lastData,entry.snapshot)
-        || width !== renderWidth || height !== renderHeight || entry.lastTravel !== travelingCard?.id
-        || entry.rank >= 3) {
-      entry.lastPose = pose;
-      entry.lastData = entry.snapshot;
-      entry.lastTravel = travelingCard?.id;
-      classify(entry,width,height,now,pose);
-    }
+    classifyCards(width, height, now, pose);
     const ratio = frameRatio(width, height, pose, now);
     trace?.stage('textures');
     if (scheduleCards(now)) return;
@@ -1375,23 +911,6 @@ export async function makeTableRenderer({
 
   canvas.addEventListener('webglcontextlost', contextLost);
   canvas.addEventListener('webglcontextrestored', restored);
-  function cardPrint(id) {
-    const entry = cards.get(id);
-    const image = entry?.model?.print.map.image;
-    if (!image || !entry.face) return image;
-    // An HTML canvas has only one parent. A second overlay must not
-    // steal the first face when two identical cards lie on paper.
-    if (entry.domCopy?.isConnected) return entry.domCopy;
-    entry.domCopy = undefined;
-    if (!image.parentNode || image.closest('[data-card]')?.dataset.card === id) return image;
-    if (!viewport.querySelector(`.board-card.is-on-paper[data-card="${CSS.escape(id)}"]`)) return image;
-    const copy = document.createElement('canvas');
-    copy.width = image.width;
-    copy.height = image.height;
-    copy.getContext('2d').drawImage(image,0,0);
-    entry.domCopy = copy;
-    return copy;
-  }
   function setWoodPose(rect,bounds) {
     woodRect = rect;
     wood?.set(rect);

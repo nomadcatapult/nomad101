@@ -211,18 +211,6 @@ export function createAutoGrowth({pose, onChange = () => {}, setTimer = setTimeo
   return {update, layout:() => visible, dispose};
 }
 
-// UI rectangles and projection are viewport CSS pixels. Culling here never changes the world layout.
-export function autoPlantClearsUI(plant, toScreen, uiRects) {
-  if (!uiRects.length) return true;
-  const radius = canopy(plant);
-  const points = [];
-  for (const z of [plant.z, plant.z + plant.height]) for (const x of [plant.x - radius, plant.x + radius]) {
-    for (const y of [plant.y - radius, plant.y + radius]) points.push(toScreen({x, y}, z));
-  }
-  if (points.some(point => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) return false;
-  const left = Math.min(...points.map(p => p.x));
-  const right = Math.max(...points.map(p => p.x));
-  const top = Math.min(...points.map(p => p.y));
-  const bottom = Math.max(...points.map(p => p.y));
-  return !uiRects.some(ui => left < ui.right + 6 && right > ui.left - 6 && top < ui.bottom + 6 && bottom > ui.top - 6);
-}
+// Older open tabs still call this export when loading the module lazily.
+// The HUD overlays the scene and must never remove a plant from it.
+export function autoPlantClearsUI() { return true; }

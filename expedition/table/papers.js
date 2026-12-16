@@ -1,5 +1,162 @@
 'use strict';
 
+window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, escape }) {
+  function minimap(id, showMap) {
+    const data = window.NOMAD_PLANT_RANGES;
+    const layers = data?.species[id]?.layers;
+    const land = window.NOMAD_WORLD_LAND;
+    if (!layers || !land) return showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} ↗</button>` : '';
+
+    const layerLabels = { native: ui('nativeRange'), introduced: ui('introducedRange') };
+    const present = Object.entries(layerLabels).filter(([kind]) => layers[kind]?.length);
+    if (!present.length) return '';
+
+    const areas = present.map(([kind]) => {
+      const paths = layers[kind].filter((code) => data.areas[code]).map((code) => `<path d="${escape(data.areas[code])}"/>`).join('');
+      return `<g class="table-paper-${kind}">${paths}</g>`;
+    }).join('');
+    const legend = present.map(([kind, label]) => `<span><i class="table-paper-${kind}" aria-hidden="true"></i>${label}</span>`).join('');
+    return `<figure class="table-paper-map">
+      <svg viewBox="-185 -85 370 153" role="img" aria-label="${ui('botanicalRangeDescription')}">
+        <path class="table-paper-land" d="${escape(land)}"/>
+        ${areas}
+      </svg>
+      <figcaption>${legend}${showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} <span aria-hidden="true">↗</span></button>` : ''}</figcaption>
+    </figure>`;
+  }
+
+  function citationLinks(article) {
+    const links=(article.sources??[]).filter(source=>/^https?:\/\//i.test(source.url))
+      .map(({label,url},i)=>`<a href="${escape(url)}" title="${escape(label)}" aria-label="${escape(label)}" target="_blank" rel="noopener noreferrer">${i+1}</a>`);
+    return links.length ? `<div class="module-citations">${ui('sources')} · ${links.join(' ')}</div>` : '';
+  }
+
+  function relatedArticles(article, articles, canOpen) {
+    const ids = new Set(article.relatedIds ?? []);
+    if (article.id === 'coconut') ids.add('sea-salt');
+    if (article.id === 'sea-salt') {
+      ids.add('coconut');
+      ids.add('sodium-chloride');
+    }
+    const entries = articles.filter(entry => ids.has(entry.id));
+    const label = ui('relatedArticles');
+    return entries.length ? `<section class="reader-section table-paper-relatives"><h3>${label}</h3>
+      <ul>${entries.map(entry => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
+  }
+
+  function read(article, showMap, articles, canOpen) {
+    const template = document.createElement('template');
+    template.innerHTML = window.NomadExpeditionReader(article, { base: '../../' });
+    const content = template.content.querySelector('article');
+    content.setAttribute('aria-labelledby', `table-paper-heading-${article.id}`);
+    content.querySelector('h2').id = `table-paper-heading-${article.id}`;
+    content.querySelector('h2').dataset.paperHeading = '';
+    for (const image of content.querySelectorAll('img[src^="../assets/"]')) {
+      image.setAttribute('src', `../${image.getAttribute('src')}`);
+      image.width = image.height = 508;
+    }
+    content.querySelector('[data-show-range]')?.remove();
+    const deeper = content.querySelector('[data-depth-level="2"]');
+    if (deeper) deeper.insertAdjacentHTML('beforeend', minimap(article.id, showMap));
+    else content.querySelector('.reader-heading').insertAdjacentHTML('afterend', minimap(article.id, showMap));
+    const links = relatedArticles(article, articles, canOpen);
+    if (links) {
+      const sources = content.querySelector('.reader-sources');
+      if (sources) sources.insertAdjacentHTML('beforebegin', links);
+      else content.querySelector('.reader-copy').insertAdjacentHTML('beforeend', links);
+    }
+    return content;
+  }
+
+  function plantHeight(article) {
+    if (article.type !== 'resource') return '';
+    const facts = window.NOMAD_TABLE_PLANT_MODELS?.[article.id]?.facts;
+    if (!facts) return '';
+    const primary = locale.current().primary;
+    const number = new Intl.NumberFormat(primary);
+    const usedSources = new Set();
+    const measurements = facts.measurements.map(item => {
+      item.sourceIds.forEach(id => usedSources.add(id));
+      const label = ui({stem_length:'shootLength', supported_climbing_height:'heightWithSupport'}[item.kind] ?? 'height');
+      const range = Number.isFinite(item.min);
+      const limit = ui(item.form === 'exceptional_upper' ? 'exceptionalHeight' : 'upTo');
+      const context = item.context?.[primary] ?? heightContext(article.id,item.id);
+      if (item.form === 'can_reach_or_exceed' && context) return `<p><strong>${label}</strong> · ${escape(context)}</p>`;
+      const value = range ? `${number.format(item.min)}–${number.format(item.max)}` : `${limit} ${number.format(item.value)}`;
+      return `<p><strong>${label}</strong> · ${item.approximate ? '≈ ' : ''}${value}&nbsp;${ui('heightUnit')}${context ? `<br><span class="sheet-height-note">${escape(context)}</span>` : ''}</p>`;
+    });
+    const sources = facts.sources.filter(source => usedSources.has(source.id) && /^https:\/\//i.test(source.url))
+      .map(source => `<a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">${escape(source.title.split(',')[0])}</a>`).join(' · ');
+    return `<div class="sheet-height-facts" lang="${primary}">
+      ${measurements.join('')}
+      ${sources ? `<p class="sheet-height-source">${ui('sources')} · ${sources}</p>` : ''}
+    </div>`;
+  }
+
+  function coconutIntroduction(article, level, showMap) {
+    const content = document.createElement('article');
+    content.className = 'reader-spread';
+    content.lang = locale.current().primary;
+    const height = plantHeight(article);
+    const cover = `<img src="../../${escape(article.images[0])}" alt="" decoding="async">`;
+    content.innerHTML = `<header class="reader-heading" data-article-block="overview.title">
+      <p class="reader-category">${t('category.plant')} · ${t('reader.level', {number:0})}</p>
+      <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(level.heading)}</h2>
+      <p class="reader-names"><i lang="la">${escape(article.scientific)}</i></p>
+      </header>
+      <div class="sheet-reading-clip"><div class="sheet-reading reader-copy" tabindex="0" aria-label="${t('reader.reading')}">
+        <div class="sheet-overview"><p class="reader-summary">${escape(level.summary)}</p>
+        ${height ? `<div>${height}${cover}</div>` : cover}</div>
+        <ul>${level.facts.map(fact => `<li>${escape(fact)}</li>`).join('')}</ul>
+        ${minimap(article.id, showMap)}
+      </div></div>`;
+    return content;
+  }
+
+  function plantBranch(article, articles, canOpen) {
+    const chosen = article.taxonomy;
+    const species = articles.filter((entry) => entry.type === 'resource' && entry.taxonomy?.order === chosen.order);
+    const ranks = ['order','family','genus'].filter(rank => chosen[rank]).map(rank => {
+      const count = species.filter((entry) => entry.taxonomy[rank] === chosen[rank]).length;
+      return `<li class="table-paper-rank" data-rank="${rank}">
+        <span class="table-paper-rank-name">${ui(`taxon.${rank}`)}</span><strong lang="la">${escape(chosen[rank])}</strong>
+        <span class="table-paper-rank-count" aria-label="${ui('speciesInCollection', {count})}">${count}</span>
+      </li>`;
+    }).join('');
+
+    const family = species.filter((entry) => entry.id !== article.id && entry.taxonomy.family === chosen.family);
+    const genus = family.filter((entry) => entry.taxonomy.genus === chosen.genus);
+    const otherGenera = family.filter((entry) => entry.taxonomy.genus !== chosen.genus);
+    const relatives = (entries, label) => entries.length ? `<section class="table-paper-relatives"><h3>${label}</h3>
+      <ul>${entries.map((entry) => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
+
+    return `<header class="table-paper-branch-heading">
+      <h2 id="table-branch-heading-${escape(article.id)}" data-paper-heading tabindex="-1">${ui('plantBranch')}</h2>
+      <p>${escape(locale.name(article)?.name ?? article.title)}</p>
+    </header>
+    <ol class="table-paper-branch" aria-label="${ui('orderToSpecies')}">
+      ${ranks}
+      <li class="table-paper-rank table-paper-picked" data-rank="species">
+        <span class="table-paper-rank-name">${ui('selectedSpecies')}</span>${speciesLabel(article, canOpen)}
+      </li>
+    </ol>
+    ${relatives(genus, ui('sameGenus'))}
+    ${relatives(otherGenera, ui('otherGenera'))}`;
+  }
+
+  function speciesLabel(article, canOpen) {
+    const name = escape(locale.name(article)?.name ?? article.title);
+    const latin = escape(article.taxonomy?.species || article.scientific);
+    const label = `<strong>${name}</strong>${latin ? `<i lang="la">${latin}</i>` : ''}`;
+    return canOpen ? `<button type="button" data-paper-control="article-${escape(article.id)}" data-paper-article="${escape(article.id)}">${label}</button>` : `<span>${label}</span>`;
+  }
+
+  return { minimap, citationLinks, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch };
+};
+
+;
+'use strict';
+
 (() => {
   const locale = window.NomadLocale;
   const t = locale.t;
@@ -18,6 +175,8 @@
   const stockElevation = 2.4;
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
+  const { minimap, citationLinks, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch } =
+    window.NomadPaperContentBuilders({ locale, t, ui, heightContext, escape });
   const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
   const hasMovableGrowth = (article,mode) => mode==='article';
 
@@ -132,118 +291,6 @@
     return { lower, setInsertOpen, get insertOpen() { return insertOpen; } };
   }
 
-  function minimap(id, showMap) {
-    const data = window.NOMAD_PLANT_RANGES;
-    const layers = data?.species[id]?.layers;
-    const land = window.NOMAD_WORLD_LAND;
-    if (!layers || !land) return showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} ↗</button>` : '';
-
-    const layerLabels = { native: ui('nativeRange'), introduced: ui('introducedRange') };
-    const present = Object.entries(layerLabels).filter(([kind]) => layers[kind]?.length);
-    if (!present.length) return '';
-
-    const areas = present.map(([kind]) => {
-      const paths = layers[kind].filter((code) => data.areas[code]).map((code) => `<path d="${escape(data.areas[code])}"/>`).join('');
-      return `<g class="table-paper-${kind}">${paths}</g>`;
-    }).join('');
-    const legend = present.map(([kind, label]) => `<span><i class="table-paper-${kind}" aria-hidden="true"></i>${label}</span>`).join('');
-    return `<figure class="table-paper-map">
-      <svg viewBox="-185 -85 370 153" role="img" aria-label="${ui('botanicalRangeDescription')}">
-        <path class="table-paper-land" d="${escape(land)}"/>
-        ${areas}
-      </svg>
-      <figcaption>${legend}${showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} <span aria-hidden="true">↗</span></button>` : ''}</figcaption>
-    </figure>`;
-  }
-
-  function citationLinks(article) {
-    const links=(article.sources??[]).filter(source=>/^https?:\/\//i.test(source.url))
-      .map(({label,url},i)=>`<a href="${escape(url)}" title="${escape(label)}" aria-label="${escape(label)}" target="_blank" rel="noopener noreferrer">${i+1}</a>`);
-    return links.length ? `<div class="module-citations">${ui('sources')} · ${links.join(' ')}</div>` : '';
-  }
-
-  function relatedArticles(article, articles, canOpen) {
-    const ids = new Set(article.relatedIds ?? []);
-    if (article.id === 'coconut') ids.add('sea-salt');
-    if (article.id === 'sea-salt') {
-      ids.add('coconut');
-      ids.add('sodium-chloride');
-    }
-    const entries = articles.filter(entry => ids.has(entry.id));
-    const label = ui('relatedArticles');
-    return entries.length ? `<section class="reader-section table-paper-relatives"><h3>${label}</h3>
-      <ul>${entries.map(entry => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
-  }
-
-  function read(article, showMap, articles, canOpen) {
-    const template = document.createElement('template');
-    template.innerHTML = window.NomadExpeditionReader(article, { base: '../../' });
-    const content = template.content.querySelector('article');
-    content.setAttribute('aria-labelledby', `table-paper-heading-${article.id}`);
-    content.querySelector('h2').id = `table-paper-heading-${article.id}`;
-    content.querySelector('h2').dataset.paperHeading = '';
-    for (const image of content.querySelectorAll('img[src^="../assets/"]')) {
-      image.setAttribute('src', `../${image.getAttribute('src')}`);
-      image.width = image.height = 508;
-    }
-    content.querySelector('[data-show-range]')?.remove();
-    const deeper = content.querySelector('[data-depth-level="2"]');
-    if (deeper) deeper.insertAdjacentHTML('beforeend', minimap(article.id, showMap));
-    else content.querySelector('.reader-heading').insertAdjacentHTML('afterend', minimap(article.id, showMap));
-    const links = relatedArticles(article, articles, canOpen);
-    if (links) {
-      const sources = content.querySelector('.reader-sources');
-      if (sources) sources.insertAdjacentHTML('beforebegin', links);
-      else content.querySelector('.reader-copy').insertAdjacentHTML('beforeend', links);
-    }
-    return content;
-  }
-
-  function plantHeight(article) {
-    if (article.type !== 'resource') return '';
-    const facts = window.NOMAD_TABLE_PLANT_MODELS?.[article.id]?.facts;
-    if (!facts) return '';
-    const primary = locale.current().primary;
-    const number = new Intl.NumberFormat(primary);
-    const usedSources = new Set();
-    const measurements = facts.measurements.map(item => {
-      item.sourceIds.forEach(id => usedSources.add(id));
-      const label = ui({stem_length:'shootLength', supported_climbing_height:'heightWithSupport'}[item.kind] ?? 'height');
-      const range = Number.isFinite(item.min);
-      const limit = ui(item.form === 'exceptional_upper' ? 'exceptionalHeight' : 'upTo');
-      const context = item.context?.[primary] ?? heightContext(article.id,item.id);
-      if (item.form === 'can_reach_or_exceed' && context) return `<p><strong>${label}</strong> · ${escape(context)}</p>`;
-      const value = range ? `${number.format(item.min)}–${number.format(item.max)}` : `${limit} ${number.format(item.value)}`;
-      return `<p><strong>${label}</strong> · ${item.approximate ? '≈ ' : ''}${value}&nbsp;${ui('heightUnit')}${context ? `<br><span class="sheet-height-note">${escape(context)}</span>` : ''}</p>`;
-    });
-    const sources = facts.sources.filter(source => usedSources.has(source.id) && /^https:\/\//i.test(source.url))
-      .map(source => `<a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">${escape(source.title.split(',')[0])}</a>`).join(' · ');
-    return `<div class="sheet-height-facts" lang="${primary}">
-      ${measurements.join('')}
-      ${sources ? `<p class="sheet-height-source">${ui('sources')} · ${sources}</p>` : ''}
-    </div>`;
-  }
-
-  function coconutIntroduction(article, level, showMap) {
-    const content = document.createElement('article');
-    content.className = 'reader-spread';
-    content.lang = locale.current().primary;
-    const height = plantHeight(article);
-    const cover = `<img src="../../${escape(article.images[0])}" alt="" decoding="async">`;
-    content.innerHTML = `<header class="reader-heading" data-article-block="overview.title">
-      <p class="reader-category">${t('category.plant')} · ${t('reader.level', {number:0})}</p>
-      <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(level.heading)}</h2>
-      <p class="reader-names"><i lang="la">${escape(article.scientific)}</i></p>
-      </header>
-      <div class="sheet-reading-clip"><div class="sheet-reading reader-copy" tabindex="0" aria-label="${t('reader.reading')}">
-        <div class="sheet-overview"><p class="reader-summary">${escape(level.summary)}</p>
-        ${height ? `<div>${height}${cover}</div>` : cover}</div>
-        <ul>${level.facts.map(fact => `<li>${escape(fact)}</li>`).join('')}</ul>
-        ${minimap(article.id, showMap)}
-      </div></div>`;
-    return content;
-  }
-
   function assembleArticle(content, article, toolbar) {
     const heading = content.querySelector('.reader-heading');
     const summary = content.querySelector('.reader-summary');
@@ -335,44 +382,6 @@
     content.append(readingClip, navigation);
     switchTo('overview');
     for (const control of reading.querySelectorAll('[data-paper-control]')) control.removeAttribute('data-paper-control');
-  }
-
-  function plantBranch(article, articles, canOpen) {
-    const chosen = article.taxonomy;
-    const species = articles.filter((entry) => entry.type === 'resource' && entry.taxonomy?.order === chosen.order);
-    const ranks = ['order','family','genus'].filter(rank => chosen[rank]).map(rank => {
-      const count = species.filter((entry) => entry.taxonomy[rank] === chosen[rank]).length;
-      return `<li class="table-paper-rank" data-rank="${rank}">
-        <span class="table-paper-rank-name">${ui(`taxon.${rank}`)}</span><strong lang="la">${escape(chosen[rank])}</strong>
-        <span class="table-paper-rank-count" aria-label="${ui('speciesInCollection', {count})}">${count}</span>
-      </li>`;
-    }).join('');
-
-    const family = species.filter((entry) => entry.id !== article.id && entry.taxonomy.family === chosen.family);
-    const genus = family.filter((entry) => entry.taxonomy.genus === chosen.genus);
-    const otherGenera = family.filter((entry) => entry.taxonomy.genus !== chosen.genus);
-    const relatives = (entries, label) => entries.length ? `<section class="table-paper-relatives"><h3>${label}</h3>
-      <ul>${entries.map((entry) => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
-
-    return `<header class="table-paper-branch-heading">
-      <h2 id="table-branch-heading-${escape(article.id)}" data-paper-heading tabindex="-1">${ui('plantBranch')}</h2>
-      <p>${escape(locale.name(article)?.name ?? article.title)}</p>
-    </header>
-    <ol class="table-paper-branch" aria-label="${ui('orderToSpecies')}">
-      ${ranks}
-      <li class="table-paper-rank table-paper-picked" data-rank="species">
-        <span class="table-paper-rank-name">${ui('selectedSpecies')}</span>${speciesLabel(article, canOpen)}
-      </li>
-    </ol>
-    ${relatives(genus, ui('sameGenus'))}
-    ${relatives(otherGenera, ui('otherGenera'))}`;
-  }
-
-  function speciesLabel(article, canOpen) {
-    const name = escape(locale.name(article)?.name ?? article.title);
-    const latin = escape(article.taxonomy?.species || article.scientific);
-    const label = `<strong>${name}</strong>${latin ? `<i lang="la">${latin}</i>` : ''}`;
-    return canOpen ? `<button type="button" data-paper-control="article-${escape(article.id)}" data-paper-article="${escape(article.id)}">${label}</button>` : `<span>${label}</span>`;
   }
 
   // Some WebKit ports accept CSS perspective but flatten it to 2D.
