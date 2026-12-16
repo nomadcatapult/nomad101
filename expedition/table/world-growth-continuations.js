@@ -384,11 +384,16 @@ export function createWorldGrowth({
     const {dx,dy}=corners[0];
     const {element}=entry.fold;
     const side=entry.side==='top'||entry.side==='down'?(dy>0?'down':'top'):(dx>0?'right':'left');
-    entry.element.dataset.moduleReturnSide=element.dataset.growthSide=side;
-    element.dataset.corner=dx<0?'left':'right';
-    entry.element.dataset.turn=(dx<0?'l':'r')+(dy<0?'t':'b');
-    element.dataset.vertical=dy<0?'top':'bottom';
-    Object.assign(element.style,{left:dx<0?'0':'100%',top:dy<0?'0':'100%'});
+    const target=(dx<0?'l':'r')+(dy<0?'t':'b');
+    const place=()=>{
+      entry.element.dataset.moduleReturnSide=element.dataset.growthSide=side;
+      element.dataset.corner=dx<0?'left':'right';
+      entry.element.dataset.turn=target;
+      element.dataset.vertical=dy<0?'top':'bottom';
+      Object.assign(element.style,{left:dx<0?'0':'100%',top:dy<0?'0':'100%'});
+    };
+    if(entry.cornerControl)entry.cornerControl.relocate(target,place);
+    else place();
   }
 
   function placeMarker({element,stamp}, side, x, y, glyph, label) {

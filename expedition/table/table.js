@@ -450,6 +450,693 @@ window.createDeskPrints = function ({
 ;
 'use strict';
 
+window.createDeskCameraControls = function ({
+  $, clamp, t, icon, notice, viewport, paperLayer, compactGrid, toolbox, catalog, motion, pointers, setView, desk,
+}) {
+  const { minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll } = window.NomadTableCamera;
+  const zoomSpan = Math.log(maxZoom / minZoom);
+  const zoomRange = $('#table-zoom');
+  const zoomLabel = $('#zoom-percent');
+  const zoomMarks = $('.zoom-marks');
+  const zoomTrack = $('.zoom-track');
+  const zoomIn = $('[data-zoom-step="in"]');
+  const zoomOut = $('[data-zoom-step="out"]');
+  const zoomRuler = $('.zoom-ruler');
+  const zoomHandle = $('.zoom-handle');
+  const cameraMode = $('[data-camera-mode]');
+  const touchOrbitButton = $('[data-touch-orbit]');
+  const fullscreenButton = $('[data-fullscreen]');
+  let flatView = false;
+  let touchOrbit = false;
+  let reflectionX = 26;
+  let reflectionY = 28;
+  let targetReflectionX = reflectionX;
+  let targetReflectionY = reflectionY;
+  let reflectionFrame = 0;
+  let reflectionTime = 0;
+  let reflectionIdle = 0;
+  let previousZoom;
+
+  function paintZoom(zoom) {
+    if (zoom !== previousZoom) {
+      previousZoom = zoom;
+      const text = `${Math.round(zoom * 100)}%`;
+      const fraction = clamp(Math.log(zoom / minZoom) / zoomSpan, 0, 1);
+      zoomLabel.value = text;
+      zoomRange.value = Math.round(1000 * fraction);
+      zoomRange.setAttribute('aria-valuetext', text);
+      zoomTrack.style.setProperty('--zoom-thumb', `${(1 - fraction) * 100}%`);
+      paperLayer.style.setProperty('--growth-hit',`${clamp(48/zoom,44,compactGrid.enabled?190:160)}px`);
+      zoomIn.disabled = fraction >= 1 - 1e-8;
+      zoomOut.disabled = fraction <= 1e-8;
+    }
+  }
+
+  function setupZoomRuler() {
+    const tip = t('table.autoPitch', {number: Math.round(pitchStart * 100)});
+    $('#zoom-pitch-label').textContent = tip;
+    for (const value of [maxZoom, 1.3, pitchStart, .24, minZoom]) {
+      const tick = document.createElement('span');
+      tick.style.top = `${100 * Math.log(maxZoom / value) / zoomSpan}%`;
+      tick.classList.toggle('zoom-pitch-mark', value === pitchStart);
+      zoomMarks.append(tick);
+    }
+  }
+
+  function zoomCentered(zoom) {
+    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+    desk.camera.stop();
+    desk.camera.set(desk.camera.anchored(desk.camera.toWorld(center), center, zoom));
+    if (!desk.openPaper && desk.view !== 'salt') setView('free');
+  }
+
+  function setTouchOrbit(active) {
+    touchOrbit = active;
+    touchOrbitButton.setAttribute('aria-pressed', String(active));
+    if (!active && (desk.gesture?.mode === 'touch-roll' || (desk.gesture?.mode === 'orbit' && desk.gesture.touch))) desk.gesture = { mode: 'wait-release' };
+  }
+
+  function setupFullscreen() {
+    const root = document.documentElement;
+    const enter = root.requestFullscreen || root.webkitRequestFullscreen;
+    const leave = document.exitFullscreen || document.webkitExitFullscreen;
+    const supported = Boolean(enter && leave && (document.fullscreenEnabled || document.webkitFullscreenEnabled));
+    const active = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    const update = () => {
+      const enabled = active();
+      const label = t(!supported ? 'table.fullscreenUnavailable' : enabled ? 'table.exitFullscreen' : 'table.fullscreen');
+      fullscreenButton.setAttribute('aria-label', label);
+      fullscreenButton.setAttribute('aria-pressed', String(enabled));
+      fullscreenButton.title = label;
+      fullscreenButton.toggleAttribute('data-unavailable', !supported);
+      fullscreenButton.firstElementChild.innerHTML = icon(enabled ? 'fullscreen-exit' : 'fullscreen', true);
+    };
+    fullscreenButton.addEventListener('click', async () => {
+      if (!supported) { notice('Этот браузер оставляет свои панели на экране.'); return; }
+      try {
+        if (active()) await leave.call(document);
+        else await enter.call(root);
+      } catch { notice('Браузер не разрешил переключить полный экран.'); }
+    });
+    document.addEventListener('fullscreenchange', update);
+    document.addEventListener('webkitfullscreenchange', update);
+    update();
+  }
+
+  function setCameraMode(flat) {
+    flatView = flat;
+    cameraMode.dataset.cameraMode = flat ? 'flat' : 'auto';
+    cameraMode.setAttribute('aria-pressed', String(flat));
+    cameraMode.title = t(flat ? 'table.perspective' : 'table.topView');
+    cameraMode.setAttribute('aria-label', cameraMode.title);
+    setTouchOrbit(false);
+    resetCameraAngle();
+  }
+
+  function dimGlass() {
+    toolbox.classList.remove('is-glass-lit');
+    zoomRuler.classList.remove('is-glass-lit');
+  }
+
+  function paintGlass(now) {
+    reflectionFrame = 0;
+    if (motion.matches) {
+      reflectionTime = 0;
+      dimGlass();
+      return;
+    }
+    const settle = 1 - Math.exp(-(reflectionTime ? now - reflectionTime : 16) / 54);
+    reflectionTime = now;
+    const dx = targetReflectionX - reflectionX;
+    const dy = targetReflectionY - reflectionY;
+    reflectionX += Math.abs(dx) < .35 ? dx : dx * settle;
+    reflectionY += Math.abs(dy) < .35 ? dy : dy * settle;
+    toolbox.style.setProperty('--glass-light-x', `${reflectionX.toFixed(2)}%`);
+    zoomRuler.style.setProperty('--glass-light-y', `${reflectionY.toFixed(2)}%`);
+    if (Math.abs(dx) >= .35 || Math.abs(dy) >= .35) {
+      reflectionFrame = requestAnimationFrame(paintGlass);
+    } else {
+      reflectionTime = 0;
+      reflectionIdle = setTimeout(dimGlass, 430);
+    }
+  }
+
+  function moveGlassLight(event) {
+    if (!event.isPrimary || motion.matches || catalog.open || desk.gesture?.mode === 'card' || (event.pointerType === 'touch' && event.type === 'pointermove')) return;
+    targetReflectionX = clamp(event.clientX / viewport.clientWidth * 100, 0, 100);
+    targetReflectionY = clamp(event.clientY / viewport.clientHeight * 100, 0, 100);
+    if (!reflectionFrame) reflectionFrame = requestAnimationFrame(paintGlass);
+    toolbox.classList.add('is-glass-lit');
+    zoomRuler.classList.add('is-glass-lit');
+    clearTimeout(reflectionIdle);
+  }
+
+  function resetCameraAngle() {
+    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+    desk.camera.stop();
+    desk.camera.set(desk.camera.anchored(desk.camera.toWorld(center), center, desk.camera.pose.zoom,
+      { zoomTilt: flatView ? 0 : 1, side: 0, manualPitch: 0, roll: 0 }));
+  }
+
+  function beginOrbit(id, start, touch = false) {
+    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+    return { id, mode: 'orbit', start, center, origin: desk.camera.toWorld(center), zoom: desk.camera.pose.zoom,
+      side: desk.camera.pose.side, pitch: desk.camera.optics.pitch, roll: desk.camera.pose.roll, moved: false, touch };
+  }
+
+  function rollCamera(base, degrees) {
+    desk.camera.set(desk.camera.anchored(base.origin, base.center, base.zoom, { roll: clamp(base.roll + degrees, -orbitRoll, orbitRoll) }));
+    if (!desk.openPaper && desk.view !== 'salt') setView('free');
+  }
+
+  function orbitAngle(initial, delta, limit, snap) {
+    const angle = clamp(initial + delta, -limit, limit);
+    return delta && Math.abs(angle) < snap ? 0 : angle;
+  }
+
+  function turnOrbit(base, dx, dy) {
+    const side = orbitAngle(base.side, -dx * .0035, orbitSide, Math.PI / 240);
+    const manualPitch = orbitAngle(base.pitch, -dy * .13, orbitTilt, .75);
+    desk.camera.set(desk.camera.anchored(base.origin, base.center, base.zoom, { side, manualPitch, zoomTilt: 0, roll: base.roll }));
+    if (!desk.openPaper && desk.view !== 'salt') setView('free');
+  }
+
+  function touchPair() {
+    const [a, b] = pointers.values();
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(dx, dy)), bearing: Math.atan2(dy, dx) };
+  }
+
+  function beginTouchCamera(id, point) {
+    const pair = touchPair();
+    const base = beginOrbit(id, point, true);
+    if (touchOrbit) return { ...base, mode: 'touch-roll', bearing: pair.bearing };
+    return { ...base, mode: 'touch-camera', pair, startPoints: new Map(pointers),
+      anchor: desk.camera.toWorld(pair.middle), angles: { side: base.side, manualPitch: base.pitch, zoomTilt: 0, roll: base.roll } };
+  }
+
+  function twistCamera(base, bearing, current) {
+    if (current.distance < 18) return;
+    const delta = current.bearing - bearing;
+    rollCamera(base, Math.atan2(Math.sin(delta), Math.cos(delta)) * 180 / Math.PI);
+  }
+
+  function updateTouchCamera(base, current, parallel = true) {
+    base.action ??= window.NomadTableCamera.classifyTouchGesture(base.pair, current, parallel);
+    if (base.action === 'pinch') {
+      if (current.distance < 18) return;
+      desk.camera.set(desk.camera.anchored(base.anchor, base.pair.middle, base.zoom * current.distance / base.pair.distance, base.angles));
+      if (!desk.openPaper && desk.view !== 'salt') setView('free');
+    } else if (base.action === 'orbit') {
+      turnOrbit(base, current.middle.x - base.pair.middle.x, current.middle.y - base.pair.middle.y);
+    } else if (base.action === 'roll') twistCamera(base, base.pair.bearing, current);
+  }
+
+  function queueTouchCamera(base) {
+    if (base.frame) return;
+    base.firstMove ??= performance.now();
+    base.frame = requestAnimationFrame(function update(now) {
+      base.frame = 0;
+      if (desk.gesture !== base || pointers.size !== 2) return;
+      // Group the two pointer events from the same touch sample before choosing a mode.
+      const bothMoved = [...pointers].every(([id, point]) => {
+        const start = base.startPoints.get(id);
+        return Math.hypot(point.x - start.x, point.y - start.y) >= 1;
+      });
+      if (base.action || bothMoved || now - base.firstMove >= 55) updateTouchCamera(base, touchPair(), bothMoved);
+      else base.frame = requestAnimationFrame(update);
+    });
+  }
+
+  function bindButtons() {
+    zoomRange.addEventListener('input', () => zoomCentered(minZoom * Math.exp(Number(zoomRange.value) * zoomSpan / 1000)));
+    zoomIn.addEventListener('click', () => zoomCentered(desk.camera.pose.zoom * 1.2));
+    zoomOut.addEventListener('click', () => zoomCentered(desk.camera.pose.zoom / 1.2));
+    cameraMode.addEventListener('click', () => setCameraMode(!flatView));
+    touchOrbitButton.addEventListener('click', () => setTouchOrbit(!touchOrbit));
+  }
+
+  function bindGlass() {
+    window.addEventListener('pointermove', moveGlassLight, { passive: true });
+    window.addEventListener('pointerdown', moveGlassLight, { passive: true });
+    window.addEventListener('blur', dimGlass);
+  }
+
+  return {
+    minZoom, maxZoom, zoomRuler, zoomHandle, paintZoom, setupZoomRuler, setupFullscreen, bindButtons, bindGlass,
+    zoomCentered, setTouchOrbit, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit,
+    touchPair, beginTouchCamera, twistCamera, updateTouchCamera, queueTouchCamera,
+    get flatView() { return flatView; },
+    get touchOrbit() { return touchOrbit; },
+  };
+};
+
+;
+'use strict';
+
+window.showDeskRouteScene = function ({
+  framing, byId, persistence, placements, minZoom, maxZoom, cards, restoringJournals,
+  map, cameraControls, setCameraMode, camera, journals, t, contactsDemo, packageLabel,
+  select, getCard, setView, restorePaperFrame, compact, openCollectionBook, activateBook,
+  releaseBookFocus, loadGrowth, mountSheet, drawCards, flight, openSalt, prepareMapTravel,
+  updateDock, freeElementPosition, notice, addCard, announceStatus, goToCard, requestPaper,
+  syncZoomPanel, desk,
+}, route, saved, initial = false, preserveBookPose = false, historyTraversal = false) {
+  framing.reset();
+  const moveCardToMap = !initial && !saved && route.view === 'map' && desk.mapTransferIntent === route.card;
+  desk.mapTransferIntent = undefined;
+  if (preserveBookPose) return;
+  const openingBook = route.view === 'book';
+  const loadType = initial && performance.getEntriesByType('navigation')[0]?.type;
+  const restoring = initial && (saved || loadType === 'reload' || loadType === 'back_forward');
+  const explicitArticle = initial && byId.has(route.card) && new URLSearchParams(location.search).get('article') === '1';
+  const allowOpenBook = !historyTraversal && (openingBook || !(restoring && desk.binding.open === false));
+  const reopenBook = initial && openingBook && !desk.collectionBook.open;
+  if (reopenBook && !persistence.unavailable) saved = undefined;
+  if (explicitArticle && !saved?.journals?.some(item => item.id === route.card)) saved = undefined;
+  const legacyBook = openingBook && saved && typeof desk.binding.open !== 'boolean';
+  if (legacyBook) {
+    if (saved.bookCategory) desk.collectionBook.setCategory(saved.bookCategory);
+    if (Number.isInteger(saved.bookPage)) desk.collectionBook.setPage(saved.bookPage);
+  }
+  const bookSlot = legacyBook && Object.hasOwn(saved, 'bookSelection') ? saved.bookSelection
+    : openingBook && route.card ? placements.slotFor(route.card) : null;
+  if (saved && ['desk', 'free', 'map', 'salt', 'paper', 'periodic', 'book'].includes(saved.view)
+    && ['x','y','zoom','zoomTilt','side','manualPitch','roll'].every(key => Number.isFinite(saved.pose?.[key]))
+    && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
+    if (initial && Array.isArray(saved.journals)) {
+      for (const item of saved.journals) {
+        if (!byId.has(item?.id) || ![item.origin?.x, item.origin?.y].every(Number.isFinite)) continue;
+        // With storage blocked only restore sheets that still have their source on the desk.
+        if (persistence.unavailable && !cards.some(card => card.id === item.id && card.x === item.origin.x && card.y === item.origin.y)) continue;
+        restoringJournals.set(item.id,item);
+      }
+      desk.restoringActive = saved.active;
+    }
+    select(byId.has(saved.selected) ? getCard(saved.selected) : undefined);
+    if (saved.mappedArticle && (byId.has(saved.mappedArticle) || map.hasEntry(saved.mappedArticle))) {
+      desk.mappedArticle = saved.mappedArticle;
+      map.select(byId.get(desk.mappedArticle) ?? desk.mappedArticle);
+    }
+    if (cameraControls.flatView !== Boolean(saved.flatView)) setCameraMode(Boolean(saved.flatView));
+    camera.stop();
+    camera.set(saved.pose);
+    desk.hideZoomForMap = Boolean(saved.hideZoomForMap);
+    syncZoomPanel();
+    setView(saved.view === 'book' && !desk.collectionBook.open ? 'free' : saved.view);
+    if (saved.view === 'paper' && desk.openPaper) {
+      framing.resume('paper:'+desk.openPaper.id,desk.openPaper.bounds);
+      restorePaperFrame();
+    }
+    else if (saved.view === 'free' && desk.selected) framing.resume('card:'+desk.selected.id,desk.selected);
+    if (saved.view === 'book' && desk.collectionBook.open) {
+      desk.hideZoomForBook = compact();
+      syncZoomPanel();
+    }
+    if (reopenBook) openCollectionBook(bookSlot,false);
+    else if (typeof saved.bookActive === 'boolean') {
+      if (saved.bookActive && desk.collectionBook.open) {
+        activateBook();
+        if (desk.collectionBook.pocketRect(saved.bookSelection)) desk.collectionBook.select(saved.bookSelection);
+      } else releaseBookFocus();
+    } else if (openingBook && (desk.collectionBook.open || allowOpenBook)) openCollectionBook(bookSlot,!initial);
+    if (initial && restoringJournals.size) {
+      const entries = [...restoringJournals.values()]
+        .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null));
+      Promise.all([Promise.all(entries),loadGrowth()]).then(([loaded]) => {
+          for (const entry of loaded) {
+            if (!entry || !restoringJournals.delete(entry.item.id) || journals.has(entry.item.id)) continue;
+            const panel = mountSheet('article', entry.article, {...entry.item.origin, stockUnit:entry.item.origin.stockUnit ?? 38}, entry.item.growth);
+            if (!panel) continue;
+            panel.setProgress(1);
+            panel.setInsertOpen?.(Boolean(entry.item.insertOpen), false);
+            if (typeof entry.item.lowerOpen === 'boolean') panel.setLowerOpen?.(entry.item.lowerOpen, false);
+            panel.backToSalt = Boolean(entry.item.backToSalt);
+            journals.set(panel.id, panel);
+            const oldRoot=entry.item.origin.sheetPosition;
+            const newRoot=panel.origin.sheetPosition;
+            const offset=oldRoot && newRoot && {x:newRoot.x-oldRoot.x,y:newRoot.y-oldRoot.y};
+            if (entry.item.growth) panel.growth?.restore(entry.item.growth,offset);
+            if (!desk.openPaper && panel.id === saved.active) desk.openPaper = panel;
+          }
+          restoringJournals.clear();
+          drawCards();
+          setView(desk.view);
+          if (desk.view === 'paper' && desk.openPaper && desk.openPaper.id === saved.active) {
+            framing.resume('paper:'+desk.openPaper.id,desk.openPaper.bounds);
+            restorePaperFrame();
+          }
+        });
+    }
+    return;
+  }
+  if (openingBook) {
+    if (initial) flight('desk', 0);
+    if (desk.collectionBook.open || allowOpenBook) openCollectionBook(bookSlot,!initial);
+    else setView('free');
+  } else if (desk.salt && route.scene === desk.salt.id && byId.has(desk.salt.id)) openSalt(initial && !desk.salt.state, initial ? 0 : 460, !initial,!initial,allowOpenBook);
+  else if (route.view === 'periodic') flight('periodic', initial ? 0 : undefined);
+  else if (route.view === 'map') {
+    let travel;
+    if (route.card === 'amed') {
+      select(undefined);
+      desk.mappedArticle = route.card;
+      map.select(desk.mappedArticle);
+    } else if (byId.has(route.card)) {
+      const card = cards.find(item => item.id === route.card);
+      if (moveCardToMap) travel = prepareMapTravel(card);
+      select(card);
+      if (!card) {
+        desk.mappedArticle = route.card;
+        map.select(byId.get(desk.mappedArticle));
+      }
+    }
+    flight('map', initial ? 0 : undefined, travel);
+    updateDock();
+  } else if (byId.has(route.card)) {
+    if (initial) flight('desk', 0);
+    if (explicitArticle && placements.location(route.card)?.kind === 'pocket') {
+      const point = freeElementPosition({x:680,y:12}) ?? freeElementPosition({x:-320,y:-780});
+      if (!point || !placements.take(route.card,[point.x,point.y,0,desk.highest+1]).ok) {
+        notice(t('book.noRoom'));
+        return;
+      }
+      addCard(route.card,point.x,point.y);
+      desk.collectionBook.refresh();
+      announceStatus();
+    }
+    goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined,{queueBook:!initial,allowOpenBook});
+    if (explicitArticle) requestPaper('article');
+  } else if (initial && !contactsDemo && !route.view && !route.scene && !route.card) {
+    setView('desk');
+    framing.intro(packageLabel,getCard('nomad101'));
+  } else flight('desk', initial ? 0 : undefined);
+};
+
+;
+'use strict';
+
+// Pointer ownership, touch transitions and cancellation stay with the desk.
+// Read mutable bindings on demand, including after callbacks and on later frames.
+window.createDeskGestures = function ({
+  cards, nodes, viewport, camera, physics, motion, cardDepth, cardRest, liftHeight, readyMeshes,
+  collectionBook, placements, clamp, scenePoint, bookBlock, coveringPull, heldPose, hasOpenJournal,
+  faceOffset, findGrip, applyAngles, displayedPose, releaseBookFocus, drawCards, select, advanceLift,
+  parkCard, savePositions, releaseVelocity, dropSalt, moveSaltCard, startThrow,
+  state,
+}) {
+  // A neighbour on the same plane can be pushed before lift. Keep the
+  // original covers with the extraction friction model, even on reversal.
+  function slideDrag(drag, target, underStack) {
+    const { card, elevation, coverPoses } = drag;
+    if (Math.hypot(target.x-card.x, target.y-card.y) <= .005) {
+      return underStack ? { x:card.x, y:card.y, elevation } : undefined;
+    }
+    const movable = [];
+    const obstacles = [];
+    const supports = [];
+    const level = Math.abs(card.tiltX) + Math.abs(card.tiltY) < .05;
+    const bottom = elevation - cardDepth;
+    for (const surface of state.carrySupports) {
+      const { card: other, slot, solid } = surface;
+      if (!other) {
+        supports.push(surface);
+        if (solid.top > bottom + .12) obstacles.push(solid);
+        continue;
+      }
+      if (coverPoses.has(other)) continue;
+      const samePlane = level && Math.abs(slot.top - elevation) <= .12
+        && Math.abs(slot.tiltX) + Math.abs(slot.tiltY) < .05;
+      if (samePlane && !slot.covered && !slot.settling && !slot.landing && !other.turn && !other.bookGrow
+        && !hasOpenJournal(other.id) && other !== state.throwFlight?.card
+        && !(other.id === state.salt?.id && state.salt.state?.mode === 'pinned')) {
+        movable.push(other);
+      } else {
+        if (other.z < card.z || samePlane) supports.push(surface);
+        if (slot.top > bottom + .12) obstacles.push(other);
+      }
+    }
+    const goal = underStack ? cardRest.slideCovered(card, supports, cardDepth, elevation, target) : target;
+    if (!movable.length) return underStack ? goal : undefined;
+    const limit = bottom > window.NomadTableContact.floor + .12
+      ? (other, direction) => cardRest.supportedTravel(other, direction, bottom, supports) : undefined;
+    const slide = window.NomadTableContact.slideStation(card, goal, movable, obstacles, limit);
+    if (!underStack && !slide.pushed.length) return;
+    // Commit the entire swept chain before physics.drag draws or saves it.
+    for (const move of slide.pushed) {
+      physics.stop(move.card);
+      move.card.x += move.x;
+      move.card.y += move.y;
+    }
+    return { x: card.x + slide.x, y: card.y + slide.y, elevation };
+  }
+
+  function moveHeld(point, time, heightChanged = false) {
+    const { card, grip, elevation } = state.gesture;
+    const elapsed = Math.max(1, time - state.gesture.time);
+    const world = camera.toWorld(point, elevation);
+    const previous = camera.toWorld(state.gesture.lastPull || state.gesture.start, elevation);
+    const underStack = state.gesture.startedCovered && !state.gesture.raised;
+    const rise = state.gesture.liftRise;
+    let poseChanged = false;
+    if (!underStack && !motion.matches) {
+      const lean = clamp((rise - 6) / (liftHeight - 6), 0, 1);
+      const pose = state.gesture.swing.step({ dx: world.x - previous.x, dy: world.y - previous.y, elapsed, lift: lean });
+      const initial = 1 - rise / liftHeight;
+      const tiltX = pose.tiltX + state.gesture.grabTilt.x * initial;
+      const tiltY = pose.tiltY + state.gesture.grabTilt.y * initial;
+      poseChanged = Math.abs(card.angle - pose.heading) + Math.abs(card.tiltX - tiltX) + Math.abs(card.tiltY - tiltY) > .003;
+      if (poseChanged) applyAngles(card, { heading: pose.heading, tiltX, tiltY });
+    }
+    const targetSlot = collectionBook.open && !bookBlock(card) && !coveringPull(state.gesture) ? collectionBook.hit(point) : null;
+    const target = targetSlot !== null && placements.canPark(card.id,targetSlot).ok ? collectionBook.pocketRect(targetSlot) : null;
+    const lastScale = state.gesture.bookScale ?? 1;
+    const desiredScale = target ? target.width / 190 : 1;
+    const blend = motion.matches ? 1 : -Math.expm1(-Math.min(48,elapsed)/52);
+    const nextScale = lastScale+(desiredScale-lastScale)*blend;
+    state.gesture.bookScale = Math.abs(nextScale-desiredScale) < .003 ? desiredScale : nextScale;
+    const bend = window.NomadTableDragPose.holdFlex(card, grip, time, state.gesture.dragStarted,
+      state.gesture.bookScale, underStack ? state.gesture.coverPoses : null, motion.matches || !readyMeshes.has(card.id));
+    poseChanged ||= bend.changed;
+    const offset = faceOffset(card, {x:grip.x*state.gesture.bookScale,y:grip.y*state.gesture.bookScale,z:bend.height});
+    const anchor = z => {
+      const at = camera.toWorld(point, z + offset.z);
+      return { x: at.x - offset.x, y: at.y - offset.y };
+    };
+    const descent = motion.matches ? -Infinity : elevation - Math.min(40, elapsed) * .34;
+    const slide = state.gesture.raised ? undefined : slideDrag(state.gesture, anchor(elevation), underStack);
+    const placed = slide ?? cardRest.carried(card,state.carrySupports,cardDepth,card.tiltX,card.tiltY,rise,anchor,descent);
+    const { x, y } = placed;
+    heightChanged ||= Math.abs(placed.elevation - elevation) > .003;
+    state.gesture.elevation = placed.elevation;
+    if (Math.hypot(x - card.x, y - card.y) > .005) physics.drag(card.id, x, y, Math.max(8, elapsed));
+    else if (heightChanged || poseChanged || Math.abs(lastScale-state.gesture.bookScale) > .002) drawCards();
+    const cardNode = nodes.get(card.id);
+    // Mesh reflections are handled by the shader. Avoid a layout read after
+    // moving every DOM proxy just to colour the hidden fallback face.
+    if (!state.tableRenderer || !readyMeshes.has(card.id)) {
+      cardNode.style.setProperty('--foil-x', `${clamp(point.x * 100 / viewport.clientWidth, 5, 95)}%`);
+      cardNode.style.setProperty('--foil-y', `${clamp(point.y * 100 / viewport.clientHeight, 5, 95)}%`);
+    }
+    state.gesture.lastPull = point;
+    state.gesture.time = time;
+  }
+
+  function keepEdgeOpen() {
+    if (state.edgeFrame) return;
+    let previous = performance.now();
+    function tick(time) {
+      state.edgeFrame = 0;
+      if (state.gesture?.mode !== 'card') return;
+      const edge = 67;
+      const {cx,cy} = camera.optics;
+      const width = 2*cx;
+      const height = 2*cy;
+      const speed = (value, extent) => value < edge ? -(edge - value) / edge : value > extent - edge ? (value - extent + edge) / edge : 0;
+      const pocketArea = collectionBook.open && collectionBook.contains(state.gesture.point);
+      const x = pocketArea ? 0 : clamp(speed(state.gesture.point.x, width), -1.5, 1.5);
+      const y = pocketArea ? 0 : clamp(speed(state.gesture.point.y, height), -1.5, 1.5);
+      const dt = Math.min(32, time - previous);
+      const moved = state.gesture.movedSinceTick;
+      state.gesture.movedSinceTick = false;
+      if (x || y) {
+        const pose = camera.pose;
+        camera.set({ ...pose, x: pose.x - x * dt * .63, y: pose.y - y * dt * .63 });
+      }
+      // Pointer events have already advanced the pose before this frame.
+      // Tick independently during a pause or when the edge scrolls the desk.
+      if (!moved || x || y) {
+        const now = performance.now();
+        moveHeld(state.gesture.point, now, advanceLift(now));
+      }
+      previous = time;
+      state.edgeFrame = requestAnimationFrame(tick);
+    }
+    state.edgeFrame = requestAnimationFrame(tick);
+  }
+
+  function beginCardDrag(current, point) {
+    const card = current.card;
+    releaseBookFocus();
+    clearTimeout(current.catchTimer);
+    const pose = displayedPose(card);
+    card.landing = undefined;
+    card.turn = undefined;
+    card.tiltX = pose.tiltX;
+    card.tiltY = pose.tiltY;
+    current.floor = current.elevation = pose.elevation;
+    current.grip = findGrip({ ...card, ...pose }, point, pose.elevation);
+    current.mode = 'card';
+    current.dragStarted = performance.now();
+    current.liftRise = 0;
+    current.trail = [{ ...point, time: current.inputTime }];
+    current.cardStart = {x:card.x, y:card.y, angle:card.angle, z:card.z, tiltX:card.tiltX, tiltY:card.tiltY};
+    current.coverPoses = new Map();
+    const startingFace = cardRest.face(card, heldPose(current));
+    for (const upper of cards) {
+      if (upper.z <= card.z) continue;
+      const pose = displayedPose(upper);
+      if (cardRest.overlapRise(cardRest.underside(upper, pose, cardDepth), startingFace) !== undefined) current.coverPoses.set(upper, pose);
+    }
+    current.startedCovered = current.coverPoses.size > 0;
+    physics.begin(card.id, (sample, upper) => {
+      const upperPose = current.coverPoses.get(upper);
+      if (upperPose) return cardRest.overlapRise(cardRest.underside(upper, upperPose, cardDepth),
+        cardRest.face({ ...card, ...sample }, heldPose(current)));
+    });
+    current.grabTilt = { x: card.tiltX, y: card.tiltY };
+    current.swing = window.NomadTableDragPose.create({ grip: current.grip, heading: card.angle });
+    // The first input can cross a neighbour before the first animation frame.
+    if (state.selected === card) select(undefined);
+    else drawCards();
+    keepEdgeOpen();
+  }
+
+  function moveCardDrag(event) {
+    for (const sample of event.getCoalescedEvents?.() ?? []) {
+      state.gesture.trail.push({ ...scenePoint(sample), time: sample.timeStamp });
+    }
+    state.gesture.trail.push({ ...state.pointer, time: event.timeStamp });
+    state.gesture.trail = state.gesture.trail.filter(sample => event.timeStamp - sample.time <= 140);
+    const now = performance.now();
+    moveHeld(state.pointer, now, advanceLift(now));
+    state.gesture.movedSinceTick = true;
+    if (collectionBook.open) {
+      const slot = collectionBook.hit(state.pointer);
+      const eligible = !bookBlock(state.gesture.card) && !coveringPull(state.gesture);
+      collectionBook.showCarry(eligible && slot !== null && placements.canPark(state.gesture.card.id, slot).ok ? slot : null,
+        eligible && collectionBook.contains(state.pointer), eligible ? placements.slotFor(state.gesture.card.id) : null);
+    }
+  }
+
+  // A book drop consumes the release, including cancellation and failed parking.
+  function endCardDrag(released, releasePoint, releaseTime) {
+    const { card } = state.gesture;
+    const now = performance.now();
+    const releasedClear = !coveringPull(state.gesture);
+    window.NomadTableDragPose.releaseFlex(card, now);
+    const bookPoint = releasePoint || state.gesture.point;
+    if (collectionBook.open && bookPoint && collectionBook.contains(bookPoint)) {
+      const drag = state.gesture;
+      const slot = collectionBook.hit(bookPoint);
+      const {x, y, angle, z} = drag.cardStart;
+      physics.end(card.id);
+      state.gesture = undefined;
+      const parked = released && releasedClear && slot !== null && parkCard(card, slot, 'held-release', [x,y,angle,z],drag.bookScale);
+      if (!parked) {
+        Object.assign(card, drag.cardStart);
+        card.turn = card.landing = undefined;
+        savePositions();
+      }
+      if (state.edgeFrame) cancelAnimationFrame(state.edgeFrame);
+      state.edgeFrame = 0;
+      return true;
+    }
+    const coast = released && releasedClear && window.NomadTableSettings?.contactsEnabled() !== false
+      && releaseVelocity(state.gesture, releaseTime);
+    if (!state.gesture.raised && releasedClear) card.z = ++state.highest;
+    const turn = (releasedClear || state.gesture.raised) && !motion.matches ? state.gesture.swing.release() : undefined;
+    card.turn = !coast && turn ? { ...turn, start: now } : undefined;
+    card.landing = { ...displayedPose(card), start: now, supporting: !releasedClear };
+    physics.end(card.id);
+    if (released) dropSalt(card, state.gesture.cardStart);
+    else if (card.id === state.salt?.id && state.salt.state?.mode === 'pinned') moveSaltCard(card, state.salt.state.anchor);
+    if (coast) startThrow(card, coast, Number(nodes.get(card.id).dataset.elevation) - cardDepth, turn, now);
+    savePositions();
+    return false;
+  }
+
+  return { beginCardDrag, moveCardDrag, endCardDrag };
+};
+
+;
+'use strict';
+
+window.createDeskState = function ({
+  storage, placements, cards, byId, seeds, contactsDemo, addCard, drawCards,
+  desk, recoverStations, introductionObstacles,
+}) {
+  function readStore(key) {
+    try {
+      const item = JSON.parse(storage.getItem(key));
+      return item && typeof item === 'object' && !Array.isArray(item) ? item : {};
+    } catch { return {}; }
+  }
+
+  function writeStore(key, value) {
+    try { storage.setItem(key, JSON.stringify(value)); } catch { /* The desk remains usable in this session. */ }
+  }
+
+  // Save the committed origin during a drag, never its temporary screen position.
+  function committedPoint(card) {
+    const tug = desk.journalTug;
+    return (tug?.card === card ? tug.start : undefined) ??
+      desk.gridPull?.original.get(card.id) ?? desk.woodCargo?.original.get(card.id) ??
+      desk.bookDrag?.original.get(card.id) ??
+      [card.x, card.y, card.turn?.target.heading ?? card.angle, card.z];
+  }
+
+  function savePositions() {
+    if (desk.bookBatch) return;
+    placements.syncDesk(Object.fromEntries(cards.filter(card => !card.bookPull)
+      .map(card => [card.id, committedPoint(card)])));
+  }
+
+  function restoreCards() {
+    recoverStations();
+    const saved = placements.snapshot().desk;
+    const loaded = new Set();
+    for (const [id, point] of Object.entries(saved)) {
+      if (byId.has(id) && Array.isArray(point) && point.length === 4 && point.every(Number.isFinite)) {
+        addCard(id, point[0], point[1], point[3]).angle = point[2];
+        loaded.add(id);
+      }
+    }
+    for (const seed of seeds) {
+      if (!loaded.has(seed[0]) && placements.location(seed[0])?.kind !== 'pocket') addCard(...seed);
+    }
+    // A stored or moved introduction belongs to the reader.
+    if (!contactsDemo && !placements.location('nomad101')) {
+      const obstacles = introductionObstacles();
+      for (const x of [0, -265, 265, -530, 530]) {
+        const y = -835;
+        if (obstacles.some(rect => window.NomadTablePhysics.overlapsRect({x,y,angle:0},rect))) continue;
+        if (cards.some(card => Math.abs(card.x-x)<310 && Math.abs(card.y-y)<340)) continue;
+        addCard('nomad101',x,y);
+        break;
+      }
+    }
+    savePositions();
+    placements.completeCatalog();
+    drawCards();
+  }
+
+  return {readStore, writeStore, savePositions, restoreCards};
+};
+
+;
+'use strict';
+
 (() => {
   const $ = (query, root = document) => root.querySelector(query);
   const all = (query, root = document) => [...root.querySelectorAll(query)];
@@ -585,19 +1272,19 @@ window.createDeskPrints = function ({
   const surfacePoint = window.NomadTableSurface.cardSurfacePoint;
   const cardRest = window.NomadCardRest;
   const readyMeshes = new Set();
-  const { minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll } = window.NomadTableCamera;
-  const zoomSpan = Math.log(maxZoom / minZoom);
-  const zoomRange = $('#table-zoom');
-  const zoomLabel = $('#zoom-percent');
-  const zoomMarks = $('.zoom-marks');
-  const zoomTrack = $('.zoom-track');
-  const zoomIn = $('[data-zoom-step="in"]');
-  const zoomOut = $('[data-zoom-step="out"]');
-  const zoomRuler = $('.zoom-ruler');
-  const zoomHandle = $('.zoom-handle');
-  const cameraMode = $('[data-camera-mode]');
-  const touchOrbitButton = $('[data-touch-orbit]');
-  const fullscreenButton = $('[data-fullscreen]');
+  const cameraControls = window.createDeskCameraControls({
+    $, clamp, t, icon, notice, viewport, paperLayer, compactGrid, toolbox, catalog, motion, pointers, setView,
+    desk: {
+      get camera() { return camera; },
+      get openPaper() { return openPaper; },
+      get view() { return view; },
+      get gesture() { return gesture; },
+      set gesture(value) { gesture = value; },
+    },
+  });
+  const { minZoom, maxZoom, zoomRuler, zoomHandle, zoomCentered, setTouchOrbit, setCameraMode,
+    resetCameraAngle, beginOrbit, rollCamera, turnOrbit, touchPair, beginTouchCamera, twistCamera,
+    updateTouchCamera, queueTouchCamera } = cameraControls;
   const mobileControls = matchMedia('(max-width: 660px), (any-pointer: coarse) and (max-height: 500px)');
   const seeds = contactsDemo ? [
     ['ornate-sunbird', -403, 26], ['sea-salt', -414, -212], ['palmyra-palm', -8, -181],
@@ -692,8 +1379,6 @@ window.createDeskPrints = function ({
   let tabOpen = false;
   let tabTransition;
   let tabBlocked;
-  let flatView = false;
-  let touchOrbit = false;
   let hideZoomForPaper = false;
   let hideZoomForHelp = false;
   let hideZoomForMap = false;
@@ -701,25 +1386,25 @@ window.createDeskPrints = function ({
   let bookCamera;
   let mappedArticle;
   let syncZoomPanel;
-  let reflectionX = 26;
-  let reflectionY = 28;
-  let targetReflectionX = reflectionX;
-  let targetReflectionY = reflectionY;
-  let reflectionFrame = 0;
-  let reflectionTime = 0;
-  let reflectionIdle = 0;
-  let previousZoom;
 
-  function readStore(key) {
-    try {
-      const item = JSON.parse(storage.getItem(key));
-      return item && typeof item === 'object' && !Array.isArray(item) ? item : {};
-    } catch { return {}; }
-  }
 
-  function writeStore(key, value) {
-    try { storage.setItem(key, JSON.stringify(value)); } catch { /* The desk remains usable in this session. */ }
-  }
+  const {readStore, writeStore, savePositions, restoreCards} = window.createDeskState({
+    storage, placements, cards, byId, seeds, contactsDemo, addCard, drawCards,
+    desk: {
+      get bookBatch() { return bookBatch; },
+      get journalTug() { return journalTug; },
+      get gridPull() { return gridPull; },
+      get woodCargo() { return woodCargo; },
+      get bookDrag() { return bookDrag; },
+    },
+    recoverStations() {
+      if (recoverStationMove(woodMoveKey,woodPose)) syncWoodPose();
+      if (recoverStationMove(bookMoveKey,bookPose)) syncBookPose();
+    },
+    introductionObstacles() {
+      return [bookMotionBounds(),packageLabel,mapSurface(),...periodicFootprints(),woodRect].filter(Boolean);
+    },
+  });
 
   const seen = readStore(progressKey);
   const discovery = readStore(discoveryKey);
@@ -1055,18 +1740,7 @@ window.createDeskPrints = function ({
   }
 
   function showZoom(zoom) {
-    if (zoom !== previousZoom) {
-      previousZoom = zoom;
-      const text = `${Math.round(zoom * 100)}%`;
-      const fraction = clamp(Math.log(zoom / minZoom) / zoomSpan, 0, 1);
-      zoomLabel.value = text;
-      zoomRange.value = Math.round(1000 * fraction);
-      zoomRange.setAttribute('aria-valuetext', text);
-      zoomTrack.style.setProperty('--zoom-thumb', `${(1 - fraction) * 100}%`);
-      paperLayer.style.setProperty('--growth-hit',`${clamp(48/zoom,44,compactGrid.enabled?190:160)}px`);
-      zoomIn.disabled = fraction >= 1 - 1e-8;
-      zoomOut.disabled = fraction <= 1e-8;
-    }
+    cameraControls.paintZoom(zoom);
     map.setZoom(zoom);
     if (!tableRenderer && map.wantsTiles) map.tiles.update(mapFootprint());
     updateMapTools();
@@ -1085,30 +1759,6 @@ window.createDeskPrints = function ({
       clearTimeout(poseSaveTimer);
       poseSaveTimer = setTimeout(() => navigation.persist(), 340);
     }
-  }
-
-  function setupZoomRuler() {
-    const tip = t('table.autoPitch', {number: Math.round(pitchStart * 100)});
-    $('#zoom-pitch-label').textContent = tip;
-    for (const value of [maxZoom, 1.3, pitchStart, .24, minZoom]) {
-      const tick = document.createElement('span');
-      tick.style.top = `${100 * Math.log(maxZoom / value) / zoomSpan}%`;
-      tick.classList.toggle('zoom-pitch-mark', value === pitchStart);
-      zoomMarks.append(tick);
-    }
-  }
-
-  function zoomCentered(zoom) {
-    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
-    camera.stop();
-    camera.set(camera.anchored(camera.toWorld(center), center, zoom));
-    if (!openPaper && view !== 'salt') setView('free');
-  }
-
-  function setTouchOrbit(active) {
-    touchOrbit = active;
-    touchOrbitButton.setAttribute('aria-pressed', String(active));
-    if (!active && (gesture?.mode === 'touch-roll' || (gesture?.mode === 'orbit' && gesture.touch))) gesture = { mode: 'wait-release' };
   }
 
   function setupMobilePanels() {
@@ -1137,111 +1787,6 @@ window.createDeskPrints = function ({
     }
   }
 
-  function setupFullscreen() {
-    const root = document.documentElement;
-    const enter = root.requestFullscreen || root.webkitRequestFullscreen;
-    const leave = document.exitFullscreen || document.webkitExitFullscreen;
-    const supported = Boolean(enter && leave && (document.fullscreenEnabled || document.webkitFullscreenEnabled));
-    const active = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-    const update = () => {
-      const enabled = active();
-      const label = t(!supported ? 'table.fullscreenUnavailable' : enabled ? 'table.exitFullscreen' : 'table.fullscreen');
-      fullscreenButton.setAttribute('aria-label', label);
-      fullscreenButton.setAttribute('aria-pressed', String(enabled));
-      fullscreenButton.title = label;
-      fullscreenButton.toggleAttribute('data-unavailable', !supported);
-      fullscreenButton.firstElementChild.innerHTML = icon(enabled ? 'fullscreen-exit' : 'fullscreen', true);
-    };
-    fullscreenButton.addEventListener('click', async () => {
-      if (!supported) { notice('Этот браузер оставляет свои панели на экране.'); return; }
-      try {
-        if (active()) await leave.call(document);
-        else await enter.call(root);
-      } catch { notice('Браузер не разрешил переключить полный экран.'); }
-    });
-    document.addEventListener('fullscreenchange', update);
-    document.addEventListener('webkitfullscreenchange', update);
-    update();
-  }
-
-  function setCameraMode(flat) {
-    flatView = flat;
-    cameraMode.dataset.cameraMode = flat ? 'flat' : 'auto';
-    cameraMode.setAttribute('aria-pressed', String(flat));
-    cameraMode.title = t(flat ? 'table.perspective' : 'table.topView');
-    cameraMode.setAttribute('aria-label', cameraMode.title);
-    setTouchOrbit(false);
-    resetCameraAngle();
-  }
-
-  function dimGlass() {
-    toolbox.classList.remove('is-glass-lit');
-    zoomRuler.classList.remove('is-glass-lit');
-  }
-
-  function paintGlass(now) {
-    reflectionFrame = 0;
-    if (motion.matches) {
-      reflectionTime = 0;
-      dimGlass();
-      return;
-    }
-    const settle = 1 - Math.exp(-(reflectionTime ? now - reflectionTime : 16) / 54);
-    reflectionTime = now;
-    const dx = targetReflectionX - reflectionX;
-    const dy = targetReflectionY - reflectionY;
-    reflectionX += Math.abs(dx) < .35 ? dx : dx * settle;
-    reflectionY += Math.abs(dy) < .35 ? dy : dy * settle;
-    toolbox.style.setProperty('--glass-light-x', `${reflectionX.toFixed(2)}%`);
-    zoomRuler.style.setProperty('--glass-light-y', `${reflectionY.toFixed(2)}%`);
-    if (Math.abs(dx) >= .35 || Math.abs(dy) >= .35) {
-      reflectionFrame = requestAnimationFrame(paintGlass);
-    } else {
-      reflectionTime = 0;
-      reflectionIdle = setTimeout(dimGlass, 430);
-    }
-  }
-
-  function moveGlassLight(event) {
-    if (!event.isPrimary || motion.matches || catalog.open || gesture?.mode === 'card' || (event.pointerType === 'touch' && event.type === 'pointermove')) return;
-    targetReflectionX = clamp(event.clientX / viewport.clientWidth * 100, 0, 100);
-    targetReflectionY = clamp(event.clientY / viewport.clientHeight * 100, 0, 100);
-    if (!reflectionFrame) reflectionFrame = requestAnimationFrame(paintGlass);
-    toolbox.classList.add('is-glass-lit');
-    zoomRuler.classList.add('is-glass-lit');
-    clearTimeout(reflectionIdle);
-  }
-
-  function resetCameraAngle() {
-    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
-    camera.stop();
-    camera.set(camera.anchored(camera.toWorld(center), center, camera.pose.zoom,
-      { zoomTilt: flatView ? 0 : 1, side: 0, manualPitch: 0, roll: 0 }));
-  }
-
-  function beginOrbit(id, start, touch = false) {
-    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
-    return { id, mode: 'orbit', start, center, origin: camera.toWorld(center), zoom: camera.pose.zoom,
-      side: camera.pose.side, pitch: camera.optics.pitch, roll: camera.pose.roll, moved: false, touch };
-  }
-
-  function rollCamera(base, degrees) {
-    camera.set(camera.anchored(base.origin, base.center, base.zoom, { roll: clamp(base.roll + degrees, -orbitRoll, orbitRoll) }));
-    if (!openPaper && view !== 'salt') setView('free');
-  }
-
-  function orbitAngle(initial, delta, limit, snap) {
-    const angle = clamp(initial + delta, -limit, limit);
-    return delta && Math.abs(angle) < snap ? 0 : angle;
-  }
-
-  function turnOrbit(base, dx, dy) {
-    const side = orbitAngle(base.side, -dx * .0035, orbitSide, Math.PI / 240);
-    const manualPitch = orbitAngle(base.pitch, -dy * .13, orbitTilt, .75);
-    camera.set(camera.anchored(base.origin, base.center, base.zoom, { side, manualPitch, zoomTilt: 0, roll: base.roll }));
-    if (!openPaper && view !== 'salt') setView('free');
-  }
-
   function toggleRange(layer) {
     if (!Object.hasOwn(layers, layer)) return;
     layers[layer] = !layers[layer];
@@ -1259,14 +1804,6 @@ window.createDeskPrints = function ({
     clearTimeout(noticeTimer);
     status.textContent = message;
     noticeTimer = setTimeout(() => { status.textContent = ''; }, 3300);
-  }
-
-  function savePositions() {
-    if (bookBatch) return;
-    placements.syncDesk(Object.fromEntries(cards.filter(card => !card.bookPull)
-      .map(card => [card.id, (journalTug?.card===card ? journalTug.start : undefined) ??
-        gridPull?.original.get(card.id) ?? woodCargo?.original.get(card.id) ?? bookDrag?.original.get(card.id) ??
-        [card.x, card.y, card.turn?.target.heading ?? card.angle, card.z]])));
   }
 
   function addCard(id, x, y, z = ++highest) {
@@ -1290,36 +1827,6 @@ window.createDeskPrints = function ({
     cardLayer.append(button);
     nodes.set(id, button);
     return card;
-  }
-
-  function restoreCards() {
-    if (recoverStationMove(woodMoveKey,woodPose)) syncWoodPose();
-    if (recoverStationMove(bookMoveKey,bookPose)) syncBookPose();
-    const saved = placements.snapshot().desk;
-    const loaded = new Set();
-    for (const [id, point] of Object.entries(saved)) {
-      if (byId.has(id) && Array.isArray(point) && point.length === 4 && point.every(Number.isFinite)) {
-        addCard(id, point[0], point[1], point[3]).angle = point[2];
-        loaded.add(id);
-      }
-    }
-    for (const seed of seeds) {
-      if (!loaded.has(seed[0]) && placements.location(seed[0])?.kind !== 'pocket') addCard(...seed);
-    }
-    // A stored or moved introduction belongs to the reader.
-    if (!contactsDemo && !placements.location('nomad101')) {
-      const obstacles = [bookMotionBounds(),packageLabel,mapSurface(),...periodicFootprints(),woodRect].filter(Boolean);
-      for (const x of [0, -265, 265, -530, 530]) {
-        const y = -835;
-        if (obstacles.some(rect => window.NomadTablePhysics.overlapsRect({x,y,angle:0},rect))) continue;
-        if (cards.some(card => Math.abs(card.x-x)<310 && Math.abs(card.y-y)<340)) continue;
-        addCard('nomad101',x,y);
-        break;
-      }
-    }
-    savePositions();
-    placements.completeCatalog();
-    drawCards();
   }
 
   function animateBodies() {
@@ -3748,7 +4255,7 @@ window.createDeskPrints = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=catalog2').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=refactor30').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -4122,7 +4629,7 @@ window.createDeskPrints = function ({
 
   function captureScene() {
     const flightTarget = stationFlight?.destination === view ? stationFlight.target : undefined;
-    return {pose: {...(flightTarget || camera.pose)}, view, flatView,
+    return {pose: {...(flightTarget || camera.pose)}, view, flatView:cameraControls.flatView,
       hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id ?? (restoringJournals.has(restoringActive) ? restoringActive : undefined),
       bookActive:collectionBook.active, bookSelection:collectionBook.selectedSlot,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
@@ -4132,135 +4639,32 @@ window.createDeskPrints = function ({
   }
 
   function showRouteScene(route, saved, initial = false, preserveBookPose = false, historyTraversal = false) {
-    framing.reset();
-    const moveCardToMap = !initial && !saved && route.view === 'map' && mapTransferIntent === route.card;
-    mapTransferIntent = undefined;
-    if (preserveBookPose) return;
-    const openingBook = route.view === 'book';
-    const loadType = initial && performance.getEntriesByType('navigation')[0]?.type;
-    const restoring = initial && (saved || loadType === 'reload' || loadType === 'back_forward');
-    const explicitArticle = initial && byId.has(route.card) && new URLSearchParams(location.search).get('article') === '1';
-    const allowOpenBook = !historyTraversal && (openingBook || !(restoring && binding.open === false));
-    const reopenBook = initial && openingBook && !collectionBook.open;
-    if (reopenBook && !persistence.unavailable) saved = undefined;
-    if (explicitArticle && !saved?.journals?.some(item => item.id === route.card)) saved = undefined;
-    const legacyBook = openingBook && saved && typeof binding.open !== 'boolean';
-    if (legacyBook) {
-      if (saved.bookCategory) collectionBook.setCategory(saved.bookCategory);
-      if (Number.isInteger(saved.bookPage)) collectionBook.setPage(saved.bookPage);
-    }
-    const bookSlot = legacyBook && Object.hasOwn(saved, 'bookSelection') ? saved.bookSelection
-      : openingBook && route.card ? placements.slotFor(route.card) : null;
-    if (saved && ['desk', 'free', 'map', 'salt', 'paper', 'periodic', 'book'].includes(saved.view)
-      && ['x','y','zoom','zoomTilt','side','manualPitch','roll'].every(key => Number.isFinite(saved.pose?.[key]))
-      && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
-      if (initial && Array.isArray(saved.journals)) {
-        for (const item of saved.journals) {
-          if (!byId.has(item?.id) || ![item.origin?.x, item.origin?.y].every(Number.isFinite)) continue;
-          // With storage blocked only restore sheets that still have their source on the desk.
-          if (persistence.unavailable && !cards.some(card => card.id === item.id && card.x === item.origin.x && card.y === item.origin.y)) continue;
-          restoringJournals.set(item.id,item);
-        }
-        restoringActive = saved.active;
-      }
-      select(byId.has(saved.selected) ? getCard(saved.selected) : undefined);
-      if (saved.mappedArticle && (byId.has(saved.mappedArticle) || map.hasEntry(saved.mappedArticle))) {
-        mappedArticle = saved.mappedArticle;
-        map.select(byId.get(mappedArticle) ?? mappedArticle);
-      }
-      if (flatView !== Boolean(saved.flatView)) setCameraMode(Boolean(saved.flatView));
-      camera.stop();
-      camera.set(saved.pose);
-      hideZoomForMap = Boolean(saved.hideZoomForMap);
-      syncZoomPanel();
-      setView(saved.view === 'book' && !collectionBook.open ? 'free' : saved.view);
-      if (saved.view === 'paper' && openPaper) {
-        framing.resume('paper:'+openPaper.id,openPaper.bounds);
-        restorePaperFrame();
-      }
-      else if (saved.view === 'free' && selected) framing.resume('card:'+selected.id,selected);
-      if (saved.view === 'book' && collectionBook.open) {
-        hideZoomForBook = compact();
-        syncZoomPanel();
-      }
-      if (reopenBook) openCollectionBook(bookSlot,false);
-      else if (typeof saved.bookActive === 'boolean') {
-        if (saved.bookActive && collectionBook.open) {
-          activateBook();
-          if (collectionBook.pocketRect(saved.bookSelection)) collectionBook.select(saved.bookSelection);
-        } else releaseBookFocus();
-      } else if (openingBook && (collectionBook.open || allowOpenBook)) openCollectionBook(bookSlot,!initial);
-      if (initial && restoringJournals.size) {
-        const entries = [...restoringJournals.values()]
-          .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null));
-        Promise.all([Promise.all(entries),loadGrowth()]).then(([loaded]) => {
-            for (const entry of loaded) {
-              if (!entry || !restoringJournals.delete(entry.item.id) || journals.has(entry.item.id)) continue;
-              const panel = mountSheet('article', entry.article, {...entry.item.origin, stockUnit:entry.item.origin.stockUnit ?? 38}, entry.item.growth);
-              if (!panel) continue;
-              panel.setProgress(1);
-              panel.setInsertOpen?.(Boolean(entry.item.insertOpen), false);
-              if (typeof entry.item.lowerOpen === 'boolean') panel.setLowerOpen?.(entry.item.lowerOpen, false);
-              panel.backToSalt = Boolean(entry.item.backToSalt);
-              journals.set(panel.id, panel);
-              const oldRoot=entry.item.origin.sheetPosition;
-              const newRoot=panel.origin.sheetPosition;
-              const offset=oldRoot && newRoot && {x:newRoot.x-oldRoot.x,y:newRoot.y-oldRoot.y};
-              if (entry.item.growth) panel.growth?.restore(entry.item.growth,offset);
-              if (!openPaper && panel.id === saved.active) openPaper = panel;
-            }
-            restoringJournals.clear();
-            drawCards();
-            setView(view);
-            if (view === 'paper' && openPaper && openPaper.id === saved.active) {
-              framing.resume('paper:'+openPaper.id,openPaper.bounds);
-              restorePaperFrame();
-            }
-          });
-      }
-      return;
-    }
-    if (openingBook) {
-      if (initial) flight('desk', 0);
-      if (collectionBook.open || allowOpenBook) openCollectionBook(bookSlot,!initial);
-      else setView('free');
-    } else if (salt && route.scene === salt.id && byId.has(salt.id)) openSalt(initial && !salt.state, initial ? 0 : 460, !initial,!initial,allowOpenBook);
-    else if (route.view === 'periodic') flight('periodic', initial ? 0 : undefined);
-    else if (route.view === 'map') {
-      let travel;
-      if (route.card === 'amed') {
-        select(undefined);
-        mappedArticle = route.card;
-        map.select(mappedArticle);
-      } else if (byId.has(route.card)) {
-        const card = cards.find(item => item.id === route.card);
-        if (moveCardToMap) travel = prepareMapTravel(card);
-        select(card);
-        if (!card) {
-          mappedArticle = route.card;
-          map.select(byId.get(mappedArticle));
-        }
-      }
-      flight('map', initial ? 0 : undefined, travel);
-      updateDock();
-    } else if (byId.has(route.card)) {
-      if (initial) flight('desk', 0);
-      if (explicitArticle && placements.location(route.card)?.kind === 'pocket') {
-        const point = freeElementPosition({x:680,y:12}) ?? freeElementPosition({x:-320,y:-780});
-        if (!point || !placements.take(route.card,[point.x,point.y,0,highest+1]).ok) {
-          notice(t('book.noRoom'));
-          return;
-        }
-        addCard(route.card,point.x,point.y);
-        collectionBook.refresh();
-        announceStatus();
-      }
-      goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined,{queueBook:!initial,allowOpenBook});
-      if (explicitArticle) requestPaper('article');
-    } else if (initial && !contactsDemo && !route.view && !route.scene && !route.card) {
-      setView('desk');
-      framing.intro(packageLabel,getCard('nomad101'));
-    } else flight('desk', initial ? 0 : undefined);
+    return window.showDeskRouteScene({
+      framing, byId, persistence, placements, minZoom, maxZoom, cards, restoringJournals,
+      map, cameraControls, setCameraMode, camera, journals, t, contactsDemo, packageLabel,
+      select, getCard, setView, restorePaperFrame, compact, openCollectionBook, activateBook,
+      releaseBookFocus, loadGrowth, mountSheet, drawCards, flight, openSalt, prepareMapTravel,
+      updateDock, freeElementPosition, notice, addCard, announceStatus, goToCard, requestPaper,
+      syncZoomPanel: () => syncZoomPanel(),
+      // Navigation is registered before book binding. Async sheet loads also need live desk state.
+      desk: {
+        get mapTransferIntent() { return mapTransferIntent; },
+        set mapTransferIntent(value) { mapTransferIntent = value; },
+        set restoringActive(value) { restoringActive = value; },
+        get mappedArticle() { return mappedArticle; },
+        set mappedArticle(value) { mappedArticle = value; },
+        set hideZoomForMap(value) { hideZoomForMap = value; },
+        set hideZoomForBook(value) { hideZoomForBook = value; },
+        get openPaper() { return openPaper; },
+        set openPaper(value) { openPaper = value; },
+        get selected() { return selected; },
+        get view() { return view; },
+        get salt() { return salt; },
+        get highest() { return highest; },
+        get binding() { return binding; },
+        get collectionBook() { return collectionBook; },
+      },
+    }, route, saved, initial, preserveBookPose, historyTraversal);
   }
 
   function foldPaper(focusCard, panel = openPaper, onEnd) {
@@ -4360,53 +4764,6 @@ window.createDeskPrints = function ({
     if (!openPaper && view !== 'salt' && view !== 'free') setView('free');
   }), { passive: false });
 
-  function touchPair() {
-    const [a, b] = pointers.values();
-    const dx = b.x - a.x, dy = b.y - a.y;
-    return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(dx, dy)), bearing: Math.atan2(dy, dx) };
-  }
-
-  function beginTouchCamera(id, point) {
-    const pair = touchPair();
-    const base = beginOrbit(id, point, true);
-    if (touchOrbit) return { ...base, mode: 'touch-roll', bearing: pair.bearing };
-    return { ...base, mode: 'touch-camera', pair, startPoints: new Map(pointers),
-      anchor: camera.toWorld(pair.middle), angles: { side: base.side, manualPitch: base.pitch, zoomTilt: 0, roll: base.roll } };
-  }
-
-  function twistCamera(base, bearing, current) {
-    if (current.distance < 18) return;
-    const delta = current.bearing - bearing;
-    rollCamera(base, Math.atan2(Math.sin(delta), Math.cos(delta)) * 180 / Math.PI);
-  }
-
-  function updateTouchCamera(base, current, parallel = true) {
-    base.action ??= window.NomadTableCamera.classifyTouchGesture(base.pair, current, parallel);
-    if (base.action === 'pinch') {
-      if (current.distance < 18) return;
-      camera.set(camera.anchored(base.anchor, base.pair.middle, base.zoom * current.distance / base.pair.distance, base.angles));
-      if (!openPaper && view !== 'salt') setView('free');
-    } else if (base.action === 'orbit') {
-      turnOrbit(base, current.middle.x - base.pair.middle.x, current.middle.y - base.pair.middle.y);
-    } else if (base.action === 'roll') twistCamera(base, base.pair.bearing, current);
-  }
-
-  function queueTouchCamera(base) {
-    if (base.frame) return;
-    base.firstMove ??= performance.now();
-    base.frame = requestAnimationFrame(function update(now) {
-      base.frame = 0;
-      if (gesture !== base || pointers.size !== 2) return;
-      // Group the two pointer events from the same touch sample before choosing a mode.
-      const bothMoved = [...pointers].every(([id, point]) => {
-        const start = base.startPoints.get(id);
-        return Math.hypot(point.x - start.x, point.y - start.y) >= 1;
-      });
-      if (base.action || bothMoved || now - base.firstMove >= 55) updateTouchCamera(base, touchPair(), bothMoved);
-      else base.frame = requestAnimationFrame(update);
-    });
-  }
-
   function scrollableSheet(target) {
     const reading = target.closest('.sheet-reading');
     return reading && reading.scrollHeight > reading.clientHeight;
@@ -4464,7 +4821,7 @@ window.createDeskPrints = function ({
     const growthStep = !coveringCard && event.button === 0 && event.target.closest('[data-growth-step]:not([hidden])');
     if (touch) document.documentElement.dataset.touchInput = '';
     const control = !coveringCard && event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
-    const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && touchOrbit && !control)));
+    const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && cameraControls.touchOrbit && !control)));
     const cord = event.button === 0 && !wantsOrbit && !control && !objectTools.editing && !plantMode
       && !event.target.closest('.table-paper') && mapPacked && !mapChanging && tableRenderer?.mapCordAt(point);
     const joiningTouch = touch && Boolean(pointers.size || (nativePaperPointer && nativePaperPointer.id !== event.pointerId));
@@ -4633,170 +4990,26 @@ window.createDeskPrints = function ({
 
   // A neighbour on the same plane can be pushed before lift. Keep the
   // original covers with the extraction friction model, even on reversal.
-  function slideDrag(drag, target, underStack) {
-    const { card, elevation, coverPoses } = drag;
-    if (Math.hypot(target.x-card.x, target.y-card.y) <= .005) {
-      return underStack ? { x:card.x, y:card.y, elevation } : undefined;
-    }
-    const movable = [];
-    const obstacles = [];
-    const supports = [];
-    const level = Math.abs(card.tiltX) + Math.abs(card.tiltY) < .05;
-    const bottom = elevation - cardDepth;
-    for (const surface of carrySupports) {
-      const { card: other, slot, solid } = surface;
-      if (!other) {
-        supports.push(surface);
-        if (solid.top > bottom + .12) obstacles.push(solid);
-        continue;
-      }
-      if (coverPoses.has(other)) continue;
-      const samePlane = level && Math.abs(slot.top - elevation) <= .12
-        && Math.abs(slot.tiltX) + Math.abs(slot.tiltY) < .05;
-      if (samePlane && !slot.covered && !slot.settling && !slot.landing && !other.turn && !other.bookGrow
-        && !hasOpenJournal(other.id) && other !== throwFlight?.card
-        && !(other.id === salt?.id && salt.state?.mode === 'pinned')) {
-        movable.push(other);
-      } else {
-        if (other.z < card.z || samePlane) supports.push(surface);
-        if (slot.top > bottom + .12) obstacles.push(other);
-      }
-    }
-    const goal = underStack ? cardRest.slideCovered(card, supports, cardDepth, elevation, target) : target;
-    if (!movable.length) return underStack ? goal : undefined;
-    const limit = bottom > window.NomadTableContact.floor + .12
-      ? (other, direction) => cardRest.supportedTravel(other, direction, bottom, supports) : undefined;
-    const slide = window.NomadTableContact.slideStation(card, goal, movable, obstacles, limit);
-    if (!underStack && !slide.pushed.length) return;
-    // Commit the entire swept chain before physics.drag draws or saves it.
-    for (const move of slide.pushed) {
-      physics.stop(move.card);
-      move.card.x += move.x;
-      move.card.y += move.y;
-    }
-    return { x: card.x + slide.x, y: card.y + slide.y, elevation };
-  }
-
-  function moveHeld(point, time, heightChanged = false) {
-    const { card, grip, elevation } = gesture;
-    const elapsed = Math.max(1, time - gesture.time);
-    const world = camera.toWorld(point, elevation);
-    const previous = camera.toWorld(gesture.lastPull || gesture.start, elevation);
-    const underStack = gesture.startedCovered && !gesture.raised;
-    const rise = gesture.liftRise;
-    let poseChanged = false;
-    if (!underStack && !motion.matches) {
-      const lean = clamp((rise - 6) / (liftHeight - 6), 0, 1);
-      const pose = gesture.swing.step({ dx: world.x - previous.x, dy: world.y - previous.y, elapsed, lift: lean });
-      const initial = 1 - rise / liftHeight;
-      const tiltX = pose.tiltX + gesture.grabTilt.x * initial;
-      const tiltY = pose.tiltY + gesture.grabTilt.y * initial;
-      poseChanged = Math.abs(card.angle - pose.heading) + Math.abs(card.tiltX - tiltX) + Math.abs(card.tiltY - tiltY) > .003;
-      if (poseChanged) applyAngles(card, { heading: pose.heading, tiltX, tiltY });
-    }
-    const targetSlot = collectionBook.open && !bookBlock(card) && !coveringPull(gesture) ? collectionBook.hit(point) : null;
-    const target = targetSlot !== null && placements.canPark(card.id,targetSlot).ok ? collectionBook.pocketRect(targetSlot) : null;
-    const lastScale = gesture.bookScale ?? 1;
-    const desiredScale = target ? target.width / 190 : 1;
-    const blend = motion.matches ? 1 : -Math.expm1(-Math.min(48,elapsed)/52);
-    const nextScale = lastScale+(desiredScale-lastScale)*blend;
-    gesture.bookScale = Math.abs(nextScale-desiredScale) < .003 ? desiredScale : nextScale;
-    const bend = window.NomadTableDragPose.holdFlex(card, grip, time, gesture.dragStarted,
-      gesture.bookScale, underStack ? gesture.coverPoses : null, motion.matches || !readyMeshes.has(card.id));
-    poseChanged ||= bend.changed;
-    const offset = faceOffset(card, {x:grip.x*gesture.bookScale,y:grip.y*gesture.bookScale,z:bend.height});
-    const anchor = z => {
-      const at = camera.toWorld(point, z + offset.z);
-      return { x: at.x - offset.x, y: at.y - offset.y };
-    };
-    const descent = motion.matches ? -Infinity : elevation - Math.min(40, elapsed) * .34;
-    const slide = gesture.raised ? undefined : slideDrag(gesture, anchor(elevation), underStack);
-    const placed = slide ?? cardRest.carried(card,carrySupports,cardDepth,card.tiltX,card.tiltY,rise,anchor,descent);
-    const { x, y } = placed;
-    heightChanged ||= Math.abs(placed.elevation - elevation) > .003;
-    gesture.elevation = placed.elevation;
-    if (Math.hypot(x - card.x, y - card.y) > .005) physics.drag(card.id, x, y, Math.max(8, elapsed));
-    else if (heightChanged || poseChanged || Math.abs(lastScale-gesture.bookScale) > .002) drawCards();
-    const cardNode = nodes.get(card.id);
-    // Mesh reflections are handled by the shader. Avoid a layout read after
-    // moving every DOM proxy just to colour the hidden fallback face.
-    if (!tableRenderer || !readyMeshes.has(card.id)) {
-      cardNode.style.setProperty('--foil-x', `${clamp(point.x * 100 / viewport.clientWidth, 5, 95)}%`);
-      cardNode.style.setProperty('--foil-y', `${clamp(point.y * 100 / viewport.clientHeight, 5, 95)}%`);
-    }
-    gesture.lastPull = point;
-    gesture.time = time;
-  }
-
-  function keepEdgeOpen() {
-    if (edgeFrame) return;
-    let previous = performance.now();
-    function tick(time) {
-      edgeFrame = 0;
-      if (gesture?.mode !== 'card') return;
-      const edge = 67;
-      const {cx,cy} = camera.optics;
-      const width = 2*cx;
-      const height = 2*cy;
-      const speed = (value, extent) => value < edge ? -(edge - value) / edge : value > extent - edge ? (value - extent + edge) / edge : 0;
-      const pocketArea = collectionBook.open && collectionBook.contains(gesture.point);
-      const x = pocketArea ? 0 : clamp(speed(gesture.point.x, width), -1.5, 1.5);
-      const y = pocketArea ? 0 : clamp(speed(gesture.point.y, height), -1.5, 1.5);
-      const dt = Math.min(32, time - previous);
-      const moved = gesture.movedSinceTick;
-      gesture.movedSinceTick = false;
-      if (x || y) {
-        const pose = camera.pose;
-        camera.set({ ...pose, x: pose.x - x * dt * .63, y: pose.y - y * dt * .63 });
-      }
-      // Pointer events have already advanced the pose before this frame.
-      // Tick independently during a pause or when the edge scrolls the desk.
-      if (!moved || x || y) {
-        const now = performance.now();
-        moveHeld(gesture.point, now, advanceLift(now));
-      }
-      previous = time;
-      edgeFrame = requestAnimationFrame(tick);
-    }
-    edgeFrame = requestAnimationFrame(tick);
-  }
-
-  function beginCardDrag(current, point) {
-    const card = current.card;
-    releaseBookFocus();
-    clearTimeout(current.catchTimer);
-    const pose = displayedPose(card);
-    card.landing = undefined;
-    card.turn = undefined;
-    card.tiltX = pose.tiltX;
-    card.tiltY = pose.tiltY;
-    current.floor = current.elevation = pose.elevation;
-    current.grip = findGrip({ ...card, ...pose }, point, pose.elevation);
-    current.mode = 'card';
-    current.dragStarted = performance.now();
-    current.liftRise = 0;
-    current.trail = [{ ...point, time: current.inputTime }];
-    current.cardStart = {x:card.x, y:card.y, angle:card.angle, z:card.z, tiltX:card.tiltX, tiltY:card.tiltY};
-    current.coverPoses = new Map();
-    const startingFace = cardRest.face(card, heldPose(current));
-    for (const upper of cards) {
-      if (upper.z <= card.z) continue;
-      const pose = displayedPose(upper);
-      if (cardRest.overlapRise(cardRest.underside(upper, pose, cardDepth), startingFace) !== undefined) current.coverPoses.set(upper, pose);
-    }
-    current.startedCovered = current.coverPoses.size > 0;
-    physics.begin(card.id, (sample, upper) => {
-      const upperPose = current.coverPoses.get(upper);
-      if (upperPose) return cardRest.overlapRise(cardRest.underside(upper, upperPose, cardDepth),
-        cardRest.face({ ...card, ...sample }, heldPose(current)));
-    });
-    current.grabTilt = { x: card.tiltX, y: card.tiltY };
-    current.swing = window.NomadTableDragPose.create({ grip: current.grip, heading: card.angle });
-    // The first input can cross a neighbour before the first animation frame.
-    if (selected === card) select(undefined);
-    else drawCards();
-    keepEdgeOpen();
-  }
+  const { beginCardDrag, moveCardDrag, endCardDrag } = window.createDeskGestures({
+    cards, nodes, viewport, camera, physics, motion, cardDepth, cardRest, liftHeight, readyMeshes,
+    collectionBook, placements, clamp, scenePoint, bookBlock, coveringPull, heldPose, hasOpenJournal,
+    faceOffset, findGrip, applyAngles, displayedPose, releaseBookFocus, drawCards, select, advanceLift,
+    parkCard, savePositions, releaseVelocity, dropSalt, moveSaltCard, startThrow,
+    state: {
+      get gesture() { return gesture; },
+      set gesture(value) { gesture = value; },
+      get pointer() { return pointer; },
+      get selected() { return selected; },
+      get tableRenderer() { return tableRenderer; },
+      get carrySupports() { return carrySupports; },
+      get throwFlight() { return throwFlight; },
+      get salt() { return salt; },
+      get edgeFrame() { return edgeFrame; },
+      set edgeFrame(value) { edgeFrame = value; },
+      get highest() { return highest; },
+      set highest(value) { highest = value; },
+    },
+  });
 
   function releaseVelocity(drag, now) {
     if (motion.matches || (drag.card.id === salt?.id && salt.state && salt.state.mode !== 'free')) return;
@@ -4918,22 +5131,7 @@ window.createDeskPrints = function ({
       }
       if (!openPaper && view !== 'salt') setView('free');
     }
-    if (gesture.mode === 'card') {
-      for (const sample of event.getCoalescedEvents?.() ?? []) {
-        gesture.trail.push({ ...scenePoint(sample), time: sample.timeStamp });
-      }
-      gesture.trail.push({ ...pointer, time: event.timeStamp });
-      gesture.trail = gesture.trail.filter(sample => event.timeStamp - sample.time <= 140);
-      const now = performance.now();
-      moveHeld(pointer, now, advanceLift(now));
-      gesture.movedSinceTick = true;
-      if (collectionBook.open) {
-        const slot = collectionBook.hit(pointer);
-        const eligible = !bookBlock(gesture.card) && !coveringPull(gesture);
-        collectionBook.showCarry(eligible && slot !== null && placements.canPark(gesture.card.id, slot).ok ? slot : null,
-          eligible && collectionBook.contains(pointer), eligible ? placements.slotFor(gesture.card.id) : null);
-      }
-    }
+    if (gesture.mode === 'card') moveCardDrag(event);
     else if (gesture.mode === 'pan') camera.set(camera.anchored(gesture.origin, pointer, gesture.pose.zoom));
   }));
 
@@ -4991,40 +5189,7 @@ window.createDeskPrints = function ({
       if (gesture.card.turn) gesture.card.turn.start = now;
       gesture.caughtThrow = false;
     }
-    if (gesture?.mode === 'card') {
-      const { card } = gesture;
-      const now = performance.now();
-      const releasedClear = !coveringPull(gesture);
-      window.NomadTableDragPose.releaseFlex(card, now);
-      const bookPoint = releasePoint || gesture.point;
-      if (collectionBook.open && bookPoint && collectionBook.contains(bookPoint)) {
-        const drag = gesture;
-        const slot = collectionBook.hit(bookPoint);
-        const {x, y, angle, z} = drag.cardStart;
-        physics.end(card.id);
-        gesture = undefined;
-        const parked = released && releasedClear && slot !== null && parkCard(card, slot, 'held-release', [x,y,angle,z],drag.bookScale);
-        if (!parked) {
-          Object.assign(card, drag.cardStart);
-          card.turn = card.landing = undefined;
-          savePositions();
-        }
-        if (edgeFrame) cancelAnimationFrame(edgeFrame);
-        edgeFrame = 0;
-        return;
-      }
-      const coast = released && releasedClear && window.NomadTableSettings?.contactsEnabled() !== false
-        && releaseVelocity(gesture, releaseTime);
-      if (!gesture.raised && releasedClear) card.z = ++highest;
-      const turn = (releasedClear || gesture.raised) && !motion.matches ? gesture.swing.release() : undefined;
-      card.turn = !coast && turn ? { ...turn, start: now } : undefined;
-      card.landing = { ...displayedPose(card), start: now, supporting: !releasedClear };
-      physics.end(card.id);
-      if (released) dropSalt(card, gesture.cardStart);
-      else if (card.id === salt?.id && salt.state?.mode === 'pinned') moveSaltCard(card, salt.state.anchor);
-      if (coast) startThrow(card, coast, Number(nodes.get(card.id).dataset.elevation) - cardDepth, turn, now);
-      savePositions();
-    }
+    if (gesture?.mode === 'card' && endCardDrag(released, releasePoint, releaseTime)) return;
     if (edgeFrame) cancelAnimationFrame(edgeFrame);
     edgeFrame = 0;
     viewport.classList.remove('is-panning');
@@ -5061,7 +5226,7 @@ window.createDeskPrints = function ({
     if (pointers.size && (previous.mode === 'touch-camera' || previous.mode === 'touch-roll' || previous.mode === 'wait-release')) {
       const [[id, point]] = pointers;
       if (event.type !== 'pointerup' || previous.mode === 'wait-release') gesture = { mode: 'wait-release' };
-      else if (previous.mode === 'touch-roll' && touchOrbit) gesture = beginOrbit(id, point, true);
+      else if (previous.mode === 'touch-roll' && cameraControls.touchOrbit) gesture = beginOrbit(id, point, true);
       else gesture = { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
       return;
     }
@@ -5069,7 +5234,7 @@ window.createDeskPrints = function ({
     gesture = undefined;
     if (pointers.size === 1) {
       const [[id, point]] = pointers;
-      gesture = touchOrbit ? beginOrbit(id, point, true)
+      gesture = cameraControls.touchOrbit ? beginOrbit(id, point, true)
         : { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
       return;
     }
@@ -5361,24 +5526,18 @@ window.createDeskPrints = function ({
   for (const {id, title} of collectionGroups.values()) catalogGroup.append(new Option(title, id));
   catalog.addEventListener('cancel', event => { event.preventDefault(); navigation.close(); });
   $('#catalog-query').addEventListener('keydown', event => { if (event.key === 'Enter') $('#catalog-results button')?.click(); });
-  zoomRange.addEventListener('input', () => zoomCentered(minZoom * Math.exp(Number(zoomRange.value) * zoomSpan / 1000)));
-  zoomIn.addEventListener('click', () => zoomCentered(camera.pose.zoom * 1.2));
-  zoomOut.addEventListener('click', () => zoomCentered(camera.pose.zoom / 1.2));
-  cameraMode.addEventListener('click', () => setCameraMode(!flatView));
-  touchOrbitButton.addEventListener('click', () => setTouchOrbit(!touchOrbit));
+  cameraControls.bindButtons();
   gestureHelpButton.addEventListener('click', () =>
     toggleGestureSheet(gestureHelpButton.getAttribute('aria-expanded') !== 'true'));
   $('[data-gesture-close]').addEventListener('click', () => toggleGestureSheet(false));
-  window.addEventListener('pointermove', moveGlassLight, { passive: true });
-  window.addEventListener('pointerdown', moveGlassLight, { passive: true });
-  window.addEventListener('blur', dimGlass);
+  cameraControls.bindGlass();
   if (navigator.maxTouchPoints) document.documentElement.dataset.touchInput = '';
   for (const element of all('[data-icon]')) {
     element.innerHTML = icon(element.dataset.icon, Boolean(element.closest('.glass-panel')));
   }
-  setupZoomRuler();
+  cameraControls.setupZoomRuler();
   setupMobilePanels();
-  setupFullscreen();
+  cameraControls.setupFullscreen();
   $('[data-map-amed]').addEventListener('click', () => {
     setView('map');
     const frame = visibleFrame();
@@ -5517,7 +5676,7 @@ window.createDeskPrints = function ({
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=catalog2').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=refactor30').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,

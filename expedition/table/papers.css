@@ -856,14 +856,12 @@
   border:0; border-radius:0 3px 3px 0; clip-path:polygon(0 0,100% 0,100% 100%,0 100%,15% 50%);
   cursor:pointer;
 }
-#paper-layer [data-turn^="l"] > .paper-bookmark { left:-2px; right:auto; transform:scaleX(-1); }
 .paper-bookmark svg { width:21px; height:21px; stroke:currentColor; stroke-width:1.5; fill:none; stroke-linejoin:round; }
 #paper-layer .paper-bookmark:is(:focus-visible,:hover) { background:#88492f; }
 #paper-layer .table-paper--article[data-unfolding='true'] > :is(.paper-turn,.paper-lower,.paper-bookmark) { visibility:hidden; }
 #paper-layer .table-paper--article .table-paper-toolbar:not(:has(*)) { height:16px;min-height:0;padding:0; }
 #paper-layer .table-paper--article .table-paper-toolbar { padding-inline:44px; }
 #paper-layer .table-paper--article :is(.reader-heading,.foldout-heading,.nacl-heading) { padding-inline-end:36px; }
-#paper-layer .table-paper--article[data-turn^='l'] :is(.reader-heading,.foldout-heading,.nacl-heading) { padding-inline:36px 0; }
 #paper-layer .table-paper--article > .paper-lower {
   position:absolute; top:calc(var(--foldout-half) - 34px); right:0; width:34px; height:34px;
   border:0; background:#ead5a9; color:#503d2b; font:bold 23px Georgia; border-radius:50% 0 0 50%;cursor:pointer;

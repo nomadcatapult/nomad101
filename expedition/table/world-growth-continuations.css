@@ -476,7 +476,22 @@
 :is(.world-growth-page,.table-paper--article)[data-turn='lb'] { --cut:0 0,100% 0,100% 100%,var(--turn-size,30px) 100%,0 calc(100% - var(--turn-size,30px)); }
 :is(.world-growth-page,.table-paper--article)[data-turn='rb'] { --cut:0 0,100% 0,100% calc(100% - var(--turn-size,30px)),calc(100% - var(--turn-size,30px)) 100%,0 100%; }
 :is(.world-growth-page,.table-paper--article)[data-turn]:not(.has-webgl-paper) > .table-paper-surface { clip-path:polygon(var(--cut)); }
+/* Ink sits above WebGL. Expose the moving paper tip through its ink layer. */
+.has-webgl-paper[data-turn] > .table-paper-surface {
+  --edge:calc(100% - var(--turn-size,0px));
+  clip-path:polygon(0 0,100% 0,100% var(--edge),var(--edge) var(--edge),var(--edge) 100%,0 100%);
+}
+.has-webgl-paper[data-turn='lb'] > .table-paper-surface {
+  clip-path:polygon(0 0,100% 0,100% 100%,var(--turn-size) 100%,var(--turn-size) var(--edge),0 var(--edge));
+}
+.has-webgl-paper[data-turn='lt'] > .table-paper-surface {
+  clip-path:polygon(var(--turn-size) 0,100% 0,100% 100%,0 100%,0 var(--turn-size),var(--turn-size) var(--turn-size));
+}
+.has-webgl-paper[data-turn='rt'] > .table-paper-surface {
+  clip-path:polygon(0 0,var(--edge) 0,var(--edge) var(--turn-size),100% var(--turn-size),100% 100%,0 100%);
+}
 :is(.world-growth-page,.table-paper--article)[data-turn]:not(.has-webgl-paper)::after {
+  z-index:7;
   content:""; position:absolute; pointer-events:none; width:var(--turn-size,30px); height:var(--turn-size,30px);
   left:0;top:0; transform:scale(var(--tx,1),var(--ty,1));
   border-radius: 0 0 6px 0;

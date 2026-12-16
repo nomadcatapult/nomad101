@@ -284,14 +284,14 @@ window.NomadPaperCorner = function(button, sheet, repaint, fold) {
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
   const rest=.1+.87*Math.random();
   const threshold=38;
-  let drag,frame,timer,settled=false,closing=false;
+  let drag,frame,timer,pending,settled=false,closing=false;
   delete button.dataset.growthStep;
   button.style.touchAction='none';
   function draw(value){
     const next=String(Math.round(value*100)/100);
     if(sheet.dataset.crease===next)return;
     sheet.dataset.crease=next;
-    sheet.style.setProperty('--turn-size',(8+22*Number(next))+'px');
+    sheet.style.setProperty('--turn-size',(8*Math.min(1,10*next)+22*next)+'px');
     sheet.style.setProperty('--turn-shadow',String(.06+.34*Number(next)));
     if(sheet.isConnected && sheet.classList.contains('has-webgl-paper'))repaint?.();
   }
@@ -299,17 +299,36 @@ window.NomadPaperCorner = function(button, sheet, repaint, fold) {
     clearTimeout(timer);
     cancelAnimationFrame(frame);
   }
-  function ease(to,duration){
+  function ease(to,duration,done){
     stop();
-    if(motion.matches){draw(to);return;}
+    if(motion.matches){draw(to);done?.();return;}
     const start=performance.now(),from=Number(sheet.dataset.crease);
     function tick(now){
       if(!sheet.isConnected)return;
       const t=Math.min(1,Math.max(0,(now-start)/duration));
       draw(from+(to-from)*t*t*(3-2*t));
       if(t<1)frame=requestAnimationFrame(tick);
+      else done?.();
     }
     frame=requestAnimationFrame(tick);
+  }
+  // Keep the old hit area until the tip lies flat. Coalesce layout updates.
+  function relocate(target,apply){
+    if(drag || closing)return;
+    if(sheet.dataset.turn===target){
+      if(pending){pending=null;ease(rest,125);}
+      return;
+    }
+    if(!settled || !sheet.dataset.turn || motion.matches){apply();return;}
+    if(pending){pending=apply;return;}
+    pending=apply;
+    ease(0,115,()=>{
+      const move=pending;
+      pending=null;
+      move();
+      repaint?.();
+      ease(rest,180);
+    });
   }
   function settle(){
     if(settled || !sheet.isConnected)return;
@@ -338,6 +357,7 @@ window.NomadPaperCorner = function(button, sheet, repaint, fold) {
   }
   button.addEventListener('pointerdown',e=>{
     if(e.button!==0 || !e.isPrimary || e.altKey || drag || closing)return;
+    pending=null;
     const rect=sheet.getBoundingClientRect(),corner=button.getBoundingClientRect();
     const dx=rect.left+rect.width/2-corner.left-corner.width/2;
     const dy=rect.top+rect.height/2-corner.top-corner.height/2;
@@ -386,5 +406,5 @@ window.NomadPaperCorner = function(button, sheet, repaint, fold) {
   button.addEventListener('click',e=>{
     if(e.detail===0 && !e.pointerType)commit(true);
   });
-  return {settle,cancel};
+  return {settle,cancel,relocate};
 };

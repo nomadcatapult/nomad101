@@ -132,7 +132,9 @@ export async function createWorldPaper(THREE, renderer) {
     const key=sx+'/'+sy+'/'+curl;
     if(entry.corner===key)return;
     entry.corner=key;
-    const size=8+22*curl;
+    const size=8*Math.min(1,10*curl)+22*curl;
+    if(entry.turn)entry.turn.visible=size>0;
+    if(entry.shadow)entry.shadow.visible=size>0;
     const positions=sheet.geometry.attributes.position;
     entry.original ??= positions.array.slice();
     positions.array.set(entry.original);
@@ -145,6 +147,7 @@ export async function createWorldPaper(THREE, renderer) {
     positions.needsUpdate=true;
     sheet.geometry.computeVertexNormals();
 
+    if(!size)return;
     const points=[],colors=[];
     function point(t,end) {
       // Round the exposed tip and curl both loose edges above the sheet.

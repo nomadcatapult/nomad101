@@ -2,7 +2,7 @@ import * as THREE from '../card-3d/vendor/three.module.min.js';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=2.0.18';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=floor-overview1';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=2.0.22';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=refactor30';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
@@ -749,12 +749,14 @@ export async function makeTableRenderer({
       // A temporary list avoids reparenting meshes or visiting the closed pages.
       const variant = Number(shadows) + (bookLoaded?.root.visible ? 2 : 0);
       if (!preparedViews.has(variant)) {
+        trace?.stage('compile');
         const batch = new THREE.Group();
         scene.traverseVisible(object => {
           if (object.isMesh && !object.children.length) batch.children.push(object);
         });
         renderer.compile(batch,view,scene);
         preparedViews.add(variant);
+        trace?.stage('draw');
       }
       renderer.render(scene, view);
       if (presentation) {

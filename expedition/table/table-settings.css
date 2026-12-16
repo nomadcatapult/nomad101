@@ -7,7 +7,8 @@
   max-height: calc(100svh - 2 * var(--settings-block-inset));
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 10px 17px 16px;
+  padding: 0 17px 16px;
+  scroll-padding-top: 54px;
   border: 1px solid #ae966c;
   border-radius: 12px;
   background: #f4e8cc;
@@ -16,7 +17,14 @@
 }
 
 #table-settings::backdrop { background: #30261a57; }
-#table-settings header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#table-settings header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  margin-inline: -17px;
+  padding: 10px 17px 0;
+  background: #f4e8cc;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #table-settings h2 { margin: 0; font: 700 1.35rem/1.1 Georgia, serif; }
 #table-settings header button { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: inherit; font-size: 1.4rem; }
 .table-contact-toggle { display: flex; gap: 8px; align-items: center; min-height: 44px; margin-bottom: 5px; font-size: .85rem; }

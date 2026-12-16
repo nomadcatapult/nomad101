@@ -27,7 +27,7 @@
   const journalKey = key+'.stall.1';
   const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch touch-roll card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
   const code = value => codes.has(value) ? value : 'unknown';
-  const stages=['objects','map','book','textures','draw','copy','callbacks'];
+  const stages=['objects','map','book','textures','compile','draw','copy','callbacks'];
   const objects=['map','book','cards','sheets','plants'];
   const counts={
     ru:['События','Инциденты'], en:['Events','Incidents'],
@@ -39,7 +39,7 @@
     function begin() {
       start=tick=performance.now();
       phase='objects';
-      times={objects:0,map:0,book:0,textures:0,draw:0,copy:0,callbacks:0};
+      times={objects:0,map:0,book:0,textures:0,compile:0,draw:0,copy:0,callbacks:0};
     }
     // A single monotonic cursor assigns each interval to exactly one stage.
     function stage(next,now=performance.now()) {

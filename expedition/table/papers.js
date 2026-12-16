@@ -521,7 +521,7 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
   function crease(element){
     const value=0;
     element.dataset.crease=String(value);
-    element.style.setProperty('--turn-size',(8+22*value)+'px');
+    element.style.setProperty('--turn-size','0px');
     element.style.setProperty('--turn-shadow',String(.06+.34*value));
   }
 
@@ -802,12 +802,14 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
         const right=(sourceCard?.x??x)<left+width/2;
         const bottom=!foldout && (sourceCard?.y??y)<top+height/2;
         const corner=(right?'r':'l')+(bottom?'b':'t');
-        if(paper.dataset.turn!==corner){
+        const place=()=>{
           close.dataset.corner=right?'right':'left';
           close.dataset.vertical=bottom?'bottom':'top';
           paper.dataset.turn=corner;
           snapshot=undefined;
-        }
+        };
+        if(cornerControl)cornerControl.relocate(corner,place);
+        else if(paper.dataset.turn!==corner)place();
       }
       if (snapshot) return snapshot;
       let lattice;
