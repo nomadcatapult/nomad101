@@ -297,7 +297,7 @@ export async function makeTableRenderer({
     const cameraMoving = pose !== previousPose || camera.flying || collectionBook?.animating;
     const moving = cameraMoving || activePapers.some(({progress}) => progress > .001 && progress < .999)
       || [...cards.values()].some(entry => entry.snapshot.dynamic);
-    if (cameraMoving) printDensityUntil = now + 220;
+
     previousPose = pose;
     if (moving) detailAfter = now + 220;
     const pending = pose.zoom >= .6 && now < detailAfter;
@@ -393,6 +393,16 @@ export async function makeTableRenderer({
       && !(points.every(point => point.x < -340) || points.every(point => point.x > width + 340)
         || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
+      // Keep the printed cover during camera motion. Wake up even at 10%,
+      // where the normal detail pass sleeps. Explicit opening takes priority.
+      const remaining = printDensityUntil - performance.now();
+      if (remaining > 0 && !collectionBook.animating && !collectionBook.open && viewport.dataset.view !== 'book') {
+        if (!detailTimer) detailTimer = setTimeout(() => {
+          detailTimer = undefined;
+          invalidate();
+        }, Math.ceil(remaining + 5));
+        return visible;
+      }
       bookPending = true;
       import('./collection-book-3d.js?v=2.0.20').then(({createCollectionBook3D}) => {
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate);
@@ -510,6 +520,7 @@ export async function makeTableRenderer({
     const destination = viewport.dataset.view;
     const compactStationFlight = compact && camera.flying && (destination === 'map' || destination === 'periodic');
     trace?.stage('book');
+    if (pose !== previousPose || camera.flying || collectionBook?.animating) printDensityUntil = performance.now() + 220;
     const bookInFrame = updateCollectionBook(width, height);
     trace?.stage('objects');
     classifyCards(width, height, now, pose);

@@ -1,6 +1,18 @@
 import { sequentialRanges } from './module-paper-content.js?v=2.0.21';
 import { projectRun } from './module-paper-grid.js?v=compact-release1';
 
+const phases={
+  ru:['Положение','Выбор'],en:['Position','Choose'],es:['Posición','Elegir'],id:['Posisi','Pilih'],
+};
+
+// Distances are projected CSS pixels. Each depth starts with a short positioning
+// band, then a wider choice band. The return threshold avoids boundary jitter.
+export function pullPhase(depth,count,stride,previous){
+  const start=count===1 ? 7 : 26+stride*(count-1);
+  const split=start+(count===1 ? 16 : Math.min(9,stride*.35));
+  return depth>=split-(previous==='choose'?4:0) ? 'choose' : 'position';
+}
+
 const topicLabels = {ru:'Темы листа',en:'Sheet topics',id:'Topik lembar',es:'Temas de la hoja'};
 
 export function mountTopicPreview(layer, locale, modules) {
@@ -100,6 +112,9 @@ export function createTopicGesture({
         if(foreign && foreign.dataset.paperCard!==articleId)return;
         session.visibleGroup=null;
         session.landing={...run,at};
+        session.shift=0;
+        session.phase=null;
+        session.lastAlong=p[a];
         const choices=proposeModule(anchor,side,readPlan().stages+1,true,session.landing);
         if(!choices.length){line.dataset.blocked='';return;}
         delete line.dataset.blocked;
@@ -133,7 +148,20 @@ export function createTopicGesture({
         groups.set(count,options);
       }
       const choices=groups.get(count);
+      const previous=session.count===count ? session.phase : null;
+      const phase=pullPhase(depth,count,stride,previous);
+      // Integrate only displacement inside a positioning band. Selection
+      // travel on the preceding size must not offset the next sheet.
+      if(phase==='position' && previous==='position'){
+        session.shift=Math.max(-360,Math.min(360,session.shift+p[a]-session.lastAlong));
+      }
+      session.lastAlong=p[a];
+      session.phase=phase;
       session.count=count;
+      const centreAt=landing.at+session.shift;
+      place(grip,fixed+sign*21,Math.max(lo+18,Math.min(hi-18,centreAt)));
+      topicStrip.dataset.phase=phase;
+      line.dataset.phase=phase;
       if(!choices.length){
         line.dataset.blocked='';
         topicStrip.hidden=pullOutline.hidden=true;
@@ -146,9 +174,19 @@ export function createTopicGesture({
       if(changed){
         session.visibleGroup=choices;
         const middle=Math.floor(choices.length/2);
-        const centre=count===1 ? Math.min(32,depth+10) : 23+stride*(count-1)+stride/2;
-        session.rows=printTopics(rect,side,choices,axis.scale,landing.at,middle,count,limit,
+        const centre=count===1 ? 34 : 23+stride*(count-1)+stride*.62;
+        const strip=printTopics(rect,side,choices,axis.scale,centreAt,middle,count,limit,
           session.inset+centre/axis.scale);
+        Object.assign(session,strip);
+      }
+      if(changed || phase!==previous){
+        const {meter}=session;
+        const labels=phases[locale] ?? phases.ru;
+        meter.setAttribute('data-hint',labels[phase==='position'?0:1]);
+      }
+      if(changed || centreAt!==session.printAt || phase!==previous){
+        session.printAt=centreAt;
+        session.position(centreAt);
         session.boxes=session.rows.map(row=>row.getBoundingClientRect());
       }
       // All distances refer to displayed labels, including camera perspective,
@@ -161,16 +199,14 @@ export function createTopicGesture({
         if(distance<best){best=distance;selected=i;}
       }
       if(selected<0)return;
+      if(phase==='position' && !changed && session.selected!=null)selected=session.selected;
       let choice=choices[selected];
       // Past the last depth stop the whole leaf can leave the seam. Keep the
       // drag continuous and keep the menu fixed while aiming at a topic.
       const beyond=Math.max(0,depth-(23+stride*(limit-1)+stride+12));
-      const across=p[a]-landing.at;
-      const lateral=overMenu ? 0 : Math.sign(across)*Math.max(0,Math.abs(across)-18/axis.scale);
       const outward=overMenu ? 0 : Math.min(240,beyond/axis.scale);
-      if(slideProposal && (lateral || outward)){
-        const shift=Math.max(-360,Math.min(360,lateral));
-        choice=slideProposal(choice,landing,shift,outward);
+      if(slideProposal && (session.shift || outward)){
+        choice=slideProposal(choice,landing,session.shift,outward);
         if(!choice){
           line.dataset.blocked='';
           pullOutline.hidden=true;
@@ -215,7 +251,11 @@ export function createTopicGesture({
         session={tab,runs,run,grip,line,scale,inset:(grab[run.n]-run.fixed)*run.sign};
         move(side,0,0,{clientX:start.x,clientY:start.y});
       },
-      move,finish:move,
+      move,
+      finish(...args){
+        const choice=move(...args);
+        return session?.phase==='choose' ? choice : undefined;
+      },
       end(){
         session?.tab.style.removeProperty('opacity');
         session?.tab.style.removeProperty('pointer-events');
@@ -249,7 +289,7 @@ export function createTopicGesture({
     });
     const meter=document.createElement('footer');
     meter.className='topic-depth';
-    meter.textContent=({ru:'Разделов',en:'Sections',id:'Bagian',es:'Secciones'}[locale] ?? 'Sections')+' · '+count;
+    meter.textContent='· '+count+' / '+limit;
     for(let i=1;i<=limit;i++){
       const mark=document.createElement('i');
       if(i===count)mark.setAttribute('aria-current','step');
@@ -261,7 +301,7 @@ export function createTopicGesture({
     const projected = Math.max(.25, factor * scale);
     const columns = horizontal ? Math.min(compact ? 4 : 5, rows.length) : 1;
     if(horizontal)rows.forEach((row,i)=>row.style.gridRow=String(1+Math.floor(i/columns)));
-    const available = horizontal ? Math.min(innerWidth - 24, compact ? 292 : 355) : Math.min(innerWidth - 24, compact ? 120 : 145);
+    const available = horizontal ? Math.min(innerWidth - 24, compact ? 246 : 355) : Math.min(innerWidth - 24, compact ? 120 : 145);
     const width = Math.min(available / projected, columns * (horizontal ? (rows.length===1?300:177) : 285));
     track.style.setProperty('--topic-columns',columns);
     const labelWidth = width / columns;
@@ -299,18 +339,24 @@ export function createTopicGesture({
       box=track.getBoundingClientRect();
     }
     const offset=(lo,hi,limit)=>Math.max(margin-lo,Math.min(0,limit-margin-hi));
-    const screenX=offset(box.left,box.right,right);
     const dockTop=document.getElementById('table-toolbox')?.getBoundingClientRect().top;
-    const screenY=offset(box.top,box.bottom,dockTop>box.height+2*margin ? dockTop : innerHeight);
+    const lower=dockTop>box.height+2*margin ? dockTop : innerHeight;
     const ax=(x.left-o.left)/64, ay=(x.top-o.top)/64;
     const bx=(y.left-o.left)/64, by=(y.top-o.top)/64;
     const determinant=ax*by-ay*bx;
-    if(Math.abs(determinant)>.002 && (screenX || screenY)){
+    // Translate the existing track, without rebuilding labels or measuring
+    // the projected axes on pointermove. Clamp to the usable viewport.
+    const position=along=>{
+      if(Math.abs(determinant)<=.002)return;
+      const delta=(along-at)/factor;
+      const dx=(horizontal?ax:bx)*delta,dy=(horizontal?ay:by)*delta;
+      const screenX=dx+offset(box.left+dx,box.right+dx,right);
+      const screenY=dy+offset(box.top+dy,box.bottom+dy,lower);
       const localX=(screenX*by-screenY*bx)/determinant;
       const localY=(screenY*ax-screenX*ay)/determinant;
       track.style.transform='translate('+localX+'px,'+localY+'px)';
-    }
-    return rows;
+    };
+    return {rows,position,meter};
   }
 
   function makeTopicOption(blocks,disabled=false) {

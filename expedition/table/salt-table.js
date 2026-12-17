@@ -17,9 +17,9 @@
   const findStage = id => stages.find(stage => stage.id === id);
   const siteOrigin = (anchor, progress = 1) => ({x: anchor.x, y: anchor.y + siteOffset * progress});
 
-  function readState() {
+  function readState(storage) {
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey));
+      const saved = JSON.parse((storage ?? window.localStorage).getItem(storageKey));
       if (saved?.version === 1 && ['free', 'pinned', 'away'].includes(saved.mode) && validPoint(saved.anchor)) {
         return { mode: saved.mode, anchor: saved.anchor, selected: findStage(saved.selected)?.id ?? null };
       }
@@ -49,8 +49,8 @@
     </g>
   </svg>`;
 
-  function mount({world, viewport, context, camera, motion, mapRect, onRender, onFocus, onArticle, onReturn}) {
-    let state = readState();
+  function mount({storage, world, viewport, context, camera, motion, mapRect, onRender, onFocus, onArticle, onReturn}) {
+    let state = readState(storage);
     let amount = state && state.mode !== 'free' ? 1 : 0;
     let change;
     let frame;
@@ -175,7 +175,7 @@
 
     function save(mode, anchor, selected = null) {
       state = { mode, anchor, selected };
-      try { localStorage.setItem(storageKey, JSON.stringify({version: 1, ...state})); } catch {}
+      try { (storage ?? window.localStorage).setItem(storageKey, JSON.stringify({version: 1, ...state})); } catch {}
       const target = Number(mode !== 'free');
       if (target !== amount || change) {
         if (motion.matches) {

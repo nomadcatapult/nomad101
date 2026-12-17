@@ -151,7 +151,13 @@
         scheduled = false;
         for (const entry of waits.values()) {
           if (!entry.valid()) cancel(entry.id);
-          else if (!entry.label && !entry.clear()) show(entry);
+          else if (!entry.label && !entry.clear()) {
+            if (entry.prepare) {
+              if (running || busy()) continue;
+              if (entry.prepare()) continue;
+            }
+            show(entry);
+          }
         }
         if (running || !waits.size || busy()) return;
         for (const entry of waits.values()) {

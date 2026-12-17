@@ -1,8 +1,8 @@
 'use strict';
-window.createTableStorage = function(onUnavailable) {
+window.createTableStorage = function(onUnavailable,prefix='') {
   // Keep the last values read so a denied write cannot split the desk and pockets.
   const cache = new Map();
-  let volatile = false;
+  let volatile = false, changed;
   function accessStorage(operation) {
     if (volatile) return;
     try { operation(window.localStorage); }
@@ -13,20 +13,372 @@ window.createTableStorage = function(onUnavailable) {
   }
   const storage = {
     getItem(key) {
-      accessStorage(store => cache.set(key,store.getItem(key)));
+      accessStorage(store => cache.set(key,store.getItem(prefix+key)));
       return cache.get(key) ?? null;
     },
     setItem(key,value) {
       cache.set(key,value);
-      accessStorage(store => store.setItem(key,value));
+      accessStorage(store => store.setItem(prefix+key,value));
+      changed?.(key);
     },
     removeItem(key) {
       cache.delete(key);
-      accessStorage(store => store.removeItem(key));
+      accessStorage(store => store.removeItem(prefix+key));
+      changed?.(key);
     },
   };
-  return {storage, get unavailable() { return volatile; }};
+  return {storage, observe(fn){ changed=fn; }, get unavailable() { return volatile; }};
 };
+
+;
+'use strict';
+
+(() => {
+  const maxBytes = 1024 * 1024;
+  const prefix = 'nomad101.table.';
+  const keys = Object.freeze(['positions.v1.placements.v4','positions.v1.book-binding.v1',
+    'station-pose.v1.book','station-pose.v1.wood','station-pose.v1.periodic','world-map.pose.v1',
+    'plantings.v1','periodic-sheet.v1','salt-site.v1'].map(key => prefix + key));
+  const format = 'nomad101.desk';
+  const check = ok => { if (!ok) throw new TypeError('Invalid Nomad101 desk'); };
+  const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const one = (...choices) => v => choices.includes(v);
+  const optional = test => v => v === undefined || test(v);
+  const nullable = test => v => v === null || test(v);
+  const number = (min,max) => v => Number.isFinite(v) && v >= min && v <= max;
+  const index = v => Number.isInteger(v) && number(0,2047)(v);
+  const coord = number(-100000,100000);
+  const dimension = number(1,20000);
+  const bool = one(true,false);
+  const token = v => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(v)
+    && !Object.hasOwn(Object.prototype,v) && v !== 'prototype';
+  const list = (test,max) => v => Array.isArray(v) && v.length <= max && v.every(test);
+  const tuple = size => v => list(coord,size)(v) && v.length === size;
+  const point = tuple(4);
+  const unique = values => new Set(values).size === values.length;
+  // Closed schemas bound nesting without traversing arbitrary user trees.
+  const shape = fields => v => record(v) && Object.keys(v).every(k => Object.hasOwn(fields,k))
+    && Object.entries(fields).every(([k,test]) => test(v[k]));
+  const dict = (key,value,max) => v => record(v) && Object.keys(v).length <= max
+    && Object.entries(v).every(([k,item]) => key(k) && value(item));
+  const xy = {x:coord,y:coord};
+  const station = {...xy,yaw:coord};
+  const version = one(1);
+  const stations = list(s => typeof s === 'string' && s.length <= 256 && /^[0-9eE+.,-]+$/.test(s)
+    && s.split(',').length === 8 && s.split(',').every(n => n && coord(Number(n))),128);
+
+  function validDeck(deck,id) {
+    const placement = v => v?.kind === 'desk' ? shape({kind:one('desk'),point})(v)
+      : shape({kind:one('pocket'),slot:index,lastPoint:point,userStored:optional(bool)})(v);
+    const entry = shape({id,slot:index,point,stations:optional(stations)});
+    const pair = v => Array.isArray(v) && v.length === 2 && id(v[0]) && point(v[1]);
+    const support = shape({stations,cards:list(pair,512)});
+    if (!shape({version:one(4),placements:dict(id,placement,512),slots:list(nullable(id),2048),
+      batch:optional(shape({entries:list(entry,512),bookPose:optional(shape(station))})),
+      mapReturns:optional(dict(id,shape({point,support:optional(support)}),512))})(deck)) return false;
+    const homes = deck.slots.filter(Boolean);
+    const batch = deck.batch?.entries;
+    return homes.length > 0 && unique(homes) && Object.entries(deck.placements).every(([key,p]) =>
+      p.kind === 'desk' ? homes.includes(key) : deck.slots[p.slot] === key) &&
+      (!batch || batch.length > 0 && unique(batch.map(e => e.id)) && batch.every(e => deck.slots[e.slot] === e.id));
+  }
+
+  function validScene(scene,id) {
+    const beneath = optional(dict(id,tuple(3),512));
+    const rect = shape({...xy,width:dimension,height:dimension,elevation:optional(coord),beneath});
+    const range = shape({sourceId:token,from:Number.isSafeInteger,to:Number.isSafeInteger});
+    const page = shape({ranges:list(r => range(r) && r.from >= 0 && r.from < r.to && r.to <= 1000000,64),
+      flow:one('one','pair','stack'),format:token,extraHeight:optional(number(-2000,2000))});
+    const sheet = shape({...xy,elevation:optional(coord),beneath,format:optional(token),
+      parent:optional(token),side:optional(one('top','down','left','right','bottom','up')),docked:bool,
+      branchParent:optional(token),manual:optional(bool),reserves:optional(list(rect,8)),
+      reserveOrigin:optional(shape({sheet:rect,parent:rect}))});
+    const growthData = shape({sourceId:optional(token),part:v => v === -1 || index(v),layout:token,
+      locale:optional(token),rootHeight:optional(dimension),rootWidth:optional(dimension),
+      pages:optional(list(page,128)),sheets:optional(dict(token,sheet,128))});
+    function growth(value) {
+      if (!growthData(value)) return false;
+      const sheets = value.sheets ?? {};
+      for (const key of Object.keys(sheets)) {
+        for (const field of ['parent','branchParent']) {
+          const seen = new Set();
+          let current = key;
+          while (current && Object.hasOwn(sheets,current)) {
+            if (seen.has(current)) return false;
+            seen.add(current);
+            current = sheets[current][field] ?? sheets[current].parent;
+          }
+        }
+      }
+      return true;
+    }
+    const origin = shape({...xy,below:optional(bool),sheetPosition:optional(shape(xy)),stockUnit:optional(one(34,38)),
+      gridReserve:optional(rect),elevation:optional(coord)});
+    const journal = shape({id,origin,backToSalt:optional(bool),insertOpen:optional(bool),
+      lowerOpen:optional(bool),growth:optional(growth)});
+    const pose = shape({...xy,zoom:number(.1,2.8),zoomTilt:number(0,1),
+      manualPitch:number(-44,44),side:number(-Math.PI/6,Math.PI/6),roll:number(-12,12)});
+    return shape({pose,view:one('desk','free','map','salt','paper','periodic','book'),flatView:bool,
+      hideZoomForMap:bool,mappedArticle:optional(id),selected:optional(id),active:optional(id),
+      bookActive:bool,bookSelection:optional(nullable(index)),journals:list(journal,64)})(scene)
+      && unique(scene.journals.map(item => item.id));
+  }
+
+  function decode(text,ids) {
+    check(typeof text === 'string' && text.length <= maxBytes && new TextEncoder().encode(text).length <= maxBytes);
+    const data = JSON.parse(text);
+    check(shape({format:one(format),version,scene:record,entries:record})(data));
+    const {scene,entries} = data;
+    const catalog = new Set(ids);
+    const id = v => token(v) && catalog.has(v);
+    check(validScene(scene,id) && Object.hasOwn(entries,keys[0]));
+    // Apply a scene-wide budget before any article can be loaded or rendered.
+    let sheets=0, ranges=0;
+    for(const journal of scene.journals){
+      const pages=journal.growth?.pages ?? [];
+      sheets+=1+Math.max(pages.length,Object.keys(journal.growth?.sheets ?? {}).length);
+      for(const page of pages)ranges+=page.ranges.length;
+    }
+    check(scene.journals.length<=12 && sheets<=48 && ranges<=192);
+    const plant = shape({...xy,id:v => token(v) && /^[a-z0-9-]{1,80}$/.test(v),cardId:id,
+      surfaceId:one('wood','table'),scale:optional(number(.5,1.8)),yaw:optional(coord)});
+    const fixed = shape({version,...station});
+    const validators = [
+      v => validDeck(v,id),
+      shape({open:bool,category:token,page:index,slot:nullable(index)}),
+      fixed,
+      v => fixed(v) || shape({version,...station,width:number(200,3800),height:number(160,2300),
+        grainX:optional(coord),grainY:optional(coord)})(v),
+      fixed,
+      shape({version,...station,folded:bool}),
+      v => shape({version,plants:list(plant,256)})(v) && unique(v.plants.map(p => p.id)),
+      shape({version,folded:bool,atomicNumber:nullable(n => Number.isInteger(n) && n >= 1 && n <= 118),level:one(1,2,3)}),
+      shape({version,mode:one('free','pinned','away'),anchor:shape(xy),selected:nullable(token)}),
+    ];
+    for (const [key,raw] of Object.entries(entries)) {
+      const validate = validators[keys.indexOf(key)];
+      check(validate && typeof raw === 'string');
+      const value = JSON.parse(raw);
+      check(validate(value));
+      entries[key] = JSON.stringify(value);
+    }
+    return {scene,entries};
+  }
+
+  function encode(scene,storage,ids) {
+    const entries = {};
+    for (const key of keys) {
+      const value = storage.getItem(key);
+      if (value != null) entries[key] = value;
+    }
+    const text = JSON.stringify({format,version:1,scene,entries});
+    decode(text,ids);
+    return text;
+  }
+  window.NomadDeskFile = Object.freeze({encode,decode,keys,maxBytes});
+})();
+
+;
+'use strict';
+
+window.NomadWorkspace = (() => {
+  const resumeKey='nomad101.table.resume.v1';
+  const prefixFor=id=>'nomad101.copy.'+id+'.';
+  const valid=id=>/^[0-9a-f]{24}$/.test(id);
+  const words={
+    ru:['Мои столы','Основной стол','Сохранить в файл','Открыть как копию','Восстановить предыдущую копию','Не удалось прочитать стол. Проверь файл.','Нет места или запись недоступна. Сохрани стол в файл.','Стол','Копия откроется отдельно. Иллюстрации берутся из каталога.'],
+    en:['My tables','Main table','Save to file','Open as a copy','Restore previous copy','Cannot read the table. Check the file.','Storage unavailable or full. Save to file.','Table','Copies open separately. Images come from the catalog.'],
+    es:['Mis mesas','Mesa principal','Guardar archivo','Abrir como copia','Restaurar copia anterior','No se pudo leer la mesa. Revisa el archivo.','Sin espacio o acceso. Guarda el archivo.','Mesa','La copia se abre aparte. Las imágenes provienen del catálogo.'],
+    id:['Meja saya','Meja utama','Simpan ke berkas','Buka sebagai salinan','Pulihkan salinan sebelumnya','Meja tidak terbaca. Periksa berkas.','Penyimpanan penuh atau tidak tersedia. Simpan ke berkas.','Meja','Salinan dibuka terpisah. Gambar berasal dari katalog.']
+  };
+
+  const lastDesk='nomad101.lastDesk.v1';
+  function current(){
+    const url=new URL(location.href);
+    try {
+      const resume=!['view','scene','card','layout','panel','desk'].some(key=>url.searchParams.has(key));
+      const id=resume ? localStorage.getItem(lastDesk) : url.searchParams.get('desk');
+      if(id && valid(id) && localStorage.getItem(prefixFor(id)+'name')){
+        if(resume){
+          url.searchParams.set('desk',id);
+          history.replaceState(history.state,'',url);
+        }
+        return {id,prefix:prefixFor(id)};
+      }
+    } catch {}
+    return {id:'',prefix:''};
+  }
+
+  // Keep two complete, distinct snapshots. Neither a failed write nor a
+  // partial transaction can replace the last good copy.
+  function historyStore(id){
+    let db;
+    function open(){
+      return db ??= new Promise((resolve,reject)=>{
+        const r=indexedDB.open('nomad101.desks',1);
+        r.onupgradeneeded=()=>r.result.createObjectStore('copies');
+        r.onerror=()=>reject(r.error);
+        r.onsuccess=()=>resolve(r.result);
+      });
+    }
+    return async text=>{
+      const client=await open();
+      return new Promise((resolve,reject)=>{
+        const tx=client.transaction('copies',text?'readwrite':'readonly');
+        const store=tx.objectStore('copies');
+        const req=store.get(id);
+        let previous;
+        req.onsuccess=()=>{
+          const old=req.result || {};
+          previous=old.previous;
+          if(text && text!==old.latest){
+            previous=old.latest;
+            store.put({latest:text,previous},id);
+          }
+        };
+        tx.oncomplete=()=>resolve(previous);
+        tx.onabort=()=>reject(tx.error);
+      });
+    };
+  }
+
+  function mount({personal,persistence,ids,captureScene,language}){
+    const {storage}=persistence;
+    const file=window.NomadDeskFile;
+    const labels=words[language]||words.en;
+    // Cached HTML may predate the file controls.
+    let panel=document.getElementById('desk-files');
+    if(!panel){
+      panel=document.createElement('fieldset');
+      panel.id='desk-files';
+      document.getElementById('table-settings').append(panel);
+    }
+    const add=(tag,text='')=>{
+      const node=document.createElement(tag);
+      node.textContent=text;
+      if(tag==='button')node.type='button';
+      panel.append(node);
+      return node;
+    };
+    add('legend',labels[0]);
+    const picker=add('select');
+    picker.setAttribute('aria-label',labels[0]);
+    picker.add(new Option(labels[1],''));
+    try {
+      for(const key of Object.keys(localStorage).sort()){
+        const match=/^nomad101\.copy\.([0-9a-f]{24})\.name$/.exec(key);
+        if(match)picker.add(new Option(localStorage.getItem(key),match[1]));
+      }
+    } catch {}
+    picker.value=personal.id;
+    const save=add('button',labels[2]), load=add('button',labels[3]);
+    const restore=add('button',labels[4]);
+    restore.hidden=true;
+    const upload=add('input');
+    upload.type='file';
+    upload.accept='.nomad101,.json,application/json';
+    upload.hidden=true;
+    const message=add('p',labels[8]);
+    message.setAttribute('role','status');
+    panel.hidden=false;
+    const backups=historyStore(personal.id);
+    let previous,timer,active=false,latest;
+    const update=text=>{previous=text;restore.hidden=!text;};
+    const warning=()=>{message.textContent=labels[6];};
+    backups().then(update,warning);
+    const snapshot=()=>file.encode(captureScene(),storage,ids);
+    function persist(){
+      clearTimeout(timer);
+      if(!active)return;
+      const scene=captureScene();
+      if(!scene.pose || !Number.isFinite(scene.pose.zoom))return;
+      const text=JSON.stringify(scene);
+      if(text!==latest){
+        storage.setItem(resumeKey,text);
+        latest=text;
+      }
+      if(persistence.unavailable)return warning();
+      try{backups(file.encode(scene,storage,ids)).then(update,warning);}
+      catch {message.textContent=labels[5];}
+    }
+    function visit(id){
+      persist();
+      try{
+        if(id)localStorage.setItem(lastDesk,id);
+        else localStorage.removeItem(lastDesk);
+      }catch{return warning();}
+      const url=new URL(location.href);
+      url.search='';
+      url.hash='';
+      if(id)url.searchParams.set('desk',id);
+      location.assign(url.href);
+    }
+    picker.onchange=()=>visit(picker.value);
+    save.onclick=()=>{
+      try {
+        const blob=new Blob([snapshot()],{type:'application/json'});
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(blob);
+        a.download='Nomad101-'+new Date().toISOString().slice(0,10)+'.nomad101.json';
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      } catch {message.textContent=labels[5];}
+    };
+    function importCopy(text){
+      const {scene,entries}=file.decode(text,ids);
+      const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join('');
+      const prefix=prefixFor(id);
+      const added=[];
+      try{
+        const record={...entries,[resumeKey]:JSON.stringify(scene),name:labels[7]+' · '+new Date().toLocaleString()};
+        for(const [key,value] of Object.entries(record)){
+          localStorage.setItem(prefix+key,value);
+          added.push(prefix+key);
+        }
+      } catch {
+        for(const key of added){try{localStorage.removeItem(key);}catch{}}
+        return warning();
+      }
+      visit(id);
+    }
+    restore.onclick=()=>{
+      try{importCopy(previous);}catch{message.textContent=labels[5];}
+    };
+    load.onclick=()=>upload.click();
+    upload.onchange=async()=>{
+      const item=upload.files[0];
+      upload.value='';
+      if(!item)return;
+      try{
+        if(item.size>file.maxBytes)throw Error();
+        importCopy(await item.text());
+      }catch{message.textContent=labels[5];}
+    };
+    let resume;
+    try {
+      latest=storage.getItem(resumeKey);
+      if(latest && latest.length<=file.maxBytes){
+        const candidate=JSON.parse(latest);
+        if(Array.isArray(candidate.journals) && candidate.journals.length<=ids.length)resume=candidate;
+      }
+    } catch {}
+    const schedule=()=>{
+      if(!active)return;
+      clearTimeout(timer);
+      timer=setTimeout(persist,550);
+    };
+    return {resume,schedule,start(){
+      active=true;
+      addEventListener('pagehide',persist);
+      // Station commits and closing a journal can change only storage, not the route.
+      persistence.observe(key=>{if(file.keys.includes(key))schedule();});
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)persist();});
+      document.getElementById('table-settings').addEventListener('close',schedule);
+      schedule();
+    }};
+  }
+  return {mount,current};
+})();
 
 ;
 'use strict';
@@ -1372,7 +1724,9 @@ window.installDeskPointerRelease = function ({
     id:['Hanya di memori · perubahan akan hilang','Kosongkan ruang','Urungkan','Tutup jurnal dan tunggu hingga berhenti','Tata letak berubah. Muat ulang halaman.'],
     es:['Solo en memoria · se perderán los cambios','Hacer espacio','Deshacer','Cierra el diario y espera a que todo se detenga','La disposición cambió. Recarga la página.'],
   }[locale.current().primary]);
-  const persistence=window.createTableStorage(() => { $('#table-memory').textContent=copy()[0]; });
+  let workspace;
+  const personal = window.NomadWorkspace.current();
+  const persistence=window.createTableStorage(() => { $('#table-memory').textContent=copy()[0]; },personal.prefix);
   const {storage}=persistence;
   const categoryKeys = { resource: 'category.plant', bird: 'category.bird', animal:'category.animal',
     technology: 'category.technology', substance: 'category.substances' };
@@ -1775,7 +2129,7 @@ window.installDeskPointerRelease = function ({
         if (item.id === bookStationId) {
           const candidate = bookCandidate(item);
           if (bookDrag) return commitBookDrag(candidate);
-          return bookClear(candidate,true) ? bookPose.commit(candidate) : undefined;
+          return commitBookPose(candidate);
         }
         if (item.id === periodicId) {
           const candidate = periodicCandidate(item);
@@ -1875,7 +2229,7 @@ window.installDeskPointerRelease = function ({
   const physics = window.NomadTablePhysics.create({ cards, fixed: card => hasOpenJournal(card.id),
     onChange: drawCards, onSettled: savePositions });
   const vegetation = window.NomadTableVegetation.mount(plantLayer);
-  salt = window.NomadSaltTable?.mount({
+  salt = window.NomadSaltTable?.mount({storage,
     world, viewport, context: $('#salt-context'), camera, motion, mapRect,
     onRender: snapshot => tableRenderer?.setSalt(snapshot),
     onFocus: pin => { if (openPaper?.backToSalt && view === 'paper') foldPaper(false); openSalt(pin); },
@@ -1888,7 +2242,7 @@ window.installDeskPointerRelease = function ({
   });
   const amed = new Set(['coconut', 'sea-salt', ...window.NOMAD_CONTENT.groups
     .filter(group => group.id === 'amed' || group.id === 'amed-birds').flatMap(group => group.articleIds)]);
-  const navigation = window.NomadTableNavigation.create({captureScene, showScene: showRouteScene, showOverlay: showCatalog});
+  const navigation = window.NomadTableNavigation.create({captureScene, resumeScene:()=>workspace?.resume, onPersist:scene=>workspace?.schedule(scene), showScene: showRouteScene, showOverlay: showCatalog});
   world.addEventListener('collection-book-edition', () => queueMicrotask(() => navigation.persist()));
   const bookBindingKey = `${positionKey}.book-binding.v1`;
   let bindingReady = false;
@@ -1976,6 +2330,7 @@ window.installDeskPointerRelease = function ({
     if (inkSheets.length) syncPaperInk();
     scheduleArtwork();
     scheduleFlatPrints();
+    workspace?.schedule();
     if (journals.size) {
       clearTimeout(poseSaveTimer);
       poseSaveTimer = setTimeout(() => navigation.persist(), 340);
@@ -2143,6 +2498,10 @@ window.installDeskPointerRelease = function ({
     bookDrag = {original:new Map(),riders};
   }
 
+  function fixedBookCard(card) {
+    return hasOpenJournal(card.id) || card.turn || card.landing || card.id === salt?.id && salt.state?.mode === 'pinned';
+  }
+
   function moveBookDrag(target) {
     const current = bookPose.point(bookCentre,bookDisplayPose);
     const cover = contactSurface(bookPose.support(bookCover,bookDisplayPose));
@@ -2153,7 +2512,7 @@ window.installDeskPointerRelease = function ({
     const movable = [];
     for (const card of cards) {
       if (card.bookPull) continue;
-      if (hasOpenJournal(card.id) || card.turn || card.landing || card.id === salt?.id && salt.state?.mode === 'pinned') {
+      if (fixedBookCard(card)) {
         stationary.push(card);
       } else movable.push(card);
     }
@@ -2334,8 +2693,27 @@ window.installDeskPointerRelease = function ({
   function bookClear(pose,moving) {
     const surfaces = moving ? [...bookLayout.supportSurfaces(bookOrigin,1),bookCover] : [bookCover];
     const plants = plantedLayout.map(plantBounds);
-    return bookPose.clear({surfaces,pose,cards:cards.filter(card => !card.bookPull),
+    // Loose cards can rest on the closed cover and slide away before the hinge lifts.
+    return bookPose.clear({surfaces,pose,cards:cards.filter(card => !card.bookPull && fixedBookCard(card)),
       obstacles:[mapSurface(),periodicSurface(),woodRect,...paperFootprints(),...plants].filter(Boolean)});
+  }
+
+  // Preview any angle over loose cards. Only displace them on release,
+  // so cancelling a turn never changes the layout.
+  function commitBookPose(pose) {
+    if (!bookClear(pose,true) || bookSlide) return;
+    if (!collectionBook.open) return bookPose.commit(pose);
+    const faces = bookLayout.supportSurfaces(bookOrigin,1)
+      .map(rect => contactSurface(bookPose.support(rect,pose)));
+    const blockers = cards.filter(card => !card.bookPull &&
+      faces.some(face => window.NomadTableContact.overlaps(card,face)));
+    if (!blockers.length) return bookPose.commit(pose);
+    const area = bookPose.bounds(bookLayout.motionFootprint(bookOrigin),pose);
+    const moves = planBookClearance(blockers,area);
+    if (!moves) return;
+    const result = bookPose.commit(pose);
+    if (result) startBookSlide(moves,()=>{});
+    return result;
   }
 
   function syncBookPose() {
@@ -3071,14 +3449,19 @@ window.installDeskPointerRelease = function ({
       return bookSweep.some(face => cardRest.overlapRise(bottom, face) > 5);
     });
     if (!blockers.length) return false;
+    const moves = planBookClearance(blockers,bookMotionBounds());
+    if (!moves) notice(t('book.clearCover'));
+    else startBookSlide(moves,done);
+    return true;
+  }
+
+  function planBookClearance(blockers,area) {
     const occupied = cards.filter(card => !blockers.includes(card));
-    const avoid = [mapSurface(),...periodicFootprints(),woodRect,...paperFootprints()].filter(Boolean);
+    const avoid = [mapSurface(),...periodicFootprints(),woodRect,packageLabel,...paperFootprints(),...plantedLayout.map(plantBounds)].filter(Boolean);
     const moves = [];
-    const area = bookMotionBounds();
     for (const card of blockers) {
-      if (gesture?.card === card || hasOpenJournal(card.id) || card.id === salt?.id && salt.state?.mode === 'pinned') {
-        notice(t('book.clearCover'));
-        return true;
+      if (gesture?.card === card || fixedBookCard(card)) {
+        return;
       }
       const angle = card.angle * Math.PI / 180;
       const halfX = 95 * Math.abs(Math.cos(angle)) + 152 * Math.abs(Math.sin(angle));
@@ -3097,15 +3480,17 @@ window.installDeskPointerRelease = function ({
         .find(target => !occupied.some(other => window.NomadTablePhysics.overlaps(target, other, 8)) &&
           !avoid.some(rect => window.NomadTablePhysics.overlapsRect(target,rect)));
       if (!next) {
-        notice(t('book.clearCover'));
-        return true;
+        return;
       }
       occupied.push(next);
       moves.push({card, x:card.x, y:card.y, next});
     }
+    return moves;
+  }
+
+  function startBookSlide(moves,done) {
     bookSlide = {moves, done, fraction:0, last:undefined};
     advanceBookSlide(performance.now());
-    return true;
   }
 
   function advanceBookSlide(now) {
@@ -3143,7 +3528,10 @@ window.installDeskPointerRelease = function ({
   }
 
   function bookOpenClear() {
-    if (bookBlockers().length) return false;
+    return !bookBlockers().length && bookPathClear();
+  }
+
+  function bookPathClear() {
     return [mapSurface(),...periodicFootprints(),woodRect,...paperFootprints()].filter(Boolean)
       .every(rect => bookOpenPath.rects.every(footprint => !worldOverlap(footprint,rect)));
   }
@@ -3154,6 +3542,12 @@ window.installDeskPointerRelease = function ({
     openings.request({id:bookStationId,rects:[bookPose.support(bookLayout.openBounds(bookOrigin),anchor)],
       valid:() => !collectionBook.open && sameAnchor(anchor,bookDisplayPose),
       clear:bookOpenClear,open,
+      prepare() {
+        const blockers = bookBlockers();
+        if (!blockers.length || blockers.some(fixedBookCard) || !bookPathClear()) return false;
+        moveCardsClearOfBook(() => openings.reconsider(),blockers);
+        return Boolean(bookSlide) || bookOpenClear();
+      },
       highlight:() => bookBlockers().map(card => nodes.get(card.id)),
       action:copy()[1], resolve() {
         const blockers = bookBlockers();
@@ -4432,7 +4826,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=pull33').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=gesture35').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -5692,7 +6086,11 @@ window.installDeskPointerRelease = function ({
     if (collectionBook.open) reflectBookOpen(true);
   }
   bindingReady = true;
+  workspace = contactsDemo ? undefined : window.NomadWorkspace.mount({
+    personal, persistence, ids:[...byId.keys()], captureScene, language:locale.current().primary,
+  });
   navigation.start();
+  workspace?.start();
   const paperFrameResize = new ResizeObserver(() => restorePaperFrame());
   for (const node of [toolbox,zoomRuler]) {
     paperFrameResize.observe(node);
@@ -5759,7 +6157,7 @@ window.installDeskPointerRelease = function ({
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=split32').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=gesture35').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,

@@ -14,7 +14,7 @@
     return result;
   }
 
-  function create({captureScene, showScene, showOverlay}) {
+  function create({captureScene, resumeScene, onPersist, showScene, showOverlay}) {
     let route = read();
     let returningFromClosedBook = false;
     const stateKey = 'nomadTableNavigation';
@@ -34,7 +34,9 @@
     }
 
     function persist() {
-      write('replaceState', route, { parent: state()?.parent ?? false, scene: captureScene() });
+      const scene = captureScene();
+      write('replaceState', route, { parent: state()?.parent ?? false, scene });
+      onPersist?.(scene);
     }
 
     function transition(next, saved, changeScene, preserveBookPose = false, historyTraversal = false) {
@@ -59,7 +61,8 @@
 
     function start() {
       const saved = state();
-      showScene(route, saved?.scene, true);
+      const previous = saved?.scene ?? (!route.card && !route.view && !route.scene && !route.panel ? resumeScene?.() : undefined);
+      showScene(route, previous, true);
       if (route.panel && !saved?.parent) {
         write('replaceState', withScene(route), {parent: false, scene: captureScene()});
         write('pushState', route, {parent: true, scene: captureScene()});

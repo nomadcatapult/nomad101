@@ -517,3 +517,8 @@
 }
 .topic-depth i { width:7px; height:7px; border-radius:6px; background:#917f60; }
 .topic-depth i[aria-current] { width:30px; background:#34583b; }
+.topic-depth::before { content:attr(data-hint); color:#31553d; }
+.topic-pull-strip[data-phase="position"] .topic-depth::before { color:#785128; }
+.topic-pull-strip[data-phase="position"] [data-topic-option][aria-selected="true"] {
+  outline:2px dashed #936c3b; outline-offset:-2px;
+}
