@@ -1137,6 +1137,227 @@ window.createDeskState = function ({
 ;
 'use strict';
 
+window.createDeskStationNavigation = function ({
+  camera, mapStation, periodicStation, mapOverviewFrame, framing, navigation, sceneFoldHandles,
+  releaseBookFocus, finishPlanting, foldPaper, clearStack, setView, compact, frameMapTravel,
+  aim, contactsDemo, contactDesk, phoneDesk, originalDesk,
+  syncZoomPanel, desk,
+}) {
+  function stationCameraPose(destination, berth) {
+    let station = destination === 'map' ? mapStation() : periodicStation();
+    if (berth) {
+      const {x,y} = berth;
+      const left = Math.min(station.x,x-182), top = Math.min(station.y,y-182);
+      station = {x:left,y:top,width:Math.max(station.x+station.width,x+182)-left,
+        height:Math.max(station.y+station.height,y+182)-top};
+    }
+    return camera.fit(station, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0});
+  }
+
+  function flight(destination, duration, travel) {
+    releaseBookFocus();
+    finishPlanting();
+    desk.returnToSalt = false;
+    if (desk.openPaper?.mode === 'tree') foldPaper(false);
+    clearStack();
+    setView(destination);
+    if (destination === 'map' || destination === 'periodic') {
+      desk.hideZoomForMap = compact();
+      syncZoomPanel();
+      if (travel?.clearance > 320) frameMapTravel(travel,1,1);
+      camera.stop();
+      const berth = travel?.to;
+      const origin = destination === 'map' ? mapStation() : periodicStation();
+      const remembered = !travel && framing.enter(destination+':'+(destination === 'map' ? desk.mappedArticle || desk.selected?.id || '' : ''),origin);
+      const target = remembered || stationCameraPose(destination,berth);
+      const trip = desk.stationFlight = {destination,berth,target};
+      camera.fly(target, duration,true,(progress,ease,cancelled) => {
+        if (travel) frameMapTravel(travel,progress,ease);
+        if (cancelled && desk.stationFlight === trip) desk.stationFlight = undefined;
+      },() => {
+        if (desk.stationFlight !== trip) return;
+        desk.stationFlight = undefined;
+        navigation.persist();
+      });
+      if (destination === 'periodic' && duration !== 0) {
+        if (desk.periodic.folded) sceneFoldHandles.focus('periodic');
+        else desk.periodic.focus();
+      }
+    } else aim(contactsDemo ? contactDesk : compact() ? phoneDesk : originalDesk, compact() ? .88 : 1.15, duration);
+  }
+
+  return { stationCameraPose, flight };
+};
+
+;
+'use strict';
+
+// The desk owns the live pointer map and gesture. Flush the two-finger camera
+// before removing a pointer, then transfer ownership or finish the gesture.
+window.installDeskPointerRelease = function ({
+  viewport, pointers, timedInput, scenePoint, endMove, camera, cameraControls, beginOrbit,
+  updateTouchCamera, touchPair, $, tabs, collectionBook, visitCollectionBook, clearStack,
+  objectTools, select, activateBook, releaseBookFocus, drawCards, updateDock,
+  state,
+}) {
+  function endPointer(event) {
+    if (event.type === 'lostpointercapture' && event.target !== viewport) return;
+    if (state.nativePaperPointer?.id === event.pointerId &&
+        (event.type !== 'lostpointercapture' || !state.nativePaperPointer.periodic)) {
+      const tap = state.nativePaperPointer;
+      state.nativePaperPointer = undefined;
+      if (event.type === 'pointerup' && tap.periodic && state.recoverPeriodicTap) {
+        state.recoverPeriodicTap = false;
+        const end = scenePoint(event);
+        const hit = document.elementFromPoint(event.clientX, event.clientY);
+        if (tap.periodic.contains(hit) && Math.hypot(end.x - tap.start.x, end.y - tap.start.y) <= 10) {
+          // Some WebKit input sequences omit click on the first tap after a cancel.
+          state.recoveredPeriodicTap = {control:tap.periodic, time:performance.now()};
+          tap.periodic.click();
+        }
+      }
+    }
+    if (!pointers.has(event.pointerId) || !state.gesture) return;
+    const previous = state.gesture;
+    if (event.type === 'pointercancel' && previous.periodicPinch) state.recoverPeriodicTap = true;
+    if (previous.frame) {
+      cancelAnimationFrame(previous.frame);
+      if (event.type === 'pointerup' && previous.action) updateTouchCamera(previous, touchPair());
+    }
+    pointers.delete(event.pointerId);
+    if (event.type === 'pointercancel' && viewport.hasPointerCapture(event.pointerId)) {
+      viewport.releasePointerCapture(event.pointerId);
+    }
+    if (pointers.size && (previous.mode === 'touch-camera' || previous.mode === 'touch-roll' || previous.mode === 'wait-release')) {
+      const [[id, point]] = pointers;
+      if (event.type !== 'pointerup' || previous.mode === 'wait-release') state.gesture = { mode: 'wait-release' };
+      else if (previous.mode === 'touch-roll' && cameraControls.touchOrbit) state.gesture = beginOrbit(id, point, true);
+      else state.gesture = { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
+      return;
+    }
+    endMove(event.type === 'pointerup' ? event.timeStamp : undefined, scenePoint(event));
+    state.gesture = undefined;
+    if (pointers.size === 1) {
+      const [[id, point]] = pointers;
+      state.gesture = cameraControls.touchOrbit ? beginOrbit(id, point, true)
+        : { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
+      return;
+    }
+    if (event.type === 'pointerup' && (previous.card || previous.mode !== 'pending')) {
+      state.handledPointer = { ...scenePoint(event), time: performance.now(), object:previous.mode.startsWith('object-'), tab: previous.mode === 'tab' || previous.mode==='grid-article' };
+    }
+    if (previous.mode === 'tab' && event.type === 'pointerup' && !previous.moved) {
+      $(`[data-tab="${previous.action}"]`, tabs)?.click();
+    }
+    if (event.type === 'pointerup') {
+      if (previous.mode === 'book-press') {
+        if (previous.bookButton.hasAttribute('data-collection-cover')) visitCollectionBook();
+        else collectionBook.tapSlot(previous.slot);
+      } else if (previous.mode === 'book-extract' && previous.tapPocket && !previous.card) {
+        collectionBook.tapSlot(previous.slot);
+      }
+    }
+    if (previous.mode === 'pending' && event.type === 'pointerup') {
+      clearStack();
+      objectTools.clearOutside(scenePoint(event));
+      if (previous.sceneStage) state.salt?.choose(previous.sceneStage);
+      else if (previous.card) select(previous.card, true);
+      else if (!previous.inPaper) {
+        if (collectionBook.open && collectionBook.contains(scenePoint(event))) activateBook();
+        else {
+          releaseBookFocus();
+          select(undefined);
+        }
+      }
+    }
+    drawCards();
+    updateDock();
+  }
+
+  viewport.addEventListener('pointerup', timedInput(endPointer));
+  viewport.addEventListener('click', event => {
+    if (event.detail && state.handledPointer?.object && performance.now()-state.handledPointer.time<450 &&
+        Math.hypot(event.clientX-state.handledPointer.x,event.clientY-state.handledPointer.y)<14) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      state.handledPointer=undefined;
+      return;
+    }
+    if (event.detail && state.recoveredPeriodicTap?.control.contains(event.target) &&
+        performance.now() - state.recoveredPeriodicTap.time < 450) {
+      state.recoveredPeriodicTap = undefined;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (!event.detail || event.target.closest('.world-object-contour, [data-scene-fold], [data-unfold-wait] button')) return;
+    if (state.handledPointer && performance.now()-state.handledPointer.time<450 &&
+      Math.hypot(event.clientX-state.handledPointer.x,event.clientY-state.handledPointer.y)<14) return;
+    objectTools.clearOutside(scenePoint(event));
+  },{capture:true});
+
+  const nativeReadable = '.table-paper, a, input, select, textarea, [contenteditable]';
+  function sceneObjectTouch() {
+    return pointers.size === 1 && state.gesture?.protectTouchSelection &&
+      ['pending', 'book-press', 'object-held', 'object-placement'].includes(state.gesture.mode);
+  }
+  function allowsNativeSelection(target) {
+    return Boolean((target instanceof Element ? target : target?.parentElement)?.closest(nativeReadable));
+  }
+  viewport.addEventListener('touchstart', event => {
+    // Cancel the native long-press action only after the scene has claimed a real object.
+    if (event.touches.length === 1 && sceneObjectTouch() && !allowsNativeSelection(event.target)) event.preventDefault();
+    if (event.touches.length > 1 && ['touch-camera', 'touch-roll'].includes(state.gesture?.mode)) event.preventDefault();
+  }, {passive:false});
+  viewport.addEventListener('contextmenu', event => {
+    if (!allowsNativeSelection(event.target) && (sceneObjectTouch() || event.target.closest('[data-collection-cover], [data-scene-fold]')
+      || !event.target.closest('button:not(.board-card)'))) event.preventDefault();
+  });
+  viewport.addEventListener('pointercancel', timedInput(endPointer));
+  viewport.addEventListener('lostpointercapture', timedInput(endPointer));
+};
+
+;
+'use strict';
+
+(() => {
+  // Retain the recovery record until both the station and its cards are durable.
+  function persistStationMove({storage, placements, positionKey}, key, station, pose, deck) {
+    const record = {version:1,pose,deck};
+    let written = false;
+    try { storage.setItem(key,JSON.stringify(record)); written = true; }
+    catch { /* The movable scene remains usable when storage is disabled. */ }
+    const result = station.commit(pose);
+    placements.syncDesk(deck);
+    if (!written || !result?.saved) return false;
+    try {
+      const saved = JSON.parse(storage.getItem(`${positionKey}.placements.v4`));
+      if (!Object.entries(deck).every(([id,point])=>point.every((value,i)=>saved?.placements[id]?.point?.[i]===value))) return false;
+      storage.removeItem(key);
+      return true;
+    } catch { return false; }
+  }
+
+  // A true result signals that the pose was replayed, even if the retry could not be saved.
+  function recoverStationMove(context, key, station) {
+    const {storage, byId} = context;
+    if (!station) return false;
+    let record;
+    try { record = JSON.parse(storage.getItem(key)); }
+    catch { return false; }
+    if (record?.version!==1 || ![record.pose?.x,record.pose?.y,record.pose?.yaw].every(Number.isFinite) ||
+      !record.deck || Object.entries(record.deck).some(([id,point])=>!byId.has(id) || !Array.isArray(point) ||
+        point.length!==4 || !point.every(Number.isFinite))) return false;
+    persistStationMove(context, key, station, record.pose, record.deck);
+    return true;
+  }
+
+  window.NomadDeskStationMoves = {persistStationMove, recoverStationMove};
+})();
+
+;
+'use strict';
+
 (() => {
   const $ = (query, root = document) => root.querySelector(query);
   const all = (query, root = document) => [...root.querySelectorAll(query)];
@@ -2081,31 +2302,13 @@ window.createDeskState = function ({
   }
 
   function persistStationMove(key,station,pose,deck) {
-    const record = {version:1,pose,deck};
-    let written = false;
-    try { storage.setItem(key,JSON.stringify(record)); written = true; }
-    catch { /* The movable scene remains usable when storage is disabled. */ }
-    const result = station.commit(pose);
-    placements.syncDesk(deck);
-    if (!written || !result?.saved) return false;
-    try {
-      const saved = JSON.parse(storage.getItem(`${positionKey}.placements.v4`));
-      if (!Object.entries(deck).every(([id,point])=>point.every((value,i)=>saved?.placements[id]?.point?.[i]===value))) return false;
-      storage.removeItem(key);
-      return true;
-    } catch { return false; }
+    return window.NomadDeskStationMoves.persistStationMove(
+      {storage, placements, positionKey}, key, station, pose, deck);
   }
 
   function recoverStationMove(key,station) {
-    if (!station) return false;
-    let record;
-    try { record = JSON.parse(storage.getItem(key)); }
-    catch { return false; }
-    if (record?.version!==1 || ![record.pose?.x,record.pose?.y,record.pose?.yaw].every(Number.isFinite) ||
-      !record.deck || Object.entries(record.deck).some(([id,point])=>!byId.has(id) || !Array.isArray(point) ||
-        point.length!==4 || !point.every(Number.isFinite))) return false;
-    persistStationMove(key,station,record.pose,record.deck);
-    return true;
+    return window.NomadDeskStationMoves.recoverStationMove(
+      {storage, placements, positionKey, byId}, key, station);
   }
 
   function commitWood(pose) {
@@ -3704,48 +3907,22 @@ window.createDeskState = function ({
 
   let stationFlight;
 
-  function stationCameraPose(destination, berth) {
-    let station = destination === 'map' ? mapStation() : periodicStation();
-    if (berth) {
-      const {x,y} = berth;
-      const left = Math.min(station.x,x-182), top = Math.min(station.y,y-182);
-      station = {x:left,y:top,width:Math.max(station.x+station.width,x+182)-left,
-        height:Math.max(station.y+station.height,y+182)-top};
-    }
-    return camera.fit(station, mapOverviewFrame(), 1.3, {side:0, manualPitch:0, roll:0});
-  }
-
-  function flight(destination, duration, travel) {
-    releaseBookFocus();
-    finishPlanting();
-    returnToSalt = false;
-    if (openPaper?.mode === 'tree') foldPaper(false);
-    clearStack();
-    setView(destination);
-    if (destination === 'map' || destination === 'periodic') {
-      hideZoomForMap = compact();
-      syncZoomPanel();
-      if (travel?.clearance > 320) frameMapTravel(travel,1,1);
-      camera.stop();
-      const berth = travel?.to;
-      const origin = destination === 'map' ? mapStation() : periodicStation();
-      const remembered = !travel && framing.enter(destination+':'+(destination === 'map' ? mappedArticle || selected?.id || '' : ''),origin);
-      const target = remembered || stationCameraPose(destination,berth);
-      const trip = stationFlight = {destination,berth,target};
-      camera.fly(target, duration,true,(progress,ease,cancelled) => {
-        if (travel) frameMapTravel(travel,progress,ease);
-        if (cancelled && stationFlight === trip) stationFlight = undefined;
-      },() => {
-        if (stationFlight !== trip) return;
-        stationFlight = undefined;
-        navigation.persist();
-      });
-      if (destination === 'periodic' && duration !== 0) {
-        if (periodic.folded) sceneFoldHandles.focus('periodic');
-        else periodic.focus();
-      }
-    } else aim(contactsDemo ? contactDesk : compact() ? phoneDesk : originalDesk, compact() ? .88 : 1.15, duration);
-  }
+  const { stationCameraPose, flight } = window.createDeskStationNavigation({
+    camera, mapStation, periodicStation, mapOverviewFrame, framing, navigation, sceneFoldHandles,
+    releaseBookFocus, finishPlanting, foldPaper, clearStack, setView, compact, frameMapTravel,
+    aim, contactsDemo, contactDesk, phoneDesk, originalDesk,
+    syncZoomPanel: () => syncZoomPanel(),
+    desk: {
+      get stationFlight() { return stationFlight; },
+      get openPaper() { return openPaper; },
+      get periodic() { return periodic; },
+      get mappedArticle() { return mappedArticle; },
+      get selected() { return selected; },
+      set stationFlight(value) { stationFlight = value; },
+      set returnToSalt(value) { returnToSalt = value; },
+      set hideZoomForMap(value) { hideZoomForMap = value; },
+    },
+  });
 
   function periodicObject() {
     return {...periodicPose.point(periodicCenter()),id:periodicId,z:periodicRect.elevation,
@@ -4255,7 +4432,7 @@ window.createDeskState = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=refactor30').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=pull33').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -4425,10 +4602,13 @@ window.createDeskState = function ({
     let panel;
     function growthObstacles(includeSourceCard = false) {
       const footprint = mapPose.bounds(mapFoot(),getMapPose());
-      return [footprint,periodicBounds(),woodBounds(),collectionBook.snapshot.bounds,
+      // Only direct pulls can stack on stable supports. Automatic layout still
+      // prefers clear desk space. The contact solver supplies the actual height.
+      return [{...footprint,paperSupport:!mapPacked && !mapChanging && !mapTravel},
+        periodicBounds(),{...woodBounds(),paperSupport:!woodCargo},collectionBook.snapshot.bounds,
         ...paperFootprints(),...cards.filter(card => (includeSourceCard || card.id !== article.id) && !card.bookPull).map(card => {
           const {left,right,top,bottom} = cardRest.face(card,displayedPose(card)).bounds;
-          return {x:left,y:top,width:right-left,height:bottom-top};
+          return {x:left,y:top,width:right-left,height:bottom-top,paperSupport:card.id!==article.id};
         })].filter(Boolean);
     }
     const a08=window.NomadTablePapers.hasMovableGrowth(article,mode) && window.NomadA08;
@@ -5195,121 +5375,24 @@ window.createDeskState = function ({
     viewport.classList.remove('is-panning');
   }
 
-  function endPointer(event) {
-    if (event.type === 'lostpointercapture' && event.target !== viewport) return;
-    if (nativePaperPointer?.id === event.pointerId &&
-        (event.type !== 'lostpointercapture' || !nativePaperPointer.periodic)) {
-      const tap = nativePaperPointer;
-      nativePaperPointer = undefined;
-      if (event.type === 'pointerup' && tap.periodic && recoverPeriodicTap) {
-        recoverPeriodicTap = false;
-        const end = scenePoint(event);
-        const hit = document.elementFromPoint(event.clientX, event.clientY);
-        if (tap.periodic.contains(hit) && Math.hypot(end.x - tap.start.x, end.y - tap.start.y) <= 10) {
-          // Some WebKit input sequences omit click on the first tap after a cancel.
-          recoveredPeriodicTap = {control:tap.periodic, time:performance.now()};
-          tap.periodic.click();
-        }
-      }
-    }
-    if (!pointers.has(event.pointerId) || !gesture) return;
-    const previous = gesture;
-    if (event.type === 'pointercancel' && previous.periodicPinch) recoverPeriodicTap = true;
-    if (previous.frame) {
-      cancelAnimationFrame(previous.frame);
-      if (event.type === 'pointerup' && previous.action) updateTouchCamera(previous, touchPair());
-    }
-    pointers.delete(event.pointerId);
-    if (event.type === 'pointercancel' && viewport.hasPointerCapture(event.pointerId)) {
-      viewport.releasePointerCapture(event.pointerId);
-    }
-    if (pointers.size && (previous.mode === 'touch-camera' || previous.mode === 'touch-roll' || previous.mode === 'wait-release')) {
-      const [[id, point]] = pointers;
-      if (event.type !== 'pointerup' || previous.mode === 'wait-release') gesture = { mode: 'wait-release' };
-      else if (previous.mode === 'touch-roll' && cameraControls.touchOrbit) gesture = beginOrbit(id, point, true);
-      else gesture = { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
-      return;
-    }
-    endMove(event.type === 'pointerup' ? event.timeStamp : undefined, scenePoint(event));
-    gesture = undefined;
-    if (pointers.size === 1) {
-      const [[id, point]] = pointers;
-      gesture = cameraControls.touchOrbit ? beginOrbit(id, point, true)
-        : { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
-      return;
-    }
-    if (event.type === 'pointerup' && (previous.card || previous.mode !== 'pending')) {
-      handledPointer = { ...scenePoint(event), time: performance.now(), object:previous.mode.startsWith('object-'), tab: previous.mode === 'tab' || previous.mode==='grid-article' };
-    }
-    if (previous.mode === 'tab' && event.type === 'pointerup' && !previous.moved) {
-      $(`[data-tab="${previous.action}"]`, tabs)?.click();
-    }
-    if (event.type === 'pointerup') {
-      if (previous.mode === 'book-press') {
-        if (previous.bookButton.hasAttribute('data-collection-cover')) visitCollectionBook();
-        else collectionBook.tapSlot(previous.slot);
-      } else if (previous.mode === 'book-extract' && previous.tapPocket && !previous.card) {
-        collectionBook.tapSlot(previous.slot);
-      }
-    }
-    if (previous.mode === 'pending' && event.type === 'pointerup') {
-      clearStack();
-      objectTools.clearOutside(scenePoint(event));
-      if (previous.sceneStage) salt?.choose(previous.sceneStage);
-      else if (previous.card) select(previous.card, true);
-      else if (!previous.inPaper) {
-        if (collectionBook.open && collectionBook.contains(scenePoint(event))) activateBook();
-        else {
-          releaseBookFocus();
-          select(undefined);
-        }
-      }
-    }
-    drawCards();
-    updateDock();
-  }
-
-  viewport.addEventListener('pointerup', timedInput(endPointer));
-  viewport.addEventListener('click', event => {
-    if (event.detail && handledPointer?.object && performance.now()-handledPointer.time<450 &&
-        Math.hypot(event.clientX-handledPointer.x,event.clientY-handledPointer.y)<14) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      handledPointer=undefined;
-      return;
-    }
-    if (event.detail && recoveredPeriodicTap?.control.contains(event.target) &&
-        performance.now() - recoveredPeriodicTap.time < 450) {
-      recoveredPeriodicTap = undefined;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      return;
-    }
-    if (!event.detail || event.target.closest('.world-object-contour, [data-scene-fold], [data-unfold-wait] button')) return;
-    if (handledPointer && performance.now()-handledPointer.time<450 &&
-      Math.hypot(event.clientX-handledPointer.x,event.clientY-handledPointer.y)<14) return;
-    objectTools.clearOutside(scenePoint(event));
-  },{capture:true});
-
-  const nativeReadable = '.table-paper, a, input, select, textarea, [contenteditable]';
-  function sceneObjectTouch() {
-    return pointers.size === 1 && gesture?.protectTouchSelection &&
-      ['pending', 'book-press', 'object-held', 'object-placement'].includes(gesture.mode);
-  }
-  function allowsNativeSelection(target) {
-    return Boolean((target instanceof Element ? target : target?.parentElement)?.closest(nativeReadable));
-  }
-  viewport.addEventListener('touchstart', event => {
-    // Cancel the native long-press action only after the scene has claimed a real object.
-    if (event.touches.length === 1 && sceneObjectTouch() && !allowsNativeSelection(event.target)) event.preventDefault();
-    if (event.touches.length > 1 && ['touch-camera', 'touch-roll'].includes(gesture?.mode)) event.preventDefault();
-  }, {passive:false});
-  viewport.addEventListener('contextmenu', event => {
-    if (!allowsNativeSelection(event.target) && (sceneObjectTouch() || event.target.closest('[data-collection-cover], [data-scene-fold]')
-      || !event.target.closest('button:not(.board-card)'))) event.preventDefault();
+  window.installDeskPointerRelease({
+    viewport, pointers, timedInput, scenePoint, endMove, camera, cameraControls, beginOrbit,
+    updateTouchCamera, touchPair, $, tabs, collectionBook, visitCollectionBook, clearStack,
+    objectTools, select, activateBook, releaseBookFocus, drawCards, updateDock,
+    state: {
+      get gesture() { return gesture; },
+      set gesture(value) { gesture = value; },
+      get nativePaperPointer() { return nativePaperPointer; },
+      set nativePaperPointer(value) { nativePaperPointer = value; },
+      get recoverPeriodicTap() { return recoverPeriodicTap; },
+      set recoverPeriodicTap(value) { recoverPeriodicTap = value; },
+      get recoveredPeriodicTap() { return recoveredPeriodicTap; },
+      set recoveredPeriodicTap(value) { recoveredPeriodicTap = value; },
+      get handledPointer() { return handledPointer; },
+      set handledPointer(value) { handledPointer = value; },
+      get salt() { return salt; },
+    },
   });
-  viewport.addEventListener('pointercancel', timedInput(endPointer));
-  viewport.addEventListener('lostpointercapture', timedInput(endPointer));
   window.addEventListener('blur',()=>{
     if(gesture?.mode!=='grid-article')return;
     const {id}=gesture;
@@ -5676,7 +5759,7 @@ window.createDeskState = function ({
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
     }
-    import('./table-render.js?v=refactor30').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=split32').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,

@@ -157,34 +157,7 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
 ;
 'use strict';
 
-(() => {
-  const locale = window.NomadLocale;
-  const t = locale.t;
-  const {ui, localized, contentLanguage, extra, heightContext, coconut:coconutText} = window.NomadArticleLanguage;
-  const articleWidth = 560;
-  const articleHeight = 350;
-  const grid = window.NomadCompactGrid;
-  const compactSize = value => grid?.enabled ? Math.round(value*grid.scale) : value;
-  const foldoutWidth = compactSize(570);
-  const foldoutDefaultHalf = compactSize(304);
-  const branchWidth = 680;
-  const compactWidth = 360;
-  const cardHalfWidth = 95;
-  const cardHalfHeight = 152;
-  const cardOverlap = 12;
-  const stockElevation = 2.4;
-  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
-  const { minimap, citationLinks, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch } =
-    window.NomadPaperContentBuilders({ locale, t, ui, heightContext, escape });
-  const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
-  const hasMovableGrowth = (article,mode) => mode==='article';
-
-  function dimensions(article, mode) {
-    if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutDefaultHalf * 2 };
-    return { width: article.id === 'sodium-chloride' ? 404 : articleWidth, height: articleHeight };
-  }
-
+window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
   function assembleFoldout(paper, article, onInsert) {
     const scene = window.NOMAD_SEA_SALT_SCENE;
     const text = extra('sea-salt');
@@ -383,6 +356,42 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
     switchTo('overview');
     for (const control of reading.querySelectorAll('[data-paper-control]')) control.removeAttribute('data-paper-control');
   }
+
+  return { assembleFoldout, assembleArticle };
+};
+
+;
+'use strict';
+
+(() => {
+  const locale = window.NomadLocale;
+  const t = locale.t;
+  const {ui, localized, contentLanguage, extra, heightContext, coconut:coconutText} = window.NomadArticleLanguage;
+  const articleWidth = 560;
+  const articleHeight = 350;
+  const grid = window.NomadCompactGrid;
+  const compactSize = value => grid?.enabled ? Math.round(value*grid.scale) : value;
+  const foldoutWidth = compactSize(570);
+  const foldoutDefaultHalf = compactSize(304);
+  const branchWidth = 680;
+  const compactWidth = 360;
+  const cardHalfWidth = 95;
+  const cardHalfHeight = 152;
+  const cardOverlap = 12;
+  const stockElevation = 2.4;
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
+  const { minimap, citationLinks, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch } =
+    window.NomadPaperContentBuilders({ locale, t, ui, heightContext, escape });
+  const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
+  const hasMovableGrowth = (article,mode) => mode==='article';
+
+  function dimensions(article, mode) {
+    if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutDefaultHalf * 2 };
+    return { width: article.id === 'sodium-chloride' ? 404 : articleWidth, height: articleHeight };
+  }
+
+  const { assembleFoldout, assembleArticle } = window.NomadPaperLayout({ ui, extra, escape, plantHeight });
 
   // Some WebKit ports accept CSS perspective but flatten it to 2D.
   // In that case a WebGL pad and its DOM label have different projections.

@@ -2,6 +2,8 @@ import { makeMeasure } from './paper-measure.js';
 import { moduleChoices } from './module-paper-content.js?v=2.0.21';
 import { moduleSeam, outsideRuns } from './module-paper-grid.js?v=compact-release1';
 
+// The same rule runs for preview, pointer release and saved sheet recovery.
+export const hardObstacle=box=>!box.paperSupport;
 export const sameRect=(a,b)=>['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<.02);
 export const overlaps=(a,b)=>a.x+.02<b.x+b.width && b.x+.02<a.x+a.width && a.y+.02<b.y+b.height && b.y+.02<a.y+a.height;
 
@@ -70,7 +72,7 @@ export function createModulePlacement({
     // than the automatic page below it. Restore the two poses as a stack.
     const raised=new Set(own.filter(row=>entries.get(row.id)?.manual &&
       row.rect.elevation>placement.rect.elevation+.2).map(row=>'growth/'+articleId+'/'+row.id));
-    const obstacles=(readOccupied?.()||[]).filter(r=>!raised.has(r.growthOwner));
+    const obstacles=(readOccupied?.()||[]).filter(r=>hardObstacle(r) && !raised.has(r.growthOwner));
     const blocked=own.length>raised.size || card && overlaps(card,placement.rect) ||
       obstacles.some(box=>overlaps(placement.rect,box));
     if(!blocked)return placement;
@@ -95,7 +97,7 @@ export function createModulePlacement({
     try {
       const rows=activeRows();
       const reserves=currentReserves(rows);
-      const obstacles=readOccupied?.();
+      const obstacles=readOccupied?.()?.filter(box=>!run || hardObstacle(box));
       // The map and periodic table have decorative objects just outside their
       // reported footprints. Leave space for those when seeking a free landing.
       const margins=obstacles?.filter(box=>box.width>1000).map(box=>({
@@ -231,5 +233,22 @@ export function createModulePlacement({
     } finally { probe.remove(); }
   }
 
-  return {restoreLanding, proposeModule};
+  // Shift an already measured leaf without reflowing its content on every move.
+  function slideProposal(choice,run,along,outward){
+    const {placement,page}=choice;
+    const {sheet,parent}=placement.reserveOrigin;
+    const {a,n,sign}=run;
+    const rect={...sheet,[a]:sheet[a]+along,[n]:sheet[n]+sign*outward};
+    if(card && overlaps(rect,card) || activeRows().some(row=>overlaps(row.rect,rect)))return;
+    if(readOccupied ? readOccupied().some(box=>hardObstacle(box) && overlaps(rect,box))
+                    : canPlace && !canPlace([rect]))return;
+    const support=a08.place(rect,'growth/'+articleId+'/'+page.id,parent);
+    if(support.blocked)return;
+    const contact=Math.min(run.hi,rect[a]+rect[run.span])-Math.max(run.lo,rect[a]);
+    const docked=outward===0 && contact>=48 && support.docked;
+    return {...choice,placement:{...placement,...support,docked,manual:!docked,
+      reserveOrigin:{parent,sheet:rect}}};
+  }
+
+  return {restoreLanding, proposeModule, slideProposal};
 }

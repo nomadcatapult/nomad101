@@ -6,8 +6,9 @@ export { paperActions } from './paper-actions.js';
 export { overviewFormat } from './module-paper-content.js?v=2.0.21';
 import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=2.0.21';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
-import { createModulePlacement, sameRect, overlaps } from './growth-split-placement.js';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js';
+import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull33';
+import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=split32';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=pull33';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -15,8 +16,6 @@ const labels = {
   id: ['Buka lipatan berikutnya', 'Lipat lembar terakhir', 'Tidak ada ruang untuk lembar berikutnya'],
   es: ['Desplegar otra hoja', 'Plegar la última hoja', 'No hay sitio para la próxima hoja'],
 };
-const arrow = {left:'←', right:'→', down:'↓', top:'↑'};
-const opposite = {left:'right', right:'left', down:'top'};
 const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
 const stowTime = 125;
 
@@ -92,7 +91,7 @@ export function createWorldGrowth({
   const activeRows=()=>[rootAnchor,...[...entries.values()].map(({panel})=>({id:panel.id,rect:worldBounds(panel)}))];
   const anchorFor=id=>id==='root' ? rootAnchor : entries.has(id) && {id,rect:worldBounds(entries.get(id).panel)};
   function outline(rows=activeRows(),nearby=readOccupied?.() || []){
-    return outsideRuns(rows,[card,...nearby].filter(Boolean))
+    return outsideRuns(rows,[card,...nearby.filter(hardObstacle)].filter(Boolean))
       .filter(run=>!entries.get(run.row.id)?.dynamic);
   }
   function freeSides(id,rows=activeRows()){
@@ -166,7 +165,7 @@ export function createWorldGrowth({
     refresh();
   }
 
-  const {restoreLanding, proposeModule} = createModulePlacement({
+  const {restoreLanding, proposeModule, slideProposal} = createModulePlacement({
     layer, locale, model, stockUnit, layoutById, sections, articleId, root, card, a08,
     entries, activeRows, anchorFor, natural, worldBounds, readOccupied, canPlace, available, readPlan,
   });
@@ -189,7 +188,7 @@ export function createWorldGrowth({
 
   const topicGesture = createTopicGesture({
     layer, locale, model, articleId, a08, pullOutline, topicStrip,
-    anchorFor, outline, proposeModule, available, readPlan,
+    anchorFor, outline, proposeModule, slideProposal, available, readPlan,
   });
 
   function rail(element,read,which) {
@@ -287,123 +286,16 @@ export function createWorldGrowth({
     return entry;
   }
 
-  function positionMarker() {
-    const next = panelsFor(cursor + 1)[0];
-    const current = cursor && panelsFor(cursor).at(-1);
-    const hidden = !rootReady || !controlsReady || animating;
-    forward.element.hidden = Boolean(model) || hidden || !next;
-    back.element.hidden = hidden || !current;
-    if(modules){
-      back.element.hidden=true;
-      if(stowingModules) return;
-      const rows=activeRows();
-      const show=!hidden && hasNext();
-      const nearby=readOccupied?.() || [];
-      const runs=show?outline(rows,nearby):[];
-      const owner=rows.slice().reverse().sort((a,b)=>
-        Number(entries.get(b.id)?.manual===true)-Number(entries.get(a.id)?.manual===true)
-        || (Math.abs(b.rect.elevation-a.rect.elevation)>1 ? b.rect.elevation-a.rect.elevation : 0)).find(row=>runs.some(r=>r.row===row));
-      const run=runs.filter(r=>r.row===owner).sort((a,b)=>
-        ['right','down','left','top'].indexOf(a.side)-['right','down','left','top'].indexOf(b.side)
-        || (b.hi-b.lo)-(a.hi-a.lo))[0];
-      function handle(id,rail,element) {
-        const active=run && id===owner.id;
-        rail?.showSides(active?[run.side]:[]);
-        if(!active)return;
-        const tab=element.querySelector(':scope > [data-a08-edge]:not([hidden])');
-        tab.style.left=((run.a==='x'?(run.lo+run.hi)/2:run.fixed)-owner.rect.x)+'px';
-        tab.style.top=((run.a==='y'?(run.lo+run.hi)/2:run.fixed)-owner.rect.y)+'px';
-      }
-      handle('root',rootRail,rootElement);
-      for(const entry of entries.values()) {
-        const settled=!hidden && !entry.dynamic && entry.progress>=.999;
-        handle(entry.panel.id,entry.rail,entry.element);
-        entry.fold.element.hidden=!settled;
-        if(settled){placeModuleFold(entry,rows,nearby);entry.cornerControl?.settle();}
-      }
-      return;
-    } else if(model){
-      const selected=current?.id;
-      rootRail?.hide(hidden || !next || Boolean(selected));
-      for(const entry of entries.values()) entry.rail?.hide(hidden || !next || entry.dynamic || selected!==entry.panel.id);
-    }
-    if (hidden) return;
-    if (next && !model) {
-      const rect = worldBounds(next);
-      const horizontal = next.direction !== 'down';
-      placeMarker(forward, next.direction,
-        horizontal ? rect.x + (next.direction === 'left' ? rect.width : 0) :
-          (next.hingeX === undefined ? rect.x + rect.width/2 : root.x + next.hingeX),
-        horizontal ? (next.hingeY === undefined ? rect.y + 63 : root.y + next.hingeY) : rect.y,
-        arrow[next.direction], `${nextLabel}. ${next.spec.title}`);
-    }
-    if (current) {
-      // The return tab stays on an exposed edge of the last laid leaf.
-      const rect = worldBounds(current);
-      const edges = [
-        {side:'left',x:rect.x,y:rect.y+rect.height-42,dx:-14,dy:0},
-        {side:'right',x:rect.x+rect.width,y:rect.y+rect.height-42,dx:14,dy:0},
-        {side:'down',x:rect.x+rect.width*.74,y:rect.y+rect.height,dx:0,dy:14},
-        {side:'left',x:rect.x,y:rect.y+42,dx:-14,dy:0},
-        {side:'right',x:rect.x+rect.width,y:rect.y+42,dx:14,dy:0},
-        {side:'down',x:rect.x+rect.width*.26,y:rect.y+rect.height,dx:0,dy:14},
-      ];
-      const otherSections = plan.panels.filter(panel => panel !== current && panel.stage <= cursor).map(worldBounds);
-      const exposed = edges.filter(({x,y,dx,dy}) => !otherSections.some(box =>
-        x+dx > box.x && x+dx < box.x+box.width && y+dy > box.y && y+dy < box.y+box.height));
-      if(model && entries.get(current.id)?.dynamic){back.element.hidden=true;return;}
-      const forwardX = Number.parseFloat(forward.element.style.left);
-      const forwardY = Number.parseFloat(forward.element.style.top);
-      const edge = exposed.find(({x,y}) => model ? Math.max(Math.abs(x-(rect.x+rect.width/2)),Math.abs(y-(rect.y+rect.height/2))) >= 88 :
-        !next || Math.max(Math.abs(x-forwardX),Math.abs(y-forwardY)) >= 125)
-        ?? exposed[0] ?? edges[2];
-      placeMarker(back, edge.side, edge.x, edge.y,
-        model ? '↩' : arrow[opposite[current.direction]], `${previousLabel}. ${current.spec.title}`);
-    }
-  }
-
-  function outerSide(rect) {
-    const x=(2*(rect.x-root.x)+rect.width-root.width)/(rect.width+root.width);
-    const y=(2*(rect.y-root.y)+rect.height-root.height)/(rect.height+root.height);
-    return model.sides.map(side=>{
-      const {dx,dy}=model.edges[side];
-      return {side,score:x*dx+y*dy};
-    }).sort((a,b)=>b.score-a.score).map(({side})=>side);
-  }
-
-  function placeModuleFold(entry,rows,nearby) {
-    const rect=worldBounds(entry.panel);
-    const parent=anchorFor(entry.parent)?.rect || root;
-    const px=parent.x+parent.width/2,py=parent.y+parent.height/2;
-    const corners=[[-1,1],[1,1],[1,-1],[-1,-1]].map(([dx,dy])=>{
-      const x=rect.x+(dx>0?rect.width:0),y=rect.y+(dy>0?rect.height:0);
-      const corner={x:x-21,y:y-21,width:42,height:42};
-      const blocked=Boolean(card && overlaps(corner,card)) || nearby.some(box=>!sameRect(box,rect) && overlaps(corner,box)) || rows.some(row=>row.id!==entry.panel.id && overlaps(row.rect,corner));
-      return {dx,dy,blocked,distance:Math.hypot(x-px,y-py)};
-    }).sort((a,b)=>Number(a.blocked)-Number(b.blocked)||b.distance-a.distance);
-    const {dx,dy}=corners[0];
-    const {element}=entry.fold;
-    const side=entry.side==='top'||entry.side==='down'?(dy>0?'down':'top'):(dx>0?'right':'left');
-    const target=(dx<0?'l':'r')+(dy<0?'t':'b');
-    const place=()=>{
-      entry.element.dataset.moduleReturnSide=element.dataset.growthSide=side;
-      element.dataset.corner=dx<0?'left':'right';
-      entry.element.dataset.turn=target;
-      element.dataset.vertical=dy<0?'top':'bottom';
-      Object.assign(element.style,{left:dx<0?'0':'100%',top:dy<0?'0':'100%'});
-    };
-    if(entry.cornerControl)entry.cornerControl.relocate(target,place);
-    else place();
-  }
-
-  function placeMarker({element,stamp}, side, x, y, glyph, label) {
-    element.dataset.growthSide = side;
-    Object.assign(element.style, {left:`${x}px`, top:`${y}px`});
-    const z=model && cursor ? worldBounds(panelsFor(cursor).at(-1)).elevation : root.elevation;
-    element.style.setProperty('--growth-elevation', `${z}px`);
-    stamp.textContent = glyph;
-    element.setAttribute('aria-label', label);
-  }
+  const { positionMarker, outerSide, frameForStage } = createGrowthLayout({
+    root, rootElement, card, model, modules, frameOverview, entries, forward, back, nextLabel, previousLabel,
+    panelsFor, worldBounds, currentAnchor, anchorFor, activeRows, hasNext, outline, readOccupied, readPlan,
+    state: {
+      get cursor() { return cursor; },
+      get hidden() { return !rootReady || !controlsReady || animating; },
+      get rootRail() { return rootRail; },
+      get stowingModules() { return stowingModules; },
+    },
+  });
 
   function paint(entry) {
     const { panel, element, progress } = entry;
@@ -465,12 +357,16 @@ export function createWorldGrowth({
       if(!modulePage(sections,locale,page,plan.stages+1,available(),stockUnit))return false;
       const {sheet,parent:anchor}=placement.reserveOrigin;
       const support=a08.place(sheet,`growth/${articleId}/${page.id}`,parent.rect);
+      const occupied=!keyboard && readOccupied
+        ? readOccupied().some(box=>hardObstacle(box) && overlaps(sheet,box))
+        : canPlace && !canPlace([sheet]);
       if(!sameRect(parent.rect,anchor) || activeRows().some(row=>overlaps(sheet,row.rect)) ||
-          support.blocked || canPlace && !canPlace([sheet]) || Math.abs(support.rect.elevation-placement.rect.elevation)>.1) {
+          card && overlaps(sheet,card) || support.blocked || occupied ||
+          Math.abs(support.rect.elevation-placement.rect.elevation)>.1) {
         a08.blocked([sheet]);
         return false;
       }
-      Object.assign(placement,support);
+      Object.assign(placement,support,{docked:!placement.manual && support.docked});
     }
     // Publish a new stage only after all its controllers have mounted.
     let entry;
@@ -745,37 +641,7 @@ export function createWorldGrowth({
     return true;
   }
 
-  function markerBounds(element) {
-    const {left,top} = element.style;
-    const x=Number.parseFloat(left), y=Number.parseFloat(top);
-    return Number.isFinite(x) && Number.isFinite(y) ? {x:x-40,y:y-40,width:80,height:80} : undefined;
-  }
-
   const cursorSource = () => panelsFor(cursor).at(-1)?.sourceId;
-
-  function frameForStage(at) {
-    const bounds = at ? panelsFor(at).map(worldBounds) : [root];
-    if (model) {
-      const panel=modules && panelsFor(at).at(-1);
-      const rect=panel ? worldBounds(panel) : currentAnchor().rect;
-      bounds.push({x:rect.x-45,y:rect.y-45,width:rect.width+90,height:rect.height+90});
-    }
-    const entry=modules && at && entries.get(panelsFor(at)[0]?.id);
-    // Framing a free sheet together with a distant root makes both unreadable.
-    const free=entry && !entry.loose.dock;
-    if (at === 1 && frameOverview && !free) bounds.push(root);
-    if(entry && !free) {
-      const parent=anchorFor(entry.parent);
-      if(parent) bounds.push(parent.rect);
-    }
-    for (const {element} of [forward,back]) {
-      const edge = !element.hidden && markerBounds(element);
-      if (edge) bounds.push(edge);
-    }
-    const x=Math.min(...bounds.map(rect=>rect.x)), y=Math.min(...bounds.map(rect=>rect.y));
-    return {x,y,width:Math.max(...bounds.map(rect=>rect.x+rect.width))-x,
-      height:Math.max(...bounds.map(rect=>rect.y+rect.height))-y};
-  }
 
   const next = settings => change(1, settings);
   const previous = settings => change(-1, settings);
@@ -856,7 +722,7 @@ export function createWorldGrowth({
             // Slide only along the seam. Leave a free sheet at its saved
             // position if no clear landing remains alongside the new root.
             const box={...placement.rect,x:row.x+dx+(offset?.x||0),y:row.y+dy+(offset?.y||0)};
-            const obstacles=[card,...(readOccupied?.() || []),...activeRows().map(row=>row.rect)].filter(Boolean);
+            const obstacles=[card,...(readOccupied?.() || []).filter(hardObstacle),...activeRows().map(row=>row.rect)].filter(Boolean);
             const clear=y=>!obstacles.some(r=>overlaps({...box,y},r));
             if(!clear(box.y)){
               const y=obstacles.flatMap(r=>[r.y+r.height+moduleSeam,r.y-box.height-moduleSeam])

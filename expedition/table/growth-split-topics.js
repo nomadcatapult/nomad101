@@ -27,7 +27,7 @@ export function mountTopicPreview(layer, locale, modules) {
 // Each rail has its own gesture session but uses the same preview for the whole paper.
 export function createTopicGesture({
   layer, locale, model, articleId, a08, pullOutline, topicStrip,
-  anchorFor, outline, proposeModule, available, readPlan,
+  anchorFor, outline, proposeModule, slideProposal, available, readPlan,
 }) {
   function showOutline(pose,format) {
     const {x,y,width,height,elevation}=pose;
@@ -51,9 +51,11 @@ export function createTopicGesture({
       if(!session||!event)return;
       const current=session.run;
       const p=a08.toWorld(event,current.row.rect.elevation);
-      // Keep the original edge until the pointer retracts to the seam.
-      // The menu can overlap another page, especially on a narrow screen.
-      const hit=session.rows ? {run:current,at:session.landing.at}
+      // Labels own the pointer while it is over the printed menu. Beyond it,
+      // project onto the complete perimeter again, with projectRun's hysteresis.
+      const overMenu=session.boxes?.some(b=>event.clientX>=b.left-6 && event.clientX<=b.right+6 &&
+        event.clientY>=b.top-6 && event.clientY<=b.bottom+6);
+      const hit=overMenu ? {run:current,at:session.landing.at}
         : projectRun(session.runs,p,current,session.scale);
       const {run,at}=hit;
       const {row:anchor,side,a,n,fixed,sign,lo,hi}=run;
@@ -64,10 +66,15 @@ export function createTopicGesture({
         hide();
         delete session.line.dataset.blocked;
         session.run=run;
+        session.scale=axis.scale;
         session.rows=undefined;
         session.inset=0;
       }
-      const depth=((p[n]-fixed)*sign-session.inset)*axis.scale;
+      // Around a corner the distance to the continuous perimeter, rather
+      // than just one axis, determines the size. Ignore the 24-unit grip inset.
+      const normal=(p[n]-fixed)*sign-session.inset;
+      const pastEnd=overMenu ? 0 : Math.max(0,lo-p[a],p[a]-hi);
+      const depth=(normal>0 && pastEnd ? Math.hypot(normal,pastEnd) : normal)*axis.scale;
       const {grip,line}=session;
       grip.dataset.side=side;
       const z=rect.elevation+2;
@@ -140,7 +147,7 @@ export function createTopicGesture({
         session.visibleGroup=choices;
         const middle=Math.floor(choices.length/2);
         const centre=count===1 ? Math.min(32,depth+10) : 23+stride*(count-1)+stride/2;
-        session.rows=printTopics(rect,side,choices,axis.scale,at,middle,count,limit,
+        session.rows=printTopics(rect,side,choices,axis.scale,landing.at,middle,count,limit,
           session.inset+centre/axis.scale);
         session.boxes=session.rows.map(row=>row.getBoundingClientRect());
       }
@@ -154,7 +161,29 @@ export function createTopicGesture({
         if(distance<best){best=distance;selected=i;}
       }
       if(selected<0)return;
-      const choice=choices[selected];
+      let choice=choices[selected];
+      // Past the last depth stop the whole leaf can leave the seam. Keep the
+      // drag continuous and keep the menu fixed while aiming at a topic.
+      const beyond=Math.max(0,depth-(23+stride*(limit-1)+stride+12));
+      const across=p[a]-landing.at;
+      const lateral=overMenu ? 0 : Math.sign(across)*Math.max(0,Math.abs(across)-18/axis.scale);
+      const outward=overMenu ? 0 : Math.min(240,beyond/axis.scale);
+      if(slideProposal && (lateral || outward)){
+        const shift=Math.max(-360,Math.min(360,lateral));
+        choice=slideProposal(choice,landing,shift,outward);
+        if(!choice){
+          line.dataset.blocked='';
+          pullOutline.hidden=true;
+          return;
+        }
+      }
+      const pose=choice.placement.rect;
+      const start=Math.max(lo,pose[a]),end=Math.min(hi,pose[a]+pose[run.span]);
+      if(end>start){
+        place(line,fixed+sign*2,(start+end)/2);
+        line.style[vertical?'height':'width']=(end-start)+'px';
+      }
+
       if(changed || session.selected!==selected){
         session.rows.forEach((row,i)=>row.setAttribute('aria-selected',String(i===selected)));
       }
