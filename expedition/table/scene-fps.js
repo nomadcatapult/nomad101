@@ -245,6 +245,8 @@
 
   function createMeter() {
     const journal=createJournal();
+    const cells=Array.from({length:6},()=>document.createElement('span'));
+    hud.replaceChildren(...cells);
     let last, requested, timer, flatFrame, lost = false, losses = 0, frames = 0;
     let elapsed = 0, head = 0, refreshed = -Infinity;
     const intervals = [], cadence = [];
@@ -270,8 +272,14 @@
     function paint() {
       const t = language(), {fps,p95,worst,over50,over100} = summary();
       const mode = lost ? t[4] : startup()==='flat' ? 'DOM≈' : startup()==='pending' ? t[5] : 'WebGL2';
-      const idle = last === undefined && !lost && startup()!=='pending' ? t[3]+' · ' : '';
-      hud.textContent = idle+fps+' FPS · p95 '+p95+' · ↑'+worst+' '+t[14]+' · '+over50+'/'+over100+' · '+mode+' ×'+losses;
+      const state = lost ? t[4] : startup()==='pending' ? t[5] : last===undefined ? t[3] : '';
+      const idle = state===t[3] ? state+' · ' : '';
+      // Bound only the overlay. Keep the original precision in reports and JSON.
+      const metric = n => String(String(n).length<=6 ? n : n<999999 ? Math.round(n) : '999k+').padStart(6);
+      const tally = n => n>9999 ? '10k+' : String(n).padStart(4);
+      const values = ['FPS '+metric(fps), 'p95 '+metric(p95), '↑'+metric(worst)+' '+t[14],
+        tally(over50)+'/'+tally(over100), (lost?'WebGL':startup()==='pending'?'':mode)+' ×'+(losses>99?'99+':losses), state];
+      values.forEach((value,i)=>{ if(cells[i].textContent!==value) cells[i].textContent=value; });
       const report = 'Nomad101 '+(window.NOMAD_BUILD?.version ?? window.NOMAD_CONTENT.version)+' · '+mode+' · '+idle+fps+' FPS\n'+
         'p95 '+p95+' '+t[14]+' · '+t[7]+' '+worst+' '+t[14]+'\n'+t[8]+' >50 / >100 '+t[14]+' — '+over50+' / '+over100+
         '\n'+t[9]+' — '+losses+' · '+t[13]+' — '+frames;

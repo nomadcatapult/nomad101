@@ -151,6 +151,7 @@
     }
     function cancelPull() { for(const {cancel} of controls) cancel(); }
     return {
+      get pulling(){return controls.some(({tab})=>tab.dataset.pulling!==undefined);},
       showSides,
       cancelPull,
       hide(hidden){showSides(hidden ? [] : sides);},

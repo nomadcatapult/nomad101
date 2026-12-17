@@ -7,9 +7,10 @@ const phases={
 
 // Distances are projected CSS pixels. Each depth starts with a short positioning
 // band, then a wider choice band. The return threshold avoids boundary jitter.
+const bandWidth=stride=>Math.min(24,stride*.32);
+const bandStart=(count,stride)=>7+stride*(count-1);
 export function pullPhase(depth,count,stride,previous){
-  const start=count===1 ? 7 : 26+stride*(count-1);
-  const split=start+(count===1 ? 16 : Math.min(9,stride*.35));
+  const split=bandStart(count,stride)+bandWidth(stride);
   return depth>=split-(previous==='choose'?4:0) ? 'choose' : 'position';
 }
 
@@ -65,7 +66,9 @@ export function createTopicGesture({
       const p=a08.toWorld(event,current.row.rect.elevation);
       // Labels own the pointer while it is over the printed menu. Beyond it,
       // project onto the complete perimeter again, with projectRun's hysteresis.
-      const overMenu=session.boxes?.some(b=>event.clientX>=b.left-6 && event.clientX<=b.right+6 &&
+      const handle=session.boxes && session.handleBox;
+      const overHandle=handle && event.clientX>=handle.left && event.clientX<=handle.right && event.clientY>=handle.top && event.clientY<=handle.bottom;
+      const overMenu=overHandle || session.boxes?.some(b=>event.clientX>=b.left-6 && event.clientX<=b.right+6 &&
         event.clientY>=b.top-6 && event.clientY<=b.bottom+6);
       const hit=overMenu ? {run:current,at:session.landing.at}
         : projectRun(session.runs,p,current,session.scale);
@@ -128,15 +131,20 @@ export function createTopicGesture({
       // Depth selects a window size. Lateral motion selects the window,
       // even after crossing the release threshold. Never bridge a printed gap.
       const {groups,limit,landing}=session;
-      const stride=Math.min(36,Math.max(20,150/Math.max(1,limit-1)));
+      const stride=Math.min(88,Math.max(36,228/Math.max(1,limit-1)));
       let count=session.count;
-      while(count<limit && depth>=23+stride*count+3)count++;
+
       // Moving back onto a visible label selects it, even when the menu was
       // shifted by the ruler. Retracting to the grip always cancels above.
-      const onLabel=session.boxes?.some(b=>event.clientX>=b.left && event.clientX<=b.right &&
+      const onLabel=session.boxes?.find(b=>event.clientX>=b.left && event.clientX<=b.right &&
         event.clientY>=b.top && event.clientY<=b.bottom);
-      if(!onLabel || depth<23+stride*(count-1)-stride*.6){
-        while(count>1 && depth<23+stride*(count-1)-3)count--;
+      // Wide side labels can reach into the next band. Keep their centre
+      // selectable, even when the ruler shifts the entire strip inward.
+      const outerEdge=vertical && onLabel &&
+        (sign>0 ? onLabel.right-event.clientX : event.clientX-onLabel.left)<onLabel.width*.23;
+      if(!overHandle && (!onLabel || outerEdge)){
+        while(count<limit && depth>=bandStart(count+1,stride))count++;
+        while(count>1 && depth<bandStart(count,stride)-5)count--;
       }
       if(!groups.has(count)){
         const options=[];
@@ -149,7 +157,8 @@ export function createTopicGesture({
       }
       const choices=groups.get(count);
       const previous=session.count===count ? session.phase : null;
-      const phase=pullPhase(depth,count,stride,previous);
+      const phase=previous && overHandle ? 'position' :
+        previous && onLabel ? 'choose' : pullPhase(depth,count,stride,previous);
       // Integrate only displacement inside a positioning band. Selection
       // travel on the preceding size must not offset the next sheet.
       if(phase==='position' && previous==='position'){
@@ -174,9 +183,9 @@ export function createTopicGesture({
       if(changed){
         session.visibleGroup=choices;
         const middle=Math.floor(choices.length/2);
-        const centre=count===1 ? 34 : 23+stride*(count-1)+stride*.62;
+        const centre=bandStart(count,stride)+bandWidth(stride);
         const strip=printTopics(rect,side,choices,axis.scale,centreAt,middle,count,limit,
-          session.inset+centre/axis.scale);
+          session.inset+centre/axis.scale,stride);
         Object.assign(session,strip);
       }
       if(changed || phase!==previous){
@@ -188,6 +197,7 @@ export function createTopicGesture({
         session.printAt=centreAt;
         session.position(centreAt);
         session.boxes=session.rows.map(row=>row.getBoundingClientRect());
+        session.handleBox=session.handle.getBoundingClientRect();
       }
       // All distances refer to displayed labels, including camera perspective,
       // varying line counts and viewport clamping. Ignore the captured target.
@@ -203,7 +213,7 @@ export function createTopicGesture({
       let choice=choices[selected];
       // Past the last depth stop the whole leaf can leave the seam. Keep the
       // drag continuous and keep the menu fixed while aiming at a topic.
-      const beyond=Math.max(0,depth-(23+stride*(limit-1)+stride+12));
+      const beyond=Math.max(0,depth-(bandStart(limit,stride)+stride+12));
       const outward=overMenu ? 0 : Math.min(240,beyond/axis.scale);
       if(slideProposal && (session.shift || outward)){
         choice=slideProposal(choice,landing,session.shift,outward);
@@ -267,7 +277,7 @@ export function createTopicGesture({
     };
   }
 
-  function printTopics(rect,side,choices,scale,at,middle,count,limit,reach) {
+  function printTopics(rect,side,choices,scale,at,middle,count,limit,reach,stride) {
     const {dx,dy}=model.edges[side];
     const track=document.createElement('div');
     track.className='topic-pull-track';
@@ -302,7 +312,7 @@ export function createTopicGesture({
     const columns = horizontal ? Math.min(compact ? 4 : 5, rows.length) : 1;
     if(horizontal)rows.forEach((row,i)=>row.style.gridRow=String(1+Math.floor(i/columns)));
     const available = horizontal ? Math.min(innerWidth - 24, compact ? 246 : 355) : Math.min(innerWidth - 24, compact ? 120 : 145);
-    const width = Math.min(available / projected, columns * (horizontal ? (rows.length===1?300:177) : 285));
+    const width = Math.min((horizontal ? available : Math.min(available,Math.max(76,(stride-bandWidth(stride))*1.5))) / projected, columns * (horizontal ? (rows.length===1?300:177) : 285));
     track.style.setProperty('--topic-columns',columns);
     const labelWidth = width / columns;
     track.style.setProperty('--topic-width',width+'px');
@@ -315,7 +325,13 @@ export function createTopicGesture({
     track.style.gridAutoFlow='row';
     track.style.inset='auto';
     track.style.left=track.style.top='0px';
-    track.style.translate='-50% -50%';
+    track.style.translate=({down:'-50% 0%',top:'-50% -100%',left:'-100% -50%',right:'0% -50%'})[side];
+    track.style.setProperty('--move-band',bandWidth(stride)/projected+'px');
+    const handle=document.createElement('aside');
+    handle.className='topic-move-band';
+    handle.setAttribute('aria-hidden','true');
+    handle.textContent=horizontal ? '✥  '+(phases[locale] ?? phases.ru)[0] : '✥';
+    track.append(handle);
     topicStrip.replaceChildren(track);
     topicStrip.hidden=false;
 
@@ -356,7 +372,7 @@ export function createTopicGesture({
       const localY=(screenY*ax-screenX*ay)/determinant;
       track.style.transform='translate('+localX+'px,'+localY+'px)';
     };
-    return {rows,position,meter};
+    return {rows,position,meter,handle};
   }
 
   function makeTopicOption(blocks,disabled=false) {

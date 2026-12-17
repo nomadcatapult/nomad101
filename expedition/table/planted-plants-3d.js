@@ -1,3 +1,4 @@
+import {createPalm38} from './palm-38.js';
 const maxVisible = 48;
 const maxAssetBytes = 100 * 1024;
 const assetId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -134,6 +135,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
   shadow.visible = shadow.frustumCulled = false;
   group.add(shadow);
 
+  let palm;
   const loaded = new Map();
   const pending = new Map();
   const failed = new Set();
@@ -157,14 +159,15 @@ export function createPlantedPlants3D(THREE, invalidate) {
     if (typeof id !== 'string' || !assetId.test(id)) return Promise.reject(new Error('Invalid plant card ID.'));
     if (loaded.has(id)) return Promise.resolve();
     if (pending.has(id)) return pending.get(id);
-    const request = fetch(new URL(`../../cards/${id}/assets/plant.glb`, import.meta.url), {signal:controller.signal})
+    const request = (id === 'coconut' ? Promise.resolve(null) : fetch(new URL(`../../cards/${id}/assets/plant.glb`, import.meta.url), {signal:controller.signal})
       .then(response => {
         if (!response.ok) throw new Error(`Plant model ${id} returned HTTP ${response.status}.`);
         return response.arrayBuffer();
-      }).then(data => {
+      })).then(data => {
         if (disposed) throw new Error('Plant renderer was disposed.');
-        const geometry = readPlantGeometry(THREE, data);
-        const mesh = new THREE.InstancedMesh(geometry, material, maxVisible);
+        const custom = id === 'coconut' ? (palm = createPalm38(THREE, ghostMaterial)) : null;
+        const geometry = custom?.geometry ?? readPlantGeometry(THREE, data);
+        const mesh = new THREE.InstancedMesh(geometry, custom?.material ?? material, maxVisible);
         mesh.name = `Planted ${id}`;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.count = 0;
@@ -229,6 +232,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
       group.add(previewMesh);
     }
     previewMesh.geometry = asset.mesh.geometry;
+    previewMesh.material = preview.cardId === 'coconut' ? palm.preview : ghostMaterial;
     plantTransform(preview);
     previewMesh.position.copy(position);
     previewMesh.quaternion.copy(rotation);
@@ -307,6 +311,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
     shadowGeometry.dispose();
     texture.dispose();
     material.dispose();
+    palm?.dispose();
     ghostMaterial.dispose();
     shadowMaterial.dispose();
     loaded.clear();

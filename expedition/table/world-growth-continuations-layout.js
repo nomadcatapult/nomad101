@@ -1,3 +1,4 @@
+import {visibleGrip} from './visible-grip.js?v=ux39';
 import { sameRect, overlaps } from './growth-split-placement.js?v=pull33';
 
 const arrow = {left:'←', right:'→', down:'↓', top:'↑'};
@@ -10,10 +11,11 @@ export function markerBounds(element) {
 }
 
 export function createGrowthLayout({
-  root, rootElement, card, model, modules, frameOverview, entries, forward, back, nextLabel, previousLabel,
+  root, rootElement, card, model, modules, a08, frameOverview, entries, forward, back, nextLabel, previousLabel,
   panelsFor, worldBounds, currentAnchor, anchorFor, activeRows, hasNext, outline, readOccupied, readPlan, state,
 }) {
-  function positionMarker() {
+  let previous;
+  function positionMarker(cameraOnly=false) {
     const next = panelsFor(state.cursor + 1)[0];
     const current = state.cursor && panelsFor(state.cursor).at(-1);
     const hidden = state.hidden;
@@ -21,7 +23,7 @@ export function createGrowthLayout({
     back.element.hidden = hidden || !current;
     if(modules){
       back.element.hidden=true;
-      if(state.stowingModules) return;
+      if(state.stowingModules || state.rootRail?.pulling || [...entries.values()].some(e=>e.rail?.pulling)) return;
       const rows=activeRows();
       const show=!hidden && hasNext();
       const nearby=readOccupied?.() || [];
@@ -29,21 +31,25 @@ export function createGrowthLayout({
       const owner=rows.slice().reverse().sort((a,b)=>
         Number(entries.get(b.id)?.manual===true)-Number(entries.get(a.id)?.manual===true)
         || (Math.abs(b.rect.elevation-a.rect.elevation)>1 ? b.rect.elevation-a.rect.elevation : 0)).find(row=>runs.some(r=>r.row===row));
-      const run=runs.filter(r=>r.row===owner).sort((a,b)=>
+      const preferred=runs.filter(r=>r.row===owner).sort((a,b)=>
         ['right','down','left','top'].indexOf(a.side)-['right','down','left','top'].indexOf(b.side)
         || (b.hi-b.lo)-(a.hi-a.lo))[0];
+      const grip=preferred && visibleGrip(runs,preferred,a08?.toScreen,a08?.gripFrame?.(),a08?.gripObstacles?.(),previous);
+      previous=grip;
+      const run=grip?.run;
       function handle(id,rail,element) {
-        const active=run && id===owner.id;
+        const active=run && id===run.row.id;
         rail?.showSides(active?[run.side]:[]);
         if(!active)return;
         const tab=element.querySelector(':scope > [data-a08-edge]:not([hidden])');
-        tab.style.left=((run.a==='x'?(run.lo+run.hi)/2:run.fixed)-owner.rect.x)+'px';
-        tab.style.top=((run.a==='y'?(run.lo+run.hi)/2:run.fixed)-owner.rect.y)+'px';
+        tab.style.left=((run.a==='x'?grip.at:run.fixed)-run.row.rect.x)+'px';
+        tab.style.top=((run.a==='y'?grip.at:run.fixed)-run.row.rect.y)+'px';
       }
       handle('root',state.rootRail,rootElement);
       for(const entry of entries.values()) {
         const settled=!hidden && !entry.dynamic && entry.progress>=.999;
         handle(entry.panel.id,entry.rail,entry.element);
+        if(cameraOnly)continue;
         entry.fold.element.hidden=!settled;
         if(settled){placeModuleFold(entry,rows,nearby);entry.cornerControl?.settle();}
       }

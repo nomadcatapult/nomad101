@@ -4,7 +4,8 @@
   const activeFlight={stop:null};
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
 
-  function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree}) {
+  function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree,
+    snapGuides,panelId,canAlign,onMoveStart}) {
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');
@@ -67,12 +68,13 @@
       if(drag?.pointer!==event.pointerId) return;
       const current=drag;
       drag=undefined;
+      snapGuides?.clear(panelId);
       delete grip.dataset.dragging;
       if(document.activeElement===grip) grip.blur();
       preview.hidden=true;
       world.motion(false);
       if(cancelled || !current.moved){magnet=current.magnet;place(current.before);return;}
-      const rect=read();
+      const rect=current.alignment ? current.candidate : read();
       const velocity=world.velocity(current.trail,current.elevation,performance.now());
       const grounded={...rect,...world.rest(physical(rect),id,true)};
       const join=current.preview;
@@ -91,6 +93,10 @@
       }
       magnet=undefined;
       onFree?.();
+      if(current.alignment) {
+        const aligned=snapGuides.align(current.candidate,anchors(),grid,canAlign);
+        if(aligned) { settle(aligned.pose); return; }
+      }
       if (velocity) throwLeaf(rect,velocity);
       else { place(grounded); world.save(); }
     }
@@ -115,6 +121,7 @@
       const point=world.point(event);
       const original=world.toWorld(event,drag.elevation);
       if (!drag.moved && Math.hypot(original.x-drag.start.x,original.y-drag.start.y)<2) return;
+      if(!drag.moved) onMoveStart?.();
       drag.moved=true;
       drag.trail.push({...point,time});
       const at=z=>{const next=world.toWorld(event,z);return {...drag.before,x:drag.before.x+next.x-drag.start.x,y:drag.before.y+next.y-drag.start.y};};
@@ -123,17 +130,21 @@
       const pose=at(ground+3);
       magnet=undefined;
       const candidate={...pose,elevation:ground};
-      if (findJoin) drag.preview=findJoin(candidate,anchors());
+      const relatives=anchors();
+      if (findJoin) drag.preview=findJoin(candidate,relatives);
       else {
-        const nearby=a08.snap(candidate,anchors(),grid);
+        const nearby=a08.snap(candidate,relatives,grid);
         drag.preview=nearby && world.canDock(nearby.pose,id) ? nearby : undefined;
       }
+      drag.candidate=candidate;
+      drag.alignment=drag.preview ? undefined : snapGuides?.align(candidate,relatives,grid,canAlign);
+      snapGuides?.show(panelId,relatives,drag.alignment);
       preview.hidden=!drag.preview;
       if (drag.preview) {
         const {x,y,width,height,elevation}=drag.preview.pose;
         Object.assign(preview.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,transform:`translateZ(${elevation+.3}px)`});
       }
-      place({...pose,elevation:ground+3},true);
+      place({...(drag.alignment?.pose ?? pose),elevation:ground+3},true);
     });
     grip.addEventListener('pointerup',event=>release(event,false));
     grip.addEventListener('pointercancel',event=>release(event,true));
@@ -145,6 +156,7 @@
       event.stopPropagation();
       onGrip();
       activeFlight.stop?.();
+      onMoveStart?.();
       const [dx,dy]=arrow[event.key], rect=read();
       const next={...rect,x:rect.x+(findJoin ? Math.sign(dx)*grid : dx),y:rect.y+(findJoin ? Math.sign(dy)*grid : dy)};
       if(findJoin) {
@@ -190,7 +202,7 @@
           world.save();
         }
       },
-      dispose(){if(drag)world.motion(false);stopFlight(false);preview.remove();grip.remove();},get dock(){return magnet&&{parent:magnet.parent,side:magnet.side};}};
+      dispose(){snapGuides?.clear(panelId);if(drag)world.motion(false);stopFlight(false);preview.remove();grip.remove();},get dock(){return magnet&&{parent:magnet.parent,side:magnet.side};}};
   }
   a08.attach=attach;
   a08.stopFlight=()=>activeFlight.stop?.();

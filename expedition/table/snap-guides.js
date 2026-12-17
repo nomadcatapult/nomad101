@@ -1,0 +1,72 @@
+// A gap keeps the sheet physically independent. Project only the edges
+// of the current article's stationary sheets, in the same world coordinates.
+export function alignAcrossGap(rect,anchors,unit,canAlign=()=>true) {
+  const axes=[];
+  for(const [axis,size,along,span] of [['x','width','y','height'],['y','height','x','width']]) {
+    let best;
+    for(const {rect:other} of anchors) {
+      const gap=Math.max(other[along]-rect[along]-rect[span],rect[along]-other[along]-other[span]);
+      if(gap<=0 || gap>18*unit) continue;
+      for(const edge of [other[axis],other[axis]+other[size]]) {
+        for(const target of [edge,edge-rect[size]]) {
+          const distance=Math.abs(target-rect[axis]);
+          if(distance>unit*.35 || best && (distance>best.distance || distance===best.distance && gap>=best.gap)) continue;
+          best={axis,target,edge,distance,gap,other,along,span};
+        }
+      }
+    }
+    if(best) axes.push(best);
+  }
+  if(!axes.length) return;
+  const choices=[axes];
+  if(axes.length===2) choices.push(...axes.slice().sort((a,b)=>a.distance-b.distance).map(item=>[item]));
+  for(const guides of choices) {
+    const pose={...rect};
+    for(const {axis,target} of guides) pose[axis]=target;
+    if(anchors.some(({rect:b})=>pose.x<b.x+b.width && pose.x+pose.width>b.x &&
+      pose.y<b.y+b.height && pose.y+pose.height>b.y)) continue;
+    if(canAlign(pose)) return {pose,guides};
+  }
+}
+
+export function createSnapGuides({layer,rootElement,entries}) {
+  const highlighted=new Set(), lines=[];
+  let owner;
+  function clear(panelId) {
+    if(panelId!==undefined && owner!==panelId) return;
+    for(const el of highlighted) el.classList.remove('snap-relative');
+    highlighted.clear();
+    for(const line of lines.splice(0)) line.remove();
+    owner=undefined;
+  }
+  function show(panelId,anchors,alignment) {
+    if(owner!==panelId) {
+      clear();
+      owner=panelId;
+      for(const {id} of anchors) {
+        const el=id==='root'?rootElement:entries.get(id)?.element;
+        if(el) { highlighted.add(el); el.classList.add('snap-relative'); }
+      }
+    }
+    const guides=alignment?.guides??[];
+    while(lines.length>guides.length) lines.pop().remove();
+    guides.forEach(({axis,edge,along,span,other},i)=>{
+      if(!lines[i]) {
+        const line=layer.ownerDocument.createElement('div');
+        line.setAttribute('aria-hidden','true');
+        layer.append(line);
+        lines.push(line);
+      }
+      const {pose}=alignment,vertical=axis==='x';
+      const start=Math.min(pose[along],other[along])-8;
+      const length=Math.max(pose[along]+pose[span],other[along]+other[span])+8-start;
+      lines[i].className=vertical?'snap-guide is-vertical':'snap-guide';
+      Object.assign(lines[i].style,{
+        left:(vertical?edge:start)+'px',top:(vertical?start:edge)+'px',
+        width:(vertical?0:length)+'px',height:(vertical?length:0)+'px',
+        transform:'translateZ('+(Math.max(pose.elevation,other.elevation)+4)+'px)',
+      });
+    });
+  }
+  return {show,clear,align:alignAcrossGap};
+}

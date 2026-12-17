@@ -263,7 +263,7 @@ export async function makeTableRenderer({
   }
 
   function ensurePlantRenderer() {
-    plantRendererPromise ??= import('./planted-plants-3d.js?v=auto-growth1').then(({createPlantedPlants3D}) => {
+    plantRendererPromise ??= import('./planted-plants-3d.js?v=28').then(({createPlantedPlants3D}) => {
       if (dead) throw new Error('Table renderer is unavailable');
       plantRenderer = createPlantedPlants3D(THREE, invalidate);
       scene.add(plantRenderer.group);

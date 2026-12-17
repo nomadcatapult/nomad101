@@ -109,7 +109,23 @@
       changed(history.length);
     }
 
+    function rememberSheet(owner,restore) {
+      if(!changed)return;
+      history.push({owner,restore,after:encode(state)});
+      if(history.length>16)history.shift();
+      changed(history.length);
+    }
+    function forgetSheet(owner) {
+      for(let i=history.length-1;i>=0;i--)if(history[i].owner===owner)history.splice(i,1);
+      changed?.(history.length);
+    }
     function undo() {
+      if(history.at(-1)?.restore){
+        const move=history.pop();
+        move.restore();
+        changed(history.length);
+        return true;
+      }
       const entry = history.at(-1);
       if (!entry || storage.getItem(storageKey) !== entry.after) return false;
       const previous = normalize(JSON.parse(entry.before));
@@ -400,7 +416,7 @@
       return {ok:true};
     }
 
-    return {trackHistory, undo, snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
+    return {trackHistory, rememberSheet,forgetSheet,get sheetLast(){return !!history.at(-1)?.restore;},undo, snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
       batchSnapshot, prepareBatch, commitBatch};
   }
 

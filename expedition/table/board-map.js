@@ -192,7 +192,9 @@
     note.canvas.style.left = pin.style.left;
     note.canvas.style.top = pin.style.top;
     note.canvas.hidden = true;
-    element.replaceChildren(edges, print, tiles.element, ink, closeInk, lettering.canvas, note.canvas, pin);
+    // Keep the GPU source at its intrinsic size. The CSS-sized DOM print
+    // otherwise makes Three request too many mip levels in Firefox.
+    element.replaceChildren(edges, print.cloneNode(false), tiles.element, ink, closeInk, lettering.canvas, note.canvas, pin);
     const patterns = Object.fromEntries(layerKeys.map(layer => [layer, markHatch(closeInk.getContext('2d'), inks[layer], layer === 'native')]));
     const layers = {native:true, introduced:true, modeled:true};
     const regions = new Map();

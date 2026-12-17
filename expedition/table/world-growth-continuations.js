@@ -7,8 +7,9 @@ export { overviewFormat } from './module-paper-content.js?v=2.0.21';
 import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=2.0.21';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull33';
-import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=split32';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=gesture35';
+import {createSnapGuides} from './snap-guides.js?v=ux39';
+import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=ux39';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=ux39';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -89,6 +90,7 @@ export function createWorldGrowth({
   const hasNext=()=>modules ? available().length>0 : cursor<plan.stages;
   const rootAnchor={id:'root',rect:root};
   const activeRows=()=>[rootAnchor,...[...entries.values()].map(({panel})=>({id:panel.id,rect:worldBounds(panel)}))];
+  const snapGuides=modules ? createSnapGuides({layer,rootElement,entries}) : undefined;
   const anchorFor=id=>id==='root' ? rootAnchor : entries.has(id) && {id,rect:worldBounds(entries.get(id).panel)};
   function outline(rows=activeRows(),nearby=readOccupied?.() || []){
     return outsideRuns(rows,[card,...nearby.filter(hardObstacle)].filter(Boolean))
@@ -267,8 +269,12 @@ export function createWorldGrowth({
       const read=()=>worldBounds(panel);
       entry.rail=rail(element,read,panel.id);
       const dock=initial?.docked===false ? undefined : {parent:initial?.parent ?? 'root',side:initial?.side ?? panel.direction};
+      let beforeMove;
       entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,
         grid:modules ? stockUnit : layoutVersion===leafGrid ? model.gridStep : undefined,onGrip:onCancelOpen??(()=>{}),
+        snapGuides,panelId:panel.id,
+        canAlign:pose=>!(card && overlaps(pose,card)) && (!canPlace || canPlace([pose],'growth/'+articleId+'/'+panel.id)),
+        onMoveStart(){beforeMove={...read()};},
         onFree:()=>{entry.manual=true;},
         findJoin:modules ? (rect,anchors)=>nearestModuleJoin(rect,anchors,
           {...stockFor(stockUnit).find(format=>format.id===panel.format),height:panel.height,width:panel.width},(pose,parent)=>{
@@ -276,7 +282,21 @@ export function createWorldGrowth({
           const resting=a08.place(pose,`growth/${articleId}/${panel.id}`,parent);
           if(!resting.blocked && resting.docked) return resting.rect;
         },stockUnit) : undefined,
-        update:(rect,dynamic)=>{entry.position=rect;entry.dynamic=dynamic;if(!dynamic) reconnect();refresh();},
+        update:(rect,dynamic)=>{
+          entry.position=rect;
+          entry.dynamic=dynamic;
+          if(!dynamic){
+            const old=beforeMove;
+            beforeMove=undefined;
+            reconnect();
+            if(old && (old.x!==rect.x || old.y!==rect.y))a08.rememberSheet?.(entry,()=>{
+              entry.position={...old,...a08.rest(model.body(old),'growth/'+articleId+'/'+panel.id,true,old.beneath)};
+              reconnect();
+              refresh();
+            });
+          }
+          refresh();
+        },
         anchors:()=>{
           const nodes=[{id:'root',rect:root},...[...entries.values()].filter(other=>other!==entry && !other.dynamic)
             .map(other=>({id:other.panel.id,rect:worldBounds(other.panel)}))];
@@ -287,7 +307,7 @@ export function createWorldGrowth({
   }
 
   const { positionMarker, outerSide, frameForStage } = createGrowthLayout({
-    root, rootElement, card, model, modules, frameOverview, entries, forward, back, nextLabel, previousLabel,
+    root, rootElement, card, model, modules, a08, frameOverview, entries, forward, back, nextLabel, previousLabel,
     panelsFor, worldBounds, currentAnchor, anchorFor, activeRows, hasNext, outline, readOccupied, readPlan,
     state: {
       get cursor() { return cursor; },
@@ -461,6 +481,7 @@ export function createWorldGrowth({
       row.end=elapsedEnd;
     }
     function remove(entry) {
+      a08?.forgetSheet?.(entry);
       entry.cornerControl?.cancel();
       entry.rail.dispose();
       entry.loose.dispose();
@@ -786,6 +807,7 @@ export function createWorldGrowth({
       resizeSpread(height,elevation);
       onCursor?.(cursorSource());
     },
+    followCamera(){ if(modules && rootReady && !animating)positionMarker(true); },
     refreshSupports() {
       if (model && rootReady && !animating) for(const entry of entries.values()) entry.loose.refreshSupport();
     },
@@ -840,6 +862,8 @@ export function createWorldGrowth({
       onCancelOpen?.();
       if (frame) cancelAnimationFrame(frame);
       delete rootElement?.dataset.moduleStowing;
+      snapGuides?.clear();
+      for(const entry of entries.values())a08?.forgetSheet?.(entry);
       rootRail?.dispose();
       if (pullOutline) pullOutline.remove();
       if (topicStrip) topicStrip.remove();

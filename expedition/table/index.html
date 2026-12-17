@@ -2,6 +2,9 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="only light">
+  <meta name="darkreader-lock">
+  <link rel="preload" as="image" href="board-map-print.webp">
   <link rel="stylesheet" href="../../app-selection.css?v=1">
   <script defer src="../../app-selection.js?v=1"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -10,6 +13,23 @@
   <style>
     html[data-table-startup="pending"], html[data-table-startup="pending"] body { background: #e8dbc0; }
     html[data-table-startup="pending"] body > * { opacity: 0; visibility: hidden; }
+    html[data-table-startup="pending"] body::before {
+      content: "Nomad101 · Preparing table…";
+      position:fixed; inset:0; display:grid; place-items:center;
+      color:#384830; font:600 17px Georgia,serif;
+    }
+    html[data-table-startup="pending"]:lang(ru) body::before { content:"Nomad101 · Готовим стол…"; }
+    html[data-table-startup="pending"]:lang(es) body::before { content:"Nomad101 · Preparando la mesa…"; }
+    html[data-table-startup="pending"]:lang(id) body::before { content:"Nomad101 · Menyiapkan meja…"; }
+    html[data-table-startup="pending"] body::after {
+      content:""; position:fixed; top:calc(50% + 24px); left:calc(50% - 90px);
+      width:180px; height:3px; border-radius:2px;
+      background:linear-gradient(90deg,#493d251c 30%,#476048 50%,#493d251c 70%) 0 0 / 300% 100%;
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      html[data-table-startup="pending"] body::after { animation:prepare-desk 1.35s ease-in-out infinite alternate; }
+    }
+    @keyframes prepare-desk { to {background-position:100% 0} }
     html[data-table-startup="pending"] dialog::backdrop { visibility: hidden; }
   </style>
   <script>
@@ -46,29 +66,29 @@
   <link rel="stylesheet" href="scene-fold-handles.css?v=e06-crystal">
   <link rel="stylesheet" href="materials.css?v=2.0.20">
   <link rel="stylesheet" href="glass-overlay.css?v=unified-dock1">
-  <link rel="stylesheet" href="camera-controls.css?v=plaque1">
+  <link rel="stylesheet" href="camera-controls.css?v=ux40">
   <link rel="stylesheet" href="board-map.css?v=map-cord1">
   <link rel="stylesheet" href="collection-book.css?v=book-batch1">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=refactor30">
-  <link rel="stylesheet" href="world-growth-continuations.css?v=gesture35">
+  <link rel="stylesheet" href="world-growth-continuations.css?v=ux39">
   <link rel="stylesheet" href="a08.css?v=module-grid6">
   <link rel="stylesheet" href="nacl-sheet.css?v=table-stations1">
   <link rel="stylesheet" href="periodic-board.css?v=2.0.18">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
-  <link rel="stylesheet" href="table-settings.css?v=desk37">
-  <link rel="stylesheet" href="dock-layout.css?v=2.0.21">
+  <link rel="stylesheet" href="table-settings.css?v=28">
+  <link rel="stylesheet" href="dock-layout.css?v=ux40">
   <script defer src="compact-grid-pull.js?v=2"></script>
   <link rel="stylesheet" href="compact-grid-pull.css?v=2">
   <script defer src="locale-preferences.js?v=single-scene1"></script>
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.27"></script>
+  <script defer src="../../build-info.js?v=2.0.28"></script>
   <script defer src="build-label.js?v=selection1"></script>
   <script defer src="coconut-level0.js"></script>
-  <script defer src="../../content.js?v=2.0.27"></script>
+  <script defer src="../../content.js?v=2.0.28"></script>
   <script defer src="intro.js"></script>
   <script defer src="../../assets/depth/maize.js?v=lang4"></script>
   <script defer src="../../cards/sea-salt/scene-data.js"></script>
@@ -81,14 +101,14 @@
   <script defer src="map-pose.js?v=fold1"></script>
   <script defer src="board-map-tiles.js?v=compact-cache1"></script>
   <script defer src="../../assets/map/card-maps/index.js?v=bird-ranges1"></script>
-  <script defer src="board-map.js?v=ink-reveal1"></script>
+  <script defer src="board-map.js?v=intrinsic39"></script>
   <script defer src="vegetation.js"></script>
   <script defer src="nacl-sheet.js?v=lang4"></script>
   <script defer src="element-specimens.js?v=paper-specimens1"></script>
   <script defer src="periodic-elements.js?v=educational-data1"></script>
   <script defer src="periodic-board.js?v=2.0.18"></script>
-  <script defer src="paper-controls.js?v=refactor30"></script>
-  <script defer src="leaf-body.js?v=2.0.18"></script>
+  <script defer src="paper-controls.js?v=ux39"></script>
+  <script defer src="leaf-body.js?v=ux39"></script>
   <script defer src="papers.js?v=split32"></script>
   <script defer src="../contacts/contact.js?v=main-a12"></script>
   <script defer src="station-poses.js?v=2.0.18"></script>
@@ -96,16 +116,17 @@
   <script defer src="card-physics.js?v=2.0.23"></script>
   <script defer src="drag-pose.js?v=2.0.23"></script>
   <script defer src="surface-orientation.js"></script>
-  <script defer src="scene-fps.js?v=refactor30"></script>
+  <script defer src="scene-fps.js?v=ux39"></script>
   <script defer src="table-settings.js?v=2.0.18"></script>
   <script defer src="card-rest.js?v=2.0.18"></script>
-  <script defer src="camera.js?v=2.0.18"></script>
-  <script defer src="salt-table.js?v=desk37"></script>
+  <script defer src="camera.js?v=gecko39"></script>
+  <script defer src="process-amed.js?v=28"></script>
+  <script defer src="salt-table.js?v=28"></script>
   <script defer src="navigation.js?v=desk37"></script>
   <script defer src="table-light.js?v=collection-light1"></script>
   <script defer src="collection-book-layout.js?v=folio-depth1"></script>
   <script defer src="collection-book-tabs.js?v=main-a12"></script>
-  <script defer src="collection-placements.js?v=map-return1"></script>
+  <script defer src="collection-placements.js?v=ux39"></script>
   <script defer src="collection-book.js?v=2.0.20"></script>
   <script defer src="collection-book-controller.js?v=2.0.20"></script>
   <script defer src="../card-3d/card-print.js?v=fauna1"></script>
@@ -117,7 +138,9 @@
   <link rel="stylesheet" href="framing.css?v=2.0.18">
   <script defer src="framing.js?v=2.0.18"></script>
   <script defer src="leaf-motion.js"></script>
-  <script defer src="table.js?v=desk37"></script>
+  <link rel="stylesheet" href="notes-editor.css?v=28">
+  <script defer src="notes-editor.js?v=28"></script>
+  <script defer src="table.js?v=2.0.28"></script>
 </head>
 <body>
   <h1 class="screen-reader" data-l10n="table.title">Стол коллекционера</h1>
@@ -137,10 +160,10 @@
         <p id="table-languages-status" role="status"></p>
       </fieldset>
     </form>
-    <label class="table-contact-toggle"><input type="checkbox" data-contact-enabled checked> <span data-l10n="settings.contacts">Долёт и столкновения</span></label>
-    <fieldset id="desk-files" hidden></fieldset>
+
     <fieldset aria-describedby="table-friction-hint">
       <legend data-l10n="settings.friction">Трение карточек</legend>
+      <label class="table-contact-toggle"><input type="checkbox" data-contact-enabled checked> <span data-l10n="settings.contacts">Долёт и столкновения</span></label>
       <p id="table-friction-hint" data-l10n="settings.frictionHint">Чем выше значение, тем быстрее карта останавливается.</p>
       <div class="table-friction-row">
         <label for="table-friction-table" data-l10n="settings.tableFriction">По столу</label>
@@ -152,8 +175,9 @@
         <output for="table-friction-paper" aria-hidden="true">10</output>
         <input type="range" id="table-friction-paper" data-friction="paper" min="6" max="34" step="1" value="10">
       </div>
+      <button type="button" data-friction-reset data-l10n="settings.resetFriction">Сбросить трение</button>
     </fieldset>
-    <button type="button" data-friction-reset data-l10n="settings.resetFriction">Сбросить трение</button>
+
     <button type="button" data-retry-webgl data-l10n="settings.retryWebGL" hidden>Включить 3D</button>
     <section id="fps-settings">
       <label class="table-contact-toggle"><input type="checkbox" id="fps-toggle"><span></span></label>
@@ -171,6 +195,15 @@
   </dialog>
   <div id="scene-fps" hidden aria-hidden="true"></div>
 
+  <nav id="desk-switcher" hidden>
+    <button type="button" id="desk-trigger" aria-expanded="false" aria-controls="desk-files">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true">
+        <path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/>
+      </svg>
+      <span class="screen-reader"></span>
+    </button>
+    <fieldset id="desk-files" hidden></fieldset>
+  </nav>
   <main id="table-viewport" data-l10n-aria="table.viewport" tabindex="0" aria-label="Бесконечный стол с карточками и картой мира">
     <div id="table-world">
       <div class="board-ground" aria-hidden="true"></div>

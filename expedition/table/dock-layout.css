@@ -342,10 +342,7 @@
   text-shadow: none;
 }
 
-#table-toolbox[data-context-layout]::before,
-#table-toolbox[data-context-layout]::after {
-  content: none;
-}
+
 
 #table-toolbox[data-context-layout][data-kind='resource'] {
   --glass-solid: #d1d5b8;

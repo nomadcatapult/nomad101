@@ -91,7 +91,8 @@
     let paintedPose;
     let paintedSize;
     // A fixed backing scale keeps the HTML print sharp without relayout at zoom thresholds.
-    const printScale = CSS.supports('zoom', '2') ? 2 : 1;
+    // Gecko offsets glyphs from their paper on restored perspective views with CSS zoom 2.
+    const printScale = !CSS.supports('-moz-appearance', 'none') && CSS.supports('zoom', '2') ? 2 : 1;
     world.style.zoom = String(printScale);
 
     function anchored(worldPoint, screenPoint, zoom, { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch, roll = pose.roll } = {}) {

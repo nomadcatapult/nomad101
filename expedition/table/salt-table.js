@@ -98,6 +98,16 @@
     const slot = plane.querySelector('.salt-slot');
     const flat = plane.querySelector('.salt-flat');
     const note = plane.querySelector('.salt-note');
+    const amed = window.NomadAmed?.mount(plane, motion);
+    if (amed) plane.style.zIndex = '1';
+    const regional = document.createElement('button');
+    regional.type = 'button';
+    regional.textContent = 'Амед';
+    regional.onclick = () => {
+      if (!state || state.mode === 'free') onFocus(true);
+      if (state && state.mode !== 'free') save(state.mode, state.anchor);
+    };
+    if (amed) context.append(regional);
     const actions = new Map([...context.querySelectorAll('[data-salt-action]')].map(button => [button.dataset.saltAction, button]));
     for (const [action, button] of actions) button.addEventListener('click', () => {
       const handler = {pin: () => onFocus(true), carry: onReturn.carry, return: onReturn.attach,
@@ -119,6 +129,8 @@
       markerLayer.hidden = reading || !open;
       const selected = findStage(state?.selected);
       note.hidden = reading || !open || !selected;
+      regional.hidden = reading || (open && !selected);
+      amed?.show(open && !reading && !selected);
       for (const [index, stage] of stages.entries()) {
         const active = stage === selected;
         markers[index].setAttribute('aria-pressed', String(active));
@@ -145,6 +157,10 @@
       const side = sideNote();
       note.style.left = `${side ? footprint.width / 2 + 28 : -noteWidth / 2}px`;
       note.style.top = `${y - state.anchor.y + (side ? -footprint.height / 2 : noteOffset)}px`;
+      if (amed) {
+        amed.card.style.left = note.style.left;
+        amed.card.style.top = note.style.top;
+      }
       for (const [index, [dx, dy]] of positions.entries()) {
         const point = camera.toScreen({x: x + dx * scale * amount, y: y + dy * scale * amount}, 20);
         const visible = Math.min(point.x, point.y) >= 16 && point.x <= viewport.clientWidth - 16 && point.y <= viewport.clientHeight - 20;
@@ -223,7 +239,7 @@
       if (!state || state.mode === 'free') return { x: card.x - 130, y: card.y - 168, width: 260, height: 336 };
       const {x, y} = state.anchor;
       if (sideNote()) return {x: x - 376, y: y + siteOffset - 184, width: 376 + footprint.width / 2 + 28 + noteWidth + 8, height: 416};
-      return {x: x - 376, y: y - 168, width: 752, height: siteOffset + noteOffset + 570};
+      return {x: x - 376, y: y - 168, width: 752, height: siteOffset + noteOffset + (amed ? 785 : 570)};
     }
 
     refresh();
@@ -234,3 +250,4 @@
 
   window.NomadSaltTable = {mount};
 })();
+
