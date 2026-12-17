@@ -218,7 +218,9 @@
 
   .zoom-ruler .zoom-handle {
     right: calc(100% - 2px);
-    top: 4px;
+    top: calc(50% - 22px);
+    opacity:.48;
+    transition:opacity .16s ease;
     width: 44px;
     height: 44px;
   }
@@ -283,3 +285,9 @@
   .zoom-ruler { transition: none; }
   .panel-handle .tool-icon { animation: none; }
 }
+
+.zoom-ruler:is(:hover,:has(:focus-visible),.is-panel-collapsed) .zoom-handle {opacity:1}
+@media (hover:hover) and (pointer:fine) {
+  .zoom-ruler:not(:hover,:has(:focus-visible),.is-panel-collapsed) .zoom-handle {opacity:0}
+}
+@media (prefers-reduced-motion:reduce) { .zoom-ruler .zoom-handle {transition:none} }

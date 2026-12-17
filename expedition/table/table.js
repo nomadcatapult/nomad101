@@ -348,6 +348,7 @@ window.NomadWorkspace = (() => {
       panel.append(node);
       return node;
     };
+    let editing;
     const host=document.getElementById('desk-switcher');
     const trigger=document.getElementById('desk-trigger');
     const ui=actions[language]||actions.en;
@@ -356,6 +357,7 @@ window.NomadWorkspace = (() => {
       host.setAttribute('aria-label',labels[0]);
       trigger.title=trigger.querySelector('span').textContent=labels[0];
       const toggle=open=>{
+        if(!open)editing?.blur();
         panel.hidden=!open;
         trigger.setAttribute('aria-expanded',String(open));
         panel.removeAttribute('data-confirm');
@@ -366,13 +368,17 @@ window.NomadWorkspace = (() => {
       },true);
       document.addEventListener('keydown',event=>{
         if(event.key==='Escape' && !panel.hidden){
-          event.preventDefault();event.stopPropagation();toggle(false);trigger.focus();
+          event.preventDefault();event.stopPropagation();
+          if(editing){editing.value='';editing.blur();return;}
+          toggle(false);trigger.focus();
         }
       },true);
     }else add('legend',labels[0]);
     const bin=[];
     const names=new Map([['',({ru:'Стол коллекционера',en:'Collector’s table',es:'Mesa del coleccionista',id:'Meja kolektor'})[language]||labels[1]]]);
     try{
+      const firstName=localStorage.getItem('nomad101.firstDesk.name');
+      if(firstName)names.set('',firstName);
       for(const key of Object.keys(localStorage).sort()){
         const match=/^nomad101\.copy\.([0-9a-f]{24})\.name$/.exec(key);
         if(!match)continue;
@@ -434,14 +440,44 @@ window.NomadWorkspace = (() => {
       picker.replaceChildren();
       let start;
       try{start=localStorage.getItem(startKey);}catch{}
-      for(const [id,name] of names){
+      for(const [id,original] of names){
+        let name=original;
         const row=add('div');
         const choose=add('button',name);
         choose.className='desk-name';
         choose.dataset.desk=id;
         choose.title=name;
         choose.setAttribute('aria-current',String(id===personal.id));
-        choose.onclick=()=>{if(id!==personal.id){persist();visit(id);}else trigger?.click();};
+        choose.onclick=()=>{
+          if(id!==personal.id){persist();visit(id);return;}
+          const field=document.createElement('input');
+          field.className='desk-title';
+          field.type='text';
+          field.maxLength=60;
+          field.value=name;
+          field.setAttribute('aria-label',name);
+          field.enterKeyHint='done';
+          field.onkeydown=e=>{
+            e.stopPropagation();
+            if(e.key==='Enter' && !e.isComposing){e.preventDefault();field.blur();choose.focus();}
+          };
+          field.onblur=()=>{
+            editing=undefined;
+            const next=field.value.trim();
+            if(next && next!==name){
+              try{
+                localStorage.setItem(id?prefixFor(id)+'name':'nomad101.firstDesk.name',next);
+                names.set(id,next);name=next;
+                choose.title=choose.textContent=next;
+              }catch{warning();}
+            }
+            field.replaceWith(choose);
+          };
+          editing=field;
+          choose.replaceWith(field);
+          field.focus();
+          field.select();
+        };
         const pin=icon('pin',ui[0]);
         pin.setAttribute('aria-pressed',String(id===start));
         pin.onclick=()=>{
@@ -6359,7 +6395,7 @@ window.installDeskPointerRelease = function ({
   });
   navigation.start();
   workspace?.start();
-  if (!contactsDemo) window.NomadNotes.mount({camera, world, storage, language:locale.current().primary});
+
   const paperFrameResize = new ResizeObserver(() => restorePaperFrame());
   for (const node of [toolbox,zoomRuler]) {
     paperFrameResize.observe(node);
@@ -6382,7 +6418,8 @@ window.installDeskPointerRelease = function ({
     }
   }).observe(viewport);
 
-  function restoreFlatTable() {
+  function restoreFlatTable(reason='startup') {
+    startupPage.dataset.fallbackReason=reason;
     webGLAttempt++;
     clearTimeout(webGLTimer);
     bookLoadFailed = false;
@@ -6404,6 +6441,7 @@ window.installDeskPointerRelease = function ({
     viewport.classList.remove('has-table-webgl');
     for (const node of nodes.values()) node.removeAttribute('data-pocket-await-frame');
     renderer?.destroy();
+    camera.refreshFloor?.();
     if (mapTravel) camera.stop();
     finishPlanting();
     updateDock();
@@ -6417,20 +6455,24 @@ window.installDeskPointerRelease = function ({
     let bookInStartupFrame = collectionBook.open;
     let tableReady = false;
     let bookReady = false;
+    delete startupPage.dataset.fallbackReason;
     startupPage.dataset.tableStartup = 'pending';
     retryWebGL.hidden = true;
     collectionBook.expectRenderer(true);
-    webGLTimer = setTimeout(() => { if (currentAttempt()) restoreFlatTable(); }, 12000);
+    webGLTimer = setTimeout(() => { if (currentAttempt()) restoreFlatTable(tableReady ? 'book-timeout' : 'startup-timeout'); }, 12000);
     function reveal() {
       if (!currentAttempt() || !tableReady || (collectionBook.open && bookInStartupFrame && !bookReady)) return;
       clearTimeout(webGLTimer);
       startupPage.dataset.tableStartup = 'webgl';
+      camera.refreshFloor?.();
     }
-    import('./table-render.js?v=28').then(async ({ makeTableRenderer }) => {
+    let phase='module';
+    import('./table-render.js?v=42').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
+      phase='renderer';
       const renderer = await makeTableRenderer({
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
-        onUnavailable() { if (currentAttempt()) restoreFlatTable(); },
+        onUnavailable(reason) { if (currentAttempt()) restoreFlatTable(reason); },
         onStartupBookFrame(inFrame) {
           if (!currentAttempt() || startupPage.dataset.tableStartup !== 'pending') return true;
           bookInStartupFrame = inFrame;
@@ -6482,6 +6524,7 @@ window.installDeskPointerRelease = function ({
         onCardPrintChanged:syncMeshPrint,
       });
       if (!currentAttempt()) { renderer.destroy(); return; }
+      phase='scene';
       tableRenderer = renderer;
       periodic.paintCrystal();
       import('./auto-growth.js?v=2.0.24').then(module => {
@@ -6509,8 +6552,8 @@ window.installDeskPointerRelease = function ({
       drawCards();
       updateDock();
       syncPaper();
-    }).catch(() => {
-      if (currentAttempt()) restoreFlatTable();
+    }).catch(error => {
+      if (currentAttempt()) restoreFlatTable(error?.message==='WebGL2 unavailable'?'context':phase);
     });
   }
 
@@ -6529,4 +6572,6 @@ window.installDeskPointerRelease = function ({
   });
   if (startupPage.dataset.tableStartup === 'pending') startWebGL();
   else if (location.protocol !== 'file:') retryWebGL.hidden = false;
+  // Older cached entry pages may not load the optional notes module.
+  if (!contactsDemo) window.NomadNotes?.mount({camera, world, storage, language:locale.current().primary});
 })();

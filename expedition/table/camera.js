@@ -87,6 +87,53 @@
     let pose = { x: 0, y: 0, zoom: 1, zoomTilt: 1, side: 0, manualPitch: 0, roll: 0 };
     let flight = 0;
     let groundBox = '';
+    // Keep the flat floor at a bounded raster size even on Retina displays.
+    // The projection stays on the world, so the grid follows tilt and rotation.
+    let floorCanvas, stock, coverage;
+    function paintFlatFloor(x0,y0,x1,y1,tile){
+      const w=x1-x0,h=y1-y0;
+      if(coverage && x0>=coverage.x && y0>=coverage.y && x1<=coverage.x+coverage.w &&
+          y1<=coverage.y+coverage.h && Math.max(w,h)*2.5>=Math.max(coverage.w,coverage.h))return;
+      if(!floorCanvas){
+        floorCanvas=document.createElement('canvas');
+        if(!floorCanvas.getContext('2d')){floorCanvas=null;return;}
+        floorCanvas.setAttribute('aria-hidden','true');
+        floorCanvas.style.cssText='display:block;pointer-events:none;transform-origin:0 0';
+        ground.append(floorCanvas);
+        stock=new Image();
+        stock.onload=()=>{coverage=undefined;if(document.documentElement.dataset.tableStartup==='flat')render();};
+        stock.src='../../assets/design/card-3d/studio-stock.webp';
+      }
+      const x=Math.floor((x0-w*.22)/tile)*tile,y=Math.floor((y0-h*.22)/tile)*tile;
+      const width=Math.ceil((x1+w*.22-x)/tile)*tile,height=Math.ceil((y1+h*.22-y)/tile)*tile;
+      const scale=Math.min(2,1536/Math.max(width,height));
+      floorCanvas.width=Math.ceil(width*scale);
+      floorCanvas.height=Math.ceil(height*scale);
+      const c=floorCanvas.getContext('2d');
+      c.setTransform(floorCanvas.width/width,0,0,floorCanvas.height/height,0,0);
+      c.fillStyle='#fbf3df';
+      c.fillRect(0,0,width,height);
+      if(stock.naturalWidth && typeof DOMMatrix==='function'){
+        const pattern=c.createPattern(stock,'repeat');
+        if(pattern?.setTransform){
+          pattern.setTransform(new DOMMatrix().translate(-x,-y).scale(2*tile/stock.naturalWidth,2*tile/stock.naturalHeight));
+          c.globalCompositeOperation='multiply';
+          c.fillStyle=pattern;
+          c.fillRect(0,0,width,height);
+          c.globalCompositeOperation='source-over';
+        }
+      }
+      c.lineWidth=Math.max(1,.7/scale);
+      c.strokeStyle='rgba(132,96,57,.2)';
+      c.beginPath();
+      for(let i=0;i<width;i+=tile){c.moveTo(i,0);c.lineTo(i,height);}
+      for(let i=tile/2;i<height;i+=tile){c.moveTo(0,i);c.lineTo(width,i);}
+      c.stroke();
+      floorCanvas.style.transform='scale('+(width/floorCanvas.width)+','+(height/floorCanvas.height)+')';
+      Object.assign(ground.style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
+      coverage={x,y,w:width,h:height};
+      groundBox='';
+    }
     let sharedFrame = false;
     let paintedPose;
     let paintedSize;
@@ -195,6 +242,10 @@
       const visible = corners({ x: 0, y: 0, ...size }).map(point => unproject(point, pose, size));
       const edge = (axis, fn) => fn(...visible.map(point => point[axis]));
       const tile = 304 / .66;
+      if(document.documentElement.dataset.tableStartup==='flat'){
+        paintFlatFloor(edge('x',Math.min),edge('y',Math.min),edge('x',Math.max),edge('y',Math.max),tile);
+        if(coverage)return;
+      }else if(floorCanvas){floorCanvas.remove();floorCanvas=stock=coverage=undefined;}
       const left = Math.floor(edge('x', Math.min) / tile) * tile - tile;
       const top = Math.floor(edge('y', Math.min) / tile) * tile - tile;
       const east = Math.ceil(edge('x', Math.max) / tile) * tile + tile;
@@ -276,7 +327,7 @@
       get pose() { return pose; },
       get flying() { return Boolean(flight); },
       get optics() { return projection(pose, size); },
-      set, stop, fly, fit, reveal, anchored, resize, paintWorld, useSharedFrame,
+      set, stop, fly, fit, reveal, anchored, resize, paintWorld, useSharedFrame, refreshFloor(){if(floorCanvas || document.documentElement.dataset.tableStartup==='flat')render();},
       toWorld: (point, elevation) => unproject(point, pose, size, elevation),
       toScreen: (point, elevation) => project(point, pose, size, elevation),
     };

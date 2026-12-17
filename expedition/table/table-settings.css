@@ -193,3 +193,8 @@
 #desk-files .desk-ask strong {display:block;overflow-wrap:anywhere;font-size:13px}
 #desk-files .desk-ask button {display:inline-block;width:49%;margin-top:7px}
 #desk-files .desk-ask button:last-child {color:white;background:#89402e}
+
+#desk-files .desk-title { flex:1; min-width:0; height:40px; border:1px solid #47694d;
+  border-radius:8px; background:#fffaf0; color:inherit; padding:0 7px; font:16px system-ui;
+  user-select:text; -webkit-user-select:text; }
+#desk-files .desk-name[aria-current=true] { cursor:text; }

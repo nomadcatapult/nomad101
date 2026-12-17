@@ -240,7 +240,7 @@
     }
     return {input,frame,mark,reset,textReport,cancelSave,summary:()=>total || previous ? countText()+(previous?" · "+words()[2]:"") : "",begin,stage,visible,
       texture(upgrade){if(upgrade) upgrades++;else loads++;},
-      json:()=>JSON.stringify({version:version(),total,incidents,worst,latest,previous,lastGap,events:recent(48)})};
+      json:()=>JSON.stringify({version:version(),fallback:document.documentElement.dataset.fallbackReason,total,incidents,worst,latest,previous,lastGap,events:recent(48)})};
   }
 
   function createMeter() {

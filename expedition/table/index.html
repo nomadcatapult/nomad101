@@ -47,11 +47,12 @@
     if (location.protocol !== 'file:') {
       const page = document.documentElement;
       const flat = new URLSearchParams(location.search).get('render') === 'flat';
-      if (flat) page.dataset.tableStartup = 'flat';
+      if (flat) { page.dataset.tableStartup = 'flat'; page.dataset.fallbackReason='requested'; }
       else {
         page.dataset.tableStartup = 'pending';
         window.nomadTableBootstrapTimer = setTimeout(() => {
           if (page.dataset.tableStartup !== 'pending') return;
+          page.dataset.fallbackReason='bootstrap-timeout';
           page.dataset.tableStartup = 'flat';
         }, 12000);
       }
@@ -64,9 +65,9 @@
   <link rel="stylesheet" href="table.css?v=2.0.18">
   <link rel="stylesheet" href="object-tools.css?v=2.0.18">
   <link rel="stylesheet" href="scene-fold-handles.css?v=e06-crystal">
-  <link rel="stylesheet" href="materials.css?v=2.0.20">
+  <link rel="stylesheet" href="materials.css?v=42">
   <link rel="stylesheet" href="glass-overlay.css?v=unified-dock1">
-  <link rel="stylesheet" href="camera-controls.css?v=ux40">
+  <link rel="stylesheet" href="camera-controls.css?v=42">
   <link rel="stylesheet" href="board-map.css?v=map-cord1">
   <link rel="stylesheet" href="collection-book.css?v=book-batch1">
   <link rel="stylesheet" href="vegetation.css">
@@ -77,7 +78,7 @@
   <link rel="stylesheet" href="periodic-board.css?v=2.0.18">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
-  <link rel="stylesheet" href="table-settings.css?v=28">
+  <link rel="stylesheet" href="table-settings.css?v=42">
   <link rel="stylesheet" href="dock-layout.css?v=ux40">
   <script defer src="compact-grid-pull.js?v=2"></script>
   <link rel="stylesheet" href="compact-grid-pull.css?v=2">
@@ -85,10 +86,10 @@
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.28"></script>
+  <script defer src="../../build-info.js?v=2.0.29"></script>
   <script defer src="build-label.js?v=selection1"></script>
   <script defer src="coconut-level0.js"></script>
-  <script defer src="../../content.js?v=2.0.28"></script>
+  <script defer src="../../content.js?v=2.0.29"></script>
   <script defer src="intro.js"></script>
   <script defer src="../../assets/depth/maize.js?v=lang4"></script>
   <script defer src="../../cards/sea-salt/scene-data.js"></script>
@@ -116,10 +117,10 @@
   <script defer src="card-physics.js?v=2.0.23"></script>
   <script defer src="drag-pose.js?v=2.0.23"></script>
   <script defer src="surface-orientation.js"></script>
-  <script defer src="scene-fps.js?v=ux39"></script>
+  <script defer src="scene-fps.js?v=42"></script>
   <script defer src="table-settings.js?v=2.0.18"></script>
   <script defer src="card-rest.js?v=2.0.18"></script>
-  <script defer src="camera.js?v=gecko39"></script>
+  <script defer src="camera.js?v=42"></script>
   <script defer src="process-amed.js?v=28"></script>
   <script defer src="salt-table.js?v=28"></script>
   <script defer src="navigation.js?v=desk37"></script>
@@ -140,7 +141,7 @@
   <script defer src="leaf-motion.js"></script>
   <link rel="stylesheet" href="notes-editor.css?v=28">
   <script defer src="notes-editor.js?v=28"></script>
-  <script defer src="table.js?v=2.0.28"></script>
+  <script defer src="table.js?v=42"></script>
 </head>
 <body>
   <h1 class="screen-reader" data-l10n="table.title">Стол коллекционера</h1>

@@ -40,7 +40,12 @@ export async function makeTableRenderer({
   canvas.setAttribute('aria-hidden', 'true');
   Object.assign(canvas.style, {position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none'});
   const attributes = {antialias: true, stencil: true, alpha: false, powerPreference: 'high-performance'};
-  const context = canvas.getContext('webgl2', attributes);
+  let context = canvas.getContext('webgl2', attributes);
+  if (!context) {
+    attributes.antialias=false;
+    attributes.powerPreference='default';
+    context=canvas.getContext('webgl2',attributes);
+  }
   if (!context) throw new Error('WebGL2 unavailable');
 
   const renderer = new THREE.WebGLRenderer({canvas, context, ...attributes});
@@ -734,7 +739,7 @@ export async function makeTableRenderer({
   function unavailable() {
     if (dead) return;
     destroy();
-    onUnavailable?.();
+    onUnavailable?.(lost?'context-lost':'draw');
   }
 
   function destroy() {

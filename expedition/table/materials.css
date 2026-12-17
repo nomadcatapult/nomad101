@@ -116,3 +116,7 @@
 }
 .journal-dock-guide[data-blocked] .rim { stroke:#9a4125; }
 .journal-dock-guide[data-blocked] .line { stroke:#ffe4a9; }
+
+html[data-table-startup=flat] .board-ground { background:#edd8b6; }
+html[data-table-startup=flat] .board-ground:has(canvas) { background:transparent; }
+.has-table-webgl .board-ground canvas { display:none; }
