@@ -197,7 +197,19 @@ const atlas = new Image()
 atlas.src = sprite
 
 // Everything, including playback and step selection, belongs to the world plane.
-function mount(plane,motion,camera){
+function canPlace(x,y,others){
+  return Number.isFinite(x) && Number.isFinite(y) && x>=94 && x<=806 && y>=94 && y<=666
+    && (Math.abs(x-450)>=213 || y>=435)
+    && others.every(([a,b])=>Math.hypot(a-x,b-y)>=200)
+}
+
+function validLayout(value){
+  return Array.isArray(value) && value.length===layout.length && value.every((p,i)=>
+    Array.isArray(p) && p.length===2 && canPlace(p[0],p[1],value.slice(0,i)))
+}
+
+function mount(plane,motion,camera,saved,onChange){
+  const initial=validLayout(saved)?saved:layout
   const card=document.createElement('section')
   card.className='process-card'
   card.setAttribute('aria-label',full.title)
@@ -212,6 +224,7 @@ function mount(plane,motion,camera){
   const ctx=panel.getContext('2d')
   ctx.scale(1.5,1.5)
   const points=new Map()
+  const commit=()=>onChange?.([...points.values()].map(({x,y})=>[x,y]))
   const tokens=[]
   const crystals=document.createElement('span')
   crystals.style.cssText='position:absolute;inset:44% 19%;background:repeating-linear-gradient(60deg,#fff9d7 0 6px,#cce4e5 6px 10px);transform:rotate(-24deg);border-radius:50%;box-shadow:0 0 8px white;pointer-events:none'
@@ -228,7 +241,7 @@ function mount(plane,motion,camera){
   const shortLabels=false
   const tags=[]
   full.nodes.forEach((node,i)=>{
-    const [x,y]=layout[i]
+    const [x,y]=initial[i]
     const pos={x,y}
     points.set(node.id,pos)
     const b=document.createElement('button')
@@ -256,11 +269,11 @@ function mount(plane,motion,camera){
     function move(x,y){
       x=Math.max(94,Math.min(806,x))
       y=Math.max(94,Math.min(666,y))
-      if(Math.abs(x-450)<213 && y<435)return
-      if([...points.values()].some(q=>q!==pos && Math.hypot(q.x-x,q.y-y)<200))return
+      if(!canPlace(x,y,[...points.values()].filter(q=>q!==pos).map(q=>[q.x,q.y])))return
       Object.assign(pos,{x,y})
       place()
       render()
+      return true
     }
     let grip, dragged=false
     const world=e=>camera.toWorld({x:e.clientX,y:e.clientY},plane.classList.contains("is-over-map")?15:10)
@@ -270,7 +283,7 @@ function mount(plane,motion,camera){
       dragged=false
       b.setPointerCapture(e.pointerId)
       const p=world(e)
-      grip={sx:e.clientX,sy:e.clientY,id:e.pointerId,x:p.x-pos.x,y:p.y-pos.y}
+      grip={sx:e.clientX,sy:e.clientY,id:e.pointerId,x:p.x-pos.x,y:p.y-pos.y,origin:{...pos}}
       b.style.cursor='grabbing'
       face.style.translate='0 -9px'
     }
@@ -280,11 +293,16 @@ function mount(plane,motion,camera){
       if(Math.hypot(e.clientX-grip.sx,e.clientY-grip.sy)>5)dragged=true
       if(dragged)move(p.x-grip.x,p.y-grip.y)
     }
-    b.onlostpointercapture=()=>{grip=null;b.style.cursor='grab';face.style.translate=''}
+    b.onlostpointercapture=()=>{
+      if(grip && dragged)move(grip.origin.x,grip.origin.y)
+      grip=null;b.style.cursor='grab';face.style.translate=''
+    }
     b.onpointerup=e=>{
       if(grip?.id!==e.pointerId)return
       e.stopPropagation()
+      grip=null
       if(!dragged)inspect(i)
+      else commit()
     }
     b.onclick=e=>{
       e.stopPropagation()
@@ -292,7 +310,7 @@ function mount(plane,motion,camera){
     }
     b.onkeydown=e=>{
       const d={ArrowLeft:[-15,0],ArrowRight:[15,0],ArrowUp:[0,-15],ArrowDown:[0,15]}[e.key]
-      if(d){e.preventDefault();e.stopPropagation();move(pos.x+d[0],pos.y+d[1])}
+      if(d){e.preventDefault();e.stopPropagation();if(!grip && move(pos.x+d[0],pos.y+d[1]))commit()}
     }
   })
   const title=document.createElement('strong')
@@ -434,7 +452,7 @@ function mount(plane,motion,camera){
     sync()
   }}
 }
-window.NomadAmed={mount}
+window.NomadAmed={mount,validLayout}
 
 
 

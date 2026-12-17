@@ -2,12 +2,12 @@
 
 window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
   const labels = {
-    ru:['Потяните стол к себе','Показать ареал','Вернуться'],
-    en:['Drag the table · zoom in','Show range','Go back'],
-    id:['Geser meja · perbesar','Lihat sebaran','Kembali'],
-    es:['Arrastra la mesa · amplía','Ver distribución','Volver']
+    ru:['Показать ареал','Вернуться'],
+    en:['Show range','Go back'],
+    id:['Lihat sebaran','Kembali'],
+    es:['Ver distribución','Volver']
   };
-  const word = i => (labels[language()] || labels.en)[i];
+  const word = i => (labels[language()] || labels.en)[i-1];
   const make = (tag, name) => {
     const el = document.createElement(tag);
     el.className = 'camera-note camera-' + name;
@@ -15,7 +15,7 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
     document.body.append(el);
     return el;
   };
-  const hint = make('div','hint');
+  let introFrame;
   const action = make('button','range');
   const place = () => {
     const f = frame();
@@ -25,7 +25,10 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
   };
   new ResizeObserver(place).observe(toolbox);
   addEventListener('resize',place);
-  const dismiss = () => { hint.hidden = true; };
+  const dismiss = () => {
+    cancelAnimationFrame(introFrame);
+    document.querySelector('.intro-glint')?.classList.remove('intro-glint');
+  };
   for (const type of ['pointerdown','wheel','keydown']) {
     addEventListener(type,dismiss,{capture:true,passive:true});
   }
@@ -107,26 +110,36 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
   return {
     enter, leave, range, update, paperPose,
     resume(id, origin) { active = {key:id,origin:{x:origin.x,y:origin.y}}; },
-    reset() { leave(); returning = undefined; action.hidden = true; },
-    intro(label,card) {
+    reset() { dismiss(); leave(); returning = undefined; action.hidden = true; },
+    intro(label,card,focus) {
       const f = frame();
       const bottom = 305;
       const near = card && card.y === -835 && Math.abs(card.x) <= 530;
       const scene = near ? {x:Math.min(-215,card.x-135),y:label.y-35,
         width:Math.max(215,card.x+135)-Math.min(-215,card.x-135),height:1140} : {x:-410,y:label.y-45,width:820,height:bottom-label.y+45};
       camera.fly(camera.fit(scene,{...f,height:f.height-44},1,{side:0,manualPitch:0,roll:0}),0);
-      const touch = matchMedia('(pointer: coarse)').matches;
-      hint.textContent = near ? ({
-        ru:touch ? 'Коснись карточки, чтобы начать' : 'Нажми на карточку, чтобы начать',
-        en:touch ? 'Tap the card to start' : 'Click the card to start',
-        id:touch ? 'Ketuk kartu untuk mulai' : 'Klik kartu untuk mulai',
-        es:touch ? 'Toca la ficha para empezar' : 'Haz clic en la ficha para empezar'
-      })[language()] : word(0);
-      const plate = camera.toScreen({x:label.x+label.width/2,y:label.y+label.height});
-      hint.style.left = plate.x+'px';
-      hint.style.top = plate.y+16+'px';
-      hint.style.maxWidth = f.width+'px';
-      hint.hidden = false;
+      if(!card)return;
+      const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let ready;
+      function approach(now){
+        if(document.documentElement.dataset.tableStartup!=='pending' && document.readyState==='complete'){
+          ready??=now;
+          if(now-ready>320){
+            focus();
+            camera.fly(camera.fit({x:card.x-155,y:card.y-205,width:310,height:410},frame(),1.24),
+              reduced?0:780,false,undefined,()=>{
+                if(reduced)return;
+                const tab=document.querySelector('#table-tabs:not([hidden]) [data-tab="article"]');
+                if(!tab)return;
+                tab.classList.add('intro-glint');
+                tab.addEventListener('animationend',()=>tab.classList.remove('intro-glint'),{once:true});
+              });
+            return;
+          }
+        }
+        introFrame=requestAnimationFrame(approach);
+      }
+      introFrame=requestAnimationFrame(approach);
     }
   };
 };

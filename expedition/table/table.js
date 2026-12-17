@@ -214,8 +214,12 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       shape({version,...station,folded:bool}),
       v => shape({version,plants:list(plant,256)})(v) && unique(v.plants.map(p => p.id)),
       shape({version,folded:bool,atomicNumber:nullable(n => Number.isInteger(n) && n >= 1 && n <= 118),level:one(1,2,3)}),
-      shape({version,mode:one('free','pinned','away'),anchor:shape(xy),selected:nullable(token)}),
-      list(shape({x:coord,y:coord,title:v=>typeof v==='string' && v.length<=90,body:v=>typeof v==='string' && v.length<=4000,card:bool}),64),
+      shape({version,mode:one('free','pinned','away'),anchor:shape(xy),selected:nullable(token),
+        tokens:optional(value=>window.NomadAmed?.validLayout?.(value) === true)}),
+      list(shape({...xy,title:v=>typeof v==='string' && v.length<=90,
+        body:v=>typeof v==='string' && v.length<=4000,card:bool,
+        width:optional(number(220,1200)),height:optional(number(160,1200)),
+        angle:optional(number(-180,180))}),64),
     ];
     for (const [key,raw] of Object.entries(entries)) {
       const validate = validators[keys.indexOf(key)];
@@ -425,7 +429,7 @@ window.NomadWorkspace = (() => {
     const include=add('label');
     const notes=add('input');
     notes.type='checkbox';
-    include.append(notes,({ru:'Включить заметки в файл',en:'Include notes in file',es:'Incluir notas en el archivo',id:'Sertakan catatan dalam berkas'})[language]||'Include notes');
+    include.append(notes,({ru:'Включить заметки и личные карточки',en:'Include notes and personal cards',es:'Incluir notas y fichas personales',id:'Sertakan catatan dan kartu pribadi'})[language]||'Include notes and personal cards');
     const visibility=()=>{include.hidden=!JSON.parse(storage.getItem('nomad101.notes.v1')||'[]')?.length;};
     try{visibility();}catch{include.hidden=true;}
     trigger?.addEventListener('click',()=>{try{visibility();}catch{}});
@@ -1431,7 +1435,9 @@ window.showDeskRouteScene = function ({
     if (initial) flight('desk', 0);
     if (desk.collectionBook.open || allowOpenBook) openCollectionBook(bookSlot,!initial);
     else setView('free');
-  } else if (desk.salt && route.scene === desk.salt.id && byId.has(desk.salt.id)) openSalt(initial && !desk.salt.state, initial ? 0 : 460, !initial,!initial,allowOpenBook);
+  } else if (desk.salt && route.scene === desk.salt.id && byId.has(desk.salt.id)) openSalt(
+    initial && !desk.salt.state, initial ? 0 : 460, !initial, !initial, allowOpenBook,
+    route.view === 'process' ? 'process' : route.view === 'ponds' || (!initial && !historyTraversal));
   else if (route.view === 'periodic') flight('periodic', initial ? 0 : undefined);
   else if (route.view === 'map') {
     let travel;
@@ -1466,7 +1472,8 @@ window.showDeskRouteScene = function ({
     if (explicitArticle) requestPaper('article');
   } else if (initial && !contactsDemo && !route.view && !route.scene && !route.card) {
     setView('desk');
-    framing.intro(packageLabel,getCard('nomad101'));
+    const first=getCard('nomad101');
+    framing.intro(packageLabel,first,()=>select(first));
   } else flight('desk', initial ? 0 : undefined);
 };
 
@@ -1561,7 +1568,18 @@ window.createDeskGestures = function ({
       return { x: at.x - offset.x, y: at.y - offset.y };
     };
     const descent = motion.matches ? -Infinity : elevation - Math.min(40, elapsed) * .34;
-    const slide = state.gesture.raised ? undefined : slideDrag(state.gesture, anchor(elevation), underStack);
+    const goal = anchor(elevation);
+    let slide = state.gesture.raised ? undefined : slideDrag(state.gesture, goal, underStack);
+    // A covered card cannot clear a raised lip at its original height, and
+    // the cover prevents the normal timed lift. Break contact only when the
+    // slide actually stalls, preserving friction for ordinary extraction.
+    if (underStack && slide && Math.hypot(goal.x-slide.x, goal.y-slide.y) > .25) {
+      state.gesture.coverPoses.clear();
+      state.gesture.raised = true;
+      state.gesture.liftStarted = time;
+      card.z = ++state.highest;
+      slide = undefined;
+    }
     const placed = slide ?? cardRest.carried(card,state.carrySupports,cardDepth,card.tiltX,card.tiltY,rise,anchor,descent);
     const { x, y } = placed;
     heightChanged ||= Math.abs(placed.elevation - elevation) > .003;
@@ -3026,7 +3044,7 @@ window.installDeskPointerRelease = function ({
       toScreen:(point,z)=>camera.toScreen(point,z),
       gripFrame(){
         const f=visibleFrame();
-        return {left:f.x,top:f.y,right:f.x+f.width,bottom:f.y+f.height};
+        return {left:f.x,top:f.y,right:f.x+f.width,bottom:f.y+f.height,cx:viewport.clientWidth/2,cy:viewport.clientHeight/2};
       },
       gripObstacles:()=>[zoomRuler.getBoundingClientRect()],
       place(rect,id,anchor) {
@@ -3435,6 +3453,90 @@ window.installDeskPointerRelease = function ({
     camera.fly(camera.fit(frame,articleFrame(),.88),460,true,(progress,ease) => frameMapTravel(travel,progress,ease));
   }
 
+  const plantGroupTool = new URLSearchParams(location.search).get('groups')==='1' ? createPlantGroupTool() : null;
+  function createPlantGroupTool() {
+    const {marquee,translateGroup}=window.NomadTablePlanting;
+    const box=document.createElement('div'), grip=document.createElement('button');
+    box.style.cssText='position:fixed;z-index:20;pointer-events:none;border:1.5px dashed #326951;background:#65ae7e20;border-radius:8px';
+    grip.style.cssText='position:absolute;left:50%;top:100%;transform:translate(-50%,5px);pointer-events:auto;background:#fff3d4;color:#214931;border:1px solid currentColor;border-radius:14px;min-width:48px;height:34px;cursor:move';
+    grip.type='button';
+    grip.dataset.groupMove='';
+    grip.title=({ru:'Переместить растения',es:'Mover plantas',id:'Pindahkan tanaman'})[locale.current().primary] || 'Move plants';
+    box.hidden=true;
+    box.append(grip);
+    document.body.append(box);
+    let ids=new Set(), drag, preview;
+    const project=(p,z)=>camera.toScreen(p,z);
+    function rect(left,top,width,height) {
+      box.hidden=false;
+      Object.assign(box.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px'});
+    }
+    function paint() {
+      if (drag?.select) return;
+      const group=(preview || visiblePlantings).filter(p=>ids.has(p.id)).map(p=>project(p,p.z));
+      if (!group.length || group.length!==ids.size) { box.hidden=true; return; }
+      const xs=group.map(p=>p.x), ys=group.map(p=>p.y);
+      const left=Math.min(...xs), top=Math.min(...ys);
+      rect(left-18,top-18,Math.max(...xs)-left+36,Math.max(...ys)-top+36);
+      grip.hidden=false;
+      grip.textContent='✥ '+ids.size;
+    }
+    new MutationObserver(paint).observe(world,{attributes:true,attributeFilter:['style']});
+    function start(e,select) {
+      if (drag || gesture || plantMode || objectTools.editing || e.pointerType!=='mouse' || e.button!==0 ||
+          !tableRenderer || !visiblePlantings.length) return;
+      if (select && (!e.shiftKey || ![viewport,world,ground,plantLayer].includes(e.target))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      camera.stop();
+      const origin=scenePoint(e);
+      drag={select,id:e.pointerId,origin,point:camera.toWorld(origin)};
+      e.currentTarget.setPointerCapture(e.pointerId);
+      if (select) { grip.hidden=true; rect(origin.x,origin.y,0,0); }
+    }
+    viewport.addEventListener('pointerdown',e=>start(e,true),true);
+    grip.addEventListener('pointerdown',e=>start(e,false));
+    function update(e) {
+      const p=scenePoint(e), a=drag.origin;
+      if (drag.select) {
+        rect(Math.min(a.x,p.x),Math.min(a.y,p.y),Math.abs(p.x-a.x),Math.abs(p.y-a.y));
+        return;
+      }
+      const end=camera.toWorld(p);
+      preview=translateGroup(plantedLayout,ids,{x:end.x-drag.point.x,y:end.y-drag.point.y},plantClear);
+      box.style.borderColor=preview?'':'#a43623';
+      syncPlanting();
+    }
+    function finish(e) {
+      const active=drag;
+      drag=undefined;
+      if (active?.select && e) {
+        ids=new Set(marquee(visiblePlantings,active.origin,scenePoint(e),project).map(p=>p.id));
+      } else if (preview && e) {
+        const next=preview.filter(p=>ids.has(p.id)).map(p=>p.surfaceId==='wood'?{...p,...woodPlantLocal(p)}:p);
+        if (plantings.moveGroup(next)) plantedLayout=plantings.layout(woodRect);
+        else notice(t('plant.notSaved'));
+      } else if (!active) ids.clear();
+      preview=undefined;
+      box.style.borderColor='';
+      syncPlanting();
+      paint();
+    }
+    for (const type of ['pointermove','pointerup','pointercancel','lostpointercapture']) {
+      window.addEventListener(type,e=>{
+        if (drag?.id!==e.pointerId) return;
+        e.stopPropagation();
+        if (type==='pointermove' || type==='pointerup') update(e);
+        if (type!=='pointermove') finish(type==='pointerup'?e:null);
+      },true);
+    }
+    window.addEventListener('keydown',e=>{
+      if (e.key==='Escape' && (drag || ids.size)) { e.stopPropagation(); finish(); }
+    },true);
+    for (const type of ['blur','wheel']) window.addEventListener(type,()=>{ if(drag) finish(); },true);
+    return {paint,get preview(){return preview;}};
+  }
+
   function inPlantRect(point, rect, border = 0) {
     if (!rect) return false;
     return point.x >= rect.x - border && point.y >= rect.y - border
@@ -3460,8 +3562,9 @@ window.installDeskPointerRelease = function ({
   function syncPlanting() {
     if (!tableRenderer || (!plantedLayout.length && !plantPreview && !autoPlants.length && !renderedPlantings.length)) return;
     const sheets = paperFootprints();
-    const layout = sheets.length ? plantedLayout.filter(plant =>
-      !sheets.some(sheet => inPlantRect(plant, sheet, plant.height * .4))) : plantedLayout;
+    const source=plantGroupTool?.preview ?? plantedLayout;
+    const layout = sheets.length ? source.filter(plant =>
+      !sheets.some(sheet => inPlantRect(plant, sheet, plant.height * .4))) : source;
     if (layout.length !== visiblePlantings.length || layout.some((plant, i) => plant !== visiblePlantings[i])) {
       visiblePlantings = layout;
     }
@@ -3473,11 +3576,12 @@ window.installDeskPointerRelease = function ({
     if (plants.length !== renderedPlantings.length || plants.some((plant,index) => plant !== renderedPlantings[index])) {
       renderedPlantings = plants;
     }
+    plantGroupTool?.paint();
     tableRenderer.setPlanting({plants:renderedPlantings,preview:plantPreview});
   }
 
-  function plantClear(plant) {
-    return plantings.clear(plant,{wood:woodRect, local:woodPlantLocal, plants:plantedLayout,
+  function plantClear(plant,plants=plantedLayout) {
+    return plantings.clear(plant,{wood:woodRect, local:woodPlantLocal, plants,
       obstacles:[mapSurface(),periodicContactSurface(),bookWorldFootprint(),packageLabel,...paperFootprints()],
       overlaps:worldOverlap, hitsCard:root=>cards.some(card=>window.NomadTableContact.overlaps(card,contactSurface(root)))});
   }
@@ -4829,7 +4933,36 @@ window.installDeskPointerRelease = function ({
     savePositions();
   }
 
-  function openSalt(pin = false, duration = 460, focus = true, queueBook = true, allowOpenBook = true) {
+  function pondAnchor(source) {
+    const obstacles = [mapSurface(), periodicBounds(), woodBounds(), collectionBook.snapshot.bounds,
+      packageLabel, ...paperFootprints(), ...plantedLayout.map(plantBounds),
+      ...cards.filter(c=>!c.bookPull).map(c=>{
+        const {left,right,top,bottom}=cardRest.face(c,displayedPose(c)).bounds;
+        return {x:left,y:top,width:right-left,height:bottom-top,source:c===source};
+      })].filter(Boolean);
+    // Include the slot and the explanatory sheet below the ponds (beside on landscape phones).
+    const side = viewport.clientHeight < 500 && viewport.clientWidth > viewport.clientHeight * 1.3;
+    // Reserve the union of the pond sheet and the wider seven-token Améd layout.
+    const bounds = ({x,y})=>({x:x-470,y:y-200,width:side?1610:940,height:side?1180:1380});
+    const clear = (anchor,pin=false)=> {
+      const rect=bounds(anchor);
+      return obstacles.every(o=>(pin && o.source) || !worldOverlap(rect,o));
+    };
+    if(salt.state?.mode==='away' && clear(salt.state.anchor)) return {mode:'away',anchor:salt.state.anchor};
+    if(clear(source,true)) return {mode:'pinned',anchor:{x:source.x,y:source.y}};
+    // Keep the article and its source stationary, using the existing detached slot.
+    for(let r=1;r<=36;r++) {
+      for(let k=-r;k<=r;k++) {
+        for(const [dx,dy] of [[k,-r],[-r,k],[r,k],[k,r]]) {
+          const anchor={x:source.x+dx*160,y:source.y+dy*160};
+          if(clear(anchor)) return {mode:'away',anchor};
+        }
+      }
+    }
+    return {mode:'pinned',anchor:{x:source.x,y:source.y}};
+  }
+
+  function openSalt(pin = false, duration = 460, focus = true, queueBook = true, allowOpenBook = true, ponds = false) {
     const card = salt && getCard(salt.id);
     if (!card) {
       const location = placements.location(salt?.id);
@@ -4843,12 +4976,16 @@ window.installDeskPointerRelease = function ({
     if (openPaper?.mode === 'tree') foldPaper(false);
     clearStack();
     select(card);
-    if (pin && (!salt.state || salt.state.mode === 'free')) {
-      salt.save('pinned', {x: card.x, y: card.y});
-      notice('Карточка закреплена. Соляные пруды открыты.');
+    if (ponds || pin || (salt.state && salt.state.mode !== 'free')) {
+      // A stage selects the physical ponds. A blank stage opens the regional lesson.
+      const site = salt.state;
+      const {mode,anchor}=pondAnchor(card);
+      const stage=ponds === 'process' ? null : site?.selected || (ponds ? 'intake' : null);
+      if(site?.mode!==mode || site.selected!==stage || site.anchor.x!==anchor.x || site.anchor.y!==anchor.y)
+        salt.save(mode,anchor,stage);
     }
     setView('salt');
-    const frame = visibleFrame();
+    const frame = articleFrame();
     camera.fly(camera.fit(salt.focusRect(card), frame, compact() ? .85 : 1.16), duration);
     if (focus) salt.focus(salt.state?.mode === 'pinned' ? 'carry' : salt.state?.mode === 'away' ? 'return' : 'pin');
   }
@@ -5119,7 +5256,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=ux46').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=ux52').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -5352,7 +5489,7 @@ window.installDeskPointerRelease = function ({
         requestPaper('article');
       },
       onShowMap: map.hasRange(article.id) ? framing.range : undefined,
-      onShowPonds: () => navigation.go({scene:'sea-salt'}),
+      onShowPonds: (view='ponds') => navigation.go({scene:'sea-salt',view}),
       onShowPeriodic: () => {
         togglePeriodicFold(false);
         navigation.go({view:'periodic'});
@@ -5694,7 +5831,8 @@ window.installDeskPointerRelease = function ({
     const joiningTouch = touch && Boolean(pointers.size || (nativePaperPointer && nativePaperPointer.id !== event.pointerId));
     const periodicControl = touch && !foldHandle && control && control.closest('[data-periodic-board]')
       ? control : undefined;
-    const nativePaper = periodicControl || (!coveringCard && touch && event.target.closest('.table-paper, [data-growth-step]'));
+    const bookControl = touch && !bookButton && !foldHandle && control && control.closest('.collection-book');
+    const nativePaper = periodicControl || bookControl || (!coveringCard && touch && event.target.closest('.table-paper, [data-growth-step]'));
     const joiningPeriodicTouch = joiningTouch && (periodicControl || nativePaperPointer?.periodic);
     if (nativePaper && !growthStep && !joiningTouch && !wantsOrbit && (control || scrollableSheet(event.target))) {
       // A single finger can read and activate controls. A second finger takes over the camera.
@@ -6467,7 +6605,7 @@ window.installDeskPointerRelease = function ({
       camera.refreshFloor?.();
     }
     let phase='module';
-    import('./table-render.js?v=42').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=49').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       phase='renderer';
       const renderer = await makeTableRenderer({

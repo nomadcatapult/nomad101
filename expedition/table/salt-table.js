@@ -21,7 +21,8 @@
     try {
       const saved = JSON.parse((storage ?? window.localStorage).getItem(storageKey));
       if (saved?.version === 1 && ['free', 'pinned', 'away'].includes(saved.mode) && validPoint(saved.anchor)) {
-        return { mode: saved.mode, anchor: saved.anchor, selected: findStage(saved.selected)?.id ?? null };
+        return { mode: saved.mode, anchor: saved.anchor, selected: findStage(saved.selected)?.id ?? null,
+          tokens: window.NomadAmed?.validLayout?.(saved.tokens) ? saved.tokens : undefined };
       }
     } catch { /* The table also works with storage disabled. */ }
     return null;
@@ -105,11 +106,15 @@
     const slot = plane.querySelector('.salt-slot');
     const flat = plane.querySelector('.salt-flat');
     const note = plane.querySelector('.salt-note');
-    const amed = window.NomadAmed?.mount(plane, motion, camera);
+    const amed = window.NomadAmed?.mount(plane, motion, camera, state?.tokens, tokens => {
+      if (!state) return;
+      state.tokens = tokens;
+      persist();
+    });
     if (amed) plane.style.zIndex = '1';
     const regional = document.createElement('button');
     regional.type = 'button';
-    regional.textContent = 'Амед';
+    const [processName, tokenLabel, pondLabel] = ({ru:['Добыча соли','Фишки','Пруды'],id:['Produksi garam','Keping','Tambak'],es:['Producción de sal','Fichas','Salinas']})[window.NomadLocale.current().primary] || ['Salt making','Tokens','Ponds'];
     regional.onclick = () => {
       if (!state || state.mode === 'free') onFocus(true);
       if (state && state.mode !== 'free') {
@@ -141,8 +146,8 @@
       const selected = findStage(state?.selected);
       note.hidden = reading || !open || !selected;
       regional.hidden = reading || !open;
-      if (amed) context.querySelector('strong').textContent = open && !selected ? 'Амед' : saltText?.sceneTitle ?? 'Соляные пруды';
-      regional.textContent = selected ? 'Амед' : 'Пруды';
+      if (amed) context.querySelector('strong').textContent = open && !selected ? processName : saltText?.sceneTitle ?? 'Соляные пруды';
+      regional.textContent = selected ? tokenLabel : pondLabel;
       amed?.show(open && !reading && !selected);
       for (const [index, stage] of stages.entries()) {
         const active = stage === selected;
@@ -196,9 +201,13 @@
       if (!frame) frame = requestAnimationFrame(draw);
     }
 
-    function save(mode, anchor, selected = null) {
-      state = { mode, anchor, selected };
+    function persist() {
       try { (storage ?? window.localStorage).setItem(storageKey, JSON.stringify({version: 1, ...state})); } catch {}
+    }
+
+    function save(mode, anchor, selected = null) {
+      state = { mode, anchor, selected, tokens:state?.tokens };
+      persist();
       const target = Number(mode !== 'free');
       if (target !== amount || change) {
         if (motion.matches) {

@@ -1,4 +1,4 @@
-import {visibleGrip} from './visible-grip.js?v=ux39';
+import {visibleGrip} from './visible-grip.js?v=ux48';
 import { sameRect, overlaps } from './growth-split-placement.js?v=pull33';
 
 const arrow = {left:'←', right:'→', down:'↓', top:'↑'};

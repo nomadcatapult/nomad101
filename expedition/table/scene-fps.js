@@ -66,7 +66,7 @@
     let start, inputAt, inputMode, pointer, loads=0, upgrades=0, state, boundary='start';
     const round = n => Math.round(n*10)/10;
     // Only accept the scalar fields produced here, even after storage was edited.
-    const fields = 'n ms gap rawGap beforeRequest work wait render queue handler zoom cards sheets width height textures loads upgrades incident related'.split(' ');
+    const fields = 'n ms gap rawGap beforeRequest work wait render queue handler zoom cards sheets width height textures loads upgrades incident related variant depthPass overview calls triangles programs programDelta'.split(' ');
     const tokens = 'kind mode scene gesture pointer boundary'.split(' ');
     function clean(row) {
       const result = {};

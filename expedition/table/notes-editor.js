@@ -1,18 +1,23 @@
 'use strict';
 
-// A desk owns its notes. Only the anchor is in world units, so the editor
-// remains readable at the overview zoom and during camera tilt.
+// Print notes on the same world plane as article sheets.
 window.NomadNotes = {
   mount({camera, world, storage, language}) {
     const labels = {
-      ru:['Добавить стикер','Стикер','Личная карточка','Название','Запиши мысль…','В карточку','В стикер','Удалить','Переместить','Изменения стикеров только в этой вкладке. Скопируй текст перед выходом.','На столе уже 64 записи'],
-      en:['Add note','Note','Personal card','Title','Write a thought…','Make card','Make note','Delete','Move','Changes only in this tab. Copy your notes before leaving.','64 notes on this table'],
-      es:['Añadir nota','Nota','Ficha personal','Título','Escribe una idea…','Crear ficha','Crear nota','Eliminar','Mover','Cambios solo en esta pestaña. Copia el texto antes de salir.','Ya hay 64 notas'],
-      id:['Tambah catatan','Catatan','Kartu pribadi','Judul','Tulis ide…','Jadikan kartu','Jadikan catatan','Hapus','Geser','Perubahan hanya di tab ini. Salin teks sebelum keluar.','Sudah ada 64 catatan']
+      ru:['Добавить стикер','Стикер','Личная карточка','Название','Запиши мысль…','Создать карточку','Удалить','Переместить','Изменения стикеров только в этой вкладке. Скопируй текст перед выходом.','На столе уже 64 записи'],
+      en:['Add note','Note','Personal card','Title','Write a thought…','Make card','Delete','Move','Changes only in this tab. Copy your notes before leaving.','64 notes on this table'],
+      es:['Añadir nota','Nota','Ficha personal','Título','Escribe una idea…','Crear ficha','Eliminar','Mover','Cambios solo en esta pestaña. Copia el texto antes de salir.','Ya hay 64 notas'],
+      id:['Tambah catatan','Catatan','Kartu pribadi','Judul','Tulis ide…','Jadikan kartu','Hapus','Geser','Perubahan hanya di tab ini. Salin teks sebelum keluar.','Sudah ada 64 catatan']
     };
-    const [add, sticky, card, title, body, promote, revert, remove, move, warning, limit] = labels[language] || labels.en;
+    const [add, sticky, card, title, body, promote, remove, move, warning, limit] = labels[language] || labels.en;
 
     const key = 'nomad101.notes.v1';
+    const [resize, rotate] = ({
+      ru:['Изменить размер','Повернуть'],es:['Cambiar tamaño','Girar'],id:['Ubah ukuran','Putar']
+    })[language] || ['Resize','Rotate'];
+    const [edit, done, cancel] = ({
+      ru:['Изменить','Готово','Отмена'],es:['Editar','Listo','Cancelar'],id:['Edit','Selesai','Batal']
+    })[language] || ['Edit','Done','Cancel'];
     const layer = document.createElement('div');
     layer.className = 'notes-layer';
     const status = document.createElement('div');
@@ -29,7 +34,19 @@ window.NomadNotes = {
     document.querySelector('.dock-d03-rail [data-flight="desk"]').after(button);
 
     let raw, notes = [], blocked = false;
-    const views = new Map();
+    let selected;
+    document.addEventListener('pointerdown',e => {
+      if (selected && !selected.node.contains(e.target)) selected.clear();
+    },true);
+    const clamp = (n,min,max) => Math.max(min, Math.min(max,n));
+    const wrap = degrees => ((degrees % 360 + 540) % 360) - 180;
+    // Clear the closed collection cover (33.04 × 190/55 world units).
+    const elevation = 116;
+    const worldPoint = e => camera.toWorld({x:e.clientX,y:e.clientY},elevation);
+    const bearing = (p,c) => Math.atan2(p.y-c.y,p.x-c.x)*180/Math.PI;
+    const width = n => Number.isFinite(n.width) ? clamp(n.width,220,1200) : 324;
+    const height = n => Number.isFinite(n.height) ? clamp(n.height,160,1200) : 224;
+    const angle = n => Number.isFinite(n.angle) ? wrap(n.angle) : 0;
     function unavailable() {
       blocked = true;
       status.textContent = warning;
@@ -56,22 +73,90 @@ window.NomadNotes = {
       } catch { unavailable(); }
     }
     function place(note, node) {
-      const {x,y} = camera.toScreen(note);
-      node.style.transform = 'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%)';
+      const degrees = note.card ? angle(note) : 0;
+      node.style.transform = 'translate3d('+note.x+'px,'+note.y+'px,'+elevation+'px) translate(-50%,-50%) rotate('+degrees+'deg)';
+      if (note.card) {
+        node.style.width = width(note)+'px';
+        node.style.height = height(note)+'px';
+        const rad = degrees*Math.PI/180;
+        const edge = (sign) => camera.toScreen({
+          x:note.x+sign*(width(note)/2+54)*Math.cos(rad),
+          y:note.y+sign*(width(note)/2+54)*Math.sin(rad)
+        },elevation);
+        const right = edge(1), left = edge(-1);
+        const visible = p => p.x > 0 && p.x < innerWidth-66 && p.y > 0 && p.y < innerHeight-70;
+        node.classList.toggle('tabs-left',!visible(right) && visible(left));
+
+      }
     }
-    new MutationObserver(() => {
-      for (const [note,node] of views) place(note,node);
-    }).observe(world,{attributes:true,attributeFilter:['style']});
 
     function show(note) {
       const node = document.createElement('article');
       node.className = 'notes-paper';
-      node.innerHTML = '<header><button type="button" class="notes-move"></button><button type="button" class="notes-delete">×</button></header><input maxlength="90" autocomplete="off"><textarea maxlength="4000"></textarea><footer><button type="button"></button></footer>';
+      node.innerHTML = '<button type="button" class="notes-move"></button><input maxlength="90" autocomplete="off"><textarea maxlength="4000"></textarea><footer><button type="button" class="notes-convert"></button></footer><div class="notes-tabs"><button type="button" class="notes-edit"></button><button type="button" class="notes-cancel"></button><button type="button" class="notes-delete"></button></div>';
       const handle = node.querySelector('.notes-move');
       const del = node.querySelector('.notes-delete');
       const name = node.querySelector('input');
       const text = node.querySelector('textarea');
       const convert = node.querySelector('footer button');
+
+      const icon = (el,label,path) => {
+        el.title = label;
+        el.setAttribute('aria-label',label);
+        el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+      };
+      const bin = 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7';
+      const tick = 'M4 12l5 5L20 6';
+      let editing = false, armed = false;
+      function arm(value) {
+        armed = value;
+        del.classList.toggle('armed',value);
+        if (value) del.textContent=remove+'?';
+        else icon(del,remove,bin);
+      }
+      del.onblur = ()=>arm(false);
+      arm(false);
+      const action = node.querySelector('.notes-edit');
+      const discard = node.querySelector('.notes-cancel');
+      icon(discard,cancel,'M6 6l12 12M6 18L18 6');
+      icon(handle,move,'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3');
+      convert.textContent = promote;
+      for (const corner of ['nw','ne','sw','se','turn']) {
+        const grip = document.createElement('button');
+        grip.type = 'button';
+        grip.dataset.corner = corner;
+        grip.className = corner === 'turn' ? 'notes-rotate' : 'notes-resize';
+        if (corner === 'turn') icon(grip,rotate,'M20 10a8 8 0 1 0-1 7M20 4v6h-6');
+        else grip.setAttribute('aria-label',resize+' '+corner.toUpperCase());
+        node.append(grip);
+      }
+      const selection = {node,clear() {
+        selected = null;
+        arm(false);
+        refresh();
+      }};
+      function select() {
+        if (selected === selection) return;
+        selected?.clear();
+        selected = selection;
+        refresh();
+      }
+      action.onclick = () => {
+        if (editing) {
+          if (!name.value.trim()) return name.focus({preventScroll:true});
+          note.title = name.value.trim();
+          note.body = text.value;
+          save();
+        }
+        editing = !editing;
+        refresh();
+        (editing ? name : action).focus({preventScroll:true});
+      };
+      discard.onclick = () => {
+        editing = false;
+        refresh();
+        action.focus({preventScroll:true});
+      };
       handle.title = move;
       del.setAttribute('aria-label',remove);
       del.title = remove;
@@ -83,63 +168,135 @@ window.NomadNotes = {
       text.value = note.body;
       function refresh() {
         node.classList.toggle('notes-card',note.card);
-        handle.textContent = note.card ? card : sticky;
-        convert.textContent = note.card ? revert : promote;
+        node.setAttribute('aria-label',note.card ? card : sticky);
+        const active = selected === selection;
+        // An outside tap parks the draft until the user returns to the card.
+        node.classList.toggle('is-selected',active);
+        node.classList.toggle('is-editing',active && editing);
+        node.tabIndex = note.card ? 0 : -1;
+        handle.hidden = convert.hidden = note.card;
+        action.hidden = !note.card || !active;
+        discard.hidden = !active || !editing;
+        del.hidden = note.card && (!active || editing);
+        name.readOnly = text.readOnly = note.card && !(active && editing);
+        name.tabIndex = text.tabIndex = name.readOnly ? -1 : 0;
+        icon(action,editing ? done : edit,editing ? tick : 'M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4');
+        if (!editing) {
+          name.value = note.title;
+          text.value = note.body;
+        }
+        place(note,node);
       }
       refresh();
       node.oninput = () => {
+        if (note.card) return;
         note.title = name.value;
         note.body = text.value;
         save();
       };
       convert.onclick = () => {
         if (!note.card && !note.title.trim()) return name.focus({preventScroll:true});
-        note.card = !note.card;
-        refresh();
+        note.card = true;
+        arm(false);
+        select();
+        node.focus({preventScroll:true});
         save();
       };
       del.onclick = () => {
-        if ((note.title || note.body) && !confirm(remove + ' «' + (note.title || note.body.slice(0,32)) + '»?')) return;
+        if ((note.title || note.body) && !armed) {
+          del.focus({preventScroll:true});
+          return arm(true);
+        }
         notes.splice(notes.indexOf(note),1);
-        views.delete(note);
+        if (selected === selection) selected = null;
         node.remove();
         save();
         button.focus({preventScroll:true});
       };
       let drag;
-      handle.onpointerdown = e => {
-        if (drag || e.button !== 0) return;
-        const p = camera.toScreen(note);
-        drag = {id:e.pointerId,x:p.x-e.clientX,y:p.y-e.clientY};
-        handle.setPointerCapture(e.pointerId);
+      node.onpointerdown = e => {
+        e.stopPropagation();
+        if (drag || e.button !== 0 || !e.isPrimary) return;
+        if (e.target !== handle && (!note.card || e.target.closest('.notes-tabs') || node.classList.contains('is-editing'))) return;
+        if (e.target !== text) e.preventDefault();
+        arm(false);
+        camera.stop();
+        drag = {id:e.pointerId, start:worldPoint(e), x:e.clientX,y:e.clientY, initial:{...note},
+          corner:e.target.dataset.corner, canMove:!note.card || selected === selection};
+        node.setPointerCapture(e.pointerId);
       };
-      handle.onpointermove = e => {
+      function transform(initial,corner,dx,dy) {
+        const rad = angle(initial)*Math.PI/180;
+        const c = Math.cos(rad), s = Math.sin(rad);
+        if (!corner) {
+          note.x = initial.x+dx;
+          note.y = initial.y+dy;
+        } else {
+          // Project travel onto the rotated axes and keep the opposite corner fixed.
+          const sx = corner.endsWith('e') ? 1 : -1, sy = corner.startsWith('s') ? 1 : -1;
+          note.width = clamp(width(initial)+sx*(dx*c+dy*s),220,1200);
+          note.height = clamp(height(initial)+sy*(dy*c-dx*s),160,1200);
+          const u = sx*(note.width-width(initial))/2, v = sy*(note.height-height(initial))/2;
+          note.x = initial.x+u*c-v*s;
+          note.y = initial.y+u*s+v*c;
+        }
+      }
+      node.onpointermove = e => {
         if (drag?.id !== e.pointerId) return;
-        const x = Math.max(40,Math.min(innerWidth-40,e.clientX+drag.x));
-        const y = Math.max(112,Math.min(innerHeight-110,e.clientY+drag.y));
-        Object.assign(note,camera.toWorld({x,y}));
+        if (!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5) return;
+        drag.moved = true;
+        if (!drag.canMove) return;
+        const {initial,start,corner} = drag;
+        const point = worldPoint(e);
+        if (corner === 'turn') note.angle = wrap(angle(initial)+bearing(point,initial)-bearing(start,initial));
+        else transform(initial,corner,point.x-start.x,point.y-start.y);
         place(note,node);
       };
-      handle.onlostpointercapture = e => {
+      node.onpointerup = node.onpointercancel = node.onlostpointercapture = e => {
         if (drag?.id !== e.pointerId) return;
+        const {initial,moved,canMove} = drag;
         drag = null;
-        save();
+        if (e.type !== 'pointerup') {
+          for (const field of ['x','y','width','height','angle']) {
+            if (field in initial) note[field] = initial[field];
+            else delete note[field];
+          }
+          place(note,node);
+        } else if (moved && canMove) save();
+        else if (!moved && note.card) {
+          select();
+          node.focus({preventScroll:true});
+        }
       };
       node.onkeydown = e => {
         e.stopPropagation();
-        if (e.key === 'Escape') button.focus({preventScroll:true});
-        if (e.target !== handle || !e.key.startsWith('Arrow')) return;
+        if (editing && !e.isComposing) {
+          if (e.key === 'Escape') return discard.click();
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            return action.click();
+          }
+        }
+        if (e.key === 'Escape') {
+          selection.clear();
+          return button.focus({preventScroll:true});
+        }
+        if (e.target === node && note.card && ['Enter',' '].includes(e.key)) {
+          e.preventDefault();
+          return select();
+        }
+        if (!e.key.startsWith('Arrow') || (e.target !== handle &&
+          (selected !== selection || (e.target !== node && !e.target.dataset.corner)))) return;
         e.preventDefault();
-        const p = camera.toScreen(note);
-        p.x += 10*((e.key === 'ArrowRight')-(e.key === 'ArrowLeft'));
-        p.y += 10*((e.key === 'ArrowDown')-(e.key === 'ArrowUp'));
-        Object.assign(note,camera.toWorld(p));
+        const dx = (e.key === 'ArrowRight')-(e.key === 'ArrowLeft');
+        const dy = (e.key === 'ArrowDown')-(e.key === 'ArrowUp');
+        const corner = e.target.dataset.corner;
+        if (corner === 'turn') note.angle = wrap(angle(note)+5*(dx+dy));
+        else transform({...note},corner,10*dx,10*dy);
         place(note,node);
         save();
       };
-      views.set(note,node);
-      layer.append(node);
-      place(note,node);
+      world.append(node);
       return text;
     }
     notes.forEach(show);
@@ -150,8 +307,10 @@ window.NomadNotes = {
       }
       camera.stop();
       const offset = (notes.length % 4)*24;
-      const point = camera.toWorld({x:innerWidth/2+(innerWidth<600 ? -32 : offset/2),y:innerHeight*.42+offset});
+      const point = camera.toWorld({x:innerWidth/2+(innerWidth<600 ? -55 : offset/2),y:innerHeight*.42+offset},elevation);
       const note = {x:point.x,y:point.y,title:'',body:'',card:false};
+      const zoom=Math.min(.92,(innerWidth-110)/385,(innerHeight-82)/260);
+      if (camera.pose.zoom < .67 || camera.pose.zoom > zoom) camera.fly(camera.anchored(point,{x:innerWidth/2-(innerWidth<600 ? 55 : 22),y:innerHeight*.42},zoom),220,false);
       notes.push(note);
       show(note).focus({preventScroll:true});
       save();

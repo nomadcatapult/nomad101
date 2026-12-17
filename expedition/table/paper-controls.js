@@ -65,7 +65,8 @@
         tab.style.removeProperty('--tab-pull');
         tab.style.removeProperty('--leather-held-peek');
         if(active) {
-          leaf.closest('#table-viewport')?.removeEventListener('pointerdown',cancelSecond,true);
+          auxiliary?.abort();
+          auxiliary=undefined;
           preview?.(side,false);
           choose?.end();
         }
@@ -75,8 +76,42 @@
         reset();
         if (pointerId!==undefined && tab.hasPointerCapture(pointerId)) tab.releasePointerCapture(pointerId);
       }
-      function cancelSecond(event) {
-        if (start && event.pointerId!==start.id) cancel();
+      let auxiliary;
+      function watchFormat(){
+        auxiliary=new AbortController();
+        const opts={capture:true,signal:auxiliary.signal,passive:false};
+        const consume=e=>{e.preventDefault();e.stopImmediatePropagation();};
+        let tap;
+        window.addEventListener('pointerdown',e=>{
+          if(!start || e.pointerId===start.id || e.pointerType!=='touch')return;
+          if(!choose.visible()){cancel();return;}
+          consume(e);
+          tap={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp};
+        },opts);
+        for(const kind of ['pointermove','pointerup','pointercancel']){
+          window.addEventListener(kind,e=>{
+            if(e.pointerId!==tap?.id)return;
+            consume(e);
+            if(Math.hypot(tap.x-e.clientX,tap.y-e.clientY)>12)tap.moved=true;
+            if(kind==='pointerup' && !tap.moved && e.timeStamp-tap.time<450)choose.rotate();
+            if(kind!=='pointermove')tap=undefined;
+          },opts);
+        }
+        // Chorded buttons may arrive as pointermove, mousedown or contextmenu.
+        let right=false;
+        const turn=e=>{
+          if(!right)right=choose.rotate();
+          consume(e);
+        };
+        window.addEventListener('pointermove',e=>{
+          if(e.pointerType!=='mouse' || e.button!==2)return;
+          if(e.buttons&2)turn(e);
+          else right=false;
+        },opts);
+        window.addEventListener('mousedown',e=>{if(e.button===2)turn(e);else if(e.button===0)e.preventDefault();},opts);
+        window.addEventListener('mouseup',e=>{if(e.button===2)right=false;},opts);
+        window.addEventListener('contextmenu',consume,opts);
+        window.addEventListener('blur',cancel,opts);
       }
       function reach(event) {
         const dx=event.clientX-start.x,dy=event.clientY-start.y;
@@ -95,10 +130,12 @@
         if(event.button!==0 || start || !enabled(side) || covered?.(event)
           || (moduleGrid && event.pointerType==='touch' && !event.isPrimary)) return;
         if (event.pointerType !== 'touch') event.stopPropagation();
-        event.preventDefault();
-        start={id:event.pointerId,x:event.clientX,y:event.clientY,axis:axis(side)};
+        // Cancelling mouse pointerdown suppresses the secondary mousedown
+        // while the primary button is held. Touch still needs native suppression.
+        if(!choose || event.pointerType!=='mouse')event.preventDefault();
+        start={touch:event.pointerType==='touch',id:event.pointerId,x:event.clientX,y:event.clientY,axis:axis(side)};
         if (choose) {
-          leaf.closest('#table-viewport')?.addEventListener('pointerdown',cancelSecond,true);
+          watchFormat();
           choose.begin(side,start,tab);
         }
         if (moduleGrid) {

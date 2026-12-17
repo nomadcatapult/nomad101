@@ -29,10 +29,14 @@ export function visibleGrip(runs, preferred, project, viewport, obstacles=[], pr
   const owner=preferred.row.id;
   const prior=previous?.owner===owner && runs.find(r=>r.row.id===previous.run.row.id &&
     r.side===previous.run.side && previous.at>=r.lo && previous.at<=r.hi);
-  const target=prior ? screen(project,prior,previous.at) : screen(project,preferred,middle);
+  const target={x:viewport.cx??(viewport.left+viewport.right)/2,y:viewport.cy??(viewport.top+viewport.bottom)/2};
   let best, distance=Infinity;
   for(const run of runs) {
-    const lo=run.lo+24, hi=run.hi-24;
+    // Keep the exposed leather clear of the folding corner even at low zoom.
+    const start=screen(project,run,run.lo),end=screen(project,run,run.hi);
+    const span=run.hi-run.lo;
+    const inset=Math.max(24,Math.min(span*.28,24*span/Math.max(1,Math.hypot(end.x-start.x,end.y-start.y))));
+    const lo=run.lo+inset, hi=run.hi-inset;
     if(hi<lo)continue;
     const p=screen(project,run,lo), q=screen(project,run,hi);
     const dx=q.x-p.x, dy=q.y-p.y, length2=dx*dx+dy*dy;
@@ -55,7 +59,9 @@ export function visibleGrip(runs, preferred, project, viewport, obstacles=[], pr
     if(!(mid>0 && mid<1))continue;
     for(const [a,b] of parts) {
       const t=length2 ? Math.max(a,Math.min(b,along(target))) : 0;
-      const d=Math.hypot(p.x+t*dx-target.x,p.y+t*dy-target.y);
+      // A small bias avoids flipping at corners when the camera drifts.
+      const d=Math.hypot(p.x+t*dx-target.x,p.y+t*dy-target.y)
+        -(run===prior?18:0)-(run.row.id===owner?10:0)-(run.side==='down' && p.y+t*dy<=target.y+10 ? 30 : run.side==='down'?6:0);
       if(d>=distance)continue;
       const fraction=t*(1-mid)/(mid*(1-t)+t*(1-mid));
       best={run,at:lo+(hi-lo)*fraction,owner};

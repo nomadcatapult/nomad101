@@ -892,3 +892,22 @@
 }
 #paper-layer [data-turn^='l'] > .paper-turn:focus-visible::after { left:15px;right:auto; }
 #paper-layer [data-turn$='t'] > .paper-turn:focus-visible::after { top:100%;bottom:auto; }
+
+.table-paper .table-paper-relatives ul { grid-auto-rows:1fr; }
+.table-paper .table-paper-relatives ul > li { display:grid; min-width:0; }
+.table-paper .table-paper-relatives [data-paper-article] { height:100%; align-content:center; }
+.table-paper .salt-explorations {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  padding-block:5px;
+  border-block:1px solid #65452860;
+}
+.table-paper .salt-explorations button {
+  display:flex; align-items:center; gap:8px; cursor:pointer;
+  border:none; border-radius:0; padding:6px 8px; text-align:left;
+  color:#264f41; background:none; font:16px/1.16 Georgia,serif;
+}
+.table-paper .salt-explorations button + button { border-inline-start:1px dashed #65452877; }
+.table-paper .salt-explorations button:is(:hover,:focus-visible) { background:#a88b4630; }
+.table-paper .salt-explorations small { display:block; margin-top:3px; font:13px/1.15 system-ui,sans-serif; color:#634927; }
+.salt-explorations svg { width:28px; height:28px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; }

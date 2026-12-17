@@ -92,8 +92,33 @@
       return {saved:save({version:1,plants})};
     }
 
-    return {createId, pose, baseHeight, commit, move, clear, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
+    function moveGroup(records) {
+      const changes = new Map(records.map(item=>[item.id,item]));
+      if (!changes.size || changes.size!==records.length || records.some(item=>
+        !ids.has(item.id) || ![item.x,item.y].every(Number.isFinite))) return false;
+      const next = plants.map(item=>{
+        const target=changes.get(item.id);
+        return target ? {...item,x:target.x,y:target.y} : item;
+      });
+      if (!save({version:1,plants:next})) return false;
+      plants.splice(0,plants.length,...next);
+      return true;
+    }
+    return {createId, pose, baseHeight, commit, move, moveGroup, clear, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
   }
 
-  window.NomadTablePlanting = {create, storageKey, linearScale, bounds};
+  function marquee(plants,a,b,project) {
+    return plants.filter(plant=>{
+      const p=project(plant,plant.z);
+      return p && p.x>=Math.min(a.x,b.x) && p.x<=Math.max(a.x,b.x) &&
+        p.y>=Math.min(a.y,b.y) && p.y<=Math.max(a.y,b.y);
+    });
+  }
+  function translateGroup(plants,ids,delta,allowed) {
+    if (![delta.x,delta.y].every(Number.isFinite)) return;
+    const layout=plants.map(p=>ids.has(p.id) ? {...p,x:p.x+delta.x,y:p.y+delta.y} : p);
+    const group=layout.filter(p=>ids.has(p.id));
+    if (group.length && group.length===ids.size && group.every(p=>allowed(p,layout))) return layout;
+  }
+  window.NomadTablePlanting = {create, storageKey, linearScale, bounds, marquee, translateGroup};
 })();

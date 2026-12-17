@@ -550,7 +550,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     const fallback = !typed && !branch && contentLanguage(article) !== primary;
     const sodiumChloride = !typed && !branch && article.id === 'sodium-chloride';
     const stackBranch = branch && compact;
-    const foldout = !typed && hasFoldout(article, mode);
+
     const maize = !typed && !branch && article.id === 'maize' && growthModule ? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle)) : null;
     let sectionSet;
     if(typed) sectionSet={locale:primary,sections:[{id:'overview',title:article.title,paragraphs:[]}]};
@@ -562,11 +562,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         });
       } catch (error) { console.warn('Article continuation unavailable', original.id, error); }
     }
-    if(sectionSet && foldout) {
-      // The regional photograph is already printed on the lower leaf.
-      for(const block of sectionSet.sections) if(block.illustrations)
-        block.illustrations=block.illustrations.filter(image=>image.src!=='assets/salt/05.jpg');
-    }
+    const foldout = !typed && !sectionSet && hasFoldout(article, mode);
     // Specialist roots keep their interactive controls and tables.
     const growthRoot = typed || (sectionSet && !foldout && !sodiumChloride && !maize);
     const modular=typed || Boolean(sectionSet && a08?.moduleGrid);
@@ -633,11 +629,6 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       lowerToggle.querySelector('span').textContent='↑';
       lowerToggle.setAttribute('aria-label',ui('foldLowerLeaf'));
       lowerToggle.addEventListener('click',() => setLowerOpen(!lowerOpen));
-      if (onShowPonds) paper.querySelector('[data-foldout-ponds]').addEventListener('click', event => {
-        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-        event.preventDefault();
-        onShowPonds();
-      });
     } else if (typed) {
       content.lang=primary;
       const heading=document.createElement('h2');
@@ -655,7 +646,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       const elementCaption = article.atomicNumber && image ? `<p data-article-block="overview.caption"><a href="${escape(new URL(image,new URL('../../',location.href)).href)}" target="_blank" rel="noopener noreferrer">${escape(article.imageAlt || overview.title)} ↗</a></p>` : '';
       content.lang = sectionSet.locale;
       content.innerHTML = `<header class="reader-heading" data-article-block="overview.title">
-        <p class="reader-category">${escape(article.start || t({resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
+        <p class="reader-category">${escape(article.start || t({technology:'category.technologies',resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
       </header>
@@ -663,6 +654,24 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}</div></div>${range}` :
         `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}</div><div>${illustration}${range}</div></div>`}
       ${elementCaption}${plantHeight(article)}${moduleOverview ? citationLinks(article) : ''}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;
+      if (article.id === 'sea-salt' && onShowPonds) {
+        const pair = document.createElement('div');
+        pair.className = 'salt-explorations';
+        pair.dataset.articleBlock = 'overview.ponds';
+        const labels = {
+          ru:['Этапы добычи','7 фишек · Амед, Бали','Соляные пруды','3D-модель'],
+          en:['Salt making','7 tokens · Amed, Bali','Salt ponds','3D model'],
+          es:['Producción de sal','7 fichas · Amed, Bali','Salinas','Modelo 3D'],
+          id:['Produksi garam','7 keping · Amed, Bali','Tambak garam','Model 3D'],
+        }[sectionSet.locale] || ['Salt making','7 tokens · Amed, Bali','Salt ponds','3D model'];
+        pair.innerHTML = `<button type="button" data-salt-process>
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 13v8h12"/><circle cx="8" cy="8" r="5"/><circle cx="8" cy="22" r="5"/><circle cx="23" cy="22" r="5"/></svg>
+          <span><strong>${labels[0]}</strong><small>${labels[1]}</small></span></button>
+          <button type="button" data-foldout-ponds>
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 11l14-7 14 7-14 7zM2 11v10l14 7 14-7V11M16 18v10M9 8l14 7"/></svg>
+          <span><strong>${labels[2]}</strong><small>${labels[3]}</small></span></button>`;
+        content.querySelector('.growth-root-intro').after(pair);
+      }
       if(moduleOverview) growthModule.arrangeReader(content,sectionSet.locale,layoutById);
     } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
@@ -696,6 +705,12 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       }
     }
 
+    paper.querySelector('[data-salt-process]')?.addEventListener('click', () => onShowPonds('process'));
+    paper.querySelector('[data-foldout-ponds]')?.addEventListener('click', event => {
+      if (!onShowPonds || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      onShowPonds();
+    });
     const fold=()=>onClose ? onClose() : dispose();
     const cornerControl=branch || measureOnly ? null : window.NomadPaperCorner(close,paper,()=>{snapshot=undefined;onLayout?.();},fold);
     if(branch)close.addEventListener('click',fold);

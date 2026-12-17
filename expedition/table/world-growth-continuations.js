@@ -8,8 +8,8 @@ import { availableModuleRanges, layoutFor, modulePage } from './module-paper-con
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull44';
 import {createSnapGuides} from './snap-guides.js?v=ux44';
-import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=ux44';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=ux46';
+import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=ux48';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=ux52';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],

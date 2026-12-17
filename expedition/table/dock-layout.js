@@ -169,7 +169,7 @@
     const contexts = [
       ['plant',plant,!plant.hidden],
       ['book',book,book && !book.hidden],
-      ['salt',salt,!salt.hidden && !reading],
+      ['salt',salt,!salt.hidden && (!reading || scene === 'salt')],
       ['map',mapRow,!mapTools.hidden],
       [reading ? 'paper' : 'card',bar,!bar.hidden && !['periodic','map'].includes(scene)]
     ];

@@ -77,6 +77,7 @@ export async function makeTableRenderer({
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
   const key = setupLighting(renderer, scene, mobile, THREE, keyOffset);
+  const normalShadowIntensity = key.shadow.intensity;
   const floorStock = {width: floorSize, height: floorSize, grid: boardHeight / .66};
   let paper;
   let boards;
@@ -610,8 +611,12 @@ export async function makeTableRenderer({
     const shadows = !compactStationFlight && !mapOverview &&
       (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
     // A book or map flight can precede the first depth pass.
-    key.castShadow = shadows;
-    if (shadows && !key.shadow.map) renderer.shadowMap.needsUpdate = true;
+    // Use one lighting program even when a phone starts in map overview.
+    // Crossing the overview threshold must not relink every lit material.
+    // The cached texture is ignored until the fitter updates it again.
+    key.castShadow = shadows || compact;
+    key.shadow.intensity = shadows ? normalShadowIntensity : 0;
+    if (key.castShadow && !key.shadow.map) renderer.shadowMap.needsUpdate = true;
     floor.visible = folded || !coversView || !mapPaper.ready;
     floor.material = mapOverview || compact && bookAnimating ? overviewStock : paper.material;
     trace?.stage('book');
@@ -623,18 +628,24 @@ export async function makeTableRenderer({
     const inkReveal = map.inkReveal(now, visible && !folded && mapPaper.ready);
     if (mapPaper.update({visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
+    const variant = Number(key.castShadow) + (bookLoaded?.root.visible ? 2 : 0);
+    const programsBefore = renderer.info.programs.length;
+    const depthPass = Number(key.castShadow && renderer.shadowMap.needsUpdate);
     trace?.stage('draw');
     try {
       // Submit links together before Three starts querying program status.
       // Limit this to the first visible pass of each lighting / binding state.
       // A temporary list avoids reparenting meshes or visiting the closed pages.
-      const variant = Number(shadows) + (bookLoaded?.root.visible ? 2 : 0);
       if (!preparedViews.has(variant)) {
         trace?.stage('compile');
         const batch = new THREE.Group();
         scene.traverseVisible(object => {
           if (object.isMesh && !object.children.length) batch.children.push(object);
         });
+        if (compact) {
+          const otherStock = floor.material === overviewStock ? paper.material : overviewStock;
+          batch.children.push(new THREE.Mesh(floor.geometry, otherStock));
+        }
         renderer.compile(batch,view,scene);
         preparedViews.add(variant);
         trace?.stage('draw');
@@ -695,7 +706,10 @@ export async function makeTableRenderer({
       trace?.visible(visible && (visiblePacket || mapPaper.ready),bookLoaded?.root.visible,
         visibleCards,sheets,visiblePlants.length,Boolean(presentation));
       window.NomadSceneFPS.present(Boolean(frame),{scene:destination,zoom:pose.zoom,
-        cards:visibleCards,sheets,width:canvas.width,height:canvas.height,textures:renderer.info.memory.textures});
+        cards:visibleCards,sheets,width:canvas.width,height:canvas.height,textures:renderer.info.memory.textures,
+        variant,depthPass,overview:Number(mapOverview),calls:renderer.info.render.calls,
+        triangles:renderer.info.render.triangles,programs:renderer.info.programs.length,
+        programDelta:renderer.info.programs.length-programsBefore});
     }
   }
 
