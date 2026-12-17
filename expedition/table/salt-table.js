@@ -86,7 +86,14 @@
       markerLayer.append(button);
       return button;
     });
-    viewport.append(markerLayer);
+    plane.append(markerLayer);
+    markerLayer.style.cssText = 'position:absolute;pointer-events:none';
+    const slips = [[-300,133],[-158,-157],[74,164],[186,-224]];
+    for (const [i,b] of markers.entries()) {
+      b.className = 'pond-slip';
+      b.style.cssText = 'position:absolute;width:76px;height:70px;border:0;background:#ffedc7 url("../../assets/design/card-3d/studio-stock.webp") center/380px;background-blend-mode:multiply;box-shadow:2px 3px 4px #56351a77;font:bold 42px Georgia;color:#493320;pointer-events:auto;cursor:pointer';
+      b.onpointerdown = e => e.stopPropagation();
+    }
 
     context.innerHTML = `<strong>${saltText?.sceneTitle ?? 'Соляные пруды'}</strong>
       <button type="button" data-salt-action="pin" aria-label="${ui('saltPinHere')}">${ui('saltPin')}</button>
@@ -98,14 +105,17 @@
     const slot = plane.querySelector('.salt-slot');
     const flat = plane.querySelector('.salt-flat');
     const note = plane.querySelector('.salt-note');
-    const amed = window.NomadAmed?.mount(plane, motion);
+    const amed = window.NomadAmed?.mount(plane, motion, camera);
     if (amed) plane.style.zIndex = '1';
     const regional = document.createElement('button');
     regional.type = 'button';
     regional.textContent = 'Амед';
     regional.onclick = () => {
       if (!state || state.mode === 'free') onFocus(true);
-      if (state && state.mode !== 'free') save(state.mode, state.anchor);
+      if (state && state.mode !== 'free') {
+        save(state.mode, state.anchor, state.selected ? null : stages[0].id);
+        onFocus(false);
+      }
     };
     if (amed) context.append(regional);
     const actions = new Map([...context.querySelectorAll('[data-salt-action]')].map(button => [button.dataset.saltAction, button]));
@@ -126,10 +136,13 @@
       actions.get('article').hidden = reading;
       actions.get('back').hidden = !reading;
       slot.hidden = state?.mode !== 'away';
-      markerLayer.hidden = reading || !open;
+      markerLayer.hidden = reading || !open || Boolean(amed && !state.selected);
+      flat.hidden = Boolean(amed && !state?.selected);
       const selected = findStage(state?.selected);
       note.hidden = reading || !open || !selected;
-      regional.hidden = reading || (open && !selected);
+      regional.hidden = reading || !open;
+      if (amed) context.querySelector('strong').textContent = open && !selected ? 'Амед' : saltText?.sceneTitle ?? 'Соляные пруды';
+      regional.textContent = selected ? 'Амед' : 'Пруды';
       amed?.show(open && !reading && !selected);
       for (const [index, stage] of stages.entries()) {
         const active = stage === selected;
@@ -157,15 +170,9 @@
       const side = sideNote();
       note.style.left = `${side ? footprint.width / 2 + 28 : -noteWidth / 2}px`;
       note.style.top = `${y - state.anchor.y + (side ? -footprint.height / 2 : noteOffset)}px`;
-      if (amed) {
-        amed.card.style.left = note.style.left;
-        amed.card.style.top = note.style.top;
-      }
-      for (const [index, [dx, dy]] of positions.entries()) {
-        const point = camera.toScreen({x: x + dx * scale * amount, y: y + dy * scale * amount}, 20);
-        const visible = Math.min(point.x, point.y) >= 16 && point.x <= viewport.clientWidth - 16 && point.y <= viewport.clientHeight - 20;
-        markers[index].hidden = !visible || amount < .5;
-        markers[index].style.transform = `translate(${Math.round(point.x)}px,${Math.round(point.y)}px) translate(-50%,-50%)`;
+      for (const [i,[dx,dy]] of slips.entries()) {
+        markers[i].hidden = amount < .5;
+        markers[i].style.transform = `translate(${dx}px,${y-state.anchor.y+dy}px) translate(-50%,-50%) rotate(${i%2?6:-5}deg)`;
       }
     }
 
@@ -180,7 +187,7 @@
       const pulse = Math.max(0, 1 - (now - pulseStart) / 380);
       if (state) {
         const origin = siteOrigin(state.anchor, amount);
-        onRender({...origin, scale, amount, dom: overMap(siteOrigin(state.anchor)), selected: state.selected, pulse: Math.sin(pulse * Math.PI)});
+        onRender({...origin, scale, amount: amed && !state.selected ? 0 : amount, dom: overMap(siteOrigin(state.anchor)), selected: state.selected, pulse: Math.sin(pulse * Math.PI)});
       }
       if (change || pulse > 0) schedule();
     }
@@ -225,7 +232,7 @@
     }
 
     function pickFlat(point, webgl) {
-      if (!state || state.mode === 'free' || amount < .25) return undefined;
+      if (!state || (amed && !state.selected) || state.mode === 'free' || amount < .25) return undefined;
       const origin = siteOrigin(state.anchor, amount);
       if (webgl && !overMap(siteOrigin(state.anchor))) return undefined;
       const ground = camera.toWorld(point, 1);
@@ -238,6 +245,7 @@
     function focusRect(card) {
       if (!state || state.mode === 'free') return { x: card.x - 130, y: card.y - 168, width: 260, height: 336 };
       const {x, y} = state.anchor;
+      if (amed && !state.selected) return {x:x-460+(viewport.clientWidth<600?52:0),y:y-195,width:920,height:1200};
       if (sideNote()) return {x: x - 376, y: y + siteOffset - 184, width: 376 + footprint.width / 2 + 28 + noteWidth + 8, height: 416};
       return {x: x - 376, y: y - 168, width: 752, height: siteOffset + noteOffset + (amed ? 785 : 570)};
     }

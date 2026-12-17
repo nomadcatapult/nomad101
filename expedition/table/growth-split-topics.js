@@ -1,13 +1,16 @@
 import { sequentialRanges } from './module-paper-content.js?v=2.0.21';
 import { projectRun } from './module-paper-grid.js?v=compact-release1';
 
-const phases={
-  ru:['Положение','Выбор'],en:['Position','Choose'],es:['Posición','Elegir'],id:['Posisi','Pilih'],
-};
+// Normal direction is always measured from the seam outwards.
+export function formatAt(side,box,x,y){
+  const t=side==='top'||side==='down' ? (y-box.top)/box.height : (x-box.left)/box.width;
+  if(t<0 || t>1 || !Number.isFinite(t))return;
+  return (side==='top'||side==='left' ? 1-t : t)<.5 ? 'tall' : 'wide';
+}
 
 // Distances are projected CSS pixels. Each depth starts with a short positioning
 // band, then a wider choice band. The return threshold avoids boundary jitter.
-const bandWidth=stride=>Math.min(24,stride*.32);
+const bandWidth=stride=>Math.min(42,stride*.54);
 const bandStart=(count,stride)=>7+stride*(count-1);
 export function pullPhase(depth,count,stride,previous){
   const split=bandStart(count,stride)+bandWidth(stride);
@@ -52,7 +55,26 @@ export function createTopicGesture({
 
   function topicGesture(which) {
     let session;
+    function cancelDwell(){
+      clearTimeout(session?.timer);
+      if(session)session.zone=null;
+      delete topicStrip.dataset.hoverFormat;
+    }
+    function dwell(zone){
+      if(session.zone===zone)return;
+      cancelDwell();
+      if(!zone)return;
+      topicStrip.dataset.hoverFormat=session.zone=zone;
+      if(zone===session.orientation)return;
+      const active=session;
+      session.timer=setTimeout(()=>{
+        if(active!==session || session.zone!==zone || topicStrip.hidden || !topicStrip.isConnected)return;
+        session.orientation=zone;
+        move(null,0,0,session.pointer);
+      },250);
+    }
     function hide(){
+      cancelDwell();
       pullOutline.hidden=topicStrip.hidden=true;
       delete pullOutline.dataset.topicFormat;
       delete pullOutline.dataset.count;
@@ -62,15 +84,20 @@ export function createTopicGesture({
     }
     function move(initial,forward,along,event){
       if(!session||!event)return;
+      session.pointer={clientX:event.clientX,clientY:event.clientY};
       const current=session.run;
       const p=a08.toWorld(event,current.row.rect.elevation);
       // Labels own the pointer while it is over the printed menu. Beyond it,
       // project onto the complete perimeter again, with projectRun's hysteresis.
       const handle=session.boxes && session.handleBox;
       const overHandle=handle && event.clientX>=handle.left && event.clientX<=handle.right && event.clientY>=handle.top && event.clientY<=handle.bottom;
-      const overMenu=overHandle || session.boxes?.some(b=>event.clientX>=b.left-6 && event.clientX<=b.right+6 &&
+      const overMenu= overHandle || session.boxes?.some(b=>event.clientX>=b.left-6 && event.clientX<=b.right+6 &&
         event.clientY>=b.top-6 && event.clientY<=b.bottom+6);
-      const hit=overMenu ? {run:current,at:session.landing.at}
+      // Keep lateral travel in the same band until the pointer returns to the seam.
+      const reach=((p[current.n]-current.fixed)*current.sign-session.inset)*session.scale;
+      const corner=Math.max(current.lo-p[current.a],p[current.a]-current.hi)*session.scale;
+      const tracking=session.rows && reach>=7 && !(reach<36 && corner>80 && session.count>1);
+      const hit=overMenu || tracking ? {run:current,at:session.landing.at}
         : projectRun(session.runs,p,current,session.scale);
       const {run,at}=hit;
       const {row:anchor,side,a,n,fixed,sign,lo,hi}=run;
@@ -88,7 +115,7 @@ export function createTopicGesture({
       // Around a corner the distance to the continuous perimeter, rather
       // than just one axis, determines the size. Ignore the 24-unit grip inset.
       const normal=(p[n]-fixed)*sign-session.inset;
-      const pastEnd=overMenu ? 0 : Math.max(0,lo-p[a],p[a]-hi);
+      const pastEnd=overMenu || (tracking && current===run) ? 0 : Math.max(0,lo-p[a],p[a]-hi);
       const depth=(normal>0 && pastEnd ? Math.hypot(normal,pastEnd) : normal)*axis.scale;
       const {grip,line}=session;
       grip.dataset.side=side;
@@ -124,7 +151,8 @@ export function createTopicGesture({
         const remaining=available();
         session.runsByTopic=choices.map(c=>sequentialRanges(remaining,c.page.ranges[0]));
         session.limit=Math.max(1,...session.runsByTopic.map(r=>r.length));
-        session.groups=new Map([[1,choices]]);
+        session.groups=new Map([['1',choices]]);
+        session.orientation='';
         session.count=1;
 
       }
@@ -142,27 +170,36 @@ export function createTopicGesture({
       // selectable, even when the ruler shifts the entire strip inward.
       const outerEdge=vertical && onLabel &&
         (sign>0 ? onLabel.right-event.clientX : event.clientX-onLabel.left)<onLabel.width*.23;
-      if(!overHandle && (!onLabel || outerEdge)){
+      // Follow the visible band even beyond its ends. The toolbar can
+      // push it inward far enough to cross a nominal depth boundary.
+      const returning=tracking && current===run && handle && !onLabel &&
+        (vertical ? event.clientX>=handle.left && event.clientX<=handle.right
+                  : event.clientY>=handle.top && event.clientY<=handle.bottom);
+      if(!overHandle && !returning && (!onLabel || outerEdge)){
         while(count<limit && depth>=bandStart(count+1,stride))count++;
         while(count>1 && depth<bandStart(count,stride)-5)count--;
       }
-      if(!groups.has(count)){
+      const previous=session.count===count ? session.phase : null;
+      if(!previous)cancelDwell();
+      const group=String(count)+session.orientation;
+      if(!groups.has(group)){
         const options=[];
         for(const run of session.runsByTopic){
           if(run.length<count)continue;
-          const [option]=proposeModule(anchor,side,readPlan().stages+1,true,landing,run.slice(0,count));
+          const [option]=proposeModule(anchor,side,readPlan().stages+1,true,landing,run.slice(0,count),session.orientation);
           if(option)options.push(option);
         }
-        groups.set(count,options);
+        groups.set(group,options);
       }
-      const choices=groups.get(count);
-      const previous=session.count===count ? session.phase : null;
-      const phase=previous && overHandle ? 'position' :
+      const choices=groups.get(group);
+      const phase=previous && (overHandle || returning) ? 'position' :
         previous && onLabel ? 'choose' : pullPhase(depth,count,stride,previous);
       // Integrate only displacement inside a positioning band. Selection
       // travel on the preceding size must not offset the next sheet.
-      if(phase==='position' && previous==='position'){
-        session.shift=Math.max(-360,Math.min(360,session.shift+p[a]-session.lastAlong));
+      if(phase==='position' && previous==='choose'){
+        session.shift=p[a]-landing.at;
+      }else if(phase==='position' && previous==='position'){
+        session.shift=session.shift+p[a]-session.lastAlong;
       }
       session.lastAlong=p[a];
       session.phase=phase;
@@ -173,34 +210,44 @@ export function createTopicGesture({
       line.dataset.phase=phase;
       if(!choices.length){
         line.dataset.blocked='';
+        cancelDwell();
         topicStrip.hidden=pullOutline.hidden=true;
         session.visibleGroup=null;
         session.boxes=undefined;
         return;
       }
       delete line.dataset.blocked;
-      const changed=session.visibleGroup!==choices;
+      // Changing format doesn't change the contents or the menu hit boxes.
+      const changed=!session.visibleGroup || !previous;
+      session.visibleGroup=choices;
       if(changed){
-        session.visibleGroup=choices;
         const middle=Math.floor(choices.length/2);
         const centre=bandStart(count,stride)+bandWidth(stride);
         const strip=printTopics(rect,side,choices,axis.scale,centreAt,middle,count,limit,
           session.inset+centre/axis.scale,stride);
         Object.assign(session,strip);
       }
-      if(changed || phase!==previous){
-        const {meter}=session;
-        const labels=phases[locale] ?? phases.ru;
-        meter.setAttribute('data-hint',labels[phase==='position'?0:1]);
-      }
-      if(changed || centreAt!==session.printAt || phase!==previous){
+      if(changed || centreAt!==session.printAt){
         session.printAt=centreAt;
-        session.position(centreAt);
+        const origin=session.position(centreAt);
+        // A moving strip translates as one piece. Don't force a layout for
+        // every pointer sample. Recheck perspective when aiming at a label.
+        if(!changed && origin && session.origin && phase==='position'){
+          const dx=origin.x-session.origin.x,dy=origin.y-session.origin.y;
+          const shift=b=>({left:b.left+dx,right:b.right+dx,top:b.top+dy,bottom:b.bottom+dy,width:b.width,height:b.height});
+          session.boxes=session.boxes.map(shift);
+          session.handleBox=shift(session.handleBox);
+        }
+        session.origin=origin;
+      }
+      if(changed || (previous==='position' && phase==='choose') || !session.origin){
         session.boxes=session.rows.map(row=>row.getBoundingClientRect());
         session.handleBox=session.handle.getBoundingClientRect();
+
       }
       // All distances refer to displayed labels, including camera perspective,
       // varying line counts and viewport clamping. Ignore the captured target.
+      dwell(phase==='position' ? formatAt(side,session.handleBox,event.clientX,event.clientY) : null);
       let selected=-1,best=Infinity;
       const x=event.clientX,y=event.clientY;
       for(const [i,box] of session.boxes.entries()){
@@ -209,7 +256,7 @@ export function createTopicGesture({
         if(distance<best){best=distance;selected=i;}
       }
       if(selected<0)return;
-      if(phase==='position' && !changed && session.selected!=null)selected=session.selected;
+      if((phase==='position' && !changed) && choices[session.selected])selected=session.selected;
       let choice=choices[selected];
       // Past the last depth stop the whole leaf can leave the seam. Keep the
       // drag continuous and keep the menu fixed while aiming at a topic.
@@ -224,6 +271,8 @@ export function createTopicGesture({
         }
       }
       const pose=choice.placement.rect;
+      const shape=pose.width>pose.height?'wide':'tall';
+      if(topicStrip.dataset.shape!==shape)topicStrip.dataset.shape=shape;
       const start=Math.max(lo,pose[a]),end=Math.min(hi,pose[a]+pose[run.span]);
       if(end>start){
         place(line,fixed+sign*2,(start+end)/2);
@@ -267,6 +316,7 @@ export function createTopicGesture({
         return session?.phase==='choose' ? choice : undefined;
       },
       end(){
+        cancelDwell();
         session?.tab.style.removeProperty('opacity');
         session?.tab.style.removeProperty('pointer-events');
         session?.grip.remove();
@@ -291,7 +341,9 @@ export function createTopicGesture({
       row.replaceChildren(...page.blocks.map(block=>{
         const label=document.createElement('span');
         label.className='topic-pull-label';
-        label.textContent=block.title.replace(/(^|\s)(\p{L}) (?=\p{L})/gu,'$1$2\u00a0');
+        const text=document.createElement('span');
+        label.append(text);
+        text.textContent=block.title.replace(/(^|\s)(\p{L}) (?=\p{L})/gu,'$1$2\u00a0');
         return label;
       }));
       track.append(row);
@@ -299,13 +351,14 @@ export function createTopicGesture({
     });
     const meter=document.createElement('footer');
     meter.className='topic-depth';
-    meter.textContent='· '+count+' / '+limit;
-    for(let i=1;i<=limit;i++){
-      const mark=document.createElement('i');
-      if(i===count)mark.setAttribute('aria-current','step');
-      meter.append(mark);
-    }
+    meter.textContent=[count,'/',limit].join(horizontal?'\n':'');
     track.append(meter);
+    if(count<limit){
+      const next=document.createElement('small');
+      next.className='topic-next';
+      next.textContent=({down:'↓',top:'↑',left:'←',right:'→'})[side];
+      track.append(next);
+    }
     const z=Math.max(rect.elevation,...choices.map(c=>c.placement.rect.elevation))+2;
     const factor=Math.max(.45,Math.min(1.65,.42/scale));
     const projected = Math.max(.25, factor * scale);
@@ -330,7 +383,13 @@ export function createTopicGesture({
     const handle=document.createElement('aside');
     handle.className='topic-move-band';
     handle.setAttribute('aria-hidden','true');
-    handle.textContent=horizontal ? '✥  '+(phases[locale] ?? phases.ru)[0] : '✥';
+    for(const shape of ['tall','wide']){
+      const zone=document.createElement('i');
+      zone.dataset.shape=shape;
+      zone.className='topic-format';
+      zone.textContent='✥';
+      handle.append(zone);
+    }
     track.append(handle);
     topicStrip.replaceChildren(track);
     topicStrip.hidden=false;
@@ -346,7 +405,7 @@ export function createTopicGesture({
     const [o,x,y]=probes.map(node=>node.getBoundingClientRect());
     let box=track.getBoundingClientRect();
     probes.forEach(node=>node.remove());
-    const margin=10;
+    const margin=horizontal?28:22;
     const ruler=document.querySelector('.zoom-ruler')?.getBoundingClientRect();
     const right=ruler?.width && ruler.left>innerWidth/2 &&
       box.top<ruler.bottom && box.bottom>ruler.top ? ruler.left : innerWidth;
@@ -354,7 +413,7 @@ export function createTopicGesture({
       track.style.setProperty('--topic-width',(width*(right-margin*2)/box.width-3)+'px');
       box=track.getBoundingClientRect();
     }
-    const offset=(lo,hi,limit)=>Math.max(margin-lo,Math.min(0,limit-margin-hi));
+    const offset=(lo,hi,limit,pad)=>Math.max(pad-lo,Math.min(0,limit-pad-hi));
     const dockTop=document.getElementById('table-toolbox')?.getBoundingClientRect().top;
     const lower=dockTop>box.height+2*margin ? dockTop : innerHeight;
     const ax=(x.left-o.left)/64, ay=(x.top-o.top)/64;
@@ -366,13 +425,14 @@ export function createTopicGesture({
       if(Math.abs(determinant)<=.002)return;
       const delta=(along-at)/factor;
       const dx=(horizontal?ax:bx)*delta,dy=(horizontal?ay:by)*delta;
-      const screenX=dx+offset(box.left+dx,box.right+dx,right);
-      const screenY=dy+offset(box.top+dy,box.bottom+dy,lower);
+      const screenX=dx+offset(box.left+dx,box.right+dx,right,margin);
+      const screenY=dy+offset(box.top+dy,box.bottom+dy,lower,horizontal?22:margin);
       const localX=(screenX*by-screenY*bx)/determinant;
       const localY=(screenY*ax-screenX*ay)/determinant;
       track.style.transform='translate('+localX+'px,'+localY+'px)';
+      return {x:screenX,y:screenY};
     };
-    return {rows,position,meter,handle};
+    return {rows,position,handle};
   }
 
   function makeTopicOption(blocks,disabled=false) {

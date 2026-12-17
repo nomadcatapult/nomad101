@@ -6,9 +6,11 @@ export function alignAcrossGap(rect,anchors,unit,canAlign=()=>true) {
     let best;
     for(const {rect:other} of anchors) {
       const gap=Math.max(other[along]-rect[along]-rect[span],rect[along]-other[along]-other[span]);
-      if(gap<=0 || gap>18*unit) continue;
+      if(gap>18*unit) continue;
       for(const edge of [other[axis],other[axis]+other[size]]) {
         for(const target of [edge,edge-rect[size]]) {
+          // With shared span only facing edges touch. Keep the tangent free.
+          if(gap<=0 && (edge===other[axis])===(target===edge))continue;
           const distance=Math.abs(target-rect[axis]);
           if(distance>unit*.35 || best && (distance>best.distance || distance===best.distance && gap>=best.gap)) continue;
           best={axis,target,edge,distance,gap,other,along,span};

@@ -92,7 +92,7 @@ export function createModulePlacement({
     }
   }
 
-  function proposeModule(anchor,side,stage,topics=false,run,bundle) {
+  function proposeModule(anchor,side,stage,topics=false,run,bundle,orientation) {
     const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
     try {
       const rows=activeRows();
@@ -117,7 +117,12 @@ export function createModulePlacement({
         // well as the preferred point, without searching across another leaf.
         const {a,span,lo,hi,at}=run;
         const found=new Map(),alternates=new Map();
-        for(const {page,rect,options} of moduleChoices({...input,rows:[anchor],topics,unit:stockUnit})){
+        const variants=moduleChoices({...input,rows:[anchor],topics,unit:stockUnit});
+        if(orientation){
+          const fits=({rect})=>orientation==='wide' ? rect.width>rect.height : rect.height>rect.width;
+          variants.sort((a,b)=>Number(fits(b))-Number(fits(a)));
+        }
+        for(const {page,rect,options} of variants){
           const key=page.sourceId;
           if(found.has(key))continue;
           if(!alternates.has(key))alternates.set(key,{page,rect,options});
