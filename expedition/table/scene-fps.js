@@ -25,7 +25,35 @@
   const words = () => labels[window.NomadLocale.current().primary] ?? labels.en;
   const version = () => window.NOMAD_BUILD?.version ?? window.NOMAD_CONTENT.version;
   const journalKey = key+'.stall.1';
-  const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch touch-roll card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
+  // The most recent slow frame can predate a GPU reset by minutes. Keep
+  // lifecycle evidence separately, even when no >100 ms frame was recorded.
+  const lifecycleKey = key+'.lifecycle.1';
+  const graphicsMode = () => startup() === 'webgl' && document.querySelector('[data-renderer="webgpu"]') ? 'webgpu' : startup();
+  const transitions = ['start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','error','rejection'];
+  let lifecycle = [];
+  function lifecycleEvent(kind) {
+    if (!window.NomadSceneFPS || !transitions.includes(kind)) return;
+    const item = {kind,ms:Math.round(performance.now())};
+    if (kind==='start') {
+      const type=performance.getEntriesByType('navigation')[0]?.type;
+      item.navigation=['navigate','reload','back_forward'].includes(type)?type:'unknown';
+    }
+    if (lifecycle.at(-1)?.kind===kind && kind!=='start') return;
+    lifecycle.push(item);
+    lifecycle=lifecycle.slice(-16);
+    try { sessionStorage.setItem(lifecycleKey,JSON.stringify({version:version(),lifecycle})); } catch {}
+  }
+  function loadLifecycle() {
+    try {
+      const raw=sessionStorage.getItem(lifecycleKey);
+      if (!raw || raw.length>4096) return;
+      const data=JSON.parse(raw);
+      if (data.version===version() && Array.isArray(data.lifecycle))
+        lifecycle=data.lifecycle.slice(-16).filter(e=>transitions.includes(e?.kind) && Number.isFinite(e.ms))
+          .map(({kind,ms,navigation})=>({kind,ms,navigation:['navigate','reload','back_forward'].includes(navigation)?navigation:undefined}));
+    } catch {}
+  }
+  const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl webgpu pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch touch-roll card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
   const code = value => codes.has(value) ? value : 'unknown';
   const stages=['objects','map','book','textures','compile','draw','copy','callbacks'];
   const objects=['map','book','cards','sheets','plants'];
@@ -141,7 +169,7 @@
       continued=false;
       if (!pendingMove) moving=moved=false;
       boundary=kind;
-      record({kind,mode:code(startup())});
+      record({kind,mode:code(graphicsMode())});
     }
     function input(event, mode, began, scene, zoom) {
       if(document.hidden) return;
@@ -164,7 +192,7 @@
       // Never suppress a slow handler or a delay spanning another presentation.
       const parent=anchor && stamp>=anchor.from && stamp<=anchor.end &&
         began>=anchor.end && began-anchor.end<=quiet && now-began<=100 ? anchor.event : undefined;
-      record({...state,kind:'input',active:!boundary,gestureActive:moving,mode:code(startup()),scene:code(scene),zoom:round(zoom*100),
+      record({...state,kind:'input',active:!boundary,gestureActive:moving,mode:code(graphicsMode()),scene:code(scene),zoom:round(zoom*100),
         gesture:inputMode,pointer,queue:round(queue),handler:round(now-began),boundary},Math.max(queue,now-began),parent);
     }
     function frame(now,last,requested,details) {
@@ -195,7 +223,7 @@
           times[k]=round(round(sum)-before);
         }
       }
-      const event={...state,kind:'frame',mode:code(startup()),active:last!==undefined,
+      const event={...state,kind:'frame',mode:code(graphicsMode()),active:last!==undefined,
         rawGap:rawGap===undefined ? undefined : round(rawGap),
         beforeRequest:beforeRequest===undefined ? undefined : round(beforeRequest),
         work:round(work),gestureActive,continuous,
@@ -240,7 +268,7 @@
     }
     return {input,frame,mark,reset,textReport,cancelSave,summary:()=>total || previous ? countText()+(previous?" · "+words()[2]:"") : "",begin,stage,visible,
       texture(upgrade){if(upgrade) upgrades++;else loads++;},
-      json:()=>JSON.stringify({version:version(),fallback:document.documentElement.dataset.fallbackReason,total,incidents,worst,latest,previous,lastGap,events:recent(48)})};
+      json:()=>JSON.stringify({version:version(),lifecycle,fallback:document.documentElement.dataset.fallbackReason,total,incidents,worst,latest,previous,lastGap,events:recent(48)})};
   }
 
   function createMeter() {
@@ -271,7 +299,8 @@
     }
     function paint() {
       const t = language(), {fps,p95,worst,over50,over100} = summary();
-      const mode = lost ? t[4] : startup()==='flat' ? 'DOM≈' : startup()==='pending' ? t[5] : 'WebGL2';
+      const mode = lost ? t[4] : startup()==='flat' ? 'DOM≈' : startup()==='pending' ? t[5] :
+        graphicsMode() === 'webgpu' ? 'WebGPU' : 'WebGL2';
       const state = lost ? t[4] : startup()==='pending' ? t[5] : last===undefined ? t[3] : '';
       const idle = state===t[3] ? state+' · ' : '';
       // Bound only the overlay. Keep the original precision in reports and JSON.
@@ -341,6 +370,7 @@
       });
     }
     function context(value) {
+      lifecycleEvent(value?'lost':'restored');
       if (value && !lost) losses++;
       journal.mark(value?'lost':'restored');
       lost=value;
@@ -348,6 +378,8 @@
       paint();
     }
     function reset() {
+      lifecycle=[];
+      try {sessionStorage.removeItem(lifecycleKey);} catch {}
       stop();
       journal.reset();
       intervals.length=cadence.length=head=elapsed=losses=frames=0;
@@ -371,7 +403,10 @@
     local.setAttribute('aria-label',t[0]);
     window.NomadSceneFPS?.paint();
   }
-  const observer=new MutationObserver(()=>window.NomadSceneFPS?.transition());
+  const observer=new MutationObserver(()=>{
+    lifecycleEvent(startup());
+    window.NomadSceneFPS?.transition();
+  });
   function enable(on) {
     window.NomadSceneFPS?.stop();
     window.NomadSceneFPS?.journal.cancelSave();
@@ -382,6 +417,8 @@
     local.hidden=true;
     window.NomadSceneFPS=on ? createMeter() : undefined;
     if(on) {
+      loadLifecycle();
+      lifecycleEvent('start');
       observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-table-startup']});
       window.NomadSceneFPS.paint();
     }
@@ -420,8 +457,14 @@
     }
   }
   document.addEventListener('nomad-languages-apply',translate);
-  document.addEventListener('visibilitychange',()=>window.NomadSceneFPS?.transition());
-  window.addEventListener('pagehide',()=>window.NomadSceneFPS?.stop());
+  document.addEventListener('visibilitychange',()=>{
+    lifecycleEvent(document.hidden?'hidden':'visible');
+    window.NomadSceneFPS?.transition();
+  });
+  window.addEventListener('pagehide',()=>{lifecycleEvent('pagehide');window.NomadSceneFPS?.stop();});
+  window.addEventListener('pageshow',()=>lifecycleEvent('pageshow'));
+  window.addEventListener('error',()=>lifecycleEvent('error'));
+  window.addEventListener('unhandledrejection',()=>lifecycleEvent('rejection'));
   window.addEventListener('storage',event=>{if(event.key==='nomad101.locale.v1')translate();});
   translate();
   let active=new URLSearchParams(location.search).get('fps');

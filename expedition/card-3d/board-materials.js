@@ -1,6 +1,6 @@
-import { createCardFlex } from './card-flex.js?v=2.0.17';
+import { createCardFlex } from './card-flex.js?v=58';
 import { makeBoard } from './card-geometry.js?v=2.0.17';
-import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=fauna1';
+import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=57';
 
 const tabStamps = {
   'map-return': 'M10 6l-6 6 6 6M4 12h11a5 5 0 0 0 0-10',
@@ -166,6 +166,8 @@ function varnishMask(THREE, roughness) {
 }
 
 function keepInkColors(THREE, material) {
+  material.tableEffect = {kind:'print', bounds:cardRibbonBounds};
+  if (material.isNodeMaterial) return;
   material.onBeforeCompile = shader => {
     const { x, y, width, height } = cardRibbonBounds;
     shader.uniforms.pressRibbon = { value: new THREE.Vector4(x, y, x + width, y + height) };
@@ -208,11 +210,11 @@ function foilTexture(THREE) {
 }
 
 /** Meshes face +Z. Callers position them and set board.scale.z in scene units. */
-export async function createBoardMaterials(THREE, renderer) {
+export async function createBoardMaterials(THREE, renderer, options) {
   const [stock, { relief, roughness }, leather] = await Promise.all([
-    loadStudioStock(), makeCardMasks(THREE), loadTabLeather(),
+    loadStudioStock(), makeCardMasks(THREE, options), loadTabLeather(),
   ]);
-  const anisotropy = Math.min(12, renderer?.capabilities.getMaxAnisotropy() ?? 8);
+  const anisotropy = Math.min(12, renderer?.getMaxAnisotropy?.() ?? renderer?.capabilities?.getMaxAnisotropy() ?? 8);
   const side = edgeStock(THREE, stock, anisotropy);
   const edge = new THREE.MeshStandardMaterial({
     ...side, color: 0xf5efe7, bumpScale: .34, roughness: .96, emissive: 0x665b51, emissiveIntensity: .25,
@@ -274,7 +276,7 @@ export async function createBoardMaterials(THREE, renderer) {
       width, height, radius: 7.7 * scale, seed: id, irregularity: .52 * scale, fineEdge: true,
     };
     const boardGeometry = makeBoard(THREE, shape);
-    const print = new THREE.MeshPhysicalMaterial({
+    const print = new (THREE.MeshPhysicalNodeMaterial ?? THREE.MeshPhysicalMaterial)({
       map, roughnessMap: roughness, roughness: 1, bumpMap: relief, bumpScale: .47 * scale,
       specularIntensity: .35, clearcoat: .33, clearcoatMap: varnish, clearcoatRoughness: .32,
     });
@@ -287,7 +289,7 @@ export async function createBoardMaterials(THREE, renderer) {
     // Each card can move the glint independently while sharing one texture source.
     const glint = foilMap.clone();
     const foil = new THREE.Mesh(new THREE.PlaneGeometry(width * (art.width - .016), height * (art.height - .012)),
-      new THREE.MeshBasicMaterial({ map: glint, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+      new (THREE.MeshBasicNodeMaterial ?? THREE.MeshBasicMaterial)({ map: glint, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
     foil.renderOrder = 3;
     foil.position.y = height * (.5 - art.y - art.height / 2);
     foil.position.z = .501;

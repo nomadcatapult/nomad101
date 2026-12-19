@@ -56,45 +56,34 @@
     for (const cardId of attached) {
       for (const child of dependents.get(cardId) ?? []) attached.add(child);
     }
-    const cargo = [];
+    const cargo = [], passive = new Set();
     const {toLocal} = coordinates(board);
-    for (const entry of entries) {
-      if (!attached.has(entry.id)) continue;
-      const supportIds = [...supports(entry)];
-      const direct = supportIds.includes(id);
-      if (entry.unstable) return blocked('unstable',entry.id);
-      if (!validPoint(entry.pose) || !Number.isFinite(entry.pose.angle) || !validPolygon(entry.underside)) {
-        return blocked('invalid-card',entry.id);
-      }
-      if (entry.touchesBoard && !direct) return blocked('edge-contact',entry.id);
-      if (supportIds.some(support => support !== id && !attached.has(support))) {
-        return blocked('external-support',entry.id);
-      }
-      const localUnderside = entry.underside.map(toLocal);
-      if (direct && localUnderside.some(({x,y}) => Math.abs(x)>board.width/2+epsilon || Math.abs(y)>board.height/2+epsilon)) {
-        const centre = toLocal(entry.pose);
-        const levelOverhang = supportIds.length === 1 && entry.tilt <= .10 && entry.low > board.z - .2
-          && Math.abs(centre.x) < board.width/2 - 12 && Math.abs(centre.y) < board.height/2 - 12;
-        if (!levelOverhang) return blocked('overhang',entry.id);
-      }
-      const localPose = {...toLocal(entry.pose),angle:canonical(entry.pose.angle-yaw(board))};
-      cargo.push({id:entry.id,localPose,localUnderside,supportIds});
-    }
-    // Every support path must terminate at the board. Refuse stale, cyclic graphs.
-    const anchored = new Set([id]);
-    const pending = new Map(cargo.map(entry => [entry.id,entry.supportIds]));
-    let changed = true;
-    while (pending.size && changed) {
-      changed = false;
-      for (const [cardId, supportIds] of pending) {
-        if (!supportIds.length || !supportIds.every(support => anchored.has(support))) continue;
-        anchored.add(cardId);
+    const pending = new Set(attached), anchored = new Set([id]);
+    while (pending.size) {
+      const before = pending.size;
+      for (const cardId of pending) {
+        const entry = byId.get(cardId);
+        if (entry.unstable) return blocked('unstable',entry.id);
+        if (!validPoint(entry.pose) || !Number.isFinite(entry.pose.angle) || !validPolygon(entry.underside)) {
+          return blocked('invalid-card',entry.id);
+        }
+        const supportIds = [...supports(entry)];
+        if (supportIds.some(support => pending.has(support))) continue;
         pending.delete(cardId);
-        changed = true;
+        const localUnderside = entry.underside.map(toLocal);
+        // An overhanging card stays in world space, as do cards resting on it.
+        if (!supportIds.length || !supportIds.every(support => anchored.has(support)) ||
+          localUnderside.some(({x,y}) => Math.abs(x)>board.width/2+epsilon || Math.abs(y)>board.height/2+epsilon)) {
+          passive.add(cardId);
+          continue;
+        }
+        anchored.add(cardId);
+        const localPose = {...toLocal(entry.pose),angle:canonical(entry.pose.angle-yaw(board))};
+        cargo.push({id:entry.id,localPose,localUnderside,supportIds});
       }
+      if (pending.size === before) return blocked('unresolved-support',pending.values().next().value);
     }
-    if (pending.size) return blocked('unresolved-support',pending.keys().next().value);
-    return {ok:true,cargo};
+    return {ok:true,cargo,passive};
   }
 
   function transform(board, cargo) {
@@ -132,6 +121,7 @@
       const polygon = obstacle.polygon ?? obstacle.points ?? obstacle.underside;
       if (!validPolygon(polygon)) return {ok:false,entries,reason:'invalid-obstacle',obstacleId:obstacle.id};
       for (const participant of participants) {
+        if (participant.id === id && obstacle.restingOnEdge) continue;
         if (intersects(participant.underside,polygon,epsilon)) {
           return {ok:false,entries,reason:'collision',blockedId:participant.id,obstacleId:obstacle.id};
         }
@@ -160,10 +150,10 @@
     const {toLocal,toWorld}=coordinates({...board,x:0,y:0});
     const drag=toLocal(delta);
     let minWidth=200,minHeight=160;
-    // Keep the same 12-unit centre margin used by capture for a level overhang.
-    for (const entry of rebase(board,load)) if (entry.supportIds.includes(board.id)) {
-      minWidth=Math.max(minWidth,board.width/2+sx*entry.localPose.x+12.1);
-      minHeight=Math.max(minHeight,board.height/2+sy*entry.localPose.y+12.1);
+    // Trimming must leave all riders fully supported.
+    for (const entry of rebase(board,load)) for (const point of entry.localUnderside) {
+      minWidth=Math.max(minWidth,board.width/2+sx*point.x);
+      minHeight=Math.max(minHeight,board.height/2+sy*point.y);
     }
     const width=Math.min(3800,Math.max(minWidth,board.width+sx*drag.x));
     const height=Math.min(2300,Math.max(minHeight,board.height+sy*drag.y));

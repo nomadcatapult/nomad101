@@ -2,7 +2,7 @@
 
 // Print notes on the same world plane as article sheets.
 window.NomadNotes = {
-  mount({camera, world, storage, language}) {
+  mount({camera, world, storage, language, noteElevation}) {
     const labels = {
       ru:['Добавить стикер','Стикер','Личная карточка','Название','Запиши мысль…','Создать карточку','Удалить','Переместить','Изменения стикеров только в этой вкладке. Скопируй текст перед выходом.','На столе уже 64 записи'],
       en:['Add note','Note','Personal card','Title','Write a thought…','Make card','Delete','Move','Changes only in this tab. Copy your notes before leaving.','64 notes on this table'],
@@ -40,9 +40,8 @@ window.NomadNotes = {
     },true);
     const clamp = (n,min,max) => Math.max(min, Math.min(max,n));
     const wrap = degrees => ((degrees % 360 + 540) % 360) - 180;
-    // Clear the closed collection cover (33.04 × 190/55 world units).
-    const elevation = 116;
-    const worldPoint = e => camera.toWorld({x:e.clientX,y:e.clientY},elevation);
+    const papers = new Map(), levels = new WeakMap();
+    const worldPoint = (e,z) => camera.toWorld({x:e.clientX,y:e.clientY},z);
     const bearing = (p,c) => Math.atan2(p.y-c.y,p.x-c.x)*180/Math.PI;
     const width = n => Number.isFinite(n.width) ? clamp(n.width,220,1200) : 324;
     const height = n => Number.isFinite(n.height) ? clamp(n.height,160,1200) : 224;
@@ -72,8 +71,18 @@ window.NomadNotes = {
         status.textContent = '';
       } catch { unavailable(); }
     }
-    function place(note, node) {
-      const degrees = note.card ? angle(note) : 0;
+    function noteBody(note,node) {
+      return {x:note.x,y:note.y,angle:angle(note),
+        width:note.card ? width(note) : node.offsetWidth || 324,
+        height:note.card ? height(note) : node.offsetHeight || 218};
+    }
+    function supportHeight(note,node,supports) {
+      const {angle:degrees,width:w,height:h} = noteBody(note,node);
+      return noteElevation?.({...note,angle:degrees,halfX:w/2,halfY:h/2},supports) ?? 116;
+    }
+    function place(note, node, elevation = supportHeight(note,node)) {
+      const degrees = angle(note);
+      levels.set(node,elevation);
       node.style.transform = 'translate3d('+note.x+'px,'+note.y+'px,'+elevation+'px) translate(-50%,-50%) rotate('+degrees+'deg)';
       if (note.card) {
         node.style.width = width(note)+'px';
@@ -192,6 +201,7 @@ window.NomadNotes = {
         if (note.card) return;
         note.title = name.value;
         note.body = text.value;
+        place(note,node);
         save();
       };
       convert.onclick = () => {
@@ -209,6 +219,7 @@ window.NomadNotes = {
         }
         notes.splice(notes.indexOf(note),1);
         if (selected === selection) selected = null;
+        papers.delete(note);
         node.remove();
         save();
         button.focus({preventScroll:true});
@@ -221,7 +232,7 @@ window.NomadNotes = {
         if (e.target !== text) e.preventDefault();
         arm(false);
         camera.stop();
-        drag = {id:e.pointerId, start:worldPoint(e), x:e.clientX,y:e.clientY, initial:{...note},
+        drag = {id:e.pointerId, z:levels.get(node), start:worldPoint(e,levels.get(node)), x:e.clientX,y:e.clientY, initial:{...note},
           corner:e.target.dataset.corner, canMove:!note.card || selected === selection};
         node.setPointerCapture(e.pointerId);
       };
@@ -247,9 +258,23 @@ window.NomadNotes = {
         drag.moved = true;
         if (!drag.canMove) return;
         const {initial,start,corner} = drag;
-        const point = worldPoint(e);
+        const point = worldPoint(e,drag.z);
         if (corner === 'turn') note.angle = wrap(angle(initial)+bearing(point,initial)-bearing(start,initial));
-        else transform(initial,corner,point.x-start.x,point.y-start.y);
+        else {
+          transform(initial,corner,point.x-start.x,point.y-start.y);
+          // A change of support changes perspective. Keep the grabbed point
+          // under the pointer even when crossing the edge of the book.
+          if (!corner) {
+            let z = drag.z;
+            for (let i=0;i<4;i++) {
+              const next = supportHeight(note,node);
+              if (Math.abs(next-z)<.01) break;
+              z = next;
+              const projected = worldPoint(e,z);
+              transform(initial,corner,projected.x-start.x,projected.y-start.y);
+            }
+          }
+        }
         place(note,node);
       };
       node.onpointerup = node.onpointercancel = node.onlostpointercapture = e => {
@@ -296,7 +321,9 @@ window.NomadNotes = {
         place(note,node);
         save();
       };
+      papers.set(note,node);
       world.append(node);
+      place(note,node);
       return text;
     }
     notes.forEach(show);
@@ -307,13 +334,51 @@ window.NomadNotes = {
       }
       camera.stop();
       const offset = (notes.length % 4)*24;
-      const point = camera.toWorld({x:innerWidth/2+(innerWidth<600 ? -55 : offset/2),y:innerHeight*.42+offset},elevation);
+      const point = camera.toWorld({x:innerWidth/2+(innerWidth<600 ? -55 : offset/2),y:innerHeight*.42+offset},0);
       const note = {x:point.x,y:point.y,title:'',body:'',card:false};
       const zoom=Math.min(.92,(innerWidth-110)/385,(innerHeight-82)/260);
       if (camera.pose.zoom < .67 || camera.pose.zoom > zoom) camera.fly(camera.anchored(point,{x:innerWidth/2-(innerWidth<600 ? 55 : 22),y:innerHeight*.42},zoom),220,false);
       notes.push(note);
       show(note).focus({preventScroll:true});
       save();
+    };
+    // Imported notes can mount before the card stack and article have settled.
+    // Share one set of support faces, outside camera and drag frames.
+    let settle;
+    return {
+      refreshSupports(read) {
+        if (!papers.size) return;
+        clearTimeout(settle);
+        settle=setTimeout(()=>{
+          const supports=read();
+          for (const [note,node] of papers) {
+            const z=supportHeight(note,node,supports);
+            if (Math.abs(z-levels.get(node))>.01) place(note,node,z);
+          }
+        },80);
+      },
+      capture(board) {
+        clearTimeout(settle);
+        const api = window.NomadWoodCargo;
+        const entries = Array.from(papers,([note,node]) => {
+          const shape = noteBody(note,node);
+          return {id:note,pose:shape,underside:api.footprint(shape),supportIds:[board.id]};
+        });
+        const {cargo} = api.capture({board,entries,epsilon:.15});
+        const positions = target => target ? api.transform(target,api.rebase(target,{board,cargo})) : [];
+        // A draft changes only the rendered pose. Input and autosave still see committed data.
+        return {
+          preview(target) {
+            const poses = new Map(positions(target).map(({id,pose})=>[id,pose]));
+            for (const [note,node] of papers) place(poses.get(note) ?? note,node);
+          },
+          commit(target) {
+            for (const {id:note,pose:{x,y,angle}} of positions(target)) Object.assign(note,{x,y,angle});
+            if (cargo.length) save();
+            return !cargo.length || !blocked;
+          }
+        };
+      }
     };
   }
 };

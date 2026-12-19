@@ -1,4 +1,4 @@
-import './card-print.js?v=fauna1';
+import './card-print.js?v=57';
 
 const print = globalThis.NomadCardPrint;
 print.bindAssets(import.meta.url);
@@ -12,8 +12,8 @@ export async function makeCardPrint(THREE, options) {
   return texture;
 }
 
-export async function makeCardMasks(THREE) {
-  const {roughness:stockRoughness, relief:stockRelief} = await print.masks();
+export async function makeCardMasks(THREE, options) {
+  const {roughness:stockRoughness, relief:stockRelief} = await print.masks(options);
   const roughness = new THREE.CanvasTexture(stockRoughness);
   roughness.colorSpace = THREE.NoColorSpace;
   const relief = new THREE.CanvasTexture(stockRelief);

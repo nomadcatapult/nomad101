@@ -25,6 +25,8 @@ export function createCardFlex(THREE, board, foil, shape) {
     if (clipped) return;
     clipped = true;
     // Clip before scrolling the glint texture.
+    foil.material.tableEffect = {kind:'foil'};
+    if (foil.material.isNodeMaterial) return;
     foil.material.onBeforeCompile = shader => {
       shader.vertexShader = 'varying vec2 cropUV;\n'+shader.vertexShader.replace('#include <uv_vertex>',
         '#include <uv_vertex>\n cropUV = uv;');

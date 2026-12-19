@@ -16,7 +16,9 @@
   const paths = new Map();
   const printURL = new URL('board-map-print.webp', document.currentScript.src).href;
   const overviewWidth = 720;
-  const detailWidth = 2048;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const detailWidth = ios ? 1280 : 2048;
   const revealMs = 260;
   const revealWaitMs = 650;
   const attributionTexts = {
@@ -415,7 +417,9 @@
         element.dataset.rangeBlend = String(blend);
         updateInk();
       }
-      const close = zoom >= (wantsTiles ? .94 : 1.02);
+      // Keep the full 2400px print during the flight. Request the high-resolution
+      // tiles only once the phone viewport covers a smaller patch of the map.
+      const close = zoom >= (ios ? (wantsTiles ? 1.4 : 1.55) : (wantsTiles ? .94 : 1.02));
       if (close !== wantsTiles) {
         wantsTiles = close;
         if (!close) tiles.update();
@@ -492,7 +496,7 @@
     const patches = [];
     canvas.className = 'board-map-lettering';
     canvas.setAttribute('aria-hidden', 'true');
-    canvas.width = 2048;
+    canvas.width = ios ? 1536 : 2048;
     canvas.height = Math.round(canvas.width * printHeight / printWidth);
     const context = canvas.getContext('2d');
     context.scale(canvas.width / printWidth, canvas.height / printHeight);

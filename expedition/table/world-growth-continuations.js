@@ -7,7 +7,7 @@ export { overviewFormat } from './module-paper-content.js?v=2.0.21';
 import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=2.0.21';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull44';
-import {createSnapGuides} from './snap-guides.js?v=ux44';
+import {createSnapGuides} from './snap-guides.js?v=54';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=ux48';
 import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=ux52';
 
@@ -693,7 +693,9 @@ export function createWorldGrowth({
           for(const [id,row] of Object.entries(position.sheets ?? {})) {
             if(!row?.docked || drift.has(id)) continue;
             if(row.parent==='root') {
-              const dx=root.x+root.width+moduleSeam-row.x-(offset?.x || 0);
+              // Preserve a flush manual join as well as a four-unit grid seam.
+              const dx=Number.isFinite(position.rootWidth) ? root.width-position.rootWidth :
+                root.x+root.width+moduleSeam-row.x-(offset?.x || 0);
               drift.set(id,row.side==='right' && Math.abs(dx)<1500 ? dx : 0);
             } else if(drift.has(row.parent)) drift.set(id,drift.get(row.parent));
           }

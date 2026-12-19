@@ -5,6 +5,7 @@ export function setupLighting(renderer, scene, mobile, THREE, keyOffset) {
   key.position.copy(keyOffset);
   key.castShadow = false;
   key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+  resetShadowTarget(renderer, key, mobile, THREE);
   Object.assign(key.shadow.camera, {near: 10, far: 1850});
   key.shadow.bias = -.00016;
   key.shadow.normalBias = .09;
@@ -21,6 +22,26 @@ export function setupLighting(renderer, scene, mobile, THREE, keyOffset) {
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.14;
   return key;
+}
+
+// Use at setup and after context loss only. Disposing the old target after
+// restore would try to delete WebGL objects from the lost context.
+export function resetShadowTarget(renderer, key, mobile, THREE) {
+  key.shadow.map = null;
+  if (mobile && renderer.isWebGLRenderer) {
+    // Three r184 PCF samples the depth texture only. Keep its precision and
+    // filtering, but use R8 for the unused colour attachment (1 vs 4 MiB).
+    const {x, y} = key.shadow.mapSize;
+    const depth = new THREE.DepthTexture(x, y, THREE.UnsignedIntType);
+    depth.compareFunction = renderer.capabilities.reverseDepthBuffer
+      ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
+    depth.minFilter = depth.magFilter = THREE.LinearFilter;
+    key.shadow.map = new THREE.WebGLRenderTarget(x, y, {
+      format: THREE.RedFormat, depthTexture: depth,
+    });
+    // A preconfigured target skips the table's first-frame null-map check.
+    renderer.shadowMap.needsUpdate = true;
+  }
 }
 
 export function createShadowFitter({

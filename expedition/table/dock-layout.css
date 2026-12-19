@@ -420,3 +420,11 @@
     backdrop-filter: var(--glass-frost);
   }
 }
+
+/* Keep specular edges and the frosted backdrop, without rasterising five
+   to seven overlapping shadow kernels on every touch-camera frame. */
+@media (pointer: coarse), (max-width: 660px) {
+  .glass-panel.zoom-ruler, #table-toolbox[data-context-layout] {
+    box-shadow: inset 0 1px 0 #fffdf2aa, 0 2px 4px #392b203b;
+  }
+}

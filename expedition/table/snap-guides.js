@@ -1,6 +1,6 @@
 // A gap keeps the sheet physically independent. Project only the edges
 // of the current article's stationary sheets, in the same world coordinates.
-export function alignAcrossGap(rect,anchors,unit,canAlign=()=>true) {
+export function alignAcrossGap(rect,anchors,unit,canAlign=()=>true,capture=unit*.35) {
   const axes=[];
   for(const [axis,size,along,span] of [['x','width','y','height'],['y','height','x','width']]) {
     let best;
@@ -12,7 +12,7 @@ export function alignAcrossGap(rect,anchors,unit,canAlign=()=>true) {
           // With shared span only facing edges touch. Keep the tangent free.
           if(gap<=0 && (edge===other[axis])===(target===edge))continue;
           const distance=Math.abs(target-rect[axis]);
-          if(distance>unit*.35 || best && (distance>best.distance || distance===best.distance && gap>=best.gap)) continue;
+          if(distance>capture || best && (distance>best.distance || distance===best.distance && gap>=best.gap)) continue;
           best={axis,target,edge,distance,gap,other,along,span};
         }
       }
@@ -41,7 +41,7 @@ export function createSnapGuides({layer,rootElement,entries}) {
     for(const line of lines.splice(0)) line.remove();
     owner=undefined;
   }
-  function show(panelId,anchors,alignment) {
+  function show(panelId,anchors,alignment,scale=1) {
     if(owner!==panelId) {
       clear();
       owner=panelId;
@@ -63,6 +63,8 @@ export function createSnapGuides({layer,rootElement,entries}) {
       const start=Math.min(pose[along],other[along])-8;
       const length=Math.max(pose[along]+pose[span],other[along]+other[span])+8-start;
       lines[i].className=vertical?'snap-guide is-vertical':'snap-guide';
+      lines[i].style[vertical?'borderLeftWidth':'borderTopWidth']=Math.max(3,2/scale)+'px';
+      lines[i].style[vertical?'borderTopWidth':'borderLeftWidth']='0';
       Object.assign(lines[i].style,{
         left:(vertical?edge:start)+'px',top:(vertical?start:edge)+'px',
         width:(vertical?0:length)+'px',height:(vertical?length:0)+'px',

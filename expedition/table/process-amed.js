@@ -193,19 +193,11 @@ const full = models[0].scene
 const names = ['Море','Вода','Земля','Конус','Рассол','Лоток','Соль']
 const layout = [[129,115],[135,384],[206,663],[450,616],[694,663],[703,384],[742,115]]
 const paper = 'background:#ffecc4 url("../../assets/design/card-3d/studio-stock.webp") center/460px;background-blend-mode:multiply;color:#402918;box-shadow:1px 3px 4px #48240565;border:0;border-radius:3px;'
-const atlas = new Image()
-atlas.src = sprite
-
-// Everything, including playback and step selection, belongs to the world plane.
-function canPlace(x,y,others){
-  return Number.isFinite(x) && Number.isFinite(y) && x>=94 && x<=806 && y>=94 && y<=666
-    && (Math.abs(x-450)>=213 || y>=435)
-    && others.every(([a,b])=>Math.hypot(a-x,b-y)>=200)
-}
-
+// Coordinates belong to the table. Reject corrupt imports beyond CSS layout precision.
+const coordinate=value=>Number.isFinite(value) && Math.abs(value)<2**23
 function validLayout(value){
-  return Array.isArray(value) && value.length===layout.length && value.every((p,i)=>
-    Array.isArray(p) && p.length===2 && canPlace(p[0],p[1],value.slice(0,i)))
+  return Array.isArray(value) && value.length===layout.length && Array.from(value).every(p=>
+    Array.isArray(p) && p.length===2 && coordinate(p[0]) && coordinate(p[1]))
 }
 
 function mount(plane,motion,camera,saved,onChange){
@@ -216,14 +208,30 @@ function mount(plane,motion,camera,saved,onChange){
   card.hidden=true
   card.style.cssText='position:absolute;left:-450px;top:-178px;transform:translateZ(9px);width:900px;height:1070px;pointer-events:none;font:30px Georgia,serif'
   plane.append(card)
-  const panel=document.createElement('canvas')
-  panel.width=1350
-  panel.height=1200
-  panel.style.cssText='position:absolute;inset:0;width:900px;height:800px'
+  // One vector path per connection, with no fixed drawing bounds or growing bitmap.
+  const svg=name=>document.createElementNS('http://www.w3.org/2000/svg',name)
+  const panel=svg('svg')
+  panel.style.cssText='position:absolute;inset:0;width:100%;height:100%;overflow:visible;fill:none;stroke-linecap:round'
+  panel.setAttribute('aria-hidden','true')
   card.append(panel)
-  const ctx=panel.getContext('2d')
-  ctx.scale(1.5,1.5)
+  const arrows=new Map(full.paths.map(edge=>{
+    const path=svg('path')
+    path.dataset.edge=edge.id
+    panel.append(path)
+    return [edge.id,path]
+  }))
+  const effects=new Map(full.cues.map(({id,kind})=>{
+    const el=document.createElement('span')
+    const style=kind==='wave'?'border:6px solid #a64d11':
+      ['fetch','refill'].includes(id)?'width:62px;height:62px;background:url('+sprite+') 50% 100%/300% 300%':
+      'width:28px;height:28px;border:4px solid #fff1cf;background:'+(id==='gather'?'#fff':id==='load'?'#925333':'#168ea5')
+    el.style.cssText='position:absolute;transform:translate(-50%,-50%);border-radius:50%;'+style
+    el.hidden=true
+    card.append(el)
+    return [id,el]
+  }))
   const points=new Map()
+  let geometryDirty=true
   const commit=()=>onChange?.([...points.values()].map(({x,y})=>[x,y]))
   const tokens=[]
   const crystals=document.createElement('span')
@@ -250,13 +258,13 @@ function mount(plane,motion,camera,saved,onChange){
     tokens.push(b)
     b.dataset.token=node.id
     b.setAttribute('aria-label',node.label+' · '+steps[i].verb+' · переместить стрелками')
-    b.style.cssText='position:absolute;transform:translate(-50%,-50%);width:184px;height:184px;border:0;padding:0;border-radius:50%;pointer-events:auto;touch-action:none;cursor:grab;background:transparent;user-select:none'
+    b.style.cssText='position:absolute;margin:-92px;width:184px;height:184px;border:0;padding:0;border-radius:50%;pointer-events:auto;touch-action:none;cursor:grab;background:transparent;user-select:none'
     const face=document.createElement('span')
-    face.style.cssText='position:absolute;inset:0;background-size:300% 300%;filter:drop-shadow(3px 9px 5px #391b0f80);border-radius:50%'
+    face.style.cssText='position:absolute;inset:0;z-index:2;background-size:300% 300%;filter:drop-shadow(3px 9px 5px #391b0f80);border-radius:50%'
     face.style.backgroundImage='url('+sprite+')'
     face.style.backgroundPosition=(i%3*50)+'% '+(Math.floor(i/3)*50)+'%'
     const tag=document.createElement('span')
-    tag.style.cssText=paper+'position:absolute;top:158px;left:50%;transform:translateX(-50%) rotate('+(i%2?3:-3)+'deg);white-space:nowrap;padding:24px 13px 5px;font:bold 31px Georgia,serif'
+    tag.style.cssText=paper+'position:absolute;z-index:1;top:158px;left:50%;transform:translateX(-50%) rotate('+(i%2?3:-3)+'deg);white-space:nowrap;padding:24px 13px 5px;font:bold 31px Georgia,serif'
     tag.textContent=names[i]
     if(node.id==='tray')face.append(crystals)
     tags.push(tag)
@@ -267,10 +275,9 @@ function mount(plane,motion,camera,saved,onChange){
     }
     place()
     function move(x,y){
-      x=Math.max(94,Math.min(806,x))
-      y=Math.max(94,Math.min(666,y))
-      if(!canPlace(x,y,[...points.values()].filter(q=>q!==pos).map(q=>[q.x,q.y])))return
+      if(!coordinate(x) || !coordinate(y))return
       Object.assign(pos,{x,y})
+      geometryDirty=true
       place()
       render()
       return true
@@ -285,6 +292,7 @@ function mount(plane,motion,camera,saved,onChange){
       const p=world(e)
       grip={sx:e.clientX,sy:e.clientY,id:e.pointerId,x:p.x-pos.x,y:p.y-pos.y,origin:{...pos}}
       b.style.cursor='grabbing'
+      face.style.zIndex='3'
       face.style.translate='0 -9px'
     }
     b.onpointermove=e=>{
@@ -295,7 +303,7 @@ function mount(plane,motion,camera,saved,onChange){
     }
     b.onlostpointercapture=()=>{
       if(grip && dragged)move(grip.origin.x,grip.origin.y)
-      grip=null;b.style.cursor='grab';face.style.translate=''
+      grip=null;b.style.cursor='grab';face.style.translate='';face.style.zIndex='2'
     }
     b.onpointerup=e=>{
       if(grip?.id!==e.pointerId)return
@@ -325,44 +333,43 @@ function mount(plane,motion,camera,saved,onChange){
   const caption=document.createElement('span')
   note.append(heading,caption)
   card.append(note)
-  function paint(ctx,model,phase){
+  function paint(model,phase){
     const frame=model.sample(phase)
-    ctx.clearRect(0,0,900,800)
+    for(const [id,el] of effects)el.hidden=!frame.some(f=>f.id===id)
     for(const edge of model.scene.paths){
       const a=points.get(edge.from), b=points.get(edge.to)
       const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)
       const cue=model.scene.cues.find(c=>c.path===edge.id && frame.some(f=>f.id===c.id))
-      ctx.save()
-      ctx.translate(a.x,a.y)
-      ctx.rotate(Math.atan2(dy,dx))
-      ctx.strokeStyle=cue?'#ae4017':selected===null?'#755336':'#75533665'
-      ctx.lineWidth=cue?8:5
-      ctx.lineCap='round'
-      ctx.beginPath()
-      ctx.moveTo(80,0);ctx.lineTo(len-(dy< -0.8*len?143:98),0)
+      const path=arrows.get(edge.id)
       const tip=len-(dy< -0.8*len?143:98)
-      ctx.lineTo(tip-14,-11);ctx.moveTo(tip,0);ctx.lineTo(tip-14,11)
-      ctx.stroke()
-      ctx.restore()
+      // Overlapping specimens have no visible gap for an arrow.
+      if(tip<=94){
+        if(geometryDirty)path.removeAttribute('d')
+        if(cue)effects.get(cue.id).hidden=true
+        continue
+      }
+      if(geometryDirty){
+        path.setAttribute('transform','translate('+a.x+' '+a.y+') rotate('+Math.atan2(dy,dx)*180/Math.PI+')')
+        path.setAttribute('d','M80 0H'+tip+'l-14 -11m14 11l-14 11')
+      }
+      path.style.stroke=cue?'#ae4017':selected===null?'#755336':'#75533665'
+      path.style.strokeWidth=cue?8:5
       if(!cue)continue
       const f=frame.find(item=>item.id===cue.id)
       const t=.5+(f.t-.5)*Math.max(0,1-175/len)
-      const x=a.x+dx*t,y=a.y+dy*t-(cue.kind==='arc'?26*4*f.t*(1-f.t):0)
-      if(['fetch','refill'].includes(cue.id) && atlas.naturalWidth){
-        ctx.drawImage(atlas,300,600,300,300,x-31,y-31,62,62)
-      }else{
-        ctx.fillStyle=cue.id==='gather'?'#fff':cue.id==='load'?'#925333':'#168ea5'
-        ctx.strokeStyle='#fff1cf';ctx.lineWidth=4
-        ctx.beginPath();ctx.arc(x,y,14,0,Math.PI*2);ctx.fill();ctx.stroke()
-      }
+      const el=effects.get(cue.id)
+      el.style.left=a.x+dx*t+'px'
+      el.style.top=a.y+dy*t-(cue.kind==='arc'?26*4*f.t*(1-f.t):0)+'px'
     }
+    geometryDirty=false
     for(const f of frame.filter(item=>item.kind==='wave')){
       const p=points.get(full.cues.find(c=>c.id===f.id).node)
-      ctx.strokeStyle='rgba(166,77,17,'+f.opacity+')'
-      ctx.lineWidth=6
-      ctx.beginPath();ctx.arc(p.x,p.y,94+f.radius*320,0,Math.PI*2);ctx.stroke()
+      const el=effects.get(f.id)
+      el.style.left=p.x+'px'
+      el.style.top=p.y+'px'
+      el.style.width=el.style.height=182+f.radius*640+'px'
+      el.style.opacity=f.opacity
     }
-    return frame.map(f=>f.label).join(' · ')
   }
   const model=models[0]
   let phase=0, playing=!motion.matches, visible=false, raf=0, last
@@ -398,7 +405,7 @@ function mount(plane,motion,camera,saved,onChange){
     }
     tokens[2].lastChild.style.filter='drop-shadow(3px 9px 5px #391b0f80) brightness('+(1-.45*progress('water')*(1-progress('dry')))+')'
     crystals.style.opacity=progress('evaporate')*(1-progress('gather'))
-    paint(ctx,model,phase)
+    paint(model,phase)
     card.dataset.phase=phase.toFixed(4)
   }
   function tick(now){
@@ -438,19 +445,36 @@ function mount(plane,motion,camera,saved,onChange){
       })
     }else status('running')
   }
+  const inView=new Set()
   const observer=new IntersectionObserver(entries=>{
-    for(const entry of entries) if(entry.target===panel) visible=entry.isIntersecting && entry.intersectionRatio>0
+    for(const entry of entries){
+      if(entry.isIntersecting && entry.intersectionRatio>0)inView.add(entry.target)
+      else inView.delete(entry.target)
+    }
+    visible=inView.size>0
     sync()
   })
-  observer.observe(panel)
-  document.addEventListener('visibilitychange',sync)
-  motion.addEventListener('change',()=>{if(motion.matches){playing=false;sync()}})
-  atlas.addEventListener('load',render)
-  render()
-  return {card,show(active){
+  function reduce(){if(motion.matches){playing=false;sync()}}
+  function show(active){
+    if(card.hidden===!active)return
     card.hidden=!active
+    if(active){
+      tokens.forEach(b=>observer.observe(b))
+      document.addEventListener('visibilitychange',sync)
+      motion.addEventListener('change',reduce)
+      reduce()
+      geometryDirty=true
+      render()
+    }else{
+      observer.disconnect()
+      inView.clear()
+      visible=false
+      document.removeEventListener('visibilitychange',sync)
+      motion.removeEventListener('change',reduce)
+    }
     sync()
-  }}
+  }
+  return {card,show,destroy(){show(false);card.remove()}}
 }
 window.NomadAmed={mount,validLayout}
 

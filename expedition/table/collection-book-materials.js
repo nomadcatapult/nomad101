@@ -34,13 +34,28 @@ async function decodeBrassEnvironment(THREE) {
   }
 }
 
-export async function createBookMaterials(THREE, renderer) {
+// Keep the original UV layout. Use a software backing store for re-upload
+// after WebGL context loss, without keeping a second GPU canvas per material.
+function phoneSurface(name, image) {
+  const scale = name.startsWith('paper') ? 2/3 : .5;
+  const surface = document.createElement('canvas');
+  surface.width = Math.round(image.width * scale);
+  surface.height = Math.round(image.height * scale);
+  const ctx = surface.getContext('2d', {willReadFrequently:true});
+  if (!ctx) return image;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, surface.width, surface.height);
+  return surface;
+}
+
+export async function createBookMaterials(THREE, renderer, phone=false) {
   const brassReady = decodeBrassEnvironment(THREE);
   const loader = new THREE.TextureLoader();
-  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const anisotropy = Math.min(8, renderer.getMaxAnisotropy?.() ?? renderer.capabilities.getMaxAnisotropy());
   const settled = await Promise.allSettled(maps.map(async name => {
     const url = new URL(`./collection-book-assets/${name}.webp`, import.meta.url);
     const texture = await loader.loadAsync(url.href);
+    if (phone && !/^(cover|webbing|edgeNormal)/.test(name)) texture.image = phoneSurface(name, texture.image);
     texture.name = 'journal-' + name;
     texture.colorSpace = name.endsWith('Normal') ? THREE.NoColorSpace : THREE.SRGBColorSpace;
     texture.anisotropy = anisotropy;

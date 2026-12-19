@@ -94,8 +94,8 @@
       magnet=undefined;
       onFree?.();
       if(current.alignment) {
-        const aligned=snapGuides.align(current.candidate,anchors(),grid,canAlign);
-        if(aligned) { settle(aligned.pose); return; }
+        const {pose}=current.alignment;
+        if(!canAlign || canAlign(pose)) { settle(pose); return; }
       }
       if (velocity) throwLeaf(rect,velocity);
       else { place(grounded); world.save(); }
@@ -108,7 +108,9 @@
       onGrip();
       activeFlight.stop?.();
       const before=read(), time=performance.now(), elevation=before.elevation;
-      drag={pointer:event.pointerId,before,elevation,magnet,start:world.toWorld(event,elevation),trail:[{...world.point(event),time}]};
+      const scale=world.axis?.(before,'right').scale || 1;
+      const capture=Math.max(grid*.35,Math.min(grid*.85,(event.pointerType==='touch'?9:6)/scale));
+      drag={pointer:event.pointerId,before,elevation,magnet,scale,capture,start:world.toWorld(event,elevation),trail:[{...world.point(event),time}]};
       grip.dataset.dragging='';
       world.motion(true);
       grip.focus({preventScroll:true});
@@ -131,20 +133,31 @@
       magnet=undefined;
       const candidate={...pose,elevation:ground};
       const relatives=anchors();
-      if (findJoin) drag.preview=findJoin(candidate,relatives);
+      // A flush edge can land anywhere along its length. The grid is a
+      // fallback, so a nearby grid point cannot steal the visible alignment.
+      drag.alignment=snapGuides?.align(candidate,relatives,grid,canAlign,drag.capture);
+      if (drag.alignment) drag.preview=undefined;
+      else if (findJoin) drag.preview=findJoin(candidate,relatives);
       else {
         const nearby=a08.snap(candidate,relatives,grid);
         drag.preview=nearby && world.canDock(nearby.pose,id) ? nearby : undefined;
       }
       drag.candidate=candidate;
-      drag.alignment=drag.preview ? undefined : snapGuides?.align(candidate,relatives,grid,canAlign);
-      snapGuides?.show(panelId,relatives,drag.alignment);
+      let alignment=drag.alignment;
+      if(snapGuides && drag.preview) {
+        const {pose,parent,side}=drag.preview;
+        const other=relatives.find(row=>row.id===parent).rect;
+        const vertical=side==='left' || side==='right';
+        const edge=vertical ? other.x+(side==='right'?other.width:0) : other.y+(side==='down'?other.height:0);
+        alignment={pose,guides:[{other,edge,axis:vertical?'x':'y',along:vertical?'y':'x',span:vertical?'height':'width'}]};
+      }
+      snapGuides?.show(panelId,relatives,alignment,drag.scale);
       preview.hidden=!drag.preview;
       if (drag.preview) {
         const {x,y,width,height,elevation}=drag.preview.pose;
         Object.assign(preview.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,transform:`translateZ(${elevation+.3}px)`});
       }
-      place({...(drag.alignment?.pose ?? pose),elevation:ground+3},true);
+      place({...(alignment?.pose ?? pose),elevation:ground+3},true);
     });
     grip.addEventListener('pointerup',event=>release(event,false));
     grip.addEventListener('pointercancel',event=>release(event,true));

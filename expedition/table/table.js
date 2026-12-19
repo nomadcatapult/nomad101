@@ -948,6 +948,14 @@ window.createDeskPrints = function ({
   seen, $, nodes, readyMeshes, cards, viewport, drawCards, desk,
 }) {
   const flatPrints = new WeakMap();
+  // The WebGL queue owns every pending face, even when it is off screen.
+  // Generate a DOM print only when that card's renderer actually failed.
+  const failedFaces = new Set();
+  function printFailed(id) {
+    if (readyMeshes.has(id) || !nodes.has(id)) return;
+    failedFaces.add(id);
+    scheduleFlatPrints();
+  }
   const fullArtwork = new Map();
   const requestedArtwork = new Set();
   const retryArtworkAfter = new Map();
@@ -989,6 +997,7 @@ window.createDeskPrints = function ({
   }
 
   function syncMeshPrint(id) {
+    failedFaces.delete(id);
     const node = nodes.get(id);
     const canvas = desk.tableRenderer?.cardPrint(id);
     if (!node || !canvas || !readyMeshes.has(id)) return;
@@ -1001,7 +1010,7 @@ window.createDeskPrints = function ({
 
   function scheduleFlatPrints() {
     if (flatPrintFrame || !window.NomadCardPrint || document.documentElement.dataset.tableStartup === 'pending') return;
-    if (desk.tableRenderer && cards.every(({id}) => readyMeshes.has(id))) return;
+    if (desk.tableRenderer && !failedFaces.size) return;
     flatPrintFrame = requestAnimationFrame(refreshFlatPrints);
   }
 
@@ -1010,7 +1019,7 @@ window.createDeskPrints = function ({
     const printScale = desk.camera.pose.zoom >= 1.2 ? 1 : .5;
     const pending = [];
     for (const {id,bookPull,bookGrow} of cards) {
-      if (desk.tableRenderer && readyMeshes.has(id)) continue;
+      if (desk.tableRenderer && (!failedFaces.has(id) || readyMeshes.has(id))) continue;
       const node = nodes.get(id);
       if ((bookPull || bookGrow) && node.dataset.cardPrint === 'pocket') continue;
       const rect = node.getBoundingClientRect();
@@ -1085,7 +1094,8 @@ window.createDeskPrints = function ({
       });
     }
   }
-  return { thumb, cardPrintData, presentCardPrint, syncMeshPrint, scheduleFlatPrints, scheduleArtwork };
+  return { thumb, cardPrintData, presentCardPrint, syncMeshPrint, scheduleFlatPrints, scheduleArtwork,
+    printFailed, resetFailedPrints:()=>failedFaces.clear() };
 };
 
 ;
@@ -2299,7 +2309,7 @@ window.installDeskPointerRelease = function ({
   let renderedPlantings = [];
   let plantMode;
   let plantPreview = null;
-  const { thumb, cardPrintData, presentCardPrint, syncMeshPrint, scheduleFlatPrints, scheduleArtwork } =
+  const { thumb, cardPrintData, presentCardPrint, syncMeshPrint, scheduleFlatPrints, scheduleArtwork, printFailed, resetFailedPrints } =
     window.createDeskPrints({
       byId, catalogueRoot, displayTitle, secondaryName, locale, labelFor, printedNames,
       seen, $, nodes, readyMeshes, cards, viewport, drawCards,
@@ -2882,6 +2892,19 @@ window.installDeskPointerRelease = function ({
     return local.x>=0 && local.x<=woodRect.width && local.y>=0 && local.y<=woodRect.height;
   }
 
+  let woodNotes;
+  function noteSupports() {
+    const supports = tableSurfaces(paperFootprints()).map(cardRest.rectangle);
+    for (const card of cards) if (!card.bookPull && nodes.has(card.id)) {
+      const pose = displayedPose(card);
+      if (Number.isFinite(pose.elevation)) supports.push(cardRest.face(card,pose));
+    }
+    return supports;
+  }
+  function noteElevation(body,supports=noteSupports()) {
+    return cardRest.minimum(body,supports,.45,0,0);
+  }
+
   function captureWoodCargo() {
     if (plantedLayout.some(plant=>plant.surfaceId==='wood') || throwFlight || bookInsertion) return;
     const board = woodObject();
@@ -2914,7 +2937,7 @@ window.installDeskPointerRelease = function ({
       const card = cards.find(candidate=>candidate.id===item.id);
       return [item.id,[card.x,card.y,card.angle,card.z]];
     }));
-    return {board,cargo:result.cargo,original};
+    return {board,cargo:result.cargo,original,passive:result.passive,notes:woodNotes?.capture(board)};
   }
 
   function woodTarget(pose) {
@@ -2923,7 +2946,7 @@ window.installDeskPointerRelease = function ({
     const obstacles = solidRects.filter(Boolean).map((rect,i)=>({id:`station-${i}`,points:cardRest.rectangle(rect).points}));
     for (const card of cards) if (!card.bookPull && !woodCargo.original.has(card.id)) {
       const points = cardRest.underside(card,displayedPose(card),cardDepth).points;
-      obstacles.push({id:card.id,points});
+      obstacles.push({id:card.id,points,restingOnEdge:woodCargo.passive.has(card.id)});
     }
     const board=woodObject(pose);
     return window.NomadWoodCargo.validate({board,cargo:window.NomadWoodCargo.rebase(board,woodCargo),obstacles,epsilon:.10});
@@ -2949,6 +2972,7 @@ window.installDeskPointerRelease = function ({
     const next = preview?.id === woodId ? woodCandidate(preview) : woodPose.pose;
     const moved = next.x!==woodDisplayPose.x || next.y!==woodDisplayPose.y || next.yaw!==woodDisplayPose.yaw ||
       ['width','height','grainX','grainY'].some(key=>next[key]!==woodDisplayPose[key]);
+    const load = woodCargo;
     if (woodCargo && !objectTools.editing) {
       if (moved) applyCardPoses(woodCargo.original);
       woodCargo = undefined;
@@ -2959,6 +2983,10 @@ window.installDeskPointerRelease = function ({
     if (!moved) return false;
     woodDisplayPose = next;
     woodRect = woodPose.support(woodStock(next),next);
+    if (load) {
+      for (const card of cards) if (load.passive.has(card.id) && card.visualRest) card.visualRest.settling = true;
+      load.notes?.preview(woodCargo && woodObject(next));
+    }
     paintWood();
     tableRenderer?.setWoodPose(woodRect,woodBounds());
     return true;
@@ -2979,8 +3007,11 @@ window.installDeskPointerRelease = function ({
     if (!target.ok) return;
     const points = woodPoints(target.entries);
     applyCardPoses(points);
+    const notes = woodCargo.notes;
     woodCargo = undefined;
-    return {saved:persistStationMove(woodMoveKey,woodPose,pose,Object.fromEntries(points))};
+    const saved = persistStationMove(woodMoveKey,woodPose,pose,Object.fromEntries(points));
+    const notesSaved = notes?.commit(woodObject(pose));
+    return {saved:saved && notesSaved !== false};
   }
 
   function syncObjectPoses() {
@@ -3302,6 +3333,7 @@ window.installDeskPointerRelease = function ({
     syncSceneFoldHandles();
     updateOcclusionOutline();
     syncPaper();
+    if (!woodCargo) woodNotes?.refreshSupports(noteSupports);
     syncAutoGrowth(physical);
     syncPlanting();
     scheduleArtwork();
@@ -3634,7 +3666,7 @@ window.installDeskPointerRelease = function ({
   }
 
   function canPlant(id) {
-    return Boolean(tableRenderer && viewport.dataset.renderer === 'webgl2' && Object.hasOwn(plantSpecies, id));
+    return Boolean(tableRenderer && ['webgl2','webgpu'].includes(viewport.dataset.renderer) && Object.hasOwn(plantSpecies, id));
   }
 
   async function beginPlanting() {
@@ -5256,7 +5288,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=ux52').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=54').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -6557,6 +6589,7 @@ window.installDeskPointerRelease = function ({
   }).observe(viewport);
 
   function restoreFlatTable(reason='startup') {
+    window.nomadGraphicsGuard?.disarm();
     startupPage.dataset.fallbackReason=reason;
     webGLAttempt++;
     clearTimeout(webGLTimer);
@@ -6587,7 +6620,8 @@ window.installDeskPointerRelease = function ({
     drawCards();
   }
 
-  function startWebGL() {
+  function startWebGL(allowGPU = true) {
+    resetFailedPrints();
     const attempt = ++webGLAttempt;
     const currentAttempt = () => webGLAttempt === attempt;
     let bookInStartupFrame = collectionBook.open;
@@ -6605,12 +6639,18 @@ window.installDeskPointerRelease = function ({
       camera.refreshFloor?.();
     }
     let phase='module';
-    import('./table-render.js?v=49').then(async ({ makeTableRenderer }) => {
+    window.nomadGraphicsGuard?.arm();
+    import('./table-render.js?v=58').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       phase='renderer';
       const renderer = await makeTableRenderer({
+        allowGPU,
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
-        onUnavailable(reason) { if (currentAttempt()) restoreFlatTable(reason); },
+        onUnavailable(reason, wasGPU) {
+          if (!currentAttempt()) return;
+          restoreFlatTable(reason);
+          if (wasGPU && allowGPU) startWebGL(false);
+        },
         onStartupBookFrame(inFrame) {
           if (!currentAttempt() || startupPage.dataset.tableStartup !== 'pending') return true;
           bookInStartupFrame = inFrame;
@@ -6633,15 +6673,16 @@ window.installDeskPointerRelease = function ({
           bookReady = true;
           reveal();
         },
-        onFirstFrame() {
+        onFirstFrame(backend) {
           if (!currentAttempt()) return;
-          viewport.dataset.renderer = 'webgl2';
+          viewport.dataset.renderer = backend;
           tableReady = true;
           reveal();
           scheduleFlatPrints();
           drawCards();
           updateDock();
         },
+        onCardError(id) { if (currentAttempt()) printFailed(id); },
         onCardEvicted(id) {
           readyMeshes.delete(id);
           const node = nodes.get(id);
@@ -6711,5 +6752,5 @@ window.installDeskPointerRelease = function ({
   if (startupPage.dataset.tableStartup === 'pending') startWebGL();
   else if (location.protocol !== 'file:') retryWebGL.hidden = false;
   // Older cached entry pages may not load the optional notes module.
-  if (!contactsDemo) window.NomadNotes?.mount({camera, world, storage, language:locale.current().primary});
+  if (!contactsDemo) woodNotes = window.NomadNotes?.mount({camera, world, storage, language:locale.current().primary, noteElevation});
 })();

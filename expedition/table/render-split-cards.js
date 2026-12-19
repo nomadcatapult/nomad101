@@ -8,7 +8,14 @@ const cardCorners = [
   {x: -boardWidth / 2, y: boardHeight / 2}, {x: boardWidth / 2, y: boardHeight / 2},
 ];
 
-function textureDetail(zoom) {
+function textureDetail(zoom, mobile) {
+  // At 270% the phone's 1.3x buffer samples ~667 pixels across.
+  // Keep headroom for zoomed objects, without using the studio print.
+  if (mobile) {
+    if (zoom <= .4) return .25;
+    if (zoom <= 1.55) return .5;
+    if (zoom <= 2.8) return .75;
+  }
   // Even half a print is 475 px across for a 190 CSS px card.
   // Keep glyph sampling independent of transient floor / shadow quality.
   if (zoom >= 2.2) return 1.5;
@@ -101,6 +108,7 @@ export function createCardLayer({
   // Only cold faces count towards the standby budget. Never evict a hand,
   // transfer, paper canvas or visible face to satisfy a memory target.
   const coldBudget = (mobile ? 8 : 24) * 1024 * 1024;
+  const visibleBudget = 3 * 1024 * 1024;
   const slots = mobile ? 2 : 4;
   let previousCenter;
   let direction = {x:0,y:0};
@@ -124,22 +132,29 @@ export function createCardLayer({
     const ahead = frame.presented && now < directionUntil && entry.distance < Math.min(width,height)*.55
       && direction.x*dx + direction.y*dy > 0;
     entry.rank = grabbed ? 0 : entry.inView ? (data.selected ? 1 : 2) : ahead ? 3 : 4;
-    entry.detail = textureDetail(pose.zoom * scale);
+    const zoom = pose.zoom * scale;
+    // At 40% a card is 76 CSS pixels wide. A 238px face covers even 3x
+    // screens. Leave a gap before reducing existing prints to avoid pinch churn.
+    entry.distant = mobile && zoom <= .32;
+    entry.detail = textureDetail(zoom, mobile);
   }
 
-  function startPrint(entry) {
+  function startPrint(entry, reduce = false) {
     const controller = new AbortController();
     entry.job = controller;
+    entry.reducing = reduce;
     const {signal} = controller;
     const {id, level = 0, illustration} = entry.snapshot;
-    const printScale = Math.max(entry.scale || 0,entry.detail);
+    const printScale = reduce ? entry.detail : Math.max(entry.scale || 0,entry.detail);
     window.NomadSceneFPS?.journal.texture(Boolean(entry.model));
-    if (stats) stats[entry.model ? 'upgrades' : 'loads']++;
+    if (stats && reduce) stats.reductions = (stats.reductions || 0) + 1;
+    else if (stats) stats[entry.model ? 'upgrades' : 'loads']++;
     const work = entry.model
       ? entry.model.update({signal,level,illustration,printScale}).then(changed => {
           if (!changed || frame.dead || signal.aborted) return;
           forgetFace(entry);
           Object.assign(entry,{level,illustration,scale:printScale});
+          if (reduce) rememberFace(entry,faceKey(entry.snapshot,printScale));
           onCardPrintChanged?.(id);
         })
       : loadCard(entry,signal);
@@ -149,7 +164,10 @@ export function createCardLayer({
       else entry.failed = true;
       onCardError?.(id,error);
     }).finally(() => {
-      if (entry.job === controller) entry.job = undefined;
+      if (entry.job === controller) {
+        entry.job = undefined;
+        entry.reducing = false;
+      }
       invalidate();
     });
   }
@@ -167,7 +185,48 @@ export function createCardLayer({
     previousCenter = center;
   }
 
+  // A shared Source only frees memory after its last wrapper is replaced.
+  // Skip a whole group when any owner must retain the original canvas.
+  function largestDistantPrint() {
+    const groups = new Map();
+    let bytes = 0;
+    for (const entry of cards.values()) {
+      if (!entry.model || entry.rank >= 3) continue;
+      const data = entry.snapshot;
+      const source = entry.model.print.map.source;
+      let group = groups.get(source);
+      if (!group) {
+        bytes += entry.bytes;
+        group = {entry, count:0};
+        groups.set(source,group);
+      }
+      const failure = entry.failedUpdate;
+      // Selection alone does not require a full print at overview distance.
+      const idleSelection = entry.rank === 1 && (entry.face?.users ?? 1) === 1;
+      if ((!idleSelection && entry.rank !== 2) || !entry.distant || entry.scale <= entry.detail ||
+          data.dynamic || data.dom || data.flex || data.pocketPrint || data.editing ||
+          source.data.parentNode || entry.domCopy?.isConnected ||
+          entry.level !== (data.level ?? 0) || entry.illustration !== data.illustration ||
+          (failure?.printScale === entry.detail && failure.level === entry.level &&
+            failure.illustration === entry.illustration)) continue;
+      group.count++;
+      if (entry.reducing) group.entry = entry;
+    }
+    if (bytes <= visibleBudget) return;
+    let largest;
+    for (const {entry,count} of groups.values()) {
+      if (count !== (entry.face?.users ?? 1)) continue;
+      if (entry.reducing) return entry;
+      if (!largest || entry.bytes > largest.bytes) largest = entry;
+    }
+    return largest;
+  }
+
   function scheduleCards(now) {
+    if (frame.dead) {
+      for (const entry of cards.values()) entry.job?.abort();
+      return false;
+    }
     const queue = [], cold = [];
     let waiting = false, pendingReturn = false, bytes = 0;
     for (const entry of cards.values()) {
@@ -193,7 +252,7 @@ export function createCardLayer({
       const failure = entry.failedUpdate;
       if (failure && failure.level === (data.level ?? 0) && failure.illustration === data.illustration
           && failure.printScale === Math.max(entry.scale,entry.detail)) continue;
-      if (!entry.model || entry.job || (entry.rank < 3 && !data.pocketTransfer && (changed || sharper))) queue.push(entry);
+      if (!entry.reducing && (!entry.model || entry.job || (entry.rank < 3 && !data.pocketTransfer && (changed || sharper)))) queue.push(entry);
     }
     cold.sort((a,b) => a.rank-b.rank || (b.used || 0)-(a.used || 0) || a.distance-b.distance);
     queue.sort((a,b) => a.rank-b.rank || Number(!!a.model)-Number(!!b.model)
@@ -223,6 +282,12 @@ export function createCardLayer({
       }
       active.add(entry);
     }
+    const reduction = mobile && frame.presented && !waiting && !active.size && !camera.flying &&
+      !travelingCard && now >= frame.detailAfter && largestDistantPrint();
+    if (reduction) {
+      active.add(reduction);
+      queue.push(reduction);
+    }
     for (const entry of cards.values()) if (entry.job && !active.has(entry) && !entry.job.signal.aborted) {
       entry.job.abort();
       if (stats) stats.cancelled++;
@@ -230,7 +295,7 @@ export function createCardLayer({
     // A hit requires geometry only. During cold entry allow a short extra
     // slice without increasing concurrent decodes or speculative loads.
     const until = !frame.presented ? performance.now() + 5 : 0;
-    for (const entry of active) if (!entry.job) startPrint(entry);
+    for (const entry of active) if (!entry.job) startPrint(entry,entry === reduction);
     if (!frame.presented && waiting && faces.size) {
       for (const entry of queue) {
         if (active.size >= slots + 6 || performance.now() >= until) break;

@@ -12,6 +12,8 @@
     element.setAttribute('aria-hidden', 'true');
     const records = new Map();
     const compact = matchMedia('(max-width: 660px)');
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     let windowKey;
     let revision = 0;
 
@@ -76,10 +78,11 @@
         records.set(key, record);
       }
       // On narrow displays keep one spare tile during pan, and release detailed maps when leaving them.
-      const cached = compact.matches ? wanted.size + Number(wanted.size > 0) : Math.max(8,wanted.size);
+      const cached = ios ? wanted.size : compact.matches ? wanted.size + Number(wanted.size > 0) : Math.max(8,wanted.size);
       for (const [key, record] of records) {
         if (records.size <= cached) break;
         if (record.active) continue;
+        if (ios && !record.ready) record.image.removeAttribute('src');
         record.cell.remove();
         records.delete(key);
       }

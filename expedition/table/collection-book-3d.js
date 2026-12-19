@@ -1,10 +1,11 @@
-import { create as createBook } from './collection-book-model.js?v=2.0.20';
-import { createBookMaterials } from './collection-book-materials.js?v=2.0.20';
+import { create as createBook } from './collection-book-model.js?v=58';
+import { createBookMaterials } from './collection-book-materials.js?v=58';
 
 const {scale:unitsPerMillimetre, miniatureScale, columnsPerPage, rowsPerPage} = globalThis.NomadCollectionBookLayout;
-const tileWidth = 160;
-const tileHeight = 256;
+const standardTile = {tileWidth:160, tileHeight:256};
+const phoneTile = {tileWidth:120, tileHeight:192};
 const compactDetail = {width:320, height:512, limit:12};
+const phoneDetail = {...compactDetail, limit:6};
 const wideDetail = {width:475, height:760, limit:8};
 
 function drawPrint(context, picture, x, y, width, height, away) {
@@ -24,11 +25,11 @@ function drawPrint(context, picture, x, y, width, height, away) {
   context.putImageData(tile,x,y);
 }
 
-function createPagePrints(THREE, seats, anisotropy, invalidate) {
+function createPagePrints(THREE, seats, anisotropy, invalidate, {tileWidth,tileHeight}) {
   const canvas = document.createElement('canvas');
   canvas.width = columnsPerPage * tileWidth;
   canvas.height = rowsPerPage * tileHeight;
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', {willReadFrequently:true});
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = anisotropy;
@@ -140,6 +141,17 @@ function createPagePrints(THREE, seats, anisotropy, invalidate) {
   return {
     set,
     painted,
+    restoreContext() {
+      // The edition keys survive GPU loss, but a composited canvas may not.
+      // Repaint committed and pending faces without restarting their promises.
+      canvas.width = columnsPerPage * tileWidth;
+      painted.forEach((print,index) => {
+        const face = staged.get(index) ?? print;
+        if (face) drawPrint(context,face.picture,index % columnsPerPage * tileWidth,
+          Math.floor(index / columnsPerPage) * tileHeight,tileWidth,tileHeight,face.away);
+      });
+      texture.needsUpdate = true;
+    },
     showDetails(seats) {
       const next = painted.flatMap(print => print && seats.has(print.seat) ? [print.seat] : []);
       if (next.length === detailed.size && next.every(seat => detailed.has(seat))) return;
@@ -227,12 +239,13 @@ function createDetailTile(THREE, geometry, anisotropy, profile) {
       tile.detach();
       texture.dispose();
       material.dispose();
+      canvas.width = canvas.height = 0;
     },
   };
   return tile;
 }
 
-function screenArea(seat, camera, width, height, ratio, point, wasDetailed) {
+function screenArea(seat, camera, width, height, ratio, point, wasDetailed, {tileWidth,tileHeight}) {
   const size = seat.userData;
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const x of [-.5,.5]) for (const y of [-.5,.5]) {
@@ -247,8 +260,9 @@ function screenArea(seat, camera, width, height, ratio, point, wasDetailed) {
   return Math.max(0,Math.min(right,width)-Math.max(left,0)) * Math.max(0,Math.min(bottom,height)-Math.max(top,0));
 }
 
-export async function createCollectionBook3D(THREE, renderer, scene, invalidate) {
-  const {materials, textures, anisotropy, brassEnvironment} = await createBookMaterials(THREE, renderer);
+export async function createCollectionBook3D(THREE, renderer, scene, invalidate, phone=false) {
+  const {materials, textures, anisotropy, brassEnvironment} = await createBookMaterials(THREE, renderer, phone);
+  const tile = phone ? phoneTile : standardTile;
   const model = createBook(THREE, materials, brassEnvironment);
   const root = new THREE.Group();
   root.name = 'Collection journal on the table';
@@ -257,7 +271,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
   scene.add(root);
   const middle = model.slots.length / 2;
   const pagePrints = [model.slots.slice(0, middle), model.slots.slice(middle)]
-    .map(seats => createPagePrints(THREE, seats, anisotropy, invalidate));
+    .map(seats => createPagePrints(THREE, seats, anisotropy, invalidate, tile));
   let currentEdition;
   let open = 0;
   let animating = false;
@@ -331,7 +345,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
       lastView = undefined;
       return;
     }
-    const profile = width > 660 && devicePixelRatio >= 1.75 ? wideDetail : compactDetail;
+    const profile = phone || width <= 660 ? phoneDetail : devicePixelRatio >= 1.75 ? wideDetail : compactDetail;
     if (profile !== detailProfile) {
       clearDetails();
       for (const tile of detailTiles) tile.dispose();
@@ -345,7 +359,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
       && lastView.prints.length === prints.length && lastView.prints.every((print,index) => print === prints[index])) return;
     lastView = {pose,ratio,width,height,prints};
     root.updateMatrixWorld(true);
-    requested = prints.map(print => ({print, area:screenArea(print.seat,camera,width,height,ratio,point,visible.includes(print))}))
+    requested = prints.map(print => ({print, area:screenArea(print.seat,camera,width,height,ratio,point,visible.includes(print),tile)}))
       .filter(item => item.area > 0).sort((a,b) => b.area-a.area).slice(0,profile.limit).map(item => item.print);
     for (const tile of detailTiles) if (tile.print && !requested.includes(tile.print)) {
       tile.detach();
@@ -476,7 +490,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
 
   function prewarm(camera, lightingScene = scene) {
     prepared ??= Promise.resolve().then(() => {
-      if (disposed || renderer.getContext().isContextLost()) return;
+      if (disposed || renderer.getContext()?.isContextLost?.()) return;
       const maps = new Set(textures);
       root.traverse(object => {
         for (const material of [object.material].flat()) {
@@ -490,6 +504,16 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
       return firstShaderPass ?? renderer.compileAsync(root, camera, lightingScene);
     });
     return prepared;
+  }
+
+  function restoreContext() {
+    if (disposed) return;
+    clearDetails();
+    for (const tile of detailTiles) tile.dispose();
+    detailTiles.length = 0;
+    lastView = prepared = firstShaderPass = undefined;
+    for (const page of pagePrints) page.restoreContext();
+    invalidate?.();
   }
 
   function dispose() {
@@ -528,5 +552,5 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate)
     return local ? model.root.localToWorld(local) : undefined;
   }
 
-  return {root, set, refine, prewarm, dispose, pocketPrint, setStrapGrip, strapGripPoint};
+  return {root, set, refine, prewarm, restoreContext, dispose, pocketPrint, setStrapGrip, strapGripPoint};
 }

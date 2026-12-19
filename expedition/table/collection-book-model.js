@@ -36,6 +36,7 @@ export function create(T, materials, brassEnvironment) {
   strapMat.color.multiply(new T.Color(0xecc7a7));
   strapMat.normalScale.multiplyScalar(.66);
   strapMat.roughness = .9;
+  strapMat.tableEffect = {kind:'strap', strapStampState, center:strapStamp * strapLength};
   strapMat.customProgramCacheKey = () => 'collection-book-strap-stamp';
   strapMat.onBeforeCompile = shader => {
     shader.uniforms.strapStampState = strapStampState;

@@ -20,7 +20,7 @@ export async function createWorldPaper(THREE, renderer) {
     grain = new THREE.CanvasTexture(print);
     grain.colorSpace = THREE.SRGBColorSpace;
     grain.wrapS = grain.wrapT = THREE.MirroredRepeatWrapping;
-    grain.anisotropy = Math.min(10, renderer?.capabilities.getMaxAnisotropy() ?? 8);
+    grain.anisotropy = Math.min(10, renderer?.getMaxAnisotropy?.() ?? renderer?.capabilities.getMaxAnisotropy() ?? 8);
     grain.needsUpdate = true;
   }
   const relief = grain?.clone();

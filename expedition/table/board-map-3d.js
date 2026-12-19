@@ -1,9 +1,27 @@
 import * as THREE from '../card-3d/vendor/three.module.min.js';
 import { curlPaperCorner, mapCornerSpan, mapCornerSegments, mapCornerRestAngle, mapCornerPullAngle } from './webgl-fold-mesh.js';
 
+// Wait for the camera to settle before allocating or uploading a different print.
+// The small print still oversamples the viewport at the exit threshold.
+export function useMapOverview(current, compact, projectedWidth, settled) {
+  if (!compact) return false;
+  if (!settled) return current;
+  return projectedWidth < (current ? 960 : 750);
+}
+
+function halfSize(source) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(source.width / 2);
+  canvas.height = Math.round(source.height / 2);
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, note, amedWorld}, invalidate) {
   const group = new THREE.Group();
-  const texture = new THREE.Texture(print);
+  let texture = new THREE.Texture(print);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   let ready = false;
@@ -11,7 +29,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   function prepareTexture() {
     if (disposed) return;
     texture.needsUpdate = true;
-    renderer.initTexture(texture);
+    renderer.initTexture?.(texture);
     ready = true;
     invalidate();
   }
@@ -73,6 +91,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
 
   function inkPlane(canvas, offset, order) {
     const material = new THREE.MeshBasicMaterial({map:createInkTexture(canvas), transparent:true, depthWrite:false, toneMapped:false});
+    material.tableEffect = {kind:'ink', revealPhase};
     material.customProgramCacheKey = () => 'nomad-map-ink-reveal';
     material.onBeforeCompile = shader => {
       shader.uniforms.inkRevealPhase = revealPhase;
@@ -96,6 +115,31 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   const detail = inkPlane(closeInk, .024, 2);
   const captions = createMapLettering(rect, lettering);
   group.add(captions);
+
+  let reduced = false;
+  let smallPrint, smallLettering;
+  function setPrintScale(next) {
+    if (next === reduced || !ready) return;
+    if (next) {
+      smallPrint ??= halfSize(print);
+      smallLettering ??= halfSize(lettering.canvas);
+      if (!smallPrint || !smallLettering) return;
+    }
+    // Immutable GPU storage requires new textures. All depth passes use the same
+    // alpha silhouette as the front, including the lifted corner.
+    function replace(previous, image) {
+      const map = new THREE.Texture(image);
+      map.colorSpace = previous.colorSpace;
+      map.anisotropy = previous.anisotropy;
+      map.needsUpdate = true;
+      previous.dispose();
+      return map;
+    }
+    texture = replace(texture, next ? smallPrint : print);
+    face.map = caster.material.map = depthMaterial.map = texture;
+    captions.material.map = replace(captions.material.map, next ? smallLettering : lettering.canvas);
+    reduced = next;
+  }
 
   const pinTexture = new THREE.CanvasTexture(note.canvas);
   pinTexture.colorSpace = THREE.SRGBColorSpace;
@@ -203,7 +247,9 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       if (next !== gripProgress) { gripProgress = next; applyCurl(); }
       invalidate();
     },
-    update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale, inkReveal}) {
+    update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale, inkReveal,
+      compact, projectedWidth, settled}) {
+      setPrintScale(useMapOverview(reduced, compact, projectedWidth, settled));
       group.visible = visible && ready;
       revealPhase.value = inkReveal;
       contactShade.visible = groundVisible;

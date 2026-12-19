@@ -379,8 +379,8 @@
     return surface;
   }
 
-  function reliefCanvas(grain) {
-    const { surface, context: ctx } = canvas();
+  function reliefCanvas(grain, scale) {
+    const { surface, context: ctx } = canvas(scale);
     drawGrain(ctx, grain, '#808080');
     drawCutFibers(ctx, ['#53535350', '#5d5d5d50', '#a5a5a580', '#96969680']);
     strokeFrame(ctx, 0, 8, '#69696980');
@@ -403,7 +403,7 @@
     const style = typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
       : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())
       ?? { ...categories.resource, label: category || '' };
-    const scale = Number.isFinite(printScale) ? Math.min(1.5, Math.max(.5, printScale)) : 1.5;
+    const scale = Number.isFinite(printScale) ? Math.min(1.5, Math.max(.25, printScale)) : 1.5;
     const { surface, context } = canvas(scale);
     context.imageSmoothingQuality = 'high';
     drawStock(context, grain.stock);
@@ -416,9 +416,9 @@
     return surface;
   }
 
-  async function masks() {
+  async function masks({compact = false} = {}) {
     const grain = await loadCardGrain();
-    return {roughness: roughnessCanvas(), relief: reliefCanvas(grain.relief)};
+    return {roughness: roughnessCanvas(), relief: reliefCanvas(grain.relief, compact ? .5 : 1)};
   }
 
   globalThis.NomadCardPrint = Object.freeze({

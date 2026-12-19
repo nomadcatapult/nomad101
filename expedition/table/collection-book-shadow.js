@@ -4,7 +4,7 @@ export function createCollectionBookShadow(THREE, scene, light) {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
-  const drawing = canvas.getContext('2d');
+  const drawing = canvas.getContext('2d', {willReadFrequently:true});
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.generateMipmaps = false;
@@ -66,13 +66,19 @@ export function createCollectionBookShadow(THREE, scene, light) {
     texture.needsUpdate = true;
   }
 
+  function restoreContext() {
+    // Force a fresh alpha mask even for a stationary, fully open book.
+    canvas.width = size;
+    lastLayout = undefined;
+  }
+
   function dispose() {
     shadow.removeFromParent();
     geometry.dispose();
     material.dispose();
     texture.dispose();
   }
-  return {update,dispose};
+  return {update,restoreContext,dispose};
 }
 
 function hull(points) {

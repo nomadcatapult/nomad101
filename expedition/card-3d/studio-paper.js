@@ -86,13 +86,15 @@ function seamWeights(size) {
   });
 }
 
-function joinStockEdges(THREE, stock) {
-  const {width, height} = stock.image;
+function joinStockEdges(THREE, stock, compact) {
+  const scale = compact ? .5 : 1;
+  const width = Math.ceil(stock.image.width * scale);
+  const height = Math.ceil(stock.image.height * scale);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext('2d', {willReadFrequently: true});
-  context.drawImage(stock.image, 0, 0);
+  context.drawImage(stock.image, 0, 0, width, height);
 
   let output;
   try {
@@ -103,7 +105,7 @@ function joinStockEdges(THREE, stock) {
     return stock;
   }
 
-  // Keep the photographed grain at full resolution. At each edge, replace the
+  // At each edge, replace the
   // grain with a feathered sample from the middle so neighboring tiles meet.
   const original = new Uint8ClampedArray(output.data);
   const horizontal = seamWeights(width);
@@ -135,13 +137,18 @@ function joinStockEdges(THREE, stock) {
   return texture;
 }
 
-async function loadStock(THREE) {
+async function loadStock(THREE, compact) {
   const loader = new THREE.TextureLoader();
+  function prepare(stock, color, unitsPerPixel) {
+    const originalWidth = stock.image.width;
+    const texture = joinStockEdges(THREE, stock, compact);
+    return {texture, color, unitsPerPixel: unitsPerPixel * originalWidth / texture.image.width};
+  }
   const generated = await loader.loadAsync(studioStock.href).catch(() => null);
-  if (generated) return {texture: joinStockEdges(THREE, generated), color: '#f1f1ef', unitsPerPixel: .64};
+  if (generated) return prepare(generated, '#f1f1ef', .64);
 
   const archive = await loader.loadAsync(archiveStock.href).catch(() => null);
-  if (archive) return {texture: joinStockEdges(THREE, archive), color: '#f3e7cf', unitsPerPixel: .95};
+  if (archive) return prepare(archive, '#f3e7cf', .95);
 
   const pixels = new Uint8Array([244, 241, 234, 255]);
   const texture = new THREE.DataTexture(pixels, 1, 1);
@@ -161,6 +168,17 @@ function setTexture(THREE, texture, width, height, unitsPerPixel, colorSpace) {
 
 function studioEmboss(material, dimensions, grid, {persistent, stockRate, colorOnly = false}) {
   const tooling = {value: persistent ? 1 : 0};
+  material.tableEffect = {kind:'paper', tooling, dimensions, grid, persistent, stockRate, colorOnly};
+  if (!material.isNodeMaterial) installStudioShader(material, tooling, dimensions, grid, persistent, stockRate, colorOnly);
+
+  return function setScale(zoom) {
+    if (persistent || !Number.isFinite(zoom)) return;
+    const progress = Math.max(0, Math.min(1, (zoom - .72) / .24));
+    tooling.value = 1 - progress * progress * (3 - 2 * progress);
+  };
+}
+
+function installStudioShader(material, tooling, dimensions, grid, persistent, stockRate, colorOnly) {
   material.onBeforeCompile = shader => {
     shader.uniforms.uStudioTooling = tooling;
     shader.uniforms.uStudioGrid = {value: grid};
@@ -209,26 +227,25 @@ function studioEmboss(material, dimensions, grid, {persistent, stockRate, colorO
   };
   material.customProgramCacheKey = () => colorOnly ? 'nomad-table-stock-ink-1'
     : persistent ? 'nomad-table-stock-1' : 'nomad-studio-paper-emboss-1';
-
-  return function setScale(zoom) {
-    if (persistent || !Number.isFinite(zoom)) return;
-    const progress = Math.max(0, Math.min(1, (zoom - .72) / .24));
-    tooling.value = 1 - progress * progress * (3 - 2 * progress);
-  };
 }
 
 export function makeStudioOverviewPaper(THREE, map, {width, height, grid}) {
   // Match the lit stock's base tint with the table's fixed lights.
-  const material = new THREE.MeshBasicMaterial({color:0xf6edde, map, toneMapped:false});
+  const material = new (THREE.MeshBasicNodeMaterial ?? THREE.MeshBasicMaterial)({color:0xf6edde, map, toneMapped:false});
   studioEmboss(material, new THREE.Vector2(width, height), grid, {persistent:true, colorOnly:true});
   return material;
 }
 
 export async function makeStudioPaper(THREE, {width = 2800, height = 2400, grid = 48, persistent = false} = {}) {
-  const {texture, color, unitsPerPixel} = await loadStock(THREE);
+  const compact = persistent && (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  const {texture, color, unitsPerPixel} = await loadStock(THREE, compact);
   const map = setTexture(THREE, texture, width, height, unitsPerPixel, THREE.SRGBColorSpace);
-  const bumpMap = setTexture(THREE, texture.clone(), width, height, unitsPerPixel, THREE.NoColorSpace);
-  const material = new THREE.MeshStandardMaterial({color, map, bumpMap, bumpScale: .23, roughness: .91, metalness: 0});
+  // The persistent shader derives height from studioStockColor. Keep USE_BUMPMAP
+  // for its normal helper without allocating a second copy of the stock on iOS.
+  if (compact) map.anisotropy = 2;
+  const bumpMap = compact ? map : setTexture(THREE, texture.clone(), width, height, unitsPerPixel, THREE.NoColorSpace);
+  const material = new (THREE.MeshStandardNodeMaterial ?? THREE.MeshStandardMaterial)({color, map, bumpMap, bumpScale: .23, roughness: .91, metalness: 0});
   const stockRate = new THREE.Vector2(1 / (texture.image.width * unitsPerPixel), 1 / (texture.image.height * unitsPerPixel));
   const setScale = studioEmboss(material, new THREE.Vector2(width, height), grid, {persistent, stockRate});
   return {material, setScale};

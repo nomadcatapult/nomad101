@@ -6,3 +6,4 @@
 - Package integrity `sha512-wtTRjG92pM5eUg/KuUnHsqSAlPM296brTOcLgMRqEeylYTh/CdtvKUvCyyCQTzFuStieWxvZb8mVTMvdPyUpxg==`
 
 These two files serve the local card prototype. The page loads them from the same origin.
+The optional WebGPU path loads three.webgpu.min.js verbatim from the same integrity-checked package.
