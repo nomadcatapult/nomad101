@@ -1,5 +1,3 @@
-import * as GL from '../card-3d/vendor/three.module.min.js';
-
 function surface() {
   const canvas = document.createElement('canvas');
   canvas.className = 'table-webgl';
@@ -9,18 +7,27 @@ function surface() {
 }
 
 // Select once per scene. Never bind two graphics contexts to a canvas.
-export async function createBackend(ios, allowGPU) {
-  const attributes = {antialias:!ios, stencil:true, alpha:false, powerPreference:ios ? 'default' : 'high-performance'};
-  if (allowGPU && new URLSearchParams(location.search).get('renderer') === 'webgpu' && navigator.gpu) {
+export async function createBackend(ios, allowGPU, attempt) {
+  const attributes = {antialias:!ios, stencil:true, alpha:true, powerPreference:ios ? 'default' : 'high-performance'};
+  const requested = new URLSearchParams(location.search).get('renderer');
+  if (allowGPU && requested !== 'webgl2' && requested !== 'webgl' && navigator.gpu) {
+    attempt?.select(true);
     let renderer;
     try {
       const [THREE, {adaptScene}] = await Promise.all([
         import('../card-3d/vendor/three.webgpu.min.js'),
         import('./table-tsl.js?v=58'),
       ]);
+      attempt?.check();
       const canvas = surface();
-      renderer = new THREE.WebGPURenderer({canvas, ...attributes, powerPreference:ios ? undefined : attributes.powerPreference});
+      renderer = new THREE.WebGPURenderer({
+        canvas, ...attributes,
+        // The high-density WebGPU colour/depth targets are already supersampled.
+        antialias: !ios && devicePixelRatio < 1.5,
+        powerPreference:ios ? undefined : attributes.powerPreference,
+      });
       await renderer.init();
+      attempt?.check();
       if (renderer.backend.isWebGPUBackend) {
         let lost = false;
         renderer.onDeviceLost = () => { lost = true; canvas.dispatchEvent(new Event('nomaddevicelost')); };
@@ -31,6 +38,10 @@ export async function createBackend(ios, allowGPU) {
     }
     if (renderer?.initialized) renderer.dispose();
   }
+  attempt?.check();
+  attempt?.select(false);
+  const GL = await import('../card-3d/vendor/three.module.min.js');
+  attempt?.check();
   const canvas = surface();
   let context = canvas.getContext('webgl2', attributes);
   if (!context) {

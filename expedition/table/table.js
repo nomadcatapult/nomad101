@@ -3264,15 +3264,18 @@ window.installDeskPointerRelease = function ({
       const elevation=Math.max(slot.top,lockTug?.elevation??slot.top);
       const tiltX=lockTug?0:slot.tiltX,tiltY=lockTug?0:slot.tiltY;
       const journalOpen = hasOpenJournal(card.id);
-      const stable = tableRenderer && readyMeshes.has(card.id) && !held && !active && !stack &&
+      // An offscreen card can be stationary before its first GPU upload.
+      // Repaint when the mesh arrives or is evicted, even at the same pose.
+      const meshReady = readyMeshes.has(card.id);
+      const stable = tableRenderer && !held && !active && !stack &&
         !pocketTransfer && !lockTug && !slot.onPaper && !slot.periodicPaper && !slot.landing &&
         !journalOpen && throwFlight?.card !== card;
       const prior = paintedCards.get(node);
-      if (!stable || !prior || prior.x !== card.x || prior.y !== card.y || prior.angle !== card.angle ||
+      if (!stable || !prior || prior.meshReady !== meshReady || prior.isPeek !== isPeek || prior.x !== card.x || prior.y !== card.y || prior.angle !== card.angle ||
           prior.index !== index || prior.covered !== slot.covered || prior.dim !== treeFocusActive ||
           prior.resting !== resting || prior.elevation !== elevation || prior.depth !== depth ||
           prior.tiltX !== tiltX || prior.tiltY !== tiltY) {
-        if (stable) paintedCards.set(node,{x:card.x,y:card.y,angle:card.angle,index,covered:slot.covered,
+        if (stable) paintedCards.set(node,{meshReady,isPeek,x:card.x,y:card.y,angle:card.angle,index,covered:slot.covered,
           dim:treeFocusActive,resting,elevation,depth,tiltX,tiltY});
         else paintedCards.delete(node);
         node.style.left = `${card.x+(lockTug?.x??0)}px`;
@@ -5288,7 +5291,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=54').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=62').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -5354,22 +5357,33 @@ window.installDeskPointerRelease = function ({
 
   function beginGridPull(card,id,start) {
     if(!compactGrid.enabled||!card||hasOpenJournal(card.id)||throwFlight||leafMotion||
-      mapTravel||collectionBook.open||objectTools.editing) return;
+      mapTravel||bookBatch||objectTools.editing) return;
     const pull={mode:'grid-article',id,card,start,original:new Map(),latest:start};
     pull.outline=document.createElement('div');
     pull.outline.className='grid-article-outline';
     pull.outline.setAttribute('aria-hidden','true');
     pull.outline.hidden=true;
     world.append(pull.outline);
+    pendingArticle=undefined;
     gridPull=pull;
     Promise.all([window.NomadExpeditionArticle.load(card.id),loadGrowth(),document.fonts.ready]).then(([article])=>{
-      if(gridPull!==pull||selected!==card||!growthModule)return;
+      if(pull.releaseToken){
+        if(pendingArticle!==pull.releaseToken)return;
+        pendingArticle=undefined;
+        if(gesture||gridPull||hasOpenJournal(card.id)||objectTools.editing||bookBatch)return;
+      }else if(gridPull!==pull)return;
+      if(selected!==card||!growthModule)return;
       pull.article=article;
       pull.size=window.NomadTablePapers.open(paperLayer,{article,mode:'article',x:card.x,y:card.y,compact:compact(),
         onOpenArticle:()=>{},onShowMap:map.hasRange(card.id)?()=>{}:undefined,growthModule,
         a08:{moduleGrid:true},measureOnly:true});
-      paintGridPull(pull,pull.latest);
-    }).catch(error=>console.warn('Article size could not be measured',error));
+      if(pull.releaseToken)commitGridPull(pull,pull.latest);
+      else paintGridPull(pull,pull.latest);
+    }).catch(error=>{
+      pull.failed=true;
+      if(pull.releaseToken && pendingArticle===pull.releaseToken)pendingArticle=undefined;
+      console.warn('Article size could not be measured',error);
+    });
     return pull;
   }
 
@@ -5385,7 +5399,7 @@ window.installDeskPointerRelease = function ({
       return;
     }
     const z=displayedPose(pull.card).elevation;
-    const start=camera.toWorld(pull.start,z), now=camera.toWorld(point,z);
+    const start=pull.releaseStart??camera.toWorld(pull.start,z), now=pull.releaseEnd??camera.toWorld(point,z);
     const dx=now.x-start.x,dy=now.y-start.y;
     if(dy < -Math.abs(dx)){
       pull.plan=undefined;
@@ -5425,6 +5439,24 @@ window.installDeskPointerRelease = function ({
   }
 
   function finishGridPull(pull,point) {
+    gridPull=undefined;
+    gridClickSuppressionUntil=performance.now()+450;
+    pull.outline.remove();
+    // A quick drag can end before the first article request or font load.
+    // Freeze its direction now. Escape and reselection invalidate the token.
+    if(point && !pull.size && !pull.failed && selected===pull.card &&
+      Math.hypot(point.x-pull.start.x,point.y-pull.start.y)>=30){
+      const z=displayedPose(pull.card).elevation;
+      pull.releaseStart=camera.toWorld(pull.start,z);
+      pull.releaseEnd=camera.toWorld(point,z);
+      pull.latest=point;
+      pull.releaseToken=pendingArticle=++articleRun;
+      return;
+    }
+    commitGridPull(pull,point);
+  }
+
+  function commitGridPull(pull,point) {
     if(point){
       pull.cell=undefined;
       paintGridPull(pull,point);
@@ -5432,9 +5464,6 @@ window.installDeskPointerRelease = function ({
     const commit=point&&pull.plan&&pull.article&&Math.hypot(point.x-pull.start.x,point.y-pull.start.y)>=30&&selected===pull.card;
     const {plan}=pull;
     restoreGridPull(pull);
-    gridPull=undefined;
-    gridClickSuppressionUntil=performance.now()+450;
-    pull.outline.remove();
     if(commit){
       const moves=plan.moves.map(({id,x,y})=>{
         const other=cards.find(card=>card.id===id);
@@ -5795,8 +5824,8 @@ window.installDeskPointerRelease = function ({
     clearStack();
     camera.stop();
     const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
-    camera.set(camera.anchored(camera.toWorld(pointer), pointer, camera.pose.zoom * Math.exp(-clamp(amount, -300, 300) * .0023)));
-    // showZoom already refreshes visibility and camera controls on every step.
+    const next = camera.anchored(camera.toWorld(pointer), pointer, camera.pose.zoom * Math.exp(-clamp(amount, -300, 300) * .0023));
+    camera.setWheel(next, tableRenderer?.invalidate);
     if (!openPaper && view !== 'salt' && view !== 'free') setView('free');
   }), { passive: false });
 
@@ -6631,7 +6660,13 @@ window.installDeskPointerRelease = function ({
     startupPage.dataset.tableStartup = 'pending';
     retryWebGL.hidden = true;
     collectionBook.expectRenderer(true);
-    webGLTimer = setTimeout(() => { if (currentAttempt()) restoreFlatTable(tableReady ? 'book-timeout' : 'startup-timeout'); }, 12000);
+    let usingGPU = false;
+    function recover(reason) {
+      if (!currentAttempt()) return;
+      restoreFlatTable(reason);
+      if (allowGPU && usingGPU) startWebGL(false);
+    }
+    webGLTimer = setTimeout(() => recover(tableReady ? 'book-timeout' : 'startup-timeout'), 12000);
     function reveal() {
       if (!currentAttempt() || !tableReady || (collectionBook.open && bookInStartupFrame && !bookReady)) return;
       clearTimeout(webGLTimer);
@@ -6640,17 +6675,18 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=58').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=63').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       phase='renderer';
       const renderer = await makeTableRenderer({
+        cameraGesture:() => gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
         allowGPU,
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
-        onUnavailable(reason, wasGPU) {
-          if (!currentAttempt()) return;
-          restoreFlatTable(reason);
-          if (wasGPU && allowGPU) startWebGL(false);
+        backendAttempt: {
+          select(gpu) { usingGPU = gpu; },
+          check() { if (!currentAttempt()) throw new Error('Superseded graphics startup'); },
         },
+        onUnavailable:recover,
         onStartupBookFrame(inFrame) {
           if (!currentAttempt() || startupPage.dataset.tableStartup !== 'pending') return true;
           bookInStartupFrame = inFrame;
@@ -6732,7 +6768,7 @@ window.installDeskPointerRelease = function ({
       updateDock();
       syncPaper();
     }).catch(error => {
-      if (currentAttempt()) restoreFlatTable(error?.message==='WebGL2 unavailable'?'context':phase);
+      recover(error?.message==='WebGL2 unavailable'?'context':phase);
     });
   }
 

@@ -21,14 +21,28 @@ function clip(p, dx, dy, box, pad) {
 const screen=(project,run,at)=>project({[run.a]:at,[run.n]:run.fixed},run.row.rect.elevation);
 
 // Use only outsideRuns, preserving their seam and collision exclusions.
-// Follow the last attachment while panning, reset when a new sheet takes over.
+// Attach in sheet coordinates. Use a smaller margin for retention than for
+// acquiring a new position so tiny camera changes cannot flip the handle.
+function attached(run,at,owner) {
+  return {run,at,owner,offset:at-run.row.rect[run.a]};
+}
 export function visibleGrip(runs, preferred, project, viewport, obstacles=[], previous) {
   if(!preferred)return;
   const middle=(preferred.lo+preferred.hi)/2;
-  if(!project || !viewport)return {run:preferred,at:middle};
   const owner=preferred.row.id;
-  const prior=previous?.owner===owner && runs.find(r=>r.row.id===previous.run.row.id &&
-    r.side===previous.run.side && previous.at>=r.lo && previous.at<=r.hi);
+  const blocked=obstacles.filter(b=>b.right>b.left && b.bottom>b.top);
+  if(previous?.owner===owner) {
+    for(const run of runs) {
+      if(run.row.id!==previous.run.row.id || run.side!==previous.run.side)continue;
+      const at=previous.offset===undefined ? previous.at : run.row.rect[run.a]+previous.offset;
+      if(at<run.lo+24 || at>run.hi-24)continue;
+      if(!project || !viewport)return attached(run,at,owner);
+      const point=screen(project,run,at);
+      if(clip(point,0,0,viewport,12) && !blocked.some(b=>clip(point,0,0,b,-12)))
+        return attached(run,at,owner);
+    }
+  }
+  if(!project || !viewport)return attached(preferred,middle,owner);
   const target={x:viewport.cx??(viewport.left+viewport.right)/2,y:viewport.cy??(viewport.top+viewport.bottom)/2};
   let best, distance=Infinity;
   for(const run of runs) {
@@ -44,8 +58,7 @@ export function visibleGrip(runs, preferred, project, viewport, obstacles=[], pr
     const range=clip(p,dx,dy,viewport,22);
     if(!range)continue;
     let parts=[range];
-    for(const obstacle of obstacles) {
-      if(obstacle.right<=obstacle.left || obstacle.bottom<=obstacle.top)continue;
+    for(const obstacle of blocked) {
       const cut=clip(p,dx,dy,obstacle,-22);
       if(cut)parts=parts.flatMap(([a,b])=>[
         ...(a<cut[0]?[[a,Math.min(b,cut[0])]]:[]),
@@ -59,12 +72,17 @@ export function visibleGrip(runs, preferred, project, viewport, obstacles=[], pr
     if(!(mid>0 && mid<1))continue;
     for(const [a,b] of parts) {
       const t=length2 ? Math.max(a,Math.min(b,along(target))) : 0;
-      // A small bias avoids flipping at corners when the camera drifts.
-      const d=Math.hypot(p.x+t*dx-target.x,p.y+t*dy-target.y)
-        -(run===prior?18:0)-(run.row.id===owner?10:0)-(run.side==='down' && p.y+t*dy<=target.y+10 ? 30 : run.side==='down'?6:0);
+      // Prefer room for the first 96 screen pixels of the outward pull.
+      const point={x:p.x+t*dx,y:p.y+t*dy};
+      const travel=run.sign*96;
+      const vx=run.n==='x'?travel:0,vy=run.n==='y'?travel:0;
+      let free=clip(point,vx,vy,viewport,12)?.[1]??0;
+      for(const box of blocked)free=Math.min(free,clip(point,vx,vy,box,-12)?.[0]??1);
+      const d=Math.hypot(point.x-target.x,point.y-target.y)+96*(1-free)
+        -(run.row.id===owner?10:0)-(run.side==='down' && p.y+t*dy<=target.y+10 ? 30 : run.side==='down'?6:0);
       if(d>=distance)continue;
       const fraction=t*(1-mid)/(mid*(1-t)+t*(1-mid));
-      best={run,at:lo+(hi-lo)*fraction,owner};
+      best=attached(run,lo+(hi-lo)*fraction,owner);
       distance=d;
     }
   }

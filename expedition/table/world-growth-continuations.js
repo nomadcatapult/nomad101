@@ -8,8 +8,8 @@ import { availableModuleRanges, layoutFor, modulePage } from './module-paper-con
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull44';
 import {createSnapGuides} from './snap-guides.js?v=54';
-import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=ux48';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=ux52';
+import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=62';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=62';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -191,6 +191,7 @@ export function createWorldGrowth({
   const topicGesture = createTopicGesture({
     layer, locale, model, articleId, a08, pullOutline, topicStrip,
     anchorFor, outline, proposeModule, slideProposal, available, readPlan,
+    parkGrip:(run,at)=>parkGrip(run,at),
   });
 
   function rail(element,read,which) {
@@ -306,7 +307,7 @@ export function createWorldGrowth({
     return entry;
   }
 
-  const { positionMarker, outerSide, frameForStage } = createGrowthLayout({
+  const { parkGrip, positionMarker, outerSide, frameForStage } = createGrowthLayout({
     root, rootElement, card, model, modules, a08, frameOverview, entries, forward, back, nextLabel, previousLabel,
     panelsFor, worldBounds, currentAnchor, anchorFor, activeRows, hasNext, outline, readOccupied, readPlan,
     state: {

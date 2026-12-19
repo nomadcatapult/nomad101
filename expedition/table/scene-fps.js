@@ -28,8 +28,13 @@
   // The most recent slow frame can predate a GPU reset by minutes. Keep
   // lifecycle evidence separately, even when no >100 ms frame was recorded.
   const lifecycleKey = key+'.lifecycle.1';
-  const graphicsMode = () => startup() === 'webgl' && document.querySelector('[data-renderer="webgpu"]') ? 'webgpu' : startup();
-  const transitions = ['start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','error','rejection'];
+  const graphicsMode = () => startup() === 'webgl' && document.getElementById('table-viewport')?.dataset.renderer === 'webgpu' ? 'webgpu' : startup();
+  const exportInfo = () => ({
+    packageId:window.NOMAD_BUILD?.packageId,
+    channel:window.NOMAD_BUILD?.channel,
+    api:graphicsMode()
+  });
+  const transitions = ['start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','webgpu','error','rejection'];
   let lifecycle = [];
   function lifecycleEvent(kind) {
     if (!window.NomadSceneFPS || !transitions.includes(kind)) return;
@@ -268,7 +273,7 @@
     }
     return {input,frame,mark,reset,textReport,cancelSave,summary:()=>total || previous ? countText()+(previous?" · "+words()[2]:"") : "",begin,stage,visible,
       texture(upgrade){if(upgrade) upgrades++;else loads++;},
-      json:()=>JSON.stringify({version:version(),lifecycle,fallback:document.documentElement.dataset.fallbackReason,total,incidents,worst,latest,previous,lastGap,events:recent(48)})};
+      json:()=>JSON.stringify({version:version(),...exportInfo(),lifecycle,fallback:document.documentElement.dataset.fallbackReason,total,incidents,worst,latest,previous,lastGap,events:recent(48)})};
   }
 
   function createMeter() {
@@ -404,7 +409,7 @@
     window.NomadSceneFPS?.paint();
   }
   const observer=new MutationObserver(()=>{
-    lifecycleEvent(startup());
+    lifecycleEvent(graphicsMode());
     window.NomadSceneFPS?.transition();
   });
   function enable(on) {
@@ -442,7 +447,8 @@
   async function copy(json) {
     const meter=window.NomadSceneFPS;
     if (!meter) return;
-    const report=json ? meter.journal.json() : [meter.paint(),meter.journal.textReport()].filter(Boolean).join('\n');
+    const metadata=Object.entries(exportInfo()).filter(([,value])=>value).map(([key,value])=>key+'='+value).join(' · ');
+    const report=json ? meter.journal.json() : [meter.paint(),metadata,meter.journal.textReport()].filter(Boolean).join('\n');
     if (!report) return;
     local.hidden=true;
     try {

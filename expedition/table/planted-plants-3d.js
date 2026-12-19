@@ -331,5 +331,5 @@ export function createPlantedPlants3D(THREE, invalidate) {
     return hits.sort((a,b) => a.distance-b.distance)[0];
   }
 
-  return {group, load, update, pick, dispose};
+  return {group, load, update, pick, dispose, batches:loaded};
 }

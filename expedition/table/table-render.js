@@ -1,19 +1,21 @@
-import {Vector3} from '../card-3d/vendor/three.module.min.js';
-import {createBackend} from './table-backend.js?v=58';
+import { createCanopy } from './table-canopy.js?v=62';
+import { createTextureBudget } from './texture-budget.js?v=59';
+import {Vector3} from '../card-3d/vendor/three.core.min.js';
+import {createBackend} from './table-backend.js?v=63';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=58';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=58';
 import { createNaclWorld } from './nacl-world.js';
-import { createSaltScene } from './salt-scene.js';
+import { createSaltScene } from './salt-scene.js?v=63';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
-import { createMapPaper } from './board-map-3d.js?v=atlas58';
+import { createMapPaper } from './board-map-3d.js?v=63';
 import { createStationProps } from './station-props.js?v=2.0.18';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
-import { boardHeight, createCardLayer } from './render-split-cards.js?v=57';
+import { boardHeight, createCardLayer } from './render-split-cards.js?v=62';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=58';
 import { createRenderLayout } from './table-render-layout.js?v=split32';
 
@@ -22,7 +24,7 @@ const floorSize = 131072;
 const floorStep = floorSize / 4;
 const {x:lightX, y:lightY, z:lightHeight} = globalThis.NomadTableLight.key;
 const keyOffset = new Vector3(lightX, lightY, lightHeight);
-import { makePeriodicCrystal } from './periodic-crystal.js';
+import { makePeriodicCrystal } from './periodic-crystal.js?v=63';
 
 function disposeMesh(root) {
   root.traverse(object => {
@@ -33,14 +35,14 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  allowGPU = true, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
+  allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
   // Keep print density on iOS, but avoid a second multisampled colour/depth
   // buffer alongside WebKit's presentation canvas.
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const {THREE, canvas, renderer, gpu, isLost, adapt} = await createBackend(ios, allowGPU);
+  const {THREE, canvas, renderer, gpu, isLost, adapt} = await createBackend(ios, allowGPU, backendAttempt);
   // The studio reflection uses a 256px equirectangular canvas. r184
   // compiles the GGX convolution only at its first draw. Submit its link
   // during setup without rendering, fetching a page or reading program status.
@@ -68,6 +70,7 @@ export async function makeTableRenderer({
   const phone = (ios || navigator.maxTouchPoints > 0) &&
     Math.min(viewport.clientWidth,viewport.clientHeight) <= 660;
   const mobile = phone || viewport.clientWidth <= 660;
+  const budget = createTextureBudget({renderer,gpu,mobile});
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
@@ -86,6 +89,7 @@ export async function makeTableRenderer({
     ]);
   } catch (error) {
     reflectionWarmup?.dispose();
+    budget.dispose();
     renderer.dispose();
     throw error;
   }
@@ -178,6 +182,7 @@ export async function makeTableRenderer({
   const specimen = createElementSpecimen(THREE);
   scene.add(specimen.group);
   const vegetation = createVegetation3D(THREE,{linearScale:window.NomadTablePlanting.linearScale});
+  const canopy = createCanopy(THREE, renderer, canvas, viewport, scene);
   let plantRenderer;
   let plantRendererPromise;
   let planting = {plants:[], preview:null};
@@ -199,9 +204,58 @@ export async function makeTableRenderer({
   // A lighting variant is needed only once per context.
   const preparedViews = new Set();
   let mapWarmTimer;
+  function prepareGPU(root, includeHidden = false) {
+    // The first desk and the closed journal can both arrive during a wheel gesture.
+    // Sample its actual visible surfaces, even when still outside the viewport.
+    const samples = [];
+    const seen = new Set();
+    root[includeHidden ? 'traverse' : 'traverseVisible'](mesh => {
+      if (!mesh.isMesh || mesh.isInstancedMesh || seen.has(mesh.material)) return;
+      seen.add(mesh.material);
+      const sample = new THREE.Mesh(mesh.geometry, mesh.material);
+      sample.receiveShadow = mesh.receiveShadow;
+      sample.frustumCulled = false;
+      samples.push(sample);
+    });
+    // Three r184 yields between objects in a batch. Bound the concurrency
+    // so compilation can overlap without submitting the whole desk at once.
+    async function prepare() {
+      while (samples.length && !dead && !lost) {
+        const sample = samples.pop();
+        adapt(sample);
+        await renderer.compileAsync(sample, view, scene);
+      }
+    }
+    return Promise.all([prepare(), prepare(), prepare()]);
+  }
+  function queueGPUPrograms() {
+    // Prepare the map before the first zoom-out. Its hidden parent would
+    // otherwise exclude the print and ink from the initial compilation.
+    const expires = performance.now() + 10000;
+    function prepare() {
+      if (dead || lost || performance.now() >= expires) return;
+      if (document.hidden || !mapPaper.ready || cameraGesture() || camera.flying || collectionBook?.animating) {
+        mapWarmTimer = setTimeout(prepare, 240);
+        return;
+      }
+      const batch = new THREE.Group();
+      if (versionLabel?.mesh) batch.children.push(versionLabel.mesh);
+      if (!mapPaper.group.visible) batch.children.push(mapPaper.group);
+      if (phone || viewport.clientWidth <= 660) {
+        const stock = new THREE.Mesh(floor.geometry, floor.material === overviewStock ? paper.material : overviewStock);
+        stock.receiveShadow = floor.receiveShadow;
+        batch.add(stock);
+      }
+      prepareGPU(batch, true).catch(error => {
+        if (!dead && !lost) console.warn('WebGPU warmup skipped', error);
+      });
+    }
+    mapWarmTimer = setTimeout(prepare, 80);
+  }
   function queueMapPrograms() {
     clearTimeout(mapWarmTimer);
-    if (gpu || !mobile || dead || lost || mapPaper.group.visible) return;
+    if (gpu) return queueGPUPrograms();
+    if (!mobile || dead || lost || mapPaper.group.visible) return;
     mapWarmTimer = setTimeout(() => {
       if (dead || lost || document.hidden || mapPaper.group.visible) return;
       if (camera.flying || performance.now() < detailAfter) {
@@ -220,6 +274,7 @@ export async function makeTableRenderer({
     }, 360);
   }
   let bookPending = false;
+  let bookCompiling = false;
   let bookWarming = false;
   let bookPrepared = false;
   let bookWarmTimer;
@@ -249,6 +304,7 @@ export async function makeTableRenderer({
   const stats = new URLSearchParams(location.search).get('renderStats') === '1'
     ? (window.nomadRenderStats = {frames:0, loads:0, upgrades:0, cancelled:0, evictions:0, losses:0, restores:0})
     : null;
+  if (stats) stats.budget = budget.signal;
   let hasLayout = false;
   let presented = false;
   let shadowsDirty = true;
@@ -286,7 +342,7 @@ export async function makeTableRenderer({
   }
 
   function ensurePlantRenderer() {
-    plantRendererPromise ??= import('./planted-plants-3d.js?v=28').then(({createPlantedPlants3D}) => {
+    plantRendererPromise ??= import('./planted-plants-3d.js?v=62').then(({createPlantedPlants3D}) => {
       if (dead) throw new Error('Table renderer is unavailable');
       plantRenderer = createPlantedPlants3D(THREE, invalidate);
       scene.add(plantRenderer.group);
@@ -317,13 +373,13 @@ export async function makeTableRenderer({
     const usable = compact && !fixedCompactDensity && devicePixelRatio > 1.3 && (zoomShowsPrint || closeBookPrint);
     // A local gesture need not resample every stationary label. Keep the
     // camera budget independent of deferred card and book refinements.
-    const cameraMoving = pose !== previousPose || camera.flying || collectionBook?.animating;
+    const cameraMoving = cameraGesture() || pose !== previousPose || camera.flying || collectionBook?.animating;
     const moving = cameraMoving || activePapers.some(({progress}) => progress > .001 && progress < .999)
       || [...cards.values()].some(entry => entry.snapshot.dynamic);
 
     previousPose = pose;
     if (moving) detailAfter = now + 220;
-    const pending = (mobile || pose.zoom >= .6) && now < detailAfter;
+    const pending = (mobile || budget.signal.pressure === 'critical' || pose.zoom >= .6) && now < detailAfter;
     if (pending && !detailTimer) {
       detailTimer = setTimeout(() => { detailTimer = undefined; invalidate(); }, Math.ceil(detailAfter - now + 5));
     }
@@ -434,11 +490,21 @@ export async function makeTableRenderer({
         bookLoaded = model;
         model?.root.traverse(object => { if (object.castShadow) bookCasters.push(object); });
         useBookCasters = undefined;
+        if (gpu && model && collectionBook) {
+          bookCompiling = true;
+          model.set({...collectionBook, visible:true});
+          prepareGPU(model.root).catch(error => {
+            if (!dead && !lost) console.warn('Journal warmup skipped', error);
+          }).finally(() => {
+            bookCompiling = false;
+            invalidate();
+          });
+        }
         bookLoaded?.set({...collectionBook, visible:false});
         invalidate();
       }).catch(() => { if (!dead) onCollectionBookError?.(); });
     }
-    if (!bookLoaded) return visible;
+    if (!bookLoaded || bookCompiling) return visible;
     const show = visible && collectionBook.mesh;
     const screenWidth = Math.max(...points.map(point=>point.x))-Math.min(...points.map(point=>point.x));
     const lowDetail = (phone || width <= 660) && screenWidth < (bookLowDetail ? 600 : 530);
@@ -473,7 +539,7 @@ export async function makeTableRenderer({
   }
 
   const {syncCards, classifyCards, scheduleCards, updateCard, removeCard, setTravelCard, cardPrint} = createCardLayer({
-    THREE, cards, camera, scene, boards, mobile, viewport, reduceMotion, stats,
+    THREE, cards, camera, scene, boards, mobile, viewport, reduceMotion, stats, budget,
     cardSurfaceAngles, cardSurfacePoint, invalidate, unavailable,
     onCardError, onCardEvicted, onCardPrintChanged,
     markShadowsDirty() { shadowsDirty = true; },
@@ -527,8 +593,11 @@ export async function makeTableRenderer({
     shadowsDirty = true;
   }
 
+  let initialGPU = gpu ? 'cold' : 'ready';
   function render(now) {
+    if (!dead && !lost) camera.flushWheel?.();
     frame = 0;
+    if (initialGPU === 'preparing') return;
     if (dead || !hasLayout) return;
     const trace=window.NomadSceneFPS?.journal;
     trace?.begin();
@@ -543,7 +612,7 @@ export async function makeTableRenderer({
     const destination = viewport.dataset.view;
     const compactStationFlight = compact && camera.flying && (destination === 'map' || destination === 'periodic');
     trace?.stage('book');
-    if (pose !== previousPose || camera.flying || collectionBook?.animating) printDensityUntil = performance.now() + 220;
+    if (cameraGesture() || pose !== previousPose || camera.flying || collectionBook?.animating) printDensityUntil = performance.now() + 220;
     const bookInFrame = updateCollectionBook(width, height);
     trace?.stage('objects');
     classifyCards(width, height, now, pose);
@@ -648,6 +717,7 @@ export async function makeTableRenderer({
       closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
     const variant = Number(key.castShadow) + (bookLoaded?.root.visible ? 2 : 0);
     const programsBefore = (renderer.info.programs?.length ?? 0);
+    let canopyPass;
     const depthPass = Number(key.castShadow && renderer.shadowMap.needsUpdate);
     trace?.stage('draw');
     try {
@@ -669,7 +739,21 @@ export async function makeTableRenderer({
         trace?.stage('draw');
       }
       adapt?.(scene);
+      // Build the first visible pipelines off the input handler. Re-read the
+      // camera and layout on completion instead of drawing an obsolete pose.
+      if (initialGPU === 'cold') {
+        initialGPU = 'preparing';
+        prepareGPU(scene).catch(error => {
+          if (!dead && !lost) console.warn('Initial WebGPU compilation skipped', error);
+        }).finally(() => {
+          initialGPU = 'ready';
+          invalidate();
+        });
+        return;
+      }
+      canopyPass = canopy.update(view, plantRenderer, activePapers, cards, width, height);
       renderer.render(scene, view);
+      if (budget.commit()) invalidate();
       if (presentation) {
         trace?.stage('copy');
         presentation.drawImage(canvas,0,0);
@@ -678,7 +762,7 @@ export async function makeTableRenderer({
       if (stats) {
         stats.frames++;
         stats.textures = renderer.info.memory.textures;
-        stats.calls = (renderer.info.render.drawCalls ?? renderer.info.render.calls);
+        stats.calls = (renderer.info.render.drawCalls ?? renderer.info.render.calls) + (canopyPass?.calls ?? 0);
       }
     } catch (error) {
       if (gpu) console.error(error);
@@ -728,8 +812,8 @@ export async function makeTableRenderer({
         visibleCards,sheets,visiblePlants.length,Boolean(presentation));
       window.NomadSceneFPS.present(Boolean(frame),{scene:destination,zoom:pose.zoom,
         cards:visibleCards,sheets,width:canvas.width,height:canvas.height,textures:renderer.info.memory.textures,
-        variant,depthPass,overview:Number(mapOverview),calls:(renderer.info.render.drawCalls ?? renderer.info.render.calls),
-        triangles:renderer.info.render.triangles,programs:(renderer.info.programs?.length ?? 0),
+        variant,depthPass,overview:Number(mapOverview),calls:(renderer.info.render.drawCalls ?? renderer.info.render.calls) + (canopyPass?.calls ?? 0),
+        triangles:renderer.info.render.triangles + (canopyPass?.triangles ?? 0),programs:(renderer.info.programs?.length ?? 0),
         programDelta:(renderer.info.programs?.length ?? 0)-programsBefore});
     }
   }
@@ -754,6 +838,7 @@ export async function makeTableRenderer({
   function suspend() {
     if (lost || dead) return;
     lost = true;
+    budget.reset();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     reflectionWarmup?.dispose();
@@ -843,6 +928,7 @@ export async function makeTableRenderer({
     if (periodicCrystal) disposeMesh(periodicCrystal);
     specimen.dispose();
     vegetation.dispose();
+    canopy.dispose();
     plantRenderer?.dispose();
     salt.dispose();
     wood?.dispose();
@@ -852,6 +938,7 @@ export async function makeTableRenderer({
     bookLoaded?.dispose();
     key.shadow.dispose();
     reflectionWarmup?.dispose();
+    budget.dispose();
     renderer.dispose();
     canvas.width = canvas.height = 0;
   }

@@ -95,7 +95,7 @@ export function mountTopicPreview(layer, locale, modules) {
 // Each rail has its own gesture session but uses the same preview for the whole paper.
 export function createTopicGesture({
   layer, locale, model, articleId, a08, pullOutline, topicStrip,
-  anchorFor, outline, proposeModule, slideProposal, available, readPlan,
+  anchorFor, outline, proposeModule, slideProposal, available, readPlan, parkGrip,
 }) {
   function showOutline(pose,format) {
     const {x,y,width,height,elevation}=pose;
@@ -141,6 +141,7 @@ export function createTopicGesture({
       const hit=overMenu || tracking ? {run:current,at:session.landing.at}
         : projectRun(session.runs,p,current,session.scale);
       const {run,at}=hit;
+      session.at=at;
       const {row:anchor,side,a,n,fixed,sign,lo,hi}=run;
       const {rect}=anchor;
       const axis=a08.axis(rect,side);
@@ -367,9 +368,10 @@ export function createTopicGesture({
         move(null,0,0,session.pointer);
         return true;
       },
-      finish(...args){
-        const choice=move(...args);
-        return session?.phase==='choose' ? choice : undefined;
+      finish(side,forward,along,event){
+        const choice=move(side,forward,along,event);
+        if(session?.phase==='choose' && choice)return choice;
+        if(session && Math.hypot(forward,along)>=5)session.park=true;
       },
       end(){
   
@@ -377,8 +379,10 @@ export function createTopicGesture({
         session?.tab.style.removeProperty('pointer-events');
         session?.grip.remove();
         session?.line.remove();
+        const parked=session?.park && session;
         session=undefined;
         hide();
+        if(parked)parkGrip?.(parked.run,parked.at);
       },
     };
   }

@@ -1,4 +1,4 @@
-import {visibleGrip} from './visible-grip.js?v=ux48';
+import {visibleGrip} from './visible-grip.js?v=62';
 import { sameRect, overlaps } from './growth-split-placement.js?v=pull33';
 
 const arrow = {left:'←', right:'→', down:'↓', top:'↑'};
@@ -15,6 +15,10 @@ export function createGrowthLayout({
   panelsFor, worldBounds, currentAnchor, anchorFor, activeRows, hasNext, outline, readOccupied, readPlan, state,
 }) {
   let previous;
+  function parkGrip(run,at) {
+    previous={run,at,owner:previous?.owner,offset:at-run.row.rect[run.a]};
+    positionMarker(true);
+  }
   function positionMarker(cameraOnly=false) {
     const next = panelsFor(state.cursor + 1)[0];
     const current = state.cursor && panelsFor(state.cursor).at(-1);
@@ -35,7 +39,8 @@ export function createGrowthLayout({
         ['right','down','left','top'].indexOf(a.side)-['right','down','left','top'].indexOf(b.side)
         || (b.hi-b.lo)-(a.hi-a.lo))[0];
       const grip=preferred && visibleGrip(runs,preferred,a08?.toScreen,a08?.gripFrame?.(),a08?.gripObstacles?.(),previous);
-      previous=grip;
+      // Keep the attachment through temporarily invisible frames.
+      if(grip)previous=grip;
       const run=grip?.run;
       function handle(id,rail,element) {
         const active=run && id===run.row.id;
@@ -161,5 +166,5 @@ export function createGrowthLayout({
       height:Math.max(...bounds.map(rect=>rect.y+rect.height))-y};
   }
 
-  return { positionMarker, outerSide, frameForStage };
+  return { parkGrip, positionMarker, outerSide, frameForStage };
 }

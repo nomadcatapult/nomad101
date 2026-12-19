@@ -225,12 +225,30 @@
       world.style.transform = `matrix3d(${matrix.join(',')})`;
     }
 
+    let wheelPending = false;
+    // Integrate every pointer position and zoom limit in order, but refresh
+    // article ink and controls only for the pose the renderer will display.
+    function setWheel(next, invalidate) {
+      if (!sharedFrame || !invalidate) return set(next);
+      pose = next;
+      wheelPending = true;
+      invalidate();
+    }
+
+    function flushWheel() {
+      if (wheelPending) render();
+    }
+
     function useSharedFrame(enabled) {
       sharedFrame = enabled;
-      if (!enabled) paintWorld();
+      if (!enabled) {
+        flushWheel();
+        paintWorld();
+      }
     }
 
     function render() {
+      wheelPending = false;
       const { pitch, yaw, roll } = projection(pose, size);
       const { zoom } = pose;
       if (!sharedFrame) paintWorld();
@@ -327,7 +345,7 @@
       get pose() { return pose; },
       get flying() { return Boolean(flight); },
       get optics() { return projection(pose, size); },
-      set, stop, fly, fit, reveal, anchored, resize, paintWorld, useSharedFrame, refreshFloor(){if(floorCanvas || document.documentElement.dataset.tableStartup==='flat')render();},
+      set, setWheel, flushWheel, stop, fly, fit, reveal, anchored, resize, paintWorld, useSharedFrame, refreshFloor(){if(floorCanvas || document.documentElement.dataset.tableStartup==='flat')render();},
       toWorld: (point, elevation) => unproject(point, pose, size, elevation),
       toScreen: (point, elevation) => project(point, pose, size, elevation),
     };

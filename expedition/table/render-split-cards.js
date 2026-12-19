@@ -8,7 +8,15 @@ const cardCorners = [
   {x: -boardWidth / 2, y: boardHeight / 2}, {x: boardWidth / 2, y: boardHeight / 2},
 ];
 
-function textureDetail(zoom, mobile) {
+export function textureDetail(zoom, mobile, gpu = false) {
+  // A desktop table projects at most 190 * 1.65 texels per unit of zoom.
+  // Keep some oversampling for perspective, including on Retina displays.
+  if (gpu && !mobile) {
+    if (zoom <= .55) return .25;
+    if (zoom <= 1.35) return .5;
+    if (zoom <= 2.1) return .75;
+    if (zoom <= 2.8) return 1;
+  }
   // At 270% the phone's 1.3x buffer samples ~667 pixels across.
   // Keep headroom for zoomed objects, without using the studio print.
   if (mobile) {
@@ -31,7 +39,7 @@ function sameProjection(a,b) {
 }
 
 export function createCardLayer({
-  THREE, cards, camera, scene, boards, mobile, viewport, reduceMotion, stats,
+  THREE, cards, camera, scene, boards, mobile, viewport, reduceMotion, stats, budget,
   cardSurfaceAngles, cardSurfacePoint, invalidate, unavailable, markShadowsDirty,
   onCardError, onCardEvicted, onCardPrintChanged, frame,
 }) {
@@ -107,7 +115,7 @@ export function createCardLayer({
 
   // Only cold faces count towards the standby budget. Never evict a hand,
   // transfer, paper canvas or visible face to satisfy a memory target.
-  const coldBudget = (mobile ? 8 : 24) * 1024 * 1024;
+  const standby = (mobile ? 8 : 24) * 1024 * 1024;
   const visibleBudget = 3 * 1024 * 1024;
   const slots = mobile ? 2 : 4;
   let previousCenter;
@@ -135,8 +143,12 @@ export function createCardLayer({
     const zoom = pose.zoom * scale;
     // At 40% a card is 76 CSS pixels wide. A 238px face covers even 3x
     // screens. Leave a gap before reducing existing prints to avoid pinch churn.
-    entry.distant = mobile && zoom <= .32;
-    entry.detail = textureDetail(zoom, mobile);
+    // Preserve a hysteresis gap at each resolution boundary, including
+    // desktop prints when the whole scene is above its soft limit.
+    const gpu = budget?.signal.backend === 'webgpu';
+    entry.detail = textureDetail(zoom, mobile, gpu);
+    entry.distant = (mobile && zoom <= .32) ||
+      (budget?.signal.pressure === 'critical' && textureDetail(zoom*1.25,mobile,gpu) === entry.detail);
   }
 
   function startPrint(entry, reduce = false) {
@@ -212,7 +224,7 @@ export function createCardLayer({
       group.count++;
       if (entry.reducing) group.entry = entry;
     }
-    if (bytes <= visibleBudget) return;
+    if (bytes <= visibleBudget && budget?.signal.pressure !== 'critical') return;
     let largest;
     for (const {entry,count} of groups.values()) {
       if (count !== (entry.face?.users ?? 1)) continue;
@@ -227,6 +239,12 @@ export function createCardLayer({
       for (const entry of cards.values()) entry.job?.abort();
       return false;
     }
+    const pressure = budget?.signal.pressure ?? 'normal';
+    // WebGPU counts its presentation targets too. On a Retina desktop they
+    // can hold pressure high even without cards. Keep up to 6 MiB of recent
+    // prints across a reverse zoom, without admitting speculative loads.
+    const reserveRecent = !mobile && budget?.signal.backend === 'webgpu' ? standby/4 : 0;
+    const coldBudget = pressure === 'critical' ? reserveRecent : pressure === 'high' ? standby/4 : standby;
     const queue = [], cold = [];
     let waiting = false, pendingReturn = false, bytes = 0;
     for (const entry of cards.values()) {
@@ -236,7 +254,8 @@ export function createCardLayer({
         const image = entry.model.print.map.image;
         entry.bytes = image.width * image.height * 4;
         bytes += entry.bytes;
-        if (entry.rank >= 3 && !data.dom && !data.dynamic) cold.push(entry);
+        if (entry.rank >= 3 && !data.dom && !data.dynamic && !data.editing &&
+            !data.flex && !data.pocketPrint && !image.parentNode && !entry.domCopy?.isConnected) cold.push(entry);
       }
       if (entry.rank < 3 && !entry.model) {
         if (!frame.presented && entry.failed) { unavailable(); return true; }
@@ -246,7 +265,7 @@ export function createCardLayer({
         // normal slot limits and never wait for network or unrelated prints.
         if (data.batchReturn && data.pocketPrint && !entry.failed) pendingReturn = true;
       }
-      if (entry.failed || entry.rank === 4) continue;
+      if (entry.failed || entry.rank === 4 || (entry.rank === 3 && pressure !== 'normal')) continue;
       const changed = entry.level !== (data.level ?? 0) || entry.illustration !== data.illustration;
       const sharper = entry.detail > entry.scale && !data.held && !camera.flying && now >= frame.detailAfter;
       const failure = entry.failedUpdate;
@@ -282,7 +301,7 @@ export function createCardLayer({
       }
       active.add(entry);
     }
-    const reduction = mobile && frame.presented && !waiting && !active.size && !camera.flying &&
+    const reduction = (mobile || pressure === 'critical') && frame.presented && !waiting && !active.size && !camera.flying &&
       !travelingCard && now >= frame.detailAfter && largestDistantPrint();
     if (reduction) {
       active.add(reduction);

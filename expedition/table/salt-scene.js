@@ -1,5 +1,5 @@
   // Geometry adapted from the salt-canvas tabletop study.
-  import * as THREE from '../card-3d/vendor/three.module.min.js';
+  import * as THREE from '../card-3d/vendor/three.core.min.js';
 
 export function createSaltScene() {
   const colors = {
