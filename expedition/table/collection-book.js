@@ -426,11 +426,25 @@
       }
     }
 
+    function releaseClosedPrints() {
+      if (state.open || moving || progress > .002 || state.webgl) return;
+      // Detach only after folding. Transfers may still own a shared canvas.
+      clearTimeout(detailTimer);
+      detailGeneration++;
+      detailsShown.clear();
+      for (const entry of liveSlots) {
+        if (entry.art.firstChild) entry.art.replaceChildren();
+        entry.face = undefined;
+      }
+    }
+
     function setPose(value, animating) {
       const changed = moving !== animating;
+      const justClosed = progress > .002 && value <= .002;
       progress = value;
       moving = animating;
       if (changed && !state.webgl) scheduleDetail();
+      if ((changed || justClosed) && !animating) releaseClosedPrints();
       if (changed || !state.webgl) presentPose();
     }
 
@@ -460,6 +474,7 @@
       if (!open) {
         printRevision++;
         for (const entry of liveSlots) if (!entry.art.firstChild) entry.face = undefined;
+        releaseClosedPrints();
         store.hidden = true;
         return;
       }

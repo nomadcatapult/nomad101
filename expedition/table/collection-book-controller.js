@@ -51,7 +51,11 @@
     const printing = [];
     let activePrints = 0;
 
-    const sparePrints = 4;
+    // Small displays need the same budget even when WebKit reports no touch points.
+    const shortSide = Math.min(innerWidth,innerHeight);
+    const compactPrints = shortSide <= 540 || (shortSide <= 1024 &&
+      (navigator.maxTouchPoints > 0 || /iPhone|iPad|iPod/.test(navigator.userAgent)));
+    const sparePrints = compactPrints ? 1 : 4;
     let visiblePrints = new Set();
     const transferPrints = new Set();
     let warmKey;
@@ -89,11 +93,15 @@
       // Offscreen canvases stay reusable. Drop references without clearing a
       // canvas that may still be drawn by the outgoing edition or a desk card.
       const spare = [...prints.keys()].filter(id => !visiblePrints.has(id) && !transferPrints.has(id));
-      const limit = opened ? sparePrints : slotsPerSpread + sparePrints;
+      const limit = opened || compactPrints ? sparePrints : slotsPerSpread + sparePrints;
       for (const id of spare.slice(0, Math.max(0, spare.length - limit))) prints.delete(id);
     }
 
-    const renderPrint = data => window.NomadCardPrint.render({...data, printScale:.5, strongPrint:true});
+    // Pocket thumbnails are shared by the DOM and 3D book. A full page of
+    // 40 half-scale prints alone retains 55 MiB before GPU copies.
+    const renderPrint = (data, detail=false) => window.NomadCardPrint.render({
+      ...data, printScale:compactPrints && !detail ? (shortSide <= 540 ? .125 : .25) : .5, strongPrint:true
+    });
 
     function officialFace(id, priority = 0) {
       const data = printFor(id);
@@ -117,7 +125,7 @@
         if (!isCurrent()) return;
         const full = source ? new URL(source, catalogueRoot).href : printFor(id).illustration;
         if (!full || (illustration && full === new URL(illustration, location.href).href)) return;
-        return renderPrint({...data, illustration:full, requireArtwork:true});
+        return renderPrint({...data, illustration:full, requireArtwork:true}, true);
       })};
       prints.set(id, entry);
       trimPrints();

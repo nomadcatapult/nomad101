@@ -1075,7 +1075,9 @@ window.createDeskPrints = function ({
 
   function refreshFlatPrints() {
     flatPrintFrame = 0;
-    const printScale = desk.camera.pose.zoom >= 1.2 ? 1 : .5;
+    const zoom = desk.camera.pose.zoom;
+    // A 190px card at 20% needs 114 physical pixels at DPR 3.
+    const printScale = zoom <= .2 ? .125 : zoom <= .4 ? .25 : zoom >= 1.2 ? 1 : .5;
     const pending = [];
     for (const {id,bookPull,bookGrow} of cards) {
       if (desk.tableRenderer && (!failedFaces.has(id) || readyMeshes.has(id))) continue;
@@ -6781,6 +6783,12 @@ window.installDeskPointerRelease = function ({
       if (!currentAttempt()) return;
       if (usingGPU) window.NomadSceneFPS?.graphicsEvent?.(reason==='startup-timeout' || reason==='book-timeout' ? 'gpu-timeout' : 'gpu-failed');
       restoreFlatTable(reason);
+      // A lost or timed-out device may still own all the previous buffers.
+      // Retrying automatically here can double the peak on an iPhone.
+      if (window.nomadGraphicsGuard && ['context-lost','draw','startup-timeout','book-timeout'].includes(reason)) {
+        window.nomadGraphicsGuard.pause();
+        return;
+      }
       if (allowGPU && usingGPU) startWebGL(false);
     }
     webGLTimer = setTimeout(() => recover(tableReady ? 'book-timeout' : 'startup-timeout'), 12000);
@@ -6793,7 +6801,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=68').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=70').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';

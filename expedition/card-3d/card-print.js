@@ -79,14 +79,14 @@
     return { surface, context };
   }
 
-  function prepareGrain(image) {
+  function prepareGrain(image, withRelief = true) {
     if (!image) return {};
     const stock = document.createElement('canvas');
-    const relief = document.createElement('canvas');
-    stock.width = relief.width = image.naturalWidth;
-    stock.height = relief.height = image.naturalHeight;
+    const relief = withRelief ? document.createElement('canvas') : null;
+    stock.width = image.naturalWidth; if (relief) relief.width = stock.width;
+    stock.height = image.naturalHeight; if (relief) relief.height = stock.height;
     const stockContext = stock.getContext('2d', { willReadFrequently: true });
-    const reliefContext = relief.getContext('2d',{willReadFrequently:true});
+    const reliefContext = relief?.getContext('2d',{willReadFrequently:true});
     stockContext.drawImage(image, 0, 0);
     let color;
     try {
@@ -96,19 +96,20 @@
       if (error.name !== 'SecurityError') throw error;
       return { stock };
     }
-    const mask = reliefContext.createImageData(stock.width, stock.height);
+    const mask = reliefContext?.createImageData(stock.width, stock.height);
     for (let pixel = 0; pixel < color.data.length; pixel += 4) {
       // Match the card stock's ivory color while retaining the ImageGen paper fibers.
       const fiber = (color.data[pixel] * .2126 + color.data[pixel + 1] * .7152 + color.data[pixel + 2] * .0722) - 213.25;
       color.data[pixel] = 239 + fiber * 1.21;
       color.data[pixel + 1] = 228 + fiber * 1.21;
       color.data[pixel + 2] = 212 + fiber * 1.21;
+      if (!mask) continue;
       const depth = 128 + fiber * 1.98;
       mask.data[pixel] = mask.data[pixel + 1] = mask.data[pixel + 2] = depth;
       mask.data[pixel + 3] = 255;
     }
     stockContext.putImageData(color, 0, 0);
-    reliefContext.putImageData(mask, 0, 0);
+    reliefContext?.putImageData(mask, 0, 0);
     return { stock, relief };
   }
 
@@ -393,7 +394,8 @@
   }
 
   function loadCardGrain() {
-    grainPromise ??= loadStudioStock().then(prepareGrain);
+    grainPromise ??= loadStudioStock().then(image =>
+      prepareGrain(image, document.documentElement?.dataset?.tableStartup !== 'flat'));
     return grainPromise;
   }
 
@@ -418,7 +420,12 @@
   }
 
   async function masks({compact = false} = {}) {
-    const grain = await loadCardGrain();
+    let grain = await loadCardGrain();
+    // A manual 3D retry after a flat start is the first consumer of relief.
+    if (grain.relief === null) {
+      grainPromise = loadStudioStock().then(prepareGrain);
+      grain = await grainPromise;
+    }
     return {roughness: roughnessCanvas(), relief: reliefCanvas(grain.relief, compact ? .5 : 1)};
   }
 

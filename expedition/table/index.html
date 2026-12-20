@@ -45,36 +45,65 @@
     if (location.protocol !== 'file:') {
       const page = document.documentElement;
       const flat = new URLSearchParams(location.search).get('render') === 'flat';
-      // A terminated WebContent process cannot run webglcontextlost or pagehide.
-      // Keep the retry brake local to this tab. A normal reload disarms it.
+      // An iOS process termination may skip pagehide. Keep a second marker in
+      // this history entry in case sessionStorage is not restored on retry.
       const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
       let interrupted = false;
       if (ios) {
         const key = 'nomad101.graphics.ios.v1';
-        let timer;
+        const cooldown = key+'.pause';
+        const fresh = value => {
+          const age = Date.now() - Number(value);
+          return age >= 0 && age < 120000;
+        };
+        let timer, active = false;
+        function write(name,value) {
+          try {
+            if (value) sessionStorage.setItem(name,String(value));
+            else sessionStorage.removeItem(name);
+          } catch {}
+          try {
+            const state = history.state;
+            if (state != null && (typeof state !== 'object' || Array.isArray(state))) return;
+            if (!value && !state?.[name]) return;
+            const next = {...state};
+            if (value) next[name] = value;
+            else delete next[name];
+            history.replaceState(next,'');
+          } catch {}
+        }
+        function recent(name) {
+          try { if (fresh(sessionStorage.getItem(name))) return true; } catch {}
+          try { return fresh(history.state?.[name]); } catch { return false; }
+        }
         function disarm() {
           clearInterval(timer);
-          try { sessionStorage.removeItem(key); } catch {}
+          active = false;
+          write(key,0);
         }
         function arm() {
           clearInterval(timer);
-          const tick = () => {
-            try { sessionStorage.setItem(key,String(Date.now())); } catch {}
-          };
+          write(cooldown,0);
+          active = true;
+          const tick = () => write(key,Date.now());
           tick();
           timer = setInterval(tick,30000);
         }
-        try {
-          const age = Date.now() - Number(sessionStorage.getItem(key));
-          interrupted = age >= 0 && age < 120000;
-        } catch {}
-        window.nomadGraphicsGuard = {arm,disarm};
-        window.addEventListener('pagehide',disarm);
+        function pause() {
+          write(cooldown,Date.now());
+          disarm();
+        }
+        const unclean = recent(key);
+        interrupted = unclean || recent(cooldown);
+        window.nomadGraphicsGuard = {arm,disarm,pause};
+        window.addEventListener('pagehide',()=>{ if (active) disarm(); });
         window.addEventListener('pageshow',e=>{
-          if (e.persisted && page.dataset.tableStartup==='webgl') arm();
+          if (e.persisted && ['webgl','pending'].includes(page.dataset.tableStartup)) arm();
         });
-        if (flat || interrupted) disarm();
+        // Repeated reloads must not consume the brake. An explicit 3D retry
+        // clears it immediately. Ordinary flat visits do not extend its TTL.
+        if (unclean) pause();
       }
       if (flat || interrupted) {
         page.dataset.tableStartup = 'flat';
@@ -118,10 +147,10 @@
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.35"></script>
+  <script defer src="../../build-info.js?v=2.0.36"></script>
   <script defer src="build-label.js?v=64"></script>
   <script defer src="coconut-level0.js"></script>
-  <script defer src="../../content.js?v=2.0.35"></script>
+  <script defer src="../../content.js?v=2.0.36"></script>
   <script defer src="intro.js"></script>
   <script defer src="../../assets/depth/maize.js?v=lang4"></script>
   <script defer src="../../cards/sea-salt/scene-data.js"></script>
@@ -160,9 +189,9 @@
   <script defer src="collection-book-layout.js?v=folio-depth1"></script>
   <script defer src="collection-book-tabs.js?v=main-a12"></script>
   <script defer src="collection-placements.js?v=ux39"></script>
-  <script defer src="collection-book.js?v=2.0.20"></script>
-  <script defer src="collection-book-controller.js?v=2.0.20"></script>
-  <script defer src="../card-3d/card-print.js?v=67"></script>
+  <script defer src="collection-book.js?v=70"></script>
+  <script defer src="collection-book-controller.js?v=70"></script>
+  <script defer src="../card-3d/card-print.js?v=70"></script>
   <script defer src="planting.js?v=50"></script>
   <script defer src="object-tools.js?v=64"></script>
   <script defer src="scene-fold-handles.js?v=book-binding1"></script>
@@ -175,7 +204,7 @@
   <script defer src="notes-editor.js?v=68"></script>
   <link rel="stylesheet" href="desk-inspect.css?v=66">
   <script defer src="desk-inspect.js?v=66"></script>
-  <script defer src="table.js?v=68"></script>
+  <script defer src="table.js?v=70"></script>
 </head>
 <body>
   <div id="desk-loading">

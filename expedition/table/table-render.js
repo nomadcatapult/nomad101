@@ -643,7 +643,9 @@ export async function makeTableRenderer({
       renderHeight = height;
       renderRatio = ratio;
       renderer.setDrawingBufferSize(width,height,ratio);
-      if (presented && fixedCompactDensity) resizePresentation();
+      // Keep WebGPU on its native swap chain even when Safari's bars change
+      // the viewport height. Only WebGL needs the 2D presentation workaround.
+      if (!gpu && presented && fixedCompactDensity) resizePresentation();
     }
     camera.paintWorld();
     updateCamera(width, height, pose, optics);
