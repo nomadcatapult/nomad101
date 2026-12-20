@@ -17,7 +17,7 @@ export async function createBackend(ios, allowGPU, attempt) {
     let renderer;
     try {
       const [THREE, {adaptScene}] = await Promise.all([
-        import('../card-3d/vendor/three.webgpu.min.js'),
+        import('../card-3d/vendor/three.webgpu.js'),
         import('./table-tsl.js?v=58'),
       ]);
       attempt?.check();
@@ -32,7 +32,17 @@ export async function createBackend(ios, allowGPU, attempt) {
       attempt?.check();
       if (renderer.backend.isWebGPUBackend) {
         let lost = false;
-        renderer.onDeviceLost = () => { lost = true; canvas.dispatchEvent(new Event('nomaddevicelost')); };
+        const notifyLoss = () => {
+          if (lost) return;
+          lost = true;
+          canvas.dispatchEvent(new Event('nomaddevicelost'));
+        };
+        renderer.onDeviceLost = notifyLoss;
+        // Three ignores explicit device destruction. Treat it as a loss while
+        // the scene is mounted. Teardown detaches its listener before dispose.
+        renderer.backend.device.lost.then(info => {
+          if (info.reason === 'destroyed' && canvas.isConnected) notifyLoss();
+        });
         return {THREE, canvas, renderer, gpu:true, isLost:() => lost, adapt:scene => adaptScene(THREE, scene)};
       }
     } catch (error) {
@@ -44,7 +54,7 @@ export async function createBackend(ios, allowGPU, attempt) {
   }
   attempt?.check();
   attempt?.select(false);
-  const GL = await import('../card-3d/vendor/three.module.min.js');
+  const GL = await import('../card-3d/vendor/three.module.js');
   attempt?.check();
   const canvas = surface();
   let context = canvas.getContext('webgl2', attributes);

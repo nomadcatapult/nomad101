@@ -1,9 +1,10 @@
-# Three.js r184
+# Three.js r187
 
-`three.module.min.js` and `three.core.min.js` are verbatim files from `three@0.184.0`, obtained with `npm pack --ignore-scripts`. Three.js is distributed under the accompanying [MIT license](LICENSE).
+Three.js is distributed under the accompanying [MIT license](LICENSE).
 
-- Source package `https://registry.npmjs.org/three/-/three-0.184.0.tgz`
-- Package integrity `sha512-wtTRjG92pM5eUg/KuUnHsqSAlPM296brTOcLgMRqEeylYTh/CdtvKUvCyyCQTzFuStieWxvZb8mVTMvdPyUpxg==`
+- Source package `https://registry.npmjs.org/three/-/three-0.187.0.tgz`
+- Package integrity `sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==`
 
-These two files serve the local card prototype. The page loads them from the same origin.
-The optional WebGPU path loads three.webgpu.min.js verbatim from the same integrity-checked package.
+`three.core.js`, `three.module.js` and `three.webgpu.js` are verbatim files from the build directory of this package.
+
+`three.tsl.js` includes two local changes marked Nomad101. For the mobile desk's depth-only PCF shadows, the unused colour attachment uses R8 when transmitted shadows are disabled. After filtering the static journal-brass-studio environment, the PMREM generator releases its temporary cubemap. Review both changes against upstream internals when upgrading.

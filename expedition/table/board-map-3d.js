@@ -1,4 +1,4 @@
-import * as THREE from '../card-3d/vendor/three.core.min.js';
+import * as THREE from '../card-3d/vendor/three.core.js';
 import { curlPaperCorner, mapCornerSpan, mapCornerSegments, mapCornerRestAngle, mapCornerPullAngle } from './webgl-fold-mesh.js';
 
 // Wait for the camera to settle before allocating or uploading a different print.

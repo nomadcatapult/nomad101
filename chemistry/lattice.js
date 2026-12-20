@@ -1,4 +1,4 @@
-import * as THREE from '../expedition/card-3d/vendor/three.module.min.js';
+import * as THREE from '../expedition/card-3d/vendor/three.module.js';
 
 export const side = 4;
 export const sites = Array.from({length: side ** 3}, (_, index) => {

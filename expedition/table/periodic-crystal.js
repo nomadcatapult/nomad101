@@ -1,4 +1,4 @@
-import * as THREE from '../card-3d/vendor/three.core.min.js';
+import * as THREE from '../card-3d/vendor/three.core.js';
 export function makePeriodicCrystal(radius) {
   const shade = [0x435e55,0x688775,0xa7b89b,0x7c9b82,0x536f65,0x30483e];
   const ring = x => shade.map((_,i) => {

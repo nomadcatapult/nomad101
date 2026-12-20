@@ -128,7 +128,9 @@ export function createTextureBudget({renderer,gpu,mobile,limitBytes=(mobile ? 64
   }
   function commit() {
     const previous = signal.pressure;
-    const ratio = signal.bytes/limitBytes;
+    // Keep cache eviction ahead of transient journal and zoom allocations.
+    const reserve = mobile && gpu ? 7 * 1048576 : 0;
+    const ratio = (signal.bytes + reserve)/limitBytes;
     // Only change policy between frames. Leave space for new prints before
     // reopening speculative work, even if the last release crossed a limit.
     signal.pressure = ratio>=1 || (previous==='critical' && ratio>=.9) ? 'critical'

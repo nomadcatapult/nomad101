@@ -30,8 +30,9 @@ export function setupLighting(renderer, scene, mobile, THREE, keyOffset) {
 // restore would try to delete WebGL objects from the lost context.
 export function resetShadowTarget(renderer, key, mobile, THREE) {
   key.shadow.map = null;
+  key.shadow.nomadDepthOnly = mobile && !!renderer.backend?.isWebGPUBackend;
   if (mobile && renderer.isWebGLRenderer) {
-    // Three r184 PCF samples the depth texture only. Keep its precision and
+    // Three r187 PCF samples the depth texture only. Keep its precision and
     // filtering, but use R8 for the unused colour attachment (1 vs 4 MiB).
     const {x, y} = key.shadow.mapSize;
     const depth = new THREE.DepthTexture(x, y, THREE.UnsignedIntType);

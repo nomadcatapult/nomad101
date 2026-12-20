@@ -1,6 +1,6 @@
 import { createCardFlex } from './card-flex.js?v=58';
 import { makeBoard } from './card-geometry.js?v=2.0.17';
-import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=57';
+import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=2037';
 
 const tabStamps = {
   inspect: 'M21 21l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
@@ -325,6 +325,8 @@ export async function createBoardMaterials(THREE, renderer, options) {
       board.removeFromParent();
       foil.removeFromParent();
       flex(null);
+      board.dispose();
+      foil.dispose();
       boardGeometry.dispose();
       print.map.dispose();
       print.dispose();

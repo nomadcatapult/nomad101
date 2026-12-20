@@ -1,22 +1,22 @@
 import { createCanopy } from './table-canopy.js?v=62';
-import { createTextureBudget } from './texture-budget.js?v=59';
-import {Vector3} from '../card-3d/vendor/three.core.min.js';
-import {createBackend} from './table-backend.js?v=64';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=67';
+import { createTextureBudget } from './texture-budget.js?v=2037';
+import {Vector3} from '../card-3d/vendor/three.core.js';
+import {createBackend} from './table-backend.js?v=2037';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=2037';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=58';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=2037';
 import { createNaclWorld } from './nacl-world.js';
-import { createSaltScene } from './salt-scene.js?v=63';
+import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
-import { createMapPaper } from './board-map-3d.js?v=64';
+import { createMapPaper } from './board-map-3d.js?v=2037';
 import { createStationProps } from './station-props.js?v=2.0.18';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
 import { boardHeight, createCardLayer } from './render-split-cards.js?v=66';
-import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=64';
+import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
 import { createRenderLayout } from './table-render-layout.js?v=split32';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
@@ -24,7 +24,7 @@ const floorSize = 131072;
 const floorStep = floorSize / 4;
 const {x:lightX, y:lightY, z:lightHeight} = globalThis.NomadTableLight.key;
 const keyOffset = new Vector3(lightX, lightY, lightHeight);
-import { makePeriodicCrystal } from './periodic-crystal.js?v=63';
+import { makePeriodicCrystal } from './periodic-crystal.js?v=2037';
 
 function disposeMesh(root) {
   root.traverse(object => {
@@ -43,29 +43,6 @@ export async function makeTableRenderer({
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const {THREE, canvas, renderer, gpu, isLost, adapt} = await createBackend(ios, allowGPU, backendAttempt);
-  // The studio reflection uses a 256px equirectangular canvas. r184
-  // compiles the GGX convolution only at its first draw. Submit its link
-  // during setup without rendering, fetching a page or reading program status.
-  let reflectionWarmup;
-  function prepareReflection() {
-    if (gpu || THREE.REVISION !== '184') return;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    try {
-      pmrem._setSize(64);
-      pmrem._allocateTargets().dispose();
-      // Match the linear output of the real prefilter, not the screen.
-      const target = new THREE.WebGLRenderTarget(1,1,{depthBuffer:false});
-      try {
-        renderer.setRenderTarget(target);
-        pmrem._compileMaterial(pmrem._ggxMaterial);
-      } finally {
-        renderer.setRenderTarget(null);
-        target.dispose();
-      }
-      reflectionWarmup = pmrem;
-    } catch { pmrem.dispose(); }
-  }
-  prepareReflection();
   // Keep the phone allocation budget across rotation, independent of the UI layout.
   const phone = (ios || navigator.maxTouchPoints > 0) &&
     Math.min(viewport.clientWidth,viewport.clientHeight) <= 660;
@@ -94,7 +71,6 @@ export async function makeTableRenderer({
       viewport.dataset.view === 'map' ? track('map', map.print.decode()) : undefined,
     ]);
   } catch (error) {
-    reflectionWarmup?.dispose();
     budget.dispose();
     renderer.dispose();
     throw error;
@@ -211,29 +187,38 @@ export async function makeTableRenderer({
   // A lighting variant is needed only once per context.
   const preparedViews = new Set();
   let mapWarmTimer;
-  function prepareGPU(root, includeHidden = false) {
-    // The first desk and the closed journal can both arrive during a wheel gesture.
-    // Sample its actual visible surfaces, even when still outside the viewport.
-    const samples = [];
+  // WebGPU compilation uses shared renderer state across awaits. Enqueue one
+  // mesh per producer so later requests can run between samples of a batch.
+  let compilation = Promise.resolve();
+  function compileOne(sample, camera = view, lighting = scene, temporary = true) {
+    const task = compilation.then(async () => {
+      try {
+        if (dead || lost || isLost()) return;
+        adapt(sample);
+        await renderer.compileAsync(sample, camera, lighting);
+      } finally {
+        // The geometry and material still belong to the original scene.
+        if (temporary) sample.dispose();
+      }
+    });
+    compilation = task.catch(() => {});
+    return task;
+  }
+  async function prepareGPU(root, includeHidden = false) {
+    const meshes = [];
     const seen = new Set();
     root[includeHidden ? 'traverse' : 'traverseVisible'](mesh => {
       if (!mesh.isMesh || mesh.isInstancedMesh || (includeHidden && mesh.userData.skipWarmup) || seen.has(mesh.material)) return;
       seen.add(mesh.material);
+      meshes.push(mesh);
+    });
+    while (meshes.length && !dead && !lost && !isLost()) {
+      const mesh = meshes.pop();
       const sample = new THREE.Mesh(mesh.geometry, mesh.material);
       sample.receiveShadow = mesh.receiveShadow;
       sample.frustumCulled = false;
-      samples.push(sample);
-    });
-    // Three r184 yields between objects in a batch. Bound the concurrency
-    // so compilation can overlap without submitting the whole desk at once.
-    async function prepare() {
-      while (samples.length && !dead && !lost) {
-        const sample = samples.pop();
-        adapt(sample);
-        await renderer.compileAsync(sample, view, scene);
-      }
+      await compileOne(sample);
     }
-    return Promise.all([prepare(), prepare(), prepare()]);
   }
   function queueGPUPrograms() {
     // Prepare the map before the first zoom-out. Its hidden parent would
@@ -370,9 +355,9 @@ export async function makeTableRenderer({
     warmedPlants.add(mesh);
     const sample = new THREE.InstancedMesh(mesh.geometry, mesh.material, 1);
     sample.frustumCulled = false;
-    renderer.compileAsync(sample, view, scene).catch(() => {
+    compileOne(sample).catch(() => {
       warmedPlants.delete(mesh);
-    }).finally(() => sample.dispose());
+    });
   }
 
   function setPlanting(next) {
@@ -501,8 +486,9 @@ export async function makeTableRenderer({
         return visible;
       }
       bookPending = true;
-      import('./collection-book-3d.js?v=58').then(({createCollectionBook3D}) => {
-        if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone);
+      import('./collection-book-3d.js?v=2037').then(({createCollectionBook3D}) => {
+        if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone,
+          gpu ? (root, camera, lighting) => compileOne(root, camera, lighting, false) : undefined);
       }).then(model => {
         if (dead) { model?.dispose(); return; }
         bookLoaded = model;
@@ -865,8 +851,6 @@ export async function makeTableRenderer({
     budget.reset();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    reflectionWarmup?.dispose();
-    reflectionWarmup = undefined;
     window.NomadSceneFPS?.context(true);
     if (stats) stats.losses++;
     for (const entry of cards.values()) entry.job?.abort();
@@ -895,7 +879,6 @@ export async function makeTableRenderer({
     }
     preparedViews.clear();
     queueMapPrograms();
-    prepareReflection();
     window.NomadSceneFPS?.context(false);
     if (stats) stats.restores++;
     renderWidth = 0;
@@ -962,7 +945,6 @@ export async function makeTableRenderer({
     nacl?.dispose();
     bookLoaded?.dispose();
     key.shadow.dispose();
-    reflectionWarmup?.dispose();
     budget.dispose();
     renderer.dispose();
     canvas.width = canvas.height = 0;

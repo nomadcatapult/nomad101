@@ -59,7 +59,7 @@ window.createTableStorage = function(onUnavailable,prefix='') {
   // loads lazily. A losing tab must never export a mixture of two desks.
   const cache=new Map(), baseline=new Map();
   const pending=[];
-  let reason,changed,notify,release,epoch=0;
+  let reason,changed,notify,release,lockRequest,epoch=0;
   function fail(kind){
     if(reason)return;
     reason=kind;
@@ -106,7 +106,7 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     const ticket=++epoch;
     if(reason)return;
     if(!window.navigator?.locks)return fail('access');
-    window.navigator.locks.request('nomad101.desk:'+prefix,{ifAvailable:true},lock=>{
+    lockRequest=window.navigator.locks.request('nomad101.desk:'+prefix,{ifAvailable:true},lock=>{
       if(ticket!==epoch || reason)return;
       if(!lock || !matches())return fail('conflict');
       return new Promise(resolve=>{
@@ -133,7 +133,10 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     epoch++;release?.();release=undefined;
   });
   window.addEventListener?.('pageshow',event=>{
-    if(event.persisted && !release)acquire();
+    if(!event.persisted || release || !lockRequest)return;
+    // A rapid return can race the browser releasing this same document's lock.
+    const ticket=epoch;
+    lockRequest.then(()=>{if(ticket===epoch && !release)acquire();});
   });
   return {
     storage:{getItem:read,setItem:(key,value)=>write(key,String(value)),removeItem:key=>write(key,null)},
@@ -393,7 +396,7 @@ window.NomadWorkspace = (() => {
     };
   }
 
-  function mount({personal,persistence,ids,captureScene,language}){
+  function mount({personal,persistence,ids,captureScene,language,protectedRestore=()=>false,safeResume}){
     const {storage}=persistence;
     const file=window.NomadDeskFile;
     const labels=words[language]||words.en;
@@ -628,8 +631,10 @@ window.NomadWorkspace = (() => {
     const snapshot=(include=true)=>file.encode(captureScene(),storage,ids,include);
     function persist(){
       clearTimeout(timer);
-      if(!active)return;
-      const scene=captureScene();
+      if(!active || protectedRestore())return;
+      commitScene(captureScene());
+    }
+    function commitScene(scene){
       if(!scene.pose || !Number.isFinite(scene.pose.zoom))return;
       const text=JSON.stringify(scene);
       if(text!==latest){
@@ -710,12 +715,22 @@ window.NomadWorkspace = (() => {
         if(Array.isArray(candidate.journals) && candidate.journals.length<=ids.length)resume=candidate;
       }
     } catch {}
+    // Explicit folds can update the original snapshot without copying temporary camera state.
+    function closedJournal(id){
+      if(!protectedRestore() || !resume?.journals.some(item=>item.id===id))return;
+      resume={...resume,journals:resume.journals.filter(item=>item.id!==id)};
+      if(resume.active===id){
+        delete resume.active;
+        if(resume.view==='paper')resume.view='free';
+      }
+      commitScene(resume);
+    }
     const schedule=()=>{
-      if(!active)return;
+      if(!active || protectedRestore())return;
       clearTimeout(timer);
       timer=setTimeout(persist,550);
     };
-    return {resume,schedule,start(){
+    return {resume:protectedRestore()?{...resume,...safeResume}:resume,closedJournal,schedule,start(){
       active=true;
       addEventListener('pagehide',persist,true);
       // Station commits and closing a journal can change only storage, not the route.
@@ -1485,7 +1500,7 @@ window.showDeskRouteScene = function ({
         .map(item => window.NomadExpeditionArticle.load(item.id).then(article => ({item, article})).catch(() => null));
       Promise.all([Promise.all(entries),loadGrowth()]).then(([loaded]) => {
           for (const entry of loaded) {
-            if (!entry || !restoringJournals.delete(entry.item.id) || journals.has(entry.item.id)) continue;
+            if (!entry || restoringJournals.get(entry.item.id) !== entry.item || journals.has(entry.item.id)) continue;
             const panel = mountSheet('article', entry.article, {...entry.item.origin, stockUnit:entry.item.origin.stockUnit ?? 38}, entry.item.growth);
             if (!panel) continue;
             panel.setProgress(1);
@@ -1493,13 +1508,14 @@ window.showDeskRouteScene = function ({
             if (typeof entry.item.lowerOpen === 'boolean') panel.setLowerOpen?.(entry.item.lowerOpen, false);
             panel.backToSalt = Boolean(entry.item.backToSalt);
             journals.set(panel.id, panel);
+            restoringJournals.delete(entry.item.id);
             const oldRoot=entry.item.origin.sheetPosition;
             const newRoot=panel.origin.sheetPosition;
             const offset=oldRoot && newRoot && {x:newRoot.x-oldRoot.x,y:newRoot.y-oldRoot.y};
             if (entry.item.growth) panel.growth?.restore(entry.item.growth,offset);
             if (!desk.openPaper && panel.id === saved.active) desk.openPaper = panel;
           }
-          restoringJournals.clear();
+          // A transient load or placement failure remains part of the next snapshot.
           drawCards();
           setView(desk.view);
           if (desk.view === 'paper' && desk.openPaper && desk.openPaper.id === saved.active) {
@@ -2180,6 +2196,8 @@ window.installDeskPointerRelease = function ({
   const originalDesk = { x: -535, y: -278, width: 1077, height: 544 };
   const phoneDesk = { x: -301, y: -212, width: 545, height: 440 };
   const contactsDemo = new URLSearchParams(location.search).get('layout') === 'contacts';
+  // Keep the recovery view transient for this document, including pagehide.
+  const protectedRestore = !contactsDemo && document.documentElement.dataset.fallbackReason === 'interrupted-3d';
   const woodBase = contactsDemo ? {x:155,y:70,width:392,height:300,elevation:24.1}
     : {x:205,y:755,width:1900,height:460,elevation:24.1};
   const woodId = 'wood';
@@ -2640,7 +2658,7 @@ window.installDeskPointerRelease = function ({
   });
   const amed = new Set(['coconut', 'sea-salt', ...window.NOMAD_CONTENT.groups
     .filter(group => group.id === 'amed' || group.id === 'amed-birds').flatMap(group => group.articleIds)]);
-  const navigation = window.NomadTableNavigation.create({captureScene, resumeScene:()=>workspace?.resume, onPersist:scene=>workspace?.schedule(scene), showScene: showRouteScene, showOverlay: showCatalog});
+  const navigation = window.NomadTableNavigation.create({captureScene, protectedRestore:()=>protectedRestore, resumeScene:()=>workspace?.resume, onPersist:scene=>workspace?.schedule(scene), showScene: showRouteScene, showOverlay: showCatalog});
   world.addEventListener('collection-book-edition', () => queueMicrotask(() => navigation.persist()));
   const bookBindingKey = `${positionKey}.book-binding.v1`;
   let bindingReady = false;
@@ -2655,7 +2673,7 @@ window.installDeskPointerRelease = function ({
     articleFor:id => byId.get(id), thumb, titleFor:displayTitle,
     printFor:cardPrintData, t,
     onOpen:visitCollectionBook, onClose:closeCollectionBook,
-    onBindingChange(binding) { if (bindingReady) writeStore(bookBindingKey, binding); },
+    onBindingChange(binding) { if (bindingReady && !protectedRestore) writeStore(bookBindingKey, binding); },
     onPocketPointerDown:beginBookExtract,
     onActivate:activateBook,
     onSelect:activateBook,
@@ -5852,7 +5870,7 @@ window.installDeskPointerRelease = function ({
       releaseJournalTug(journalTug.gesture,false);
       journalTug=undefined;
     }
-    if (panel.mode === 'article') { journals.delete(panel.id); markRead(panel.id); }
+    if (panel.mode === 'article') { journals.delete(panel.id); workspace?.closedJournal(panel.id); markRead(panel.id); }
     const wasActive = panel === openPaper;
     if (wasActive) { framing.leave(); openPaper = undefined; }
     if (wasActive && hideZoomForPaper) {
@@ -6697,7 +6715,12 @@ window.installDeskPointerRelease = function ({
   let bookLoadFailed = false;
   if (startupPage.dataset.tableStartup === 'pending') collectionBook.expectRenderer(true);
   // Restore the object before interpreting the camera route or assigning focus.
-  const binding = readStore(bookBindingKey);
+  const safeResume = protectedRestore ? {
+    pose:camera.fit(compact() ? phoneDesk : originalDesk, visibleFrame(), compact() ? .88 : 1.15,
+      {zoomTilt:0, side:0, manualPitch:0, roll:0}),
+    view:'free', bookActive:false, bookSelection:null, hideZoomForMap:false,
+  } : undefined;
+  const binding = protectedRestore ? {open:false} : readStore(bookBindingKey);
   if (typeof binding.open === 'boolean') {
     collectionBook.restoreBinding(binding);
     if (collectionBook.open) reflectBookOpen(true);
@@ -6705,12 +6728,19 @@ window.installDeskPointerRelease = function ({
   bindingReady = true;
   workspace = contactsDemo ? undefined : window.NomadWorkspace.mount({
     personal, persistence, ids:[...byId.keys()], captureScene, language:locale.current().primary,
+    protectedRestore:()=>protectedRestore, safeResume,
   });
   window.NomadInspect?.install({getCard:()=>selected, getNode:id=>nodes.get(id),
     getPrint:id=>tableRenderer?.cardPrint(id), cardPrintData, catalogueRoot, locale, viewport,
     busy:()=>Boolean(gesture||plantMode)});
   navigation.start();
   workspace?.start();
+  if (protectedRestore && !persistence.unavailable) $('#table-memory').textContent = {
+    ru:'После сбоя камера и книга временные. Исходный вид сохранён.',
+    en:'Recovery mode. Your original view and book state are saved.',
+    id:'Mode pemulihan. Tampilan dan keadaan buku semula tersimpan.',
+    es:'Modo de recuperación. Se conservan la vista y el estado original del libro.',
+  }[locale.current().primary];
 
   const paperFrameResize = new ResizeObserver(() => restorePaperFrame());
   for (const node of [toolbox,zoomRuler]) {
@@ -6766,7 +6796,7 @@ window.installDeskPointerRelease = function ({
     drawCards();
   }
 
-  function startWebGL(allowGPU = true) {
+  function startWebGL(allowGPU = true, retryDevice = true) {
     resetFailedPrints();
     const attempt = ++webGLAttempt;
     const currentAttempt = () => webGLAttempt === attempt;
@@ -6789,7 +6819,9 @@ window.installDeskPointerRelease = function ({
         window.nomadGraphicsGuard.pause();
         return;
       }
-      if (allowGPU && usingGPU) startWebGL(false);
+      // A WebGPU device cannot be restored in place. Recreate once, then
+      // fall back to GL. Guarded iOS sessions use the explicit retry above.
+      if (allowGPU && usingGPU) startWebGL(reason === 'context-lost' && retryDevice, false);
     }
     webGLTimer = setTimeout(() => recover(tableReady ? 'book-timeout' : 'startup-timeout'), 12000);
     function reveal() {
@@ -6801,7 +6833,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=70').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=2037').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';

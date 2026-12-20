@@ -14,7 +14,7 @@
     return result;
   }
 
-  function create({captureScene, resumeScene, onPersist, showScene, showOverlay}) {
+  function create({protectedRestore = () => false, captureScene, resumeScene, onPersist, showScene, showOverlay}) {
     let route = read();
     let returningFromClosedBook = false;
     const stateKey = 'nomadTableNavigation';
@@ -34,6 +34,7 @@
     }
 
     function persist() {
+      if (protectedRestore()) return;
       const scene = captureScene();
       write('replaceState', route, { parent: state()?.parent ?? false, scene });
       onPersist?.(scene);
@@ -48,7 +49,7 @@
     }
 
     function move(next, method, parent, changeScene = false, preserveBookPose = false) {
-      const snapshot = captureScene();
+      const snapshot = protectedRestore() ? undefined : captureScene();
       if (method === 'pushState') persist();
       const written = write(method, next, {parent, scene: changeScene ? undefined : snapshot});
       transition(next, undefined, changeScene, preserveBookPose);
@@ -61,8 +62,15 @@
 
     function start() {
       const saved = state();
-      const previous = saved?.scene ?? (!route.card && !route.view && !route.scene && !route.panel ? resumeScene?.() : undefined);
-      showScene(route, previous, true);
+      if (protectedRestore()) {
+        // The temporary route and camera must never become the next reload target.
+        route = {...route, view:'', card:'', scene:'', panel:'', q:'', group:'', kind:''};
+        write('replaceState', route, {parent:false});
+        showScene(route, resumeScene?.(), true);
+      } else {
+        const previous = saved?.scene ?? (!route.card && !route.view && !route.scene && !route.panel ? resumeScene?.() : undefined);
+        showScene(route, previous, true);
+      }
       if (route.panel && !saved?.parent) {
         write('replaceState', withScene(route), {parent: false, scene: captureScene()});
         write('pushState', route, {parent: true, scene: captureScene()});
@@ -72,7 +80,7 @@
         const next = read();
         const preserveBookPose = returningFromClosedBook;
         returningFromClosedBook = false;
-        transition(next, state()?.scene, false, preserveBookPose, true);
+        transition(next, protectedRestore() ? undefined : state()?.scene, false, preserveBookPose, true);
       });
       addEventListener('pagehide', persist);
     }

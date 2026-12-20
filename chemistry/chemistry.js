@@ -175,7 +175,7 @@ async function liftLattice() {
   modelStatus.textContent = 'Загружается 3D-решётка…';
   try {
     if (!latticeView) {
-      const {createLattice} = await import('./lattice.js');
+      const {createLattice} = await import('./lattice.js?v=2037');
       if (attempt !== request) return;
       latticeView = createLattice(model, () => {
         latticeView = undefined;

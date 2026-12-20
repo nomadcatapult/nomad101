@@ -1,5 +1,5 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
-import { loadStudioStock } from '../card-3d/card-face.js?v=card-press1';
+import { loadStudioStock } from '../card-3d/card-face.js?v=2037';
 
 const stockDepth = 1.7;
 const controlDepth = 1.9;

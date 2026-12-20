@@ -260,7 +260,8 @@ function screenArea(seat, camera, width, height, ratio, point, wasDetailed, {til
   return Math.max(0,Math.min(right,width)-Math.max(left,0)) * Math.max(0,Math.min(bottom,height)-Math.max(top,0));
 }
 
-export async function createCollectionBook3D(THREE, renderer, scene, invalidate, phone=false) {
+export async function createCollectionBook3D(THREE, renderer, scene, invalidate, phone=false,
+  compile = (root, camera, lighting) => renderer.compileAsync(root, camera, lighting)) {
   const {materials, textures, anisotropy, brassEnvironment} = await createBookMaterials(THREE, renderer, phone);
   const tile = phone ? phoneTile : standardTile;
   const model = createBook(THREE, materials, brassEnvironment);
@@ -321,7 +322,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     if (root.visible && !presented && openingRequested && !shadersReady) {
       root.visible = false;
       firstShaderPass ??= Promise.resolve().then(() => {
-        if (!disposed) return renderer.compileAsync(root,camera,scene);
+        if (!disposed) return compile(root,camera,scene);
       }).catch(() => {
         // A normal draw can still compile with the current context.
       }).then(() => {
@@ -501,7 +502,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
       for (const map of maps) renderer.initTexture(map);
       // Three visits the folded-away detail and uses the main scene's lights.
       // Neither the hinge angle nor the visibility of a mesh changes here.
-      return firstShaderPass ?? renderer.compileAsync(root, camera, lightingScene);
+      return firstShaderPass ?? compile(root, camera, lightingScene);
     });
     return prepared;
   }
