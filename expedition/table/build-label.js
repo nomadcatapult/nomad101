@@ -35,7 +35,9 @@
     const version = build?.version ? `v${build.version}` : '';
     const channel = t[build?.channel] ?? '';
     const aboutLine = [app,version,channel].filter(Boolean).join(' · ');
-    const label = {x:-185,y:-1320,width:370,height:118,angle:-2,bottom:.1,elevation:3.1,
+    // Keep the plaque below the exposed tabs of a card resting on the desk
+    // (0.1 + 2.8 - 0.22). DOM, mesh and contact support share this height.
+    const label = {x:-185,y:-1320,width:370,height:118,angle:-2,bottom:.1,elevation:1.7,
       title:'Nomad101',subtitle:locale.t('table.title'),line:version,
       channel,public:build?.channel === 'public'};
 

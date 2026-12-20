@@ -34,7 +34,7 @@
     channel:window.NOMAD_BUILD?.channel,
     api:graphicsMode()
   });
-  const transitions = ['start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','webgpu','error','rejection'];
+  const transitions = ['forced-gl','no-gpu','gpu-init-failed','try-gpu','try-gl','gpu-timeout','gpu-failed','start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','webgpu','error','rejection'];
   let lifecycle = [];
   function lifecycleEvent(kind) {
     if (!window.NomadSceneFPS || !transitions.includes(kind)) return;
@@ -60,7 +60,7 @@
   }
   const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl webgpu pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch touch-roll card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
   const code = value => codes.has(value) ? value : 'unknown';
-  const stages=['objects','map','book','textures','compile','draw','copy','callbacks'];
+  const stages=['objects','map','book','textures','compile','canopy','draw','copy','callbacks'];
   const objects=['map','book','cards','sheets','plants'];
   const counts={
     ru:['События','Инциденты'], en:['Events','Incidents'],
@@ -72,7 +72,7 @@
     function begin() {
       start=tick=performance.now();
       phase='objects';
-      times={objects:0,map:0,book:0,textures:0,compile:0,draw:0,copy:0,callbacks:0};
+      times={objects:0,map:0,book:0,textures:0,compile:0,canopy:0,draw:0,copy:0,callbacks:0};
     }
     // A single monotonic cursor assigns each interval to exactly one stage.
     function stage(next,now=performance.now()) {
@@ -99,7 +99,7 @@
     let start, inputAt, inputMode, pointer, loads=0, upgrades=0, state, boundary='start';
     const round = n => Math.round(n*10)/10;
     // Only accept the scalar fields produced here, even after storage was edited.
-    const fields = 'n ms gap rawGap beforeRequest work wait render queue handler zoom cards sheets width height textures loads upgrades incident related variant depthPass overview calls triangles programs programDelta'.split(' ');
+    const fields = 'n ms gap rawGap beforeRequest work wait render queue handler zoom cards sheets width height textures textureMiB peakMiB loads upgrades incident related variant depthPass overview calls triangles programs programDelta'.split(' ');
     const tokens = 'kind mode scene gesture pointer boundary'.split(' ');
     function clean(row) {
       const result = {};
@@ -396,7 +396,7 @@
       if (startup()!=='webgl') lost=false;
       paint();
     }
-    return {journal,request,present,flat,context,reset,stop,paint,transition};
+    return {graphicsEvent:lifecycleEvent,journal,request,present,flat,context,reset,stop,paint,transition};
   }
   function translate() {
     const t=language();

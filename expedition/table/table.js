@@ -1,4 +1,41 @@
 'use strict';
+
+(() => {
+  // Station rectangles use the unrotated upper-left corner and a yaw in degrees.
+  function toLocal(rect, point) {
+    const a = (rect.angle ?? 0) * Math.PI / 180;
+    const c = Math.cos(a), s = Math.sin(a);
+    const dx = point.x - (rect.x + rect.width/2), dy = point.y - (rect.y + rect.height/2);
+    return {x:rect.width/2 + dx*c + dy*s, y:rect.height/2 - dx*s + dy*c};
+  }
+
+  // A terrain provider can replace the zero plane inside a tile, including
+  // below the desk. It returns a ray hit {surfaceId,z,point,local}, or null.
+  // Only trusted scene code supplies providers. Saved layouts contain data only.
+  function pick(screen, camera, supports, terrain) {
+    let best = terrain?.(screen,camera);
+    let height = best?.z ?? 0;
+    for (const {surfaceId,rect} of supports) {
+      if (!rect || !Number.isFinite(rect.elevation) || rect.elevation < height ||
+          (best && rect.elevation === height) || !(rect.width > 0 && rect.height > 0)) continue;
+      // Under a tilted camera, each support intersects a different world point.
+      const point = camera.toWorld(screen,rect.elevation);
+      const local = toLocal(rect,point);
+      if (local.x >= 0 && local.x <= rect.width && local.y >= 0 && local.y <= rect.height) {
+        height = rect.elevation;
+        best = {surfaceId,z:height,point,local,rect};
+      }
+    }
+    if (best) return best;
+    const point = camera.toWorld(screen,0);
+    return {surfaceId:'table',z:0,point,local:point};
+  }
+
+  window.NomadWorldSupport = Object.freeze({pick,toLocal});
+})();
+
+;
+'use strict';
 window.createTableStorage = function(onUnavailable,prefix='') {
   // Read a private snapshot before the first write, including records the UI
   // loads lazily. A losing tab must never export a mixture of two desks.
@@ -200,7 +237,8 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       sheets+=1+Math.max(pages.length,Object.keys(journal.growth?.sheets ?? {}).length);
       for(const page of pages)ranges+=page.ranges.length;
     }
-    check(scene.journals.length<=12 && sheets<=48 && ranges<=192);
+    // Bound concurrent article restores independently of continuation sheets.
+    check(scene.journals.length<=20 && sheets<=48 && ranges<=192);
     const plant = shape({...xy,id:v => token(v) && /^[a-z0-9-]{1,80}$/.test(v),cardId:id,
       surfaceId:one('wood','table'),scale:optional(number(.5,1.8)),yaw:optional(coord)});
     const fixed = shape({version,...station});
@@ -2209,6 +2247,7 @@ window.installDeskPointerRelease = function ({
   };
 
   const tabSlotByAction = {
+    inspect:{side:'left', row:2},
     article:{side:'right', row:0},
     branch:{side:'right', row:1},
     map:{side:'right', row:2},
@@ -2426,17 +2465,29 @@ window.installDeskPointerRelease = function ({
         return item.cardId ? plantClear(item) : item.id !== periodicId || periodicClear(periodicCandidate(item));
       },
       site(screen,item,gesture) {
-        if (!viewport.contains(document.elementFromPoint(screen.x,screen.y))) return;
+        if (!item.cardId && !viewport.contains(document.elementFromPoint(screen.x,screen.y))) return;
         const z = gesture?.z ?? item.z;
         const point = camera.toWorld(screen,z);
-        const target = {...item,x:point.x-(gesture?.offset?.x ?? 0),y:point.y-(gesture?.offset?.y ?? 0)};
+        let target = {...item,x:point.x-(gesture?.offset?.x ?? 0),y:point.y-(gesture?.offset?.y ?? 0)};
+        if (gesture?.guides && !item.cardId) {
+          const snap=window.NomadWorldObjectTools.snapMove(target,this,camera,next=>this.valid(next) && next);
+          target=snap.pose;
+          gesture.guides=snap.guides;
+        }
         if (item.id === bookStationId && bookDrag && target.yaw===bookPose.pose.yaw) return moveBookDrag(target);
         if (!item.cardId) return this.valid(target) ? target : undefined;
         const at = camera.toScreen(target,z);
-        const spot = plantSite(at,item.id);
-        const baseYaw = spot?.surfaceId === 'wood' ? woodRect.angle ?? 0 : 0;
-        const plant=spot && plantings.pose({...item,...spot,yaw:item.yaw-baseYaw},woodRect);
-        return plant && plantClear(plant) ? plant : undefined;
+        const {plant} = plantSite(at,item);
+        if (!viewport.contains(document.elementFromPoint(screen.x,screen.y))) plant.blocked=true;
+        if (gesture?.guides && !plant.blocked) {
+          const snap=window.NomadWorldObjectTools.snapMove(plant,this,camera,next=>{
+            const result=plantSite(camera.toScreen(next,plant.z),item).plant;
+            return !result.blocked && Math.hypot(result.x-next.x,result.y-next.y)<.1 && result;
+          });
+          gesture.guides=snap.guides;
+          return snap.pose;
+        }
+        return plant;
       },
       commit(item) {
         if (item.id === bookStationId) {
@@ -3594,25 +3645,28 @@ window.installDeskPointerRelease = function ({
         || objectTools.editing || collectionBook.snapshot.animating)});
   }
 
+  let sentPlantPreview = null;
   function syncPlanting() {
-    if (!tableRenderer || (!plantedLayout.length && !plantPreview && !autoPlants.length && !renderedPlantings.length)) return;
-    const sheets = paperFootprints();
-    const source=plantGroupTool?.preview ?? plantedLayout;
-    const layout = sheets.length ? source.filter(plant =>
-      !sheets.some(sheet => inPlantRect(plant, sheet, plant.height * .4))) : source;
+    if (!tableRenderer || (!plantedLayout.length && !plantPreview && !sentPlantPreview
+      && !autoPlants.length && !renderedPlantings.length)) return;
+    // Sheets can overlap a crown. Only the root is subject to placement checks.
+    const layout = plantGroupTool?.preview ?? plantedLayout;
     if (layout.length !== visiblePlantings.length || layout.some((plant, i) => plant !== visiblePlantings[i])) {
       visiblePlantings = layout;
     }
     const preview = objectTools.preview?.cardId ? objectTools.preview : undefined;
     // Keep world instances under translucent controls. The renderer culls
     // against the camera, and the DOM controls retain input priority.
-    const plants = [...visiblePlantings.map(plant => plant.id === preview?.id ? preview : plant),
+    const moving = objectTools.movingPlant;
+    const plants = [...visiblePlantings.filter(plant => plant.id !== moving?.id)
+      .map(plant => plant.id === preview?.id ? preview : plant),
       ...autoPlants];
     if (plants.length !== renderedPlantings.length || plants.some((plant,index) => plant !== renderedPlantings[index])) {
       renderedPlantings = plants;
     }
     plantGroupTool?.paint();
-    tableRenderer.setPlanting({plants:renderedPlantings,preview:plantPreview});
+    sentPlantPreview = moving ?? plantPreview;
+    tableRenderer.setPlanting({plants:renderedPlantings,preview:sentPlantPreview});
   }
 
   function plantClear(plant,plants=plantedLayout) {
@@ -3621,11 +3675,18 @@ window.installDeskPointerRelease = function ({
       overlaps:worldOverlap, hitsCard:root=>cards.some(card=>window.NomadTableContact.overlaps(card,contactSurface(root)))});
   }
 
-  function plantSite(screen, ignoreId) {
-    if (!viewport.contains(document.elementFromPoint(screen.x, screen.y))) return undefined;
-    const woodPoint = woodRect && camera.toWorld(screen, woodRect.elevation);
-    const base = onWood(woodPoint) ? woodRect : undefined;
-    const point = base ? woodPoint : camera.toWorld(screen);
+  function plantSite(screen, item) {
+    const {surfaceId,point,local,rect:base} = window.NomadWorldSupport.pick(screen,camera,
+      [{surfaceId:'wood',rect:woodRect}]);
+    const record = {id:item.id,cardId:item.cardId,surfaceId,x:local.x,y:local.y,scale:item.scale};
+    if (Number.isFinite(item.yaw)) record.yaw=item.yaw-(base?.angle ?? 0);
+    const plant = plantings.pose(record,woodRect);
+    const allowed = viewport.contains(document.elementFromPoint(screen.x,screen.y))
+      && plantSiteFree(screen,point,base,item.id) && plantClear(plant);
+    return {record,plant:allowed ? plant : {...plant,blocked:true}};
+  }
+
+  function plantSiteFree(screen,point,base,ignoreId) {
     const footprint = mapFoot();
     const mapOverlap = mapPose.hit(point,{...footprint,x:footprint.x-12,y:footprint.y-12,
       width:footprint.width+24,height:footprint.height+24},getMapPose());
@@ -3642,21 +3703,19 @@ window.installDeskPointerRelease = function ({
         && Math.abs(dx * Math.sin(angle) + dy * Math.cos(angle)) < 161) return undefined;
     }
     if (plantedLayout.some(plant => plant.id !== ignoreId && Math.hypot(point.x - plant.x, point.y - plant.y) < 15)) return undefined;
-    return base ? {surfaceId:'wood',...woodPlantLocal(point)} : {surfaceId:'table',x:point.x,y:point.y};
+    return true;
   }
 
   function pointPlanting(screen) {
     if (!plantMode?.ready) return undefined;
     plantMode.screen = screen;
-    const spot = screen && plantSite(screen);
-    const record = spot && {id:plantMode.id, cardId:plantMode.cardId, ...spot};
-    plantPreview = record ? plantings.pose(record, woodRect) : null;
-    if (plantPreview && !plantClear(plantPreview)) plantPreview=null;
-    if (plantPreview) viewport.dataset.plantPreview = 'valid';
+    const site = screen && plantSite(screen,plantMode);
+    plantPreview = site?.plant ?? null;
+    if (plantPreview) viewport.dataset.plantPreview = plantPreview.blocked ? 'blocked' : 'valid';
     else delete viewport.dataset.plantPreview;
     // Clearing a preview sends the null snapshot as well, even before the first planting.
     syncPlanting();
-    return plantPreview ? record : undefined;
+    return plantPreview?.blocked ? undefined : site?.record;
   }
 
   function finishPlanting() {
@@ -3698,7 +3757,7 @@ window.installDeskPointerRelease = function ({
 
   function placePlant(screen) {
     const record = pointPlanting(screen);
-    if (!record) { notice(t('plant.blocked')); return; }
+    if (!record) { pointPlanting(null); notice(t('plant.blocked')); return; }
     const result = plantings.commit(record);
     if (!result) return;
     plantedLayout = plantings.layout(woodRect);
@@ -4901,11 +4960,13 @@ window.installDeskPointerRelease = function ({
     const key = `${article.id}/${aligned}/${showPlant}/${showReturn}/${view}/${locale.current().primary}`;
     const actions = view === 'map' && showReturn ? ['map-return'] : ['article', ...(article.type === 'resource' && article.taxonomy?.family ? ['branch'] : []),
       ...(map.hasRange(article.id) ? ['map'] : []), 'align', ...(showPlant ? ['plant'] : []), ...(showReturn ? ['map-return'] : [])];
+    if (window.NomadInspect && actions.includes('article')) actions.push('inspect');
     const slots = actions.map(action => tabSlot(action, action === 'align' && aligned));
     if (key !== tabContent) {
       tabContent = key;
       tabs.dataset.kind = article?.type ?? '';
       const definition = {
+        inspect: [window.NomadInspect?.label(locale.current().primary), 'search', 'data-inspect aria-keyshortcuts="F"'],
         article: [t('table.article'), 'article', 'data-paper="article"'],
         branch: [t('table.branch'), 'tree', 'data-paper="tree"'],
         map: [t('map.title'), 'map', 'data-flight="map"'],
@@ -5291,7 +5352,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=62').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=66').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -5694,7 +5755,7 @@ window.installDeskPointerRelease = function ({
 
   function captureScene() {
     const flightTarget = stationFlight?.destination === view ? stationFlight.target : undefined;
-    return {pose: {...(flightTarget || camera.pose)}, view, flatView:cameraControls.flatView,
+    return {pose: {...(camera.terrainReturnPose || flightTarget || camera.pose)}, view, flatView:cameraControls.flatView,
       hideZoomForMap, mappedArticle, selected: selected?.id, active: openPaper?.id ?? (restoringJournals.has(restoringActive) ? restoringActive : undefined),
       bookActive:collectionBook.active, bookSelection:collectionBook.selectedSlot,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
@@ -6310,9 +6371,10 @@ window.installDeskPointerRelease = function ({
     });
     $('#catalog-status').textContent = results.length ? t('search.count', {number:results.length}) : catalogMode === 'mine' && !query
       ? t('search.emptyMine') : t('search.empty');
+    const draft = {ru:'Черновик',en:'Draft',id:'Draf',es:'Borrador'}[locale.current().primary] || 'Draft';
     $('#catalog-results').innerHTML = results.map(article => `<li><button type="button" data-find="${article.id}">
       <img src="${thumb(article.id)}" alt="" width="46" height="46" loading="lazy"><span><strong>${escape(displayTitle(article))}</strong>
-      <small>${escape(secondaryName(article) || labelFor(article.type))}</small></span><span aria-hidden="true">↗</span></button></li>`).join('');
+      <small>${article.status==='preview'?draft+' · ':''}${escape(secondaryName(article) || labelFor(article.type))}</small></span><span aria-hidden="true">↗</span></button></li>`).join('');
   }
 
   function showCatalog(route) {
@@ -6592,6 +6654,9 @@ window.installDeskPointerRelease = function ({
   workspace = contactsDemo ? undefined : window.NomadWorkspace.mount({
     personal, persistence, ids:[...byId.keys()], captureScene, language:locale.current().primary,
   });
+  window.NomadInspect?.install({getCard:()=>selected, getNode:id=>nodes.get(id),
+    getPrint:id=>tableRenderer?.cardPrint(id), cardPrintData, catalogueRoot, locale, viewport,
+    busy:()=>Boolean(gesture||plantMode)});
   navigation.start();
   workspace?.start();
 
@@ -6658,11 +6723,13 @@ window.installDeskPointerRelease = function ({
     let bookReady = false;
     delete startupPage.dataset.fallbackReason;
     startupPage.dataset.tableStartup = 'pending';
+    const progress = window.nomadStartProgress?.(viewport.dataset.view === 'map') ?? {update(){}, book(){}};
     retryWebGL.hidden = true;
     collectionBook.expectRenderer(true);
     let usingGPU = false;
     function recover(reason) {
       if (!currentAttempt()) return;
+      if (usingGPU) window.NomadSceneFPS?.graphicsEvent?.(reason==='startup-timeout' || reason==='book-timeout' ? 'gpu-timeout' : 'gpu-failed');
       restoreFlatTable(reason);
       if (allowGPU && usingGPU) startWebGL(false);
     }
@@ -6670,20 +6737,26 @@ window.installDeskPointerRelease = function ({
     function reveal() {
       if (!currentAttempt() || !tableReady || (collectionBook.open && bookInStartupFrame && !bookReady)) return;
       clearTimeout(webGLTimer);
+      progress.update('frame');
       startupPage.dataset.tableStartup = 'webgl';
       camera.refreshFloor?.();
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=63').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=67').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
+      progress.update('module');
       phase='renderer';
       const renderer = await makeTableRenderer({
         cameraGesture:() => gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
         allowGPU,
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
         backendAttempt: {
-          select(gpu) { usingGPU = gpu; },
+          ready(key) { if (currentAttempt()) progress.update(key); },
+          select(gpu) {
+            usingGPU = gpu;
+            window.NomadSceneFPS?.graphicsEvent?.(gpu ? 'try-gpu' : 'try-gl');
+          },
           check() { if (!currentAttempt()) throw new Error('Superseded graphics startup'); },
         },
         onUnavailable:recover,
@@ -6713,6 +6786,7 @@ window.installDeskPointerRelease = function ({
           if (!currentAttempt()) return;
           viewport.dataset.renderer = backend;
           tableReady = true;
+          if (collectionBook.open && bookInStartupFrame && !bookReady) progress.book();
           reveal();
           scheduleFlatPrints();
           drawCards();

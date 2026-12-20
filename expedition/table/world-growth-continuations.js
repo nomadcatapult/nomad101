@@ -1,13 +1,13 @@
 import {contentFor,moduleContent,makeMeasure} from './paper-measure.js';
 export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
-export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=elements1';
+export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=66';
 export { paperActions } from './paper-actions.js';
 export { overviewFormat } from './module-paper-content.js?v=2.0.21';
 import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=2.0.21';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull44';
-import {createSnapGuides} from './snap-guides.js?v=54';
+import {createSnapGuides} from './snap-guides.js?v=64';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=62';
 import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=62';
 

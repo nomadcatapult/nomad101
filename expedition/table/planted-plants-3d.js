@@ -123,7 +123,19 @@ export function createPlantedPlants3D(THREE, invalidate) {
   group.name = 'Planted plants';
   const material = new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide});
   const ghostMaterial = new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide,
-    transparent:true, opacity:.48, depthWrite:false, forceSinglePass:true});
+    transparent:true, opacity:.66, depthTest:false, depthWrite:false, forceSinglePass:true});
+  // Draw on top of the card even when the support plane is behind it.
+  const markerMaterial = new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,depthTest:false,
+    side:THREE.DoubleSide,opacity:.95});
+  const marker = new THREE.Mesh(new THREE.RingGeometry(.85,1,48),markerMaterial);
+  marker.name='Plant support';
+  marker.visible=false;
+  marker.renderOrder=101;
+  const slash = new THREE.Mesh(new THREE.PlaneGeometry(1.85,.15),markerMaterial);
+  slash.rotation.z=Math.PI/4;
+  slash.renderOrder=101;
+  marker.add(slash);
+  group.add(marker);
   const texture = contactTexture(THREE);
   const shadowGeometry = new THREE.PlaneGeometry(1, 1);
   const shadowMaterial = new THREE.MeshBasicMaterial({color:0x463624, map:texture,
@@ -216,7 +228,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
   function updatePreview(preview) {
     if (!preview) {
       if (!previousPreview) return false;
-      previewMesh.visible = false;
+      marker.visible = previewMesh.visible = false;
       previousPreview = undefined;
       return true;
     }
@@ -225,10 +237,11 @@ export function createPlantedPlants3D(THREE, invalidate) {
       prepare(preview.cardId);
       return updatePreview(undefined);
     }
-    if (samePlant(previousPreview, preview)) return false;
+    if (samePlant(previousPreview, preview) && previousPreview.blocked === preview.blocked) return false;
     if (!previewMesh) {
       previewMesh = new THREE.Mesh(asset.mesh.geometry, ghostMaterial);
       previewMesh.name = 'Plant placement preview';
+      previewMesh.renderOrder=100;
       group.add(previewMesh);
     }
     previewMesh.geometry = asset.mesh.geometry;
@@ -237,7 +250,11 @@ export function createPlantedPlants3D(THREE, invalidate) {
     previewMesh.position.copy(position);
     previewMesh.quaternion.copy(rotation);
     previewMesh.scale.copy(scale);
-    previewMesh.visible = true;
+    marker.position.copy(position);
+    marker.scale.setScalar(Math.max(8,preview.height*.15));
+    markerMaterial.color.set(preview.blocked ? 0xf63222 : 0x21c77c);
+    slash.visible=Boolean(preview.blocked);
+    marker.visible = previewMesh.visible = true;
     previousPreview = {...preview};
     return true;
   }
@@ -307,6 +324,9 @@ export function createPlantedPlants3D(THREE, invalidate) {
       mesh.dispose();
       mesh.geometry.dispose();
     }
+    marker.geometry.dispose();
+    slash.geometry.dispose();
+    markerMaterial.dispose();
     shadow.dispose();
     shadowGeometry.dispose();
     texture.dispose();

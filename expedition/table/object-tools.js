@@ -7,6 +7,47 @@
   const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
   const previewDelay = 300, holdDuration = 460;
 
+  // World-axis extents of a rotated footprint. Round objects align by trunk.
+  function bounds(p) {
+    const a=(p.yaw||0)*Math.PI/180,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));
+    const x=p.round?0:(c*p.width+s*p.height)/2;
+    const y=p.round?0:(s*p.width+c*p.height)/2;
+    return {x:[p.x-x,p.x+x],y:[p.y-y,p.y+y]};
+  }
+  function snapMove(target,adapter,camera,accept) {
+    const shape=adapter.footprint(target), box=bounds(shape), z=shape.z;
+    const origin=camera.toScreen(shape,z), choices=[];
+    const others=adapter.objects().filter(o=>o.id!==target.id).map(o=>bounds(adapter.footprint(o)));
+    for(const axis of ['x','y']) {
+      const along=axis==='x'?'y':'x';
+      const unit=distance(origin,camera.toScreen({...shape,[axis]:shape[axis]+1},z));
+      const reach=distance(origin,camera.toScreen({...shape,[along]:shape[along]+1},z));
+      let best;
+      for(const b of others) {
+        const gap=Math.max(box[along][0]-b[along][1],b[along][0]-box[along][1],0);
+        if(gap*reach>120) continue;
+        for(const edge of box[axis]) for(const line of b[axis]) {
+          const delta=line-edge;
+          if(Math.abs(delta)>Math.min(24,6/unit) || best && Math.abs(delta)>=Math.abs(best.delta)) continue;
+          const point=v=>({[axis]:line,[along]:v});
+          best={axis,delta,from:point(Math.min(box[along][0],b[along][0])-10),
+            to:point(Math.max(box[along][1],b[along][1])+10)};
+        }
+      }
+      if(best) choices.push(best);
+    }
+    choices.sort((a,b)=>Math.abs(a.delta)-Math.abs(b.delta));
+    const attempts=choices.map(g=>[g]);
+    if(choices.length===2) attempts.unshift(choices);
+    for(const guides of attempts) {
+      const next={...target};
+      for(const g of guides) next[g.axis]+=g.delta;
+      const pose=accept(next);
+      if(pose) return {pose,guides};
+    }
+    return {pose:target,guides:[]};
+  }
+
   function create({viewport,camera,adapter,motion,onChange,language}) {
     // Project each end from the support plane. The stroke and hit area stay
     // in CSS pixels even when the table is foreshortened.
@@ -17,6 +58,11 @@
     contour.innerHTML = '<svg aria-hidden="true">'+
       '<g><path class="rim"/><path class="light" pathLength="1"/></g>'.repeat(4)+'<path class="axis"/></svg>';
     const cue=contour.querySelector('.axis');
+    const lines=document.createElementNS('http://www.w3.org/2000/svg','path');
+    lines.setAttribute('stroke','#356956');
+    lines.setAttribute('stroke-width','2');
+    lines.setAttribute('stroke-dasharray','6 5');
+    cue.before(lines);
     const turn=document.createElementNS('http://www.w3.org/2000/svg','path');
     turn.setAttribute('class','axis wood-turn');
     turn.setAttribute('d','M-10 4A11 11 0 1 1 10 4M4 1L10 5L14 -2');
@@ -31,7 +77,7 @@
     viewport.append(status);
     let selected, edit, held, blocked=false, corners=[], invalid=false, active=-1, phase='selected';
     const current = () => selected && (adapter.objects().find(o=>o.id===selected) ?? adapter.retainedObject(selected));
-    const item = () => edit?.target ?? current();
+    const item = () => edit?.movingPlant ?? edit?.target ?? current();
     const project = shape => {
       const a=(shape.yaw||0)*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
       const point = (x,y) => camera.toScreen({x:shape.x+x*c-y*s,y:shape.y+x*s+y*c},shape.z??.2);
@@ -61,6 +107,10 @@
       contour.toggleAttribute('data-invalid',invalid);
       contour.style.setProperty('--progress',held?.visible ? held.progress : 1);
       const shape=adapter.footprint(display);
+      lines.setAttribute('d',phase==='move' && !invalid ? (edit?.guides??[]).map(g=>{
+        const a=camera.toScreen(g.from,shape.z),b=camera.toScreen(g.to,shape.z);
+        return 'M'+a.x+' '+a.y+'L'+b.x+' '+b.y;
+      }).join(' '):'');
       corners=project(shape);
       turnPoint=undefined;
       if (display.id==='wood' && !held?.visible) {
@@ -208,7 +258,17 @@
         if (!prepare(g.axis)) return;
         g.ready=true;
       }
-      if (g.axis==='move') return setTarget(adapter.site(screen,base,g));
+      if (g.axis==='move') {
+        g.guides=[];
+        const candidate=adapter.site(screen,base,g);
+        edit.guides=g.guides;
+        if (!base.cardId) return setTarget(candidate);
+        // Keep the last accepted draft intact until this gesture ends.
+        edit.movingPlant=candidate;
+        invalid=!candidate || candidate.blocked===true;
+        changed();
+        return;
+      }
       if (g.axis==='trim') {
         const point=camera.toWorld(screen,z);
         const next=adapter.trim(base,active,{x:point.x-g.at.x,y:point.y-g.at.y});
@@ -230,6 +290,13 @@
       if (!screen) {clear();return;}
       updatePointer(g,screen);
       if (g.axis==='outside' && !g.moved) {clear(true);return;}
+      if (edit?.movingPlant) {
+        if (!invalid) edit.target=edit.movingPlant;
+        delete edit.movingPlant;
+        active=-1;phase='selected';invalid=false;
+        changed();
+        return;
+      }
       active=-1;phase='selected';invalid=false;
       paint();
     }
@@ -258,7 +325,8 @@
           const [dx,dy]=step??[0,0];
           if (phase==='move') {
             const point=camera.toScreen({x:base.x+dx*16,y:base.y+dy*16},base.z);
-            setTarget(adapter.site(point,base,{z:base.z}));
+            const candidate=adapter.site(point,base,{z:base.z});
+            setTarget(candidate?.blocked ? undefined : candidate);
           } else {
             const next=scale?resize(base,['-','_'].includes(e.key)?1/1.1:1.1):{...base,yaw:base.yaw+10*(dx+dy)};
             setTarget(adapter.valid(next)?next:undefined);
@@ -268,10 +336,11 @@
       e.preventDefault();return true;
     }
     return {get active(){return Boolean(selected);},get editing(){return Boolean(edit);},
+      get movingPlant(){return edit?.movingPlant;},
       get preview(){return edit?.target!==edit?.base?edit?.target:undefined;},
       paint,clear,beginHold,cancelHold,beginHandle,dragHeld,updatePointer,endPointer,key,
       releaseHeld(released){if(!released)clear();},
       clearOutside(screen){if(selected&&!adapter.contains(item(),screen))return clear(true);return false;}};
   }
-  window.NomadWorldObjectTools={create};
+  window.NomadWorldObjectTools={create,snapMove};
 })();

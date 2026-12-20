@@ -157,7 +157,7 @@ function start(data){
  const image=(src,alt,cls='')=>'<img class="'+cls+'" src="'+esc(src)+'" alt="'+esc(alt)+'">';
  const category=a=>a.type==='substance'?locale.t('category.substances'):
    a.type==='animal'?locale.t('category.animals'):ui('category.'+a.type);
- const hasLesson=a=>a?.type!=='animal'&&!a?.atomicNumber;
+ const hasLesson=a=>a?.format!=='atlas-levels-v1'&&a?.type!=='animal'&&!a?.atomicNumber;
  const isSpecies=a=>a.type==='resource'||a.type==='bird'||a.type==='animal';
  const langTag=entry=>'<span class="language-tag" title="'+esc(entry.label)+'">'+esc(entry.code.toUpperCase())+'</span>';
  const formatTaken=a=>isSpecies(a)?a.images?.[0]:a.images?.at(-1);
@@ -355,6 +355,7 @@ function start(data){
  }
  const useCards=items=>items.map(x=>'<div class="use"><h3>'+esc(x.label)+'</h3><p>'+esc(x.body)+'</p></div>').join('');
  function banner(a,inTree=false){
+   if(!hasLesson(a))return '';
    const label=ui(a.id==='coconut'?'identifyPalm':isSpecies(a)?'studyFeatures':
      a.type==='substance'?'studyLattice':'studyEvaporation');
    const action=inTree?'<a class="start-lesson" href="#learn/'+encodeURIComponent(a.id)+'">'+label+' →</a>'

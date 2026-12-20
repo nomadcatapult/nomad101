@@ -35,6 +35,16 @@ window.NomadNotes = {
 
     let raw, notes = [], blocked = false;
     let selected;
+    let blocks, loadingBlocks;
+    function loadBlocks(ready) {
+      if (blocks) return ready();
+      loadingBlocks ??= import('./editor-blocks.js?v=67');
+      loadingBlocks.then(module=>{blocks=module;ready();},()=>{loadingBlocks=undefined;});
+    }
+    const directions = ({
+      ru:['Поднять абзац','Опустить абзац'],es:['Subir párrafo','Bajar párrafo'],
+      id:['Pindahkan paragraf ke atas','Pindahkan paragraf ke bawah']
+    })[language] || ['Move paragraph up','Move paragraph down'];
     document.addEventListener('pointerdown',e => {
       if (selected && !selected.node.contains(e.target)) selected.clear();
     },true);
@@ -127,6 +137,89 @@ window.NomadNotes = {
       arm(false);
       const action = node.querySelector('.notes-edit');
       const discard = node.querySelector('.notes-cancel');
+      const heading=document.createElement('button');
+      heading.className='notes-heading';
+      heading.type='button';
+      heading.hidden=true;
+      icon(heading,({ru:'Заголовок раздела',id:'Judul bagian',es:'Título de sección'})[language]||'Section heading',
+        'M4 5v14M14 5v14M4 12h10M17 15q0-3 3-2c4 2-3 5-3 7h5');
+      heading.onpointerdown=e=>e.preventDefault();
+      heading.onclick=()=>{
+        const result=blocks.toggleHeading(text.value,text.selectionStart);
+        if (!result) return;
+        text.value=result.body;
+        text.focus({preventScroll:true});
+        text.setSelectionRange(result.start,result.end);
+        updateShifts();
+      };
+      const reading=document.createElement('div');
+      reading.className='notes-reading';
+      reading.hidden=true;
+      node.append(heading,reading);
+      let printed;
+      function readSections() {
+        const show=note.card && text.readOnly && /^##[ \t]+\S/m.test(note.body);
+        if (show && !blocks) return loadBlocks(readSections);
+        reading.hidden=!show;
+        node.classList.toggle('has-sections',show);
+        if (!show || printed===note.body) return;
+        printed=note.body;
+        reading.replaceChildren();
+        for (const section of blocks.noteSections(note.body)) {
+          const sheet=document.createElement('section');
+          if (section.title) {
+            const h=document.createElement('h3');
+            h.textContent=section.title;
+            sheet.append(h);
+          } else sheet.className='notes-intro';
+          if (section.text) {
+            const p=document.createElement('p');
+            p.textContent=section.text;
+            sheet.append(p);
+          }
+          if(sheet.childElementCount) reading.append(sheet);
+        }
+      }
+      const shifts = [-1,1].map((step,index)=>{
+        const button = document.createElement('button');
+        button.type='button';
+        button.className='notes-shift';
+        button.hidden=true;
+        button.dataset.step=step;
+        button.setAttribute('aria-keyshortcuts',step<0?'Alt+ArrowUp':'Alt+ArrowDown');
+        icon(button,directions[index],step<0?'M4 4h16M6 13l6-6 6 6M12 7v13':'M4 20h16M6 11l6 6 6-6M12 17V4');
+        button.onpointerdown=e=>e.preventDefault();
+        button.onclick=()=>shift(step);
+        discard.parentElement.append(button);
+        return button;
+      });
+      const moves = ()=>blocks?.paragraphAt(text.value,text.selectionStart,text.selectionEnd);
+      function updateShifts() {
+        heading.hidden=!editing || text.readOnly || !blocks;
+        if(!heading.hidden) {
+          const marked=text.value.startsWith('## ',text.value.slice(0,text.selectionStart).lastIndexOf('\n')+1);
+          heading.setAttribute('aria-pressed',marked);
+          heading.disabled=!marked && text.value.length>text.maxLength-3;
+        }
+        const available = editing && !text.readOnly && document.activeElement!==name ? moves() : null;
+        for (const b of shifts) {
+          b.hidden = !available || !(available[1] || available[-1]);
+          b.disabled = !available?.[b.dataset.step];
+        }
+      }
+      function shift(step) {
+        if (!editing || text.readOnly) return;
+        const result=moves()?.[step]?.();
+        if (!result) return;
+        text.value=result.body;
+        text.focus({preventScroll:true});
+        text.setSelectionRange(result.start,result.end);
+        updateShifts();
+      }
+      for (const event of ['selectionchange','select','input','focus','click','keyup']) {
+        text.addEventListener(event,updateShifts);
+      }
+      name.addEventListener('focus',updateShifts);
       icon(discard,cancel,'M6 6l12 12M6 18L18 6');
       icon(handle,move,'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3');
       convert.textContent = promote;
@@ -158,6 +251,7 @@ window.NomadNotes = {
           save();
         }
         editing = !editing;
+        if (editing && !blocks) loadBlocks(updateShifts);
         refresh();
         (editing ? name : action).focus({preventScroll:true});
       };
@@ -188,6 +282,8 @@ window.NomadNotes = {
         discard.hidden = !active || !editing;
         del.hidden = note.card && (!active || editing);
         name.readOnly = text.readOnly = note.card && !(active && editing);
+        readSections();
+        updateShifts();
         name.tabIndex = text.tabIndex = name.readOnly ? -1 : 0;
         icon(action,editing ? done : edit,editing ? tick : 'M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4');
         if (!editing) {
@@ -207,6 +303,10 @@ window.NomadNotes = {
       convert.onclick = () => {
         if (!note.card && !note.title.trim()) return name.focus({preventScroll:true});
         note.card = true;
+        // Keep existing footprints intact. For a new long card reserve room
+        // for the visible lines, without making the entire desk taller.
+        const lines=note.body.split('\n').reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/26)),0);
+        if (lines>5) note.height=Math.min(384,80+lines*26);
         arm(false);
         select();
         node.focus({preventScroll:true});
@@ -229,7 +329,11 @@ window.NomadNotes = {
         e.stopPropagation();
         if (drag || e.button !== 0 || !e.isPrimary) return;
         if (e.target !== handle && (!note.card || e.target.closest('.notes-tabs') || node.classList.contains('is-editing'))) return;
-        if (e.target !== text) e.preventDefault();
+        if (reading.contains(e.target) && reading.scrollHeight>reading.clientHeight) {
+          if (selected !== selection) select();
+          return;
+        }
+        if (e.target !== text && !reading.contains(e.target)) e.preventDefault();
         arm(false);
         camera.stop();
         drag = {id:e.pointerId, z:levels.get(node), start:worldPoint(e,levels.get(node)), x:e.clientX,y:e.clientY, initial:{...note},
@@ -296,6 +400,11 @@ window.NomadNotes = {
       node.onkeydown = e => {
         e.stopPropagation();
         if (editing && !e.isComposing) {
+          if (blocks && e.target===text && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+              (e.key==='ArrowUp' || e.key==='ArrowDown')) {
+            e.preventDefault();
+            return shift(e.key==='ArrowUp'?-1:1);
+          }
           if (e.key === 'Escape') return discard.click();
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
             e.preventDefault();

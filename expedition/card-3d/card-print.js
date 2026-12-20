@@ -73,7 +73,8 @@
     const surface = document.createElement('canvas');
     surface.width = Math.round(width * scale);
     surface.height = Math.round(height * scale);
-    const context = surface.getContext('2d');
+    // Paint offscreen prints without waiting for the scene GPU queue.
+    const context = surface.getContext('2d',{willReadFrequently:true});
     context.scale(surface.width / width, surface.height / height);
     return { surface, context };
   }
@@ -85,7 +86,7 @@
     stock.width = relief.width = image.naturalWidth;
     stock.height = relief.height = image.naturalHeight;
     const stockContext = stock.getContext('2d', { willReadFrequently: true });
-    const reliefContext = relief.getContext('2d');
+    const reliefContext = relief.getContext('2d',{willReadFrequently:true});
     stockContext.drawImage(image, 0, 0);
     let color;
     try {
@@ -403,7 +404,7 @@
     const style = typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
       : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())
       ?? { ...categories.resource, label: category || '' };
-    const scale = Number.isFinite(printScale) ? Math.min(1.5, Math.max(.25, printScale)) : 1.5;
+    const scale = Number.isFinite(printScale) ? Math.min(1.5, Math.max(.125, printScale)) : 1.5;
     const { surface, context } = canvas(scale);
     context.imageSmoothingQuality = 'high';
     drawStock(context, grain.stock);

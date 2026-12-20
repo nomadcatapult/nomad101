@@ -133,24 +133,16 @@
       magnet=undefined;
       const candidate={...pose,elevation:ground};
       const relatives=anchors();
-      // A flush edge can land anywhere along its length. The grid is a
-      // fallback, so a nearby grid point cannot steal the visible alignment.
-      drag.alignment=snapGuides?.align(candidate,relatives,grid,canAlign,drag.capture);
-      if (drag.alignment) drag.preview=undefined;
-      else if (findJoin) drag.preview=findJoin(candidate,relatives);
+      const snap=snapGuides?.resolve(candidate,relatives,grid,canAlign,drag.capture,findJoin);
+      drag.candidate=candidate;
+      drag.alignment=snap?.alignment;
+      if(snap) drag.preview=snap.preview;
+      else if(findJoin) drag.preview=findJoin(candidate,relatives);
       else {
         const nearby=a08.snap(candidate,relatives,grid);
         drag.preview=nearby && world.canDock(nearby.pose,id) ? nearby : undefined;
       }
-      drag.candidate=candidate;
-      let alignment=drag.alignment;
-      if(snapGuides && drag.preview) {
-        const {pose,parent,side}=drag.preview;
-        const other=relatives.find(row=>row.id===parent).rect;
-        const vertical=side==='left' || side==='right';
-        const edge=vertical ? other.x+(side==='right'?other.width:0) : other.y+(side==='down'?other.height:0);
-        alignment={pose,guides:[{other,edge,axis:vertical?'x':'y',along:vertical?'y':'x',span:vertical?'height':'width'}]};
-      }
+      const alignment=drag.alignment ?? snap?.gridGuide;
       snapGuides?.show(panelId,relatives,alignment,drag.scale);
       preview.hidden=!drag.preview;
       if (drag.preview) {
@@ -173,7 +165,10 @@
       const [dx,dy]=arrow[event.key], rect=read();
       const next={...rect,x:rect.x+(findJoin ? Math.sign(dx)*grid : dx),y:rect.y+(findJoin ? Math.sign(dy)*grid : dy)};
       if(findJoin) {
-        const join=findJoin(next,anchors());
+        const relatives=anchors();
+        const snap=snapGuides?.resolve(next,relatives,grid,canAlign,undefined,findJoin);
+        if(snap?.alignment) {magnet=undefined;onFree?.();settle(snap.alignment.pose);return;}
+        const join=snap ? snap.preview : findJoin(next,relatives);
         if(join) {magnet=join;place(join.pose);world.save();return;}
       }
       magnet=undefined;

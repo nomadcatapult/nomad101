@@ -21,6 +21,7 @@ function matchesRows(base, next, fields) {
 
 function complete(base, copy) {
   if (!copy || ![copy.title, copy.summary].every(present)) return false;
+  if (base.format==='atlas-levels-v1') return present(copy.habitat) && matchesRows(base.features,copy.features,['label','body']);
   if (base.id === 'nomad101') return matchesRows(base.topics,copy.topics,['label','body']);
   if (base.atomicNumber) {
     return present(copy.imageAlt) && copy.levels?.[0]?.sections?.[0]?.paragraphs?.every(present);
@@ -127,6 +128,10 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     add('warning', 'warning', label('warning'), [copy.warning]);
     sections.at(-1).referenceEnd=copy.warning.length;
     sections.at(-1).references=article.sources.map((source,i)=>({...source,label:copy.sources?.[i]?.label ?? source.label}));
+  } else if (article.format==='atlas-levels-v1') {
+    add('identification','identification',label('identify'),[...copy.features.map(sourceLine),copy.compare].filter(present));
+    add('habitat','context',label('plantRange'),[copy.habitat]);
+    if(present(copy.warning))add('warning','warning',label('warning'),[copy.warning]);
   } else if (article.type === 'animal') {
     copy.features.forEach((feature, index) => add(animalSectionIds[index], 'observations', feature.label, [feature.body]));
   } else {

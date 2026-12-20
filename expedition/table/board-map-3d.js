@@ -3,10 +3,10 @@ import { curlPaperCorner, mapCornerSpan, mapCornerSegments, mapCornerRestAngle, 
 
 // Wait for the camera to settle before allocating or uploading a different print.
 // The small print still oversamples the viewport at the exit threshold.
-export function useMapOverview(current, compact, projectedWidth, settled) {
+export function useMapOverview(current, compact, projectedWidth, settled, visible = true) {
   if (!compact) return false;
   if (!settled) return current;
-  return projectedWidth < (current ? 960 : 750);
+  return !visible || projectedWidth < (current ? 960 : 750);
 }
 
 function halfSize(source) {
@@ -19,7 +19,7 @@ function halfSize(source) {
   return canvas;
 }
 
-export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, note, amedWorld}, invalidate) {
+export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, note, amedWorld}, invalidate, compactStart = false) {
   const group = new THREE.Group();
   let texture = new THREE.Texture(print);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -28,9 +28,11 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   let disposed = false;
   function prepareTexture() {
     if (disposed) return;
-    texture.needsUpdate = true;
-    renderer.initTexture?.(texture);
+    // Choose the first level before allocating storage for the print.
     ready = true;
+    if (compactStart) setPrintScale(true);
+    if (!reduced) texture.needsUpdate = true;
+    renderer.initTexture?.(texture);
     invalidate();
   }
   print.decode().then(prepareTexture).catch(() => {});
@@ -113,6 +115,9 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   }
   const overview = inkPlane(ink, .019, 1);
   const detail = inkPlane(closeInk, .024, 2);
+  // Same program as overview. Do not allocate the large ink texture just
+  // to compile the shader while the map is offscreen.
+  detail.userData.skipWarmup = true;
   const captions = createMapLettering(rect, lettering);
   group.add(captions);
 
@@ -249,7 +254,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     },
     update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale, inkReveal,
       compact, projectedWidth, settled}) {
-      setPrintScale(useMapOverview(reduced, compact, projectedWidth, settled));
+      setPrintScale(useMapOverview(reduced, compact, projectedWidth, settled, visible));
       group.visible = visible && ready;
       revealPhase.value = inkReveal;
       contactShade.visible = groundVisible;

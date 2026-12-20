@@ -3,6 +3,7 @@ import { makeBoard } from './card-geometry.js?v=2.0.17';
 import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=57';
 
 const tabStamps = {
+  inspect: 'M21 21l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
   'map-return': 'M10 6l-6 6 6 6M4 12h11a5 5 0 0 0 0-10',
   article: 'M3 5c4-2 7-1 9 1v15c-2-2-5-3-9-1V5zm9 1c2-2 5-3 9-1v15c-4-2-7-1-9 1',
   branch: 'M7 16l5-5m2-2 4-4m-4 5 4 3M7 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm8-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm6-6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
@@ -43,11 +44,11 @@ function loadTabLeather() {
   });
 }
 
-function surface(width, height) {
+function surface(width, height, readback=false) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  return canvas.getContext('2d');
+  return canvas.getContext('2d', {willReadFrequently:readback});
 }
 
 function texture(THREE, context, { color = true, anisotropy = 1 } = {}) {
@@ -154,7 +155,7 @@ function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align, ton
 }
 
 function varnishMask(THREE, roughness) {
-  const ctx = surface(238, 380);
+  const ctx = surface(238, 380, true);
   ctx.drawImage(roughness.image, 0, 0, 238, 380);
   const pixels = ctx.getImageData(0, 0, 238, 380);
   for (let i = 0; i < pixels.data.length; i += 4) {

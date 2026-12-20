@@ -12,24 +12,22 @@
   <title>Стол коллекционера · Nomad101</title>
   <style>
     html[data-table-startup="pending"], html[data-table-startup="pending"] body { background: #e8dbc0; }
-    html[data-table-startup="pending"] body > * { opacity: 0; visibility: hidden; }
-    html[data-table-startup="pending"] body::before {
-      content: "Nomad101 · Preparing table…";
-      position:fixed; inset:0; display:grid; place-items:center;
-      color:#384830; font:600 17px Georgia,serif;
+    html[data-table-startup="pending"] body > :not(#desk-loading) { opacity:0; visibility:hidden; }
+    #desk-loading { display:none; }
+    html[data-table-startup="pending"] #desk-loading {
+      display:grid; position:fixed; inset:0; place-content:center; justify-items:center;
+      gap:14px; color:#344938; background:radial-gradient(ellipse,#f6ebd2,#e8dbc0);
+      font:16px Georgia,serif; text-align:center;
     }
-    html[data-table-startup="pending"]:lang(ru) body::before { content:"Nomad101 · Готовим стол…"; }
-    html[data-table-startup="pending"]:lang(es) body::before { content:"Nomad101 · Preparando la mesa…"; }
-    html[data-table-startup="pending"]:lang(id) body::before { content:"Nomad101 · Menyiapkan meja…"; }
-    html[data-table-startup="pending"] body::after {
-      content:""; position:fixed; top:calc(50% + 24px); left:calc(50% - 90px);
-      width:180px; height:3px; border-radius:2px;
-      background:linear-gradient(90deg,#493d251c 30%,#476048 50%,#493d251c 70%) 0 0 / 300% 100%;
+    #desk-loading strong { font:700 28px Georgia,serif; letter-spacing:-.04em; }
+    #desk-loading [role=progressbar] {
+      width:min(246px,78vw); height:6px; border-radius:5px; overflow:hidden;
+      background:#72582924; box-shadow:inset 0 1px 2px #50381044,0 1px #fff9;
     }
+    #desk-loading i { display:block; height:100%; background:#486449; transform-origin:left; }
     @media (prefers-reduced-motion:no-preference) {
-      html[data-table-startup="pending"] body::after { animation:prepare-desk 1.35s ease-in-out infinite alternate; }
+      #desk-loading i { transition:transform .16s ease-out; }
     }
-    @keyframes prepare-desk { to {background-position:100% 0} }
     html[data-table-startup="pending"] dialog::backdrop { visibility: hidden; }
   </style>
   <script>
@@ -113,17 +111,17 @@
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <link rel="stylesheet" href="table-settings.css?v=42">
-  <link rel="stylesheet" href="dock-layout.css?v=56">
+  <link rel="stylesheet" href="dock-layout.css?v=67">
   <script defer src="compact-grid-pull.js?v=2"></script>
   <link rel="stylesheet" href="compact-grid-pull.css?v=2">
   <script defer src="locale-preferences.js?v=single-scene1"></script>
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.33"></script>
-  <script defer src="build-label.js?v=selection1"></script>
+  <script defer src="../../build-info.js?v=2.0.34"></script>
+  <script defer src="build-label.js?v=64"></script>
   <script defer src="coconut-level0.js"></script>
-  <script defer src="../../content.js?v=2.0.33"></script>
+  <script defer src="../../content.js?v=2.0.34"></script>
   <script defer src="intro.js"></script>
   <script defer src="../../assets/depth/maize.js?v=lang4"></script>
   <script defer src="../../cards/sea-salt/scene-data.js"></script>
@@ -143,7 +141,7 @@
   <script defer src="periodic-elements.js?v=educational-data1"></script>
   <script defer src="periodic-board.js?v=2.0.18"></script>
   <script defer src="paper-controls.js?v=ux48"></script>
-  <script defer src="leaf-body.js?v=54"></script>
+  <script defer src="leaf-body.js?v=64"></script>
   <script defer src="papers.js?v=51"></script>
   <script defer src="../contacts/contact.js?v=main-a12"></script>
   <script defer src="station-poses.js?v=2.0.18"></script>
@@ -151,7 +149,7 @@
   <script defer src="card-physics.js?v=2.0.23"></script>
   <script defer src="drag-pose.js?v=2.0.23"></script>
   <script defer src="surface-orientation.js"></script>
-  <script defer src="scene-fps.js?v=61"></script>
+  <script defer src="scene-fps.js?v=67"></script>
   <script defer src="table-settings.js?v=2.0.18"></script>
   <script defer src="card-rest.js?v=2.0.18"></script>
   <script defer src="camera.js?v=60"></script>
@@ -164,20 +162,66 @@
   <script defer src="collection-placements.js?v=ux39"></script>
   <script defer src="collection-book.js?v=2.0.20"></script>
   <script defer src="collection-book-controller.js?v=2.0.20"></script>
-  <script defer src="../card-3d/card-print.js?v=57"></script>
+  <script defer src="../card-3d/card-print.js?v=67"></script>
   <script defer src="planting.js?v=50"></script>
-  <script defer src="object-tools.js?v=2.0.18"></script>
+  <script defer src="object-tools.js?v=64"></script>
   <script defer src="scene-fold-handles.js?v=book-binding1"></script>
   <script defer src="dock-layout.js?v=49"></script>
   <script defer src="deferred-unfold.js?v=gesture35"></script>
   <link rel="stylesheet" href="framing.css?v=2.0.18">
   <script defer src="framing.js?v=ux48"></script>
   <script defer src="leaf-motion.js"></script>
-  <link rel="stylesheet" href="notes-editor.css?v=54">
-  <script defer src="notes-editor.js?v=54"></script>
-  <script defer src="table.js?v=63"></script>
+  <link rel="stylesheet" href="notes-editor.css?v=67">
+  <script defer src="notes-editor.js?v=67"></script>
+  <link rel="stylesheet" href="desk-inspect.css?v=66">
+  <script defer src="desk-inspect.js?v=66"></script>
+  <script defer src="table.js?v=67"></script>
 </head>
 <body>
+  <div id="desk-loading">
+    <strong>Nomad101</strong>
+    <div role="progressbar" aria-labelledby="desk-task" aria-valuemin="0"><i></i></div>
+    <span id="desk-task" role="status"></span>
+  </div>
+  <script>
+    (() => {
+      const loader = document.getElementById('desk-loading');
+      const bar = loader.querySelector('[role=progressbar]');
+      const label = loader.querySelector('span');
+      const ru = /^ru(?:-|$)/i.test(navigator.language);
+      loader.lang = ru ? 'ru' : 'en';
+      const copy = {
+        desk: ['Смахиваем пыль со стола…','Dusting off the desk…'],
+        module: ['Ищем лупу…','Looking for the magnifying glass…'],
+        light: ['Зажигаем настольную лампу…','Switching on the desk lamp…'],
+        paper: ['Разглаживаем бумагу…','Smoothing out the paper…'],
+        wood: ['Натираем доску воском…','Waxing the board…'],
+        sheets: ['Расправляем уголки…','Straightening the corners…'],
+        map: ['Проверяем, где север…','Checking which way is north…'],
+        frame: ['Раскладываем карточки…','Dealing out the cards…'],
+        book: ['Ищем закладку…','Finding the bookmark…'],
+        done: ['Готово','Ready']
+      };
+      function show(key, count, total) {
+        bar.setAttribute('aria-valuemax', total);
+        bar.setAttribute('aria-valuenow', count);
+        bar.firstElementChild.style.transform = 'scaleX(' + count/total + ')';
+        const text = copy[key][ru ? 0 : 1];
+        if (label.textContent !== text) label.textContent = text;
+      }
+      show('desk', 0, 7);
+      window.nomadStartProgress = withMap => {
+        const pending = new Set(['module','light','paper','wood','sheets',...(withMap ? ['map'] : []),'frame']);
+        const total = pending.size + 1; // The desk scripts have started.
+        const update = finished => {
+          pending.delete(finished);
+          show(pending.values().next().value ?? 'done', total-pending.size, total);
+        };
+        update();
+        return {update, book:()=>show('book',total-1,total)};
+      };
+    })();
+  </script>
   <h1 class="screen-reader" data-l10n="table.title">Стол коллекционера</h1>
   <dialog id="table-settings" aria-labelledby="table-settings-title">
     <header>

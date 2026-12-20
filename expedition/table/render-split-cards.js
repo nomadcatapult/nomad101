@@ -20,6 +20,9 @@ export function textureDetail(zoom, mobile, gpu = false) {
   // At 270% the phone's 1.3x buffer samples ~667 pixels across.
   // Keep headroom for zoomed objects, without using the studio print.
   if (mobile) {
+    // The overview projects <60 buffer pixels across a card at 1.3x.
+    // Keep two texture samples per pixel, leaving room for 50 cold faces.
+    if (gpu && zoom <= .24) return .125;
     if (zoom <= .4) return .25;
     if (zoom <= 1.55) return .5;
     if (zoom <= 2.8) return .75;
@@ -146,8 +149,12 @@ export function createCardLayer({
     // Preserve a hysteresis gap at each resolution boundary, including
     // desktop prints when the whole scene is above its soft limit.
     const gpu = budget?.signal.backend === 'webgpu';
-    entry.detail = textureDetail(zoom, mobile, gpu);
-    entry.distant = (mobile && zoom <= .32) ||
+    // A newly exposed print may cross several detail levels during one zoom.
+    // Defer the largest face until the camera has stopped.
+    const entering = mobile && gpu && !entry.model && !grabbed && frame.presented &&
+      (camera.flying || entry.rank === 3 || now < frame.detailAfter);
+    entry.detail = Math.min(entering ? .5 : Infinity, textureDetail(zoom, mobile, gpu));
+    entry.distant = (mobile && zoom <= (entry.detail === .125 ? .215 : .32)) ||
       (budget?.signal.pressure === 'critical' && textureDetail(zoom*1.25,mobile,gpu) === entry.detail);
   }
 
@@ -156,7 +163,9 @@ export function createCardLayer({
     entry.job = controller;
     entry.reducing = reduce;
     const {signal} = controller;
-    const {id, level = 0, illustration} = entry.snapshot;
+    const data = entry.snapshot;
+    const {id, level = 0, illustration} = data;
+    const previousSource = entry.model?.print.map.source;
     const printScale = reduce ? entry.detail : Math.max(entry.scale || 0,entry.detail);
     window.NomadSceneFPS?.journal.texture(Boolean(entry.model));
     if (stats && reduce) stats.reductions = (stats.reductions || 0) + 1;
@@ -166,7 +175,11 @@ export function createCardLayer({
           if (!changed || frame.dead || signal.aborted) return;
           forgetFace(entry);
           Object.assign(entry,{level,illustration,scale:printScale});
-          if (reduce) rememberFace(entry,faceKey(entry.snapshot,printScale));
+          // A zoom upgrade replaces the texture just like a reduction. Share
+          // its new source using the snapshot that was actually printed.
+          if (!data.pocketPrint && entry.model.print.map.source !== previousSource) {
+            rememberFace(entry,faceKey(data,printScale));
+          }
           onCardPrintChanged?.(id);
         })
       : loadCard(entry,signal);

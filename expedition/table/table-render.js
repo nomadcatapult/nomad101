@@ -1,22 +1,22 @@
 import { createCanopy } from './table-canopy.js?v=62';
 import { createTextureBudget } from './texture-budget.js?v=59';
 import {Vector3} from '../card-3d/vendor/three.core.min.js';
-import {createBackend} from './table-backend.js?v=63';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=58';
+import {createBackend} from './table-backend.js?v=64';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=67';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=58';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js?v=63';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
-import { createMapPaper } from './board-map-3d.js?v=63';
+import { createMapPaper } from './board-map-3d.js?v=64';
 import { createStationProps } from './station-props.js?v=2.0.18';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
-import { boardHeight, createCardLayer } from './render-split-cards.js?v=62';
-import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=58';
+import { boardHeight, createCardLayer } from './render-split-cards.js?v=66';
+import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=64';
 import { createRenderLayout } from './table-render-layout.js?v=split32';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
@@ -75,6 +75,12 @@ export async function makeTableRenderer({
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
   const key = setupLighting(renderer, scene, mobile, THREE, keyOffset);
+  backendAttempt?.ready?.('light');
+  async function track(key, resource) {
+    const value = await resource;
+    backendAttempt?.ready?.(key);
+    return value;
+  }
   const normalShadowIntensity = key.shadow.intensity;
   const floorStock = {width: floorSize, height: floorSize, grid: boardHeight / .66};
   let paper;
@@ -82,10 +88,10 @@ export async function makeTableRenderer({
   let worldPaper;
   try {
     [paper, boards, worldPaper] = await Promise.all([
-      makeStudioPaper(THREE, {...floorStock, persistent: true}),
-      createBoardMaterials(THREE, renderer, {compact: mobile}),
-      createWorldPaper(THREE, renderer),
-      viewport.dataset.view === 'map' ? map.print.decode() : undefined,
+      track('paper', makeStudioPaper(THREE, {...floorStock, persistent: true})),
+      track('wood', createBoardMaterials(THREE, renderer, {compact: mobile})),
+      track('sheets', createWorldPaper(THREE, renderer)),
+      viewport.dataset.view === 'map' ? track('map', map.print.decode()) : undefined,
     ]);
   } catch (error) {
     reflectionWarmup?.dispose();
@@ -105,7 +111,7 @@ export async function makeTableRenderer({
   const versionLabel = createBuildLabel(THREE,packageLabel);
   if (versionLabel) scene.add(versionLabel.mesh);
   const overviewStock = makeStudioOverviewPaper(THREE, paper.material.map, floorStock);
-  const mapPaper = createMapPaper(renderer, mapRect, map, invalidate);
+  const mapPaper = createMapPaper(renderer, mapRect, map, invalidate, mobile);
   let foldingMap;
   let pendingMap;
   let lastMapPose;
@@ -195,6 +201,7 @@ export async function makeTableRenderer({
   let activePapers = [];
   let activeSalt;
   let activeNacl;
+  let terrain;
   let activeSpecimen;
   let nacl;
   let collectionBook;
@@ -210,7 +217,7 @@ export async function makeTableRenderer({
     const samples = [];
     const seen = new Set();
     root[includeHidden ? 'traverse' : 'traverseVisible'](mesh => {
-      if (!mesh.isMesh || mesh.isInstancedMesh || seen.has(mesh.material)) return;
+      if (!mesh.isMesh || mesh.isInstancedMesh || (includeHidden && mesh.userData.skipWarmup) || seen.has(mesh.material)) return;
       seen.add(mesh.material);
       const sample = new THREE.Mesh(mesh.geometry, mesh.material);
       sample.receiveShadow = mesh.receiveShadow;
@@ -342,7 +349,7 @@ export async function makeTableRenderer({
   }
 
   function ensurePlantRenderer() {
-    plantRendererPromise ??= import('./planted-plants-3d.js?v=62').then(({createPlantedPlants3D}) => {
+    plantRendererPromise ??= import('./planted-plants-3d.js?v=64').then(({createPlantedPlants3D}) => {
       if (dead) throw new Error('Table renderer is unavailable');
       plantRenderer = createPlantedPlants3D(THREE, invalidate);
       scene.add(plantRenderer.group);
@@ -352,9 +359,20 @@ export async function makeTableRenderer({
     return plantRendererPromise;
   }
 
+  const warmedPlants = new WeakSet();
   async function preparePlant(id) {
     const plants = await ensurePlantRenderer();
-    return plants.load(id);
+    await plants.load(id);
+    const mesh = plants.batches.get(id)?.mesh;
+    if (!gpu || !mesh || dead || lost || warmedPlants.has(mesh)) return;
+    // The placement preview has a different material from the solid tree.
+    // Compile the instanced variant during placement, without delaying input.
+    warmedPlants.add(mesh);
+    const sample = new THREE.InstancedMesh(mesh.geometry, mesh.material, 1);
+    sample.frustumCulled = false;
+    renderer.compileAsync(sample, view, scene).catch(() => {
+      warmedPlants.delete(mesh);
+    }).finally(() => sample.dispose());
   }
 
   function setPlanting(next) {
@@ -751,7 +769,9 @@ export async function makeTableRenderer({
         });
         return;
       }
+      trace?.stage('canopy');
       canopyPass = canopy.update(view, plantRenderer, activePapers, cards, width, height);
+      trace?.stage('draw');
       renderer.render(scene, view);
       if (budget.commit()) invalidate();
       if (presentation) {
@@ -812,6 +832,8 @@ export async function makeTableRenderer({
         visibleCards,sheets,visiblePlants.length,Boolean(presentation));
       window.NomadSceneFPS.present(Boolean(frame),{scene:destination,zoom:pose.zoom,
         cards:visibleCards,sheets,width:canvas.width,height:canvas.height,textures:renderer.info.memory.textures,
+        textureMiB:budget.signal.tracked ? Math.round(budget.signal.bytes/104857.6)/10 : undefined,
+        peakMiB:budget.signal.tracked ? Math.round(budget.signal.peakBytes/104857.6)/10 : undefined,
         variant,depthPass,overview:Number(mapOverview),calls:(renderer.info.render.drawCalls ?? renderer.info.render.calls) + (canopyPass?.calls ?? 0),
         triangles:renderer.info.render.triangles + (canopyPass?.triangles ?? 0),programs:(renderer.info.programs?.length ?? 0),
         programDelta:(renderer.info.programs?.length ?? 0)-programsBefore});
@@ -889,6 +911,7 @@ export async function makeTableRenderer({
   function destroy() {
     if (dead) return;
     dead = true;
+    terrain?.dispose();
     camera.useSharedFrame(false);
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(recoveryTimer);
@@ -954,6 +977,11 @@ export async function makeTableRenderer({
     visibleWoodBounds = bounds;
     shadowsDirty = true;
     invalidate();
+  }
+  if (new URLSearchParams(location.search).get('terrain')==='1') {
+    import('./terrain-patch.js?v=67').then(({createTerrainPatch})=>{
+      if (!dead && !lost) terrain=createTerrainPatch({THREE,scene,view,camera,viewport,invalidate});
+    }).catch(error=>console.warn('Terrain',error));
   }
   return {update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
     mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};

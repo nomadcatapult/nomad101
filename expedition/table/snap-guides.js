@@ -3,7 +3,7 @@
 export function alignAcrossGap(rect,anchors,unit,canAlign=()=>true,capture=unit*.35) {
   const axes=[];
   for(const [axis,size,along,span] of [['x','width','y','height'],['y','height','x','width']]) {
-    let best;
+    const targets=new Map();
     for(const {rect:other} of anchors) {
       const gap=Math.max(other[along]-rect[along]-rect[span],rect[along]-other[along]-other[span]);
       if(gap>18*unit) continue;
@@ -12,23 +12,42 @@ export function alignAcrossGap(rect,anchors,unit,canAlign=()=>true,capture=unit*
           // With shared span only facing edges touch. Keep the tangent free.
           if(gap<=0 && (edge===other[axis])===(target===edge))continue;
           const distance=Math.abs(target-rect[axis]);
-          if(distance>capture || best && (distance>best.distance || distance===best.distance && gap>=best.gap)) continue;
-          best={axis,target,edge,distance,gap,other,along,span};
+          if(distance>capture || targets.get(target)?.gap<=gap) continue;
+          targets.set(target,{axis,target,edge,distance,gap,other,along,span});
         }
       }
     }
-    if(best) axes.push(best);
+    axes.push([...targets.values()]);
   }
-  if(!axes.length) return;
-  const choices=[axes];
-  if(axes.length===2) choices.push(...axes.slice().sort((a,b)=>a.distance-b.distance).map(item=>[item]));
+  // A projection of a third sheet can fall inside the second sheet.
+  // Keep alternatives until the complete pose has passed collision checks.
+  const [xs,ys]=axes;
+  const pairs=xs.flatMap(x=>ys.map(y=>[x,y]));
+  const score=pair=>pair[0].distance**2+pair[1].distance**2;
+  pairs.sort((a,b)=>score(a)-score(b) || a[0].gap+a[1].gap-b[0].gap-b[1].gap);
+  const singles=[...xs,...ys].sort((a,b)=>a.distance-b.distance || a.gap-b.gap);
+  const choices=[...pairs,...singles.map(item=>[item])];
   for(const guides of choices) {
     const pose={...rect};
     for(const {axis,target} of guides) pose[axis]=target;
-    if(anchors.some(({rect:b})=>pose.x<b.x+b.width && pose.x+pose.width>b.x &&
-      pose.y<b.y+b.height && pose.y+pose.height>b.y)) continue;
+    if(anchors.some(({rect:b})=>pose.x+.02<b.x+b.width && pose.x+pose.width>b.x+.02 &&
+      pose.y+.02<b.y+b.height && pose.y+pose.height>b.y+.02)) continue;
     if(canAlign(pose)) return {pose,guides};
   }
+}
+
+// For both grip and keyboard, a legal face or extension wins over the stock grid.
+export function resolveSheetSnap(rect,anchors,unit,canAlign,capture,findJoin) {
+  const alignment=alignAcrossGap(rect,anchors,unit,canAlign,capture);
+  if(alignment) return {alignment};
+  const preview=findJoin?.(rect,anchors);
+  if(!preview) return {};
+  const {pose,parent,side}=preview;
+  const other=anchors.find(row=>row.id===parent).rect;
+  const vertical=side==='left' || side==='right';
+  const edge=vertical ? other.x+(side==='right'?other.width:0) : other.y+(side==='down'?other.height:0);
+  const guide={other,edge,axis:vertical?'x':'y',along:vertical?'y':'x',span:vertical?'height':'width'};
+  return {preview,gridGuide:{pose,guides:[guide]}};
 }
 
 export function createSnapGuides({layer,rootElement,entries}) {
@@ -72,5 +91,5 @@ export function createSnapGuides({layer,rootElement,entries}) {
       });
     });
   }
-  return {show,clear,align:alignAcrossGap};
+  return {show,clear,resolve:resolveSheetSnap};
 }

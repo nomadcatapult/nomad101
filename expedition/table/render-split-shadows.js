@@ -4,7 +4,9 @@ export function setupLighting(renderer, scene, mobile, THREE, keyOffset) {
   const key = new THREE.DirectionalLight(0xfff3e3, 2.02);
   key.position.copy(keyOffset);
   key.castShadow = false;
-  key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+  // The mobile GPU backend allocates colour and depth for its shadow pass.
+  const size = !mobile ? 2048 : renderer.backend?.isWebGPUBackend ? 768 : 1024;
+  key.shadow.mapSize.set(size, size);
   resetShadowTarget(renderer, key, mobile, THREE);
   Object.assign(key.shadow.camera, {near: 10, far: 1850});
   key.shadow.bias = -.00016;

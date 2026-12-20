@@ -10,6 +10,8 @@ function surface() {
 export async function createBackend(ios, allowGPU, attempt) {
   const attributes = {antialias:!ios, stencil:true, alpha:true, powerPreference:ios ? 'default' : 'high-performance'};
   const requested = new URLSearchParams(location.search).get('renderer');
+  if (allowGPU && (requested === 'webgl2' || requested === 'webgl')) window.NomadSceneFPS?.graphicsEvent?.('forced-gl');
+  else if (allowGPU && !navigator.gpu) window.NomadSceneFPS?.graphicsEvent?.('no-gpu');
   if (allowGPU && requested !== 'webgl2' && requested !== 'webgl' && navigator.gpu) {
     attempt?.select(true);
     let renderer;
@@ -37,6 +39,8 @@ export async function createBackend(ios, allowGPU, attempt) {
       console.warn('WebGPU initialization failed', error);
     }
     if (renderer?.initialized) renderer.dispose();
+    attempt?.check();
+    window.NomadSceneFPS?.graphicsEvent?.('gpu-init-failed');
   }
   attempt?.check();
   attempt?.select(false);
