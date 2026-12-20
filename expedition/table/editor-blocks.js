@@ -20,6 +20,27 @@ export function noteSections(body) {
   return sections.map(({title,lines})=>({title,text:lines.join('\n').trim()}));
 }
 
+// Geometry belongs to the parent note. Resolve exact matches first, including
+// closed sections, so a removed heading cannot steal a sibling's open leaf.
+export function relinkLeaves(leaves, before, after) {
+  const headings=body=>noteSections(body).filter(s=>s.title);
+  const old=headings(before), next=headings(after);
+  const used=new Set(), linked=new Map();
+  for (const match of [
+    (a,b)=>a.title===b.title && a.text===b.text,
+    (a,b)=>a.title===b.title,
+    (a,b)=>a.text && a.text===b.text,
+    (a,b,i,j)=>old.length===next.length && i===j,
+  ]) {
+    old.forEach((section,i)=>{
+      if(linked.has(i)) return;
+      const slot=next.findIndex((s,j)=>!used.has(j) && match(section,s,i,j));
+      if(slot!==-1) { used.add(slot); linked.set(i,slot); }
+    });
+  }
+  return leaves.filter(l=>linked.has(l.slot)).map(l=>({...l,slot:linked.get(l.slot)}));
+}
+
 export function toggleHeading(body, caret) {
   checkText(body,bodyLimit);
   const start=body.slice(0,caret).lastIndexOf('\n')+1;

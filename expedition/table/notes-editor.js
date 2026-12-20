@@ -38,13 +38,18 @@ window.NomadNotes = {
     let blocks, loadingBlocks;
     function loadBlocks(ready) {
       if (blocks) return ready();
-      loadingBlocks ??= import('./editor-blocks.js?v=67');
+      loadingBlocks ??= import('./editor-blocks.js?v=68');
       loadingBlocks.then(module=>{blocks=module;ready();},()=>{loadingBlocks=undefined;});
     }
     const directions = ({
       ru:['Поднять абзац','Опустить абзац'],es:['Subir párrafo','Bajar párrafo'],
       id:['Pindahkan paragraf ke atas','Pindahkan paragraf ke bawah']
     })[language] || ['Move paragraph up','Move paragraph down'];
+    const [fold,leafLimit] = ({
+      ru:['Свернуть раздел','На одной карточке можно раскрыть до 8 разделов'],
+      es:['Plegar sección','Máximo de 8 secciones abiertas por ficha'],
+      id:['Lipat bagian','Maksimal 8 bagian terbuka per kartu']
+    })[language] || ['Fold section','Up to 8 open sections per card'];
     document.addEventListener('pointerdown',e => {
       if (selected && !selected.node.contains(e.target)) selected.clear();
     },true);
@@ -67,7 +72,11 @@ window.NomadNotes = {
         n && Number.isFinite(n.x) && Number.isFinite(n.y) &&
         typeof n.title === 'string' && n.title.length <= 90 &&
         typeof n.body === 'string' && n.body.length <= 4000 &&
-        typeof n.card === 'boolean')) throw Error('Invalid notes');
+        typeof n.card === 'boolean' && (n.leaves===undefined ||
+          n.card && Array.isArray(n.leaves) && n.leaves.length<=8 &&
+          n.leaves.every(l=>l && Number.isFinite(l.x) && Number.isFinite(l.y) &&
+            Number.isInteger(l.slot) && l.slot>=0 && l.slot<(n.body.match(/^##[ \t]+\S/gm)?.length??0)) &&
+          new Set(n.leaves.map(l=>l.slot)).size===n.leaves.length))) throw Error('Invalid notes');
       notes = data;
     } catch { unavailable(); }
 
@@ -109,6 +118,57 @@ window.NomadNotes = {
       }
     }
 
+    function mountLeaf(leaf,section,owner,close) {
+      const sheet=document.createElement('article');
+      sheet.className='notes-paper notes-leaf';
+      sheet.dataset.boardInteractive='';
+      sheet.innerHTML='<button type="button" class="notes-leaf-grip"></button><div tabindex="0"></div><footer></footer><button type="button" class="notes-fold"></button>';
+      const [grip,content,source,corner]=sheet.children;
+      grip.textContent=section.title;
+      grip.setAttribute('aria-label',move+' · '+section.title);
+      content.textContent=section.text;
+      source.textContent=owner;
+      corner.setAttribute('aria-label',fold);
+      corner.title=fold;
+      corner.onclick=close;
+      let hold;
+      sheet.onpointerdown=e=>{
+        e.stopPropagation();
+        if (hold || e.button!==0 || !e.isPrimary || e.target!==grip) return;
+        camera.stop();
+        const z=levels.get(sheet);
+        hold={id:e.pointerId,z,start:worldPoint(e,z),x:leaf.x,y:leaf.y};
+        grip.setPointerCapture(e.pointerId);
+      };
+      grip.onpointermove=e=>{
+        if (hold?.id!==e.pointerId) return;
+        const at=worldPoint(e,hold.z);
+        hold.pose={...leaf,x:clamp(hold.x+at.x-hold.start.x,-100000,100000),
+          y:clamp(hold.y+at.y-hold.start.y,-100000,100000)};
+        place(hold.pose,sheet,hold.z);
+      };
+      grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=e=>{
+        if (hold?.id!==e.pointerId) return;
+        if (e.type==='pointerup' && hold.pose) Object.assign(leaf,hold.pose);
+        hold=null;
+        place(leaf,sheet);
+        if (e.type==='pointerup') save();
+      };
+      sheet.onkeydown=e=>{
+        e.stopPropagation();
+        if (e.key==='Escape') return close();
+        if (e.target!==grip || !e.key.startsWith('Arrow')) return;
+        e.preventDefault();
+        leaf.x=clamp(leaf.x+10*((e.key==='ArrowRight')-(e.key==='ArrowLeft')),-100000,100000);
+        leaf.y=clamp(leaf.y+10*((e.key==='ArrowDown')-(e.key==='ArrowUp')),-100000,100000);
+        place(leaf,sheet);
+        save();
+      };
+      papers.set(leaf,sheet);
+      world.append(sheet);
+      place(leaf,sheet);
+      return sheet;
+    }
     function show(note) {
       const node = document.createElement('article');
       node.className = 'notes-paper';
@@ -157,7 +217,51 @@ window.NomadNotes = {
       reading.hidden=true;
       node.append(heading,reading);
       let printed;
+      function unmountLeaves() {
+        for(const leaf of note.leaves??[]) {
+          papers.get(leaf)?.remove();
+          papers.delete(leaf);
+        }
+      }
+      function linkSection(button,section,slot) {
+        const mount=leaf=>{
+          button.setAttribute('aria-expanded','true');
+          if (papers.has(leaf)) return;
+          mountLeaf(leaf,section,note.title,()=>{
+            papers.get(leaf)?.remove();
+            papers.delete(leaf);
+            note.leaves=note.leaves.filter(other=>other!==leaf);
+            if (!note.leaves.length) delete note.leaves;
+            button.setAttribute('aria-expanded','false');
+            save();
+          });
+        };
+        button.setAttribute('aria-expanded','false');
+        const restored=note.leaves?.find(l=>l.slot===slot);
+        if (restored) mount(restored);
+        button.onclick=()=>{
+          const active=note.leaves?.find(l=>l.slot===slot);
+          if (active) return papers.get(active)?.querySelector('.notes-fold').click();
+          const count=note.leaves?.length??0;
+          if (count>=8) {status.textContent=leafLimit;return;}
+          const z=levels.get(node);
+          const center=camera.toScreen(note,z);
+          const direction=center.x>innerWidth/2?-1:1;
+          const zoom=camera.pose.zoom;
+          const margin=Math.min(innerWidth/2,155*zoom+12);
+          const top=Math.min(innerHeight/2,140*zoom+18);
+          const spot=camera.toWorld({
+            x:clamp(center.x+direction*(width(note)/2+174)*zoom,margin,innerWidth-margin),
+            y:clamp(center.y+(innerWidth<600?180:0)+count*37*zoom,top,Math.max(top,innerHeight-top-86))
+          },z);
+          const leaf={slot,x:clamp(spot.x,-100000,100000),y:clamp(spot.y,-100000,100000),angle:0};
+          (note.leaves??=[]).push(leaf);
+          mount(leaf);
+          save();
+        };
+      }
       function readSections() {
+        if (!notes.includes(note)) return;
         const show=note.card && text.readOnly && /^##[ \t]+\S/m.test(note.body);
         if (show && !blocks) return loadBlocks(readSections);
         reading.hidden=!show;
@@ -165,11 +269,16 @@ window.NomadNotes = {
         if (!show || printed===note.body) return;
         printed=note.body;
         reading.replaceChildren();
+        let slot=0;
         for (const section of blocks.noteSections(note.body)) {
           const sheet=document.createElement('section');
           if (section.title) {
             const h=document.createElement('h3');
-            h.textContent=section.title;
+            const toggle=document.createElement('button');
+            toggle.type='button';
+            toggle.textContent=section.title;
+            linkSection(toggle,section,slot++);
+            h.append(toggle);
             sheet.append(h);
           } else sheet.className='notes-intro';
           if (section.text) {
@@ -246,6 +355,12 @@ window.NomadNotes = {
       action.onclick = () => {
         if (editing) {
           if (!name.value.trim()) return name.focus({preventScroll:true});
+          if (note.leaves && blocks) {
+            unmountLeaves();
+            note.leaves=blocks.relinkLeaves(note.leaves,note.body,text.value);
+            if (!note.leaves.length) delete note.leaves;
+            printed=undefined;
+          }
           note.title = name.value.trim();
           note.body = text.value;
           save();
@@ -318,6 +433,7 @@ window.NomadNotes = {
           return arm(true);
         }
         notes.splice(notes.indexOf(note),1);
+        unmountLeaves();
         if (selected === selection) selected = null;
         papers.delete(note);
         node.remove();
@@ -328,7 +444,7 @@ window.NomadNotes = {
       node.onpointerdown = e => {
         e.stopPropagation();
         if (drag || e.button !== 0 || !e.isPrimary) return;
-        if (e.target !== handle && (!note.card || e.target.closest('.notes-tabs') || node.classList.contains('is-editing'))) return;
+        if (e.target !== handle && (!note.card || e.target.closest('.notes-tabs, .notes-reading button') || node.classList.contains('is-editing'))) return;
         if (reading.contains(e.target) && reading.scrollHeight>reading.clientHeight) {
           if (selected !== selection) select();
           return;

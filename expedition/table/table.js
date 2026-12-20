@@ -31,7 +31,25 @@
     return {surfaceId:'table',z:0,point,local:point};
   }
 
-  window.NomadWorldSupport = Object.freeze({pick,toLocal});
+  // Records are measured from the stock's upper left. Keep a rider fixed to
+  // the same grain when the centre changes during a trim from either side.
+  function carry(riders, original, next, rect) {
+    const dx = (next.width-original.width)/2 + (original.grainX??0)-(next.grainX??0);
+    const dy = (next.height-original.height)/2 + (original.grainY??0)-(next.grainY??0);
+    const a = (rect.angle??0)*Math.PI/180, c=Math.cos(a), s=Math.sin(a);
+    const poses = new Map(), changes = [];
+    for (const {item,local,radius} of riders) {
+      const x=local.x+dx, y=local.y+dy;
+      if (Math.min(x,y,rect.width-x,rect.height-y)+1e-6<radius) return;
+      if (Math.abs(dx)>1e-6 || Math.abs(dy)>1e-6) changes.push({id:item.id,x,y});
+      const u=x-rect.width/2, v=y-rect.height/2;
+      poses.set(item.id,{...item,x:rect.x+rect.width/2+u*c-v*s,y:rect.y+rect.height/2+u*s+v*c,
+        z:rect.elevation,yaw:local.yaw+(rect.angle??0)});
+    }
+    return {poses,changes};
+  }
+
+  window.NomadWorldSupport = Object.freeze({pick,toLocal,carry});
 })();
 
 ;
@@ -254,10 +272,13 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       shape({version,folded:bool,atomicNumber:nullable(n => Number.isInteger(n) && n >= 1 && n <= 118),level:one(1,2,3)}),
       shape({version,mode:one('free','pinned','away'),anchor:shape(xy),selected:nullable(token),
         tokens:optional(value=>window.NomadAmed?.validLayout?.(value) === true)}),
-      list(shape({...xy,title:v=>typeof v==='string' && v.length<=90,
+      list(v=>shape({...xy,title:v=>typeof v==='string' && v.length<=90,
         body:v=>typeof v==='string' && v.length<=4000,card:bool,
         width:optional(number(220,1200)),height:optional(number(160,1200)),
-        angle:optional(number(-180,180))}),64),
+        angle:optional(number(-180,180)),
+        leaves:optional(list(shape({...xy,slot:index,angle:optional(number(-180,180))}),8))
+      })(v) && (!v.leaves || v.card && unique(v.leaves.map(l=>l.slot)) &&
+        v.leaves.every(l=>l.slot<(v.body.match(/^##[ \t]+\S/gm)?.length??0))),64),
     ];
     for (const [key,raw] of Object.entries(entries)) {
       const validate = validators[keys.indexOf(key)];
@@ -1330,18 +1351,26 @@ window.createDeskCameraControls = function ({
     rollCamera(base, Math.atan2(Math.sin(delta), Math.cos(delta)) * 180 / Math.PI);
   }
 
-  function updateTouchCamera(base, current, parallel = true) {
+  function updateTouchCamera(base, current, parallel = true, invalidate) {
     base.action ??= window.NomadTableCamera.classifyTouchGesture(base.pair, current, parallel);
     if (base.action === 'pinch') {
       if (current.distance < 18) return;
-      desk.camera.set(desk.camera.anchored(base.anchor, base.pair.middle, base.zoom * current.distance / base.pair.distance, base.angles));
+      const next = desk.camera.anchored(base.anchor, base.pair.middle, base.zoom * current.distance / base.pair.distance, base.angles);
+      if (invalidate) desk.camera.setWheel(next, invalidate);
+      else desk.camera.set(next);
       if (!desk.openPaper && desk.view !== 'salt') setView('free');
     } else if (base.action === 'orbit') {
       turnOrbit(base, current.middle.x - base.pair.middle.x, current.middle.y - base.pair.middle.y);
     } else if (base.action === 'roll') twistCamera(base, base.pair.bearing, current);
   }
 
-  function queueTouchCamera(base) {
+  function queueTouchCamera(base, invalidate) {
+    // Once classified, use the renderer's existing wheel coalescer. Waiting for
+    // a separate camera frame here adds a display interval to each pinch.
+    if (base.action === 'pinch' && invalidate && desk.gesture === base && pointers.size === 2) {
+      updateTouchCamera(base, touchPair(), true, invalidate);
+      return;
+    }
     if (base.frame) return;
     base.firstMove ??= performance.now();
     base.frame = requestAnimationFrame(function update(now) {
@@ -2470,7 +2499,10 @@ window.installDeskPointerRelease = function ({
         const point = camera.toWorld(screen,z);
         let target = {...item,x:point.x-(gesture?.offset?.x ?? 0),y:point.y-(gesture?.offset?.y ?? 0)};
         if (gesture?.guides && !item.cardId) {
-          const snap=window.NomadWorldObjectTools.snapMove(target,this,camera,next=>this.valid(next) && next);
+          const anchors=item.id===woodId && woodCargo?.riders.length
+            ? {objects:()=>this.objects().filter(o=>o.surfaceId!=='wood'),footprint:o=>this.footprint(o)}
+            : this;
+          const snap=window.NomadWorldObjectTools.snapMove(target,anchors,camera,next=>this.valid(next) && next);
           target=snap.pose;
           gesture.guides=snap.guides;
         }
@@ -2957,7 +2989,10 @@ window.installDeskPointerRelease = function ({
   }
 
   function captureWoodCargo() {
-    if (plantedLayout.some(plant=>plant.surfaceId==='wood') || throwFlight || bookInsertion) return;
+    if (throwFlight || bookInsertion) return;
+    const riders = plantedLayout.filter(p=>p.surfaceId==='wood').map(item=>({
+      item,local:woodPlantLocal(item),radius:plantBounds(item).width/2,
+    }));
     const board = woodObject();
     const boardTop = cardRest.rectangle(woodRect);
     const order = cards.filter(card=>!card.bookPull).sort((a,b)=>a.z-b.z);
@@ -2988,19 +3023,29 @@ window.installDeskPointerRelease = function ({
       const card = cards.find(candidate=>candidate.id===item.id);
       return [item.id,[card.x,card.y,card.angle,card.z]];
     }));
-    return {board,cargo:result.cargo,original,passive:result.passive,notes:woodNotes?.capture(board)};
+    return {board,riders,cargo:result.cargo,original,passive:result.passive,notes:woodNotes?.capture(board)};
   }
 
   function woodTarget(pose) {
     const solidRects = [mapSurface(),periodicSurface(),collectionBook.snapshot.bounds,bookMotionBounds(),packageLabel,...paperFootprints(),
-      ...plantedLayout.map(plantBounds)];
+      ...plantedLayout.filter(p=>p.surfaceId!=='wood').map(plantBounds)];
     const obstacles = solidRects.filter(Boolean).map((rect,i)=>({id:`station-${i}`,points:cardRest.rectangle(rect).points}));
     for (const card of cards) if (!card.bookPull && !woodCargo.original.has(card.id)) {
       const points = cardRest.underside(card,displayedPose(card),cardDepth).points;
       obstacles.push({id:card.id,points,restingOnEdge:woodCargo.passive.has(card.id)});
     }
     const board=woodObject(pose);
-    return window.NomadWoodCargo.validate({board,cargo:window.NomadWoodCargo.rebase(board,woodCargo),obstacles,epsilon:.10});
+    const result=window.NomadWoodCargo.validate({board,cargo:window.NomadWoodCargo.rebase(board,woodCargo),obstacles,epsilon:.10});
+    if (!result.ok || !woodCargo.riders.length) return result;
+    const carried=window.NomadWorldSupport.carry(woodCargo.riders,woodCargo.board,board,woodPose.support(woodStock(pose),pose));
+    if (!carried) return {ok:false,reason:'root-outside-board'};
+    // A passive card may slide across the plank, but not through a trunk.
+    for (const card of cards) if (woodCargo.passive.has(card.id)) {
+      for (const plant of carried.poses.values()) {
+        if (window.NomadTableContact.overlaps(card,contactSurface(plantBounds(plant)))) return {ok:false,reason:'root-blocked'};
+      }
+    }
+    return {...result,carried};
   }
 
   function applyCardPoses(changes) {
@@ -3034,6 +3079,10 @@ window.installDeskPointerRelease = function ({
     if (!moved) return false;
     woodDisplayPose = next;
     woodRect = woodPose.support(woodStock(next),next);
+    if (load?.riders.length) {
+      const carried=woodCargo && window.NomadWorldSupport.carry(load.riders,load.board,woodObject(next),woodRect);
+      plantedLayout=carried ? plantedLayout.map(item=>carried.poses.get(item.id)??item) : plantings.layout(woodRect);
+    }
     if (load) {
       for (const card of cards) if (load.passive.has(card.id) && card.visualRest) card.visualRest.settling = true;
       load.notes?.preview(woodCargo && woodObject(next));
@@ -3056,6 +3105,7 @@ window.installDeskPointerRelease = function ({
   function commitWood(pose) {
     const target = woodTarget(pose);
     if (!target.ok) return;
+    if (target.carried?.changes.length && !plantings.moveGroup(target.carried.changes)) return;
     const points = woodPoints(target.entries);
     applyCardPoses(points);
     const notes = woodCargo.notes;
@@ -6193,7 +6243,7 @@ window.installDeskPointerRelease = function ({
       return;
     }
     if (gesture.mode === 'touch-camera') {
-      queueTouchCamera(gesture);
+      queueTouchCamera(gesture, tableRenderer?.invalidate);
       return;
     }
     const dx = pointer.x - gesture.start.x;
@@ -6743,11 +6793,12 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=67').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=68').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
       const renderer = await makeTableRenderer({
+        storage,
         cameraGesture:() => gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
         allowGPU,
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,

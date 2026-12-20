@@ -20,7 +20,10 @@
     // Compare all three motions as the equivalent travel of one fingertip, in screen pixels.
     const roll = (start.distance + current.distance) / 2 * Math.abs(Math.sin(angle / 2));
     const deadZone = 8;
-    if (pinch >= deadZone && pinch >= Math.max(orbit, roll) * 1.15) return 'pinch';
+    // A centred two-finger spread is unambiguous sooner than an off-axis
+    // gesture. Keep the larger guard for one-finger drift and mixed motion.
+    const symmetric = parallel && pinch >= 2 * Math.max(orbit, roll);
+    if (pinch >= (symmetric ? 3 : deadZone) && pinch >= Math.max(orbit, roll) * 1.15) return 'pinch';
     if (orbit >= deadZone && orbit >= Math.max(pinch, roll) * 1.32) return 'orbit';
     if (roll >= deadZone && roll >= Math.max(pinch, orbit) * 1.32) return 'roll';
   }

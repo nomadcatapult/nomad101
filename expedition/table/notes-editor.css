@@ -50,6 +50,40 @@
 .notes-reading section {min-width:0;align-self:start}
 .notes-reading .notes-intro {grid-column:1/-1}
 .notes-reading h3 {margin:0 0 4px;color:#335446;font:700 18px/1.2 Georgia,serif}
+.notes-reading h3 button {
+  display:block;width:100%;text-align:start;padding:4px 17px 4px 0;
+  position:relative;height:auto;min-height:30px;min-width:0;
+  font:inherit;color:inherit;overflow-wrap:anywhere;white-space:normal;
+  border-bottom:1px dashed #41645177
+}
+.notes-reading h3 button::after {
+  content:'';position:absolute;right:4px;top:calc(50% - 4px);width:7px;height:7px;
+  transform:rotate(-45deg);border-right:2px solid;border-bottom:2px solid
+}
+.notes-reading h3 button[aria-expanded=true]::after {transform:rotate(45deg)}
+.notes-paper.notes-leaf {
+  background-color:#fff0d6;width:310px;display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;gap:10px;max-height:310px;min-height:165px;
+  z-index:25;padding:14px 18px;overflow-wrap:anywhere;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 23px),calc(100% - 23px) 100%,0 100%)
+}
+.notes-leaf button.notes-leaf-grip {
+  display:block;width:100%;min-width:0;text-align:start;padding:5px 0 8px;
+  color:#334d3b;font:700 21px/1.2 Georgia,serif;height:auto;max-height:82px;overflow:hidden;
+  touch-action:none;cursor:grab;border-bottom:1px solid #66462366
+}
+.notes-leaf .notes-leaf-grip::before {content:'⠿';margin-right:7px;font:16px system-ui;color:#70582d}
+.notes-leaf>div {min-height:0;overflow:auto;white-space:pre-wrap;overscroll-behavior:contain;touch-action:pan-y}
+.notes-leaf footer {justify-content:start;color:#71532e;font:italic 15px Georgia,serif;margin-right:34px;max-height:36px;overflow:hidden}
+.notes-leaf button.notes-fold {position:absolute;right:0;bottom:0;width:46px}
+.notes-leaf .notes-fold::before {
+  content:'';position:absolute;bottom:0;right:0;width:23px;height:23px;border-radius:4px 0 0;
+  background:linear-gradient(135deg,#fff7dd,#d0ab6a 47%,#ad8353 52%);box-shadow:-2px -2px 4px #53361044
+}
+@media(prefers-reduced-motion:no-preference) {
+  .notes-leaf {animation:leaf-appear .2s ease-out}
+  @keyframes leaf-appear {from{opacity:.12;scale:.93}}
+}
 .notes-reading p {margin:0;white-space:pre-wrap}
 .notes-card .notes-reading {cursor:auto;scrollbar-color:#76602b80 transparent}
 .notes-card.has-sections.is-selected:not(.is-editing) {touch-action:pan-y}

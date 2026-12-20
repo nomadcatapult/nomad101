@@ -35,7 +35,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
+  storage, allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
   // Keep print density on iOS, but avoid a second multisampled colour/depth
@@ -979,8 +979,8 @@ export async function makeTableRenderer({
     invalidate();
   }
   if (new URLSearchParams(location.search).get('terrain')==='1') {
-    import('./terrain-patch.js?v=67').then(({createTerrainPatch})=>{
-      if (!dead && !lost) terrain=createTerrainPatch({THREE,scene,view,camera,viewport,invalidate});
+    import('./terrain-patch.js?v=68').then(({createTerrainPatch})=>{
+      if (!dead && !lost) terrain=createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
     }).catch(error=>console.warn('Terrain',error));
   }
   return {update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
