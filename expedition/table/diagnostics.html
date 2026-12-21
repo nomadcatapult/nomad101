@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Журнал запусков · Nomad101</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6efdf;color:#382a1e;font:16px/1.5 system-ui,sans-serif}
+main{max-width:46rem;margin:auto;padding:clamp(18px,5vw,44px)}header{font-weight:700;color:#486449;letter-spacing:.1em}
+h1{font:700 clamp(27px,6vw,38px)/1.15 Georgia,serif;margin:.6em 0}
+nav{display:flex;flex-wrap:wrap;gap:10px}button,textarea{border:1px solid #867259;border-radius:10px;background:#fffaf1;color:inherit;font:inherit}
+button{padding:11px 14px;cursor:pointer}button:disabled{opacity:.55;cursor:default}#copy{background:#37533c;color:white}
+textarea{width:100%;height:35vh;min-height:180px;padding:12px;font:16px/1.4 monospace;resize:vertical}
+#clear{color:#86371f;margin-top:14px}#status{font-weight:600}small{display:block;margin:14px 0}
+</style>
+<script defer src="diagnostics.js?v=84"></script>
+</head>
+<body><main>
+<header>NOMAD101</header>
+<h1>Журнал запусков</h1>
+<p>Здесь можно получить отчёт, даже если стол перестал открываться. Эта страница работает без 3D.</p>
+<nav><button id="copy" disabled>Копировать JSON</button><button id="refresh">Обновить</button></nav>
+<p id="status" role="status">Читаем записи…</p>
+<textarea id="report" readonly spellcheck="false" aria-label="Отчёт JSON"></textarea>
+<small>До шести последних запусков с диагностикой FPS, от новых к старым. Время, масштаб и показатели графики остаются в этом браузере. После сбоя последние события могут отсутствовать. Ничего не отправляется автоматически.</small>
+<button id="clear" disabled>Удалить журнал</button>
+</main></body></html>

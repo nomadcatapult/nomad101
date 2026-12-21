@@ -474,6 +474,10 @@ export async function makeTableRenderer({
     const nearby = !camera.flying && viewport.dataset.view !== 'map'
       && !(points.every(point => point.x < -340) || points.every(point => point.x > width + 340)
         || points.every(point => point.y < -340) || points.every(point => point.y > height + 340));
+    // On phones the printed cover stays interactive until the first opening.
+    // target can already be true while progress is zero and waiting for a mesh.
+    const wantsBook = collectionBook.target || collectionBook.open > 0 || collectionBook.animating;
+    if (mobile && !wantsBook && !bookLoaded) return visible;
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       // Keep the printed cover during camera motion. Wake up even at 10%,
       // where the normal detail pass sleeps. Explicit opening takes priority.
@@ -486,7 +490,9 @@ export async function makeTableRenderer({
         return visible;
       }
       bookPending = true;
+      window.NomadDiagnostics?.mark('book-import');
       import('./collection-book-3d.js?v=2037').then(({createCollectionBook3D}) => {
+        if (!dead) window.NomadDiagnostics?.mark('book-create');
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone,
           gpu ? (root, camera, lighting) => compileOne(root, camera, lighting, false) : undefined);
       }).then(model => {
@@ -523,6 +529,7 @@ export async function makeTableRenderer({
       bookWarming = true;
       bookWarmTimer = setTimeout(async () => {
         if (dead || collectionBook.animating) { bookWarming = false; return; }
+        window.NomadDiagnostics?.mark('book-warmup');
         try { await bookLoaded.prewarm?.(view, scene); }
         catch { /* The normal draw can still compile a context-specific program. */ }
         if (dead) return;
@@ -782,6 +789,9 @@ export async function makeTableRenderer({
     if (bookLoaded?.root.visible && !bookAnnounced) {
       bookAnnounced = true;
       onCollectionBookReady?.();
+      // WebKit can retain the pre-book frame when the startup overlay lifts.
+      // Present once more after the DOM cover has been replaced by the mesh.
+      if (!gpu && mobile) requestAnimationFrame(resumePresentation);
     }
     if (collectionBook?.animating && (bookAnnounced || !bookInFrame)) {
       onCollectionBookFrame?.(now, bookInFrame);

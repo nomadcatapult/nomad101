@@ -45,6 +45,7 @@
     }
     if (lifecycle.at(-1)?.kind===kind && kind!=='start') return;
     lifecycle.push(item);
+    window.NomadDiagnostics?.mark(kind);
     lifecycle=lifecycle.slice(-16);
     try { sessionStorage.setItem(lifecycleKey,JSON.stringify({version:version(),lifecycle})); } catch {}
   }
@@ -183,6 +184,8 @@
       inputAt=now;
       pointer=code(event.pointerType||event.type);
       inputMode=code(mode||event.type);
+      if (inputMode==='pinch' || event.type==='wheel')
+        window.NomadDiagnostics?.gesture(inputMode,zoom);
       // timedInput also passes the previous mode on release. The event
       // type takes precedence so a stale pan label cannot charge idle time.
       if (['pointerup','pointercancel','lostpointercapture','pointerdown'].includes(event.type)) {
@@ -235,6 +238,7 @@
         stages:times,first,copied,gap:round(gap),wait:round(wait),render:round(render),
         gesture:fresh?inputMode:undefined,pointer:fresh?pointer:undefined,boundary};
       record(event,duration);
+      if (details) window.NomadDiagnostics?.frame(event,duration);
       // Keep the last long, uncharged in-session gap for diagnosis even
       // after it leaves the short ring. Do not persist it as an incident.
       if (gap>100 && duration<=100) lastGap=event;
@@ -401,6 +405,8 @@
   function translate() {
     const t=language();
     toggle.nextElementSibling.textContent=t[0];
+    const historyLink=$('fps-history');
+    if (historyLink) historyLink.textContent=({ru:'Журнал запусков',es:'Registro de sesiones',id:'Riwayat sesi'})[window.NomadLocale.current().primary] || 'Session log';
     $('fps-json').textContent=words()[3];
     $('fps-reset').textContent=t[1];
     $('fps-copy').textContent=t[2];
@@ -413,6 +419,7 @@
     window.NomadSceneFPS?.transition();
   });
   function enable(on) {
+    window.NomadDiagnostics?.enable(on);
     window.NomadSceneFPS?.stop();
     window.NomadSceneFPS?.journal.cancelSave();
     observer.disconnect();
