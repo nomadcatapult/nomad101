@@ -1,4 +1,4 @@
-import { sequentialRanges } from './module-paper-content.js?v=2.0.21';
+import { sequentialRanges } from './module-paper-content.js?v=91';
 import { projectRun } from './module-paper-grid.js?v=compact-release1';
 
 // Reading past a label must leave room for a fingertip.
@@ -201,7 +201,7 @@ export function createTopicGesture({
 
       }
       // Depth selects a window size. Lateral motion selects the window,
-      // even after crossing the release threshold. Never bridge a printed gap.
+      // even after crossing the release threshold. Only unprinted topics count.
       const {groups,limit,landing}=session;
       const stride=Math.min(88,Math.max(36,228/Math.max(1,limit-1)));
       let count=session.count;

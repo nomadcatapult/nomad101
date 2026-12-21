@@ -19,6 +19,10 @@
     const constrain = (angle,limit) => clamp(angle,reference-limit,reference+limit);
     const gripX = clamp(finite(grip?.x) * 2 / Math.max(1, finite(width, 190)), -1, 1);
     const gripY = clamp(finite(grip?.y) * 2 / Math.max(1, finite(height, 304)), -1, 1);
+    // Blend from the natural lever at the middle of an edge to a mirrored
+    // corner response. The same lever drives the swing and the resting angle.
+    const side = Math.abs(gripX);
+    const pullLever = -gripY * ((1 - side) ** 2 + gripX);
     let velocityX = 0;
     let velocityY = 0;
     let pulled = 0;
@@ -39,13 +43,13 @@
       const pullX = Math.tanh(velocityX / 1.05);
       const pullY = Math.tanh(velocityY / 1.05);
 
-      // An off-center grab turns about the held point in the direction of the pull.
-      torque = clamp(.77 * (gripX * pullY - gripY * pullX), -1, 1);
-      pulled = clamp(pulled + .041 * (gripX * y - gripY * x), -8, 8);
+      torque = clamp(.77 * (gripX * pullY + pullLever * pullX), -1, 1);
+      pulled = clamp(pulled + .041 * (gripX * y + pullLever * x), -8, 8);
       const yawTarget = (.38 + .62 * airborne) * clamp(pulled + 7.2 * torque, -yawLimit, yawLimit);
       const nextHeading = constrain(initialHeading + follow(pose.yaw, yawTarget, deltaTime, 63), heldLimit);
       const pitch = airborne * clamp(2.35 * gripY + 4.55 * pullY, -tiltLimit, tiltLimit);
-      const roll = airborne * clamp(-2.65 * gripX - 4.55 * pullX, -tiltLimit, tiltLimit);
+      // Keep the held edge high even during a fast sideways pull.
+      const roll = airborne * clamp(-3.8 * gripX - 4.55 * (1 - side) * pullX, -tiltLimit, tiltLimit);
       pose = {
         heading: nextHeading,
         yaw: nextHeading - initialHeading,

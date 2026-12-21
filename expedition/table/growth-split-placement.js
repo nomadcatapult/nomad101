@@ -1,5 +1,5 @@
 import { makeMeasure } from './paper-measure.js';
-import { moduleChoices } from './module-paper-content.js?v=2.0.21';
+import { moduleChoices } from './module-paper-content.js?v=91';
 import { moduleSeam, outsideRuns } from './module-paper-grid.js?v=compact-release1';
 
 // The same rule runs for preview, pointer release and saved sheet recovery.
@@ -97,7 +97,7 @@ export function createModulePlacement({
     try {
       const rows=activeRows();
       const reserves=currentReserves(rows);
-      const obstacles=readOccupied?.()?.filter(box=>!run || hardObstacle(box));
+      const obstacles=readOccupied?.();
       // The map and periodic table have decorative objects just outside their
       // reported footprints. Leave space for those when seeking a free landing.
       const margins=obstacles?.filter(box=>box.width>1000).map(box=>({
@@ -115,9 +115,9 @@ export function createModulePlacement({
         // Place a whole topic against the chosen free portion. A neighbouring
         // sheet can occupy the rest of this same side. Test the two stops as
         // well as the preferred point, without searching across another leaf.
-        const {a,span,lo,hi,at}=run;
-        const found=new Map(),alternates=new Map();
-        const variants=moduleChoices({...input,rows:[anchor],topics,unit:stockUnit});
+        const {a,span,at}=run;
+        const found=new Map(),alternates=new Map(),stacked=new Map();
+        const variants=moduleChoices({...input,rows:[anchor],topics,unit:stockUnit,orientation});
         if(orientation){
           const fits=({rect})=>orientation==='wide' ? rect.width>rect.height : rect.height>rect.width;
           variants.sort((a,b)=>Number(fits(b))-Number(fits(a)));
@@ -125,23 +125,20 @@ export function createModulePlacement({
         for(const {page,rect,options} of variants){
           const key=page.sourceId;
           if(found.has(key))continue;
-          if(!alternates.has(key))alternates.set(key,{page,rect,options});
-          const size=rect[span];
-          const starts=[at-size/2,lo,hi-size,rect[a]];
-          for(const pos of starts){
-            if(pos>at || pos+size<at)continue;
-            const sheet={...rect,[a]:pos};
-            if(!clear(sheet) || card && overlaps(sheet,card))continue;
-            const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,anchor.rect);
-            if(support.blocked)continue;
-            found.set(key,{page,options,placement:{parent:anchor.id,side,...support,reserves:[],
-              reserveOrigin:{parent:anchor.rect,sheet}}});
-            break;
-          }
+          const sheet={...rect,[a]:at-rect[span]/2};
+          if(!alternates.has(key))alternates.set(key,{page,rect:sheet,options});
+          const choice={page,options,placement:{parent:anchor.id,side,reserves:[],
+            reserveOrigin:{parent:anchor.rect,sheet}}};
+          const result=slideProposal(choice,run,0,0,rows,obstacles);
+          if(!result)continue;
+          if(result.placement.stacked && !orientation){
+            if(!stacked.has(key))stacked.set(key,result);
+          }else found.set(key,result);
         }
         // A blocked slot may slide along the captured edge only.
         for(const [key,{page,rect,options}] of alternates){
           if(found.has(key))continue;
+          if(stacked.has(key)){found.set(key,stacked.get(key));continue;}
           const placement=vacantJoin(page,{rect,parent:anchor.id,side,lockEdge:true},rows,obstacles);
           if(placement)found.set(key,{page,placement,options});
         }
@@ -239,20 +236,39 @@ export function createModulePlacement({
   }
 
   // Shift an already measured leaf without reflowing its content on every move.
-  function slideProposal(choice,run,along,outward){
+  function slideProposal(choice,run,along,outward,rows=activeRows(),obstacles=readOccupied?.()){
     const {placement,page}=choice;
     const {sheet,parent}=placement.reserveOrigin;
     const {a,n,sign}=run;
     const rect={...sheet,[a]:sheet[a]+along,[n]:sheet[n]+sign*outward};
-    if(card && overlaps(rect,card) || activeRows().some(row=>overlaps(row.rect,rect)))return;
-    if(readOccupied ? readOccupied().some(box=>hardObstacle(box) && overlaps(rect,box))
-                    : canPlace && !canPlace([rect]))return;
-    const support=a08.place(rect,'growth/'+articleId+'/'+page.id,parent);
-    if(support.blocked)return;
-    const contact=Math.min(run.hi,rect[a]+rect[run.span])-Math.max(run.lo,rect[a]);
-    const docked=outward===0 && contact>=48 && support.docked;
-    return {...choice,placement:{...placement,...support,docked,manual:!docked,
-      reserveOrigin:{parent,sheet:rect}}};
+    const solids=[card,...(obstacles||[]).filter(box=>hardObstacle(box) && !box.stackableSheet)].filter(Boolean);
+    const soft=[...rows.map(row=>row.rect),...(obstacles||[]).filter(box=>box.stackableSheet || box.cardFace)];
+    // Project onto the nearest free interval without jumping to a distant edge.
+    // If both stops are too far, retain the pointer position on the upper layer.
+    const stops=new Set([rect[a]]);
+    const depth=n==='x'?'width':'height';
+    for(const box of [...solids,...soft]){
+      if(box[n]>=rect[n]+rect[depth] || box[n]+box[depth]<=rect[n])continue;
+      stops.add(box[a]-rect[run.span]-moduleSeam);
+      stops.add(box[a]+box[run.span]+moduleSeam);
+    }
+    const distance=at=>Math.abs(at-rect[a]);
+    let fallback;
+    for(const at of [...stops].filter(at=>distance(at)<=2*stockUnit).sort((x,y)=>distance(x)-distance(y))){
+      const target={...rect,[a]:at};
+      if(solids.some(box=>overlaps(target,box)) || (!obstacles && canPlace && !canPlace([target])))continue;
+      const stacked=soft.some(box=>overlaps(target,box));
+      if(stacked && fallback)continue;
+      const support=a08.place(target,'growth/'+articleId+'/'+page.id,parent);
+      if(support.blocked)continue;
+      const contact=Math.min(run.hi,at+rect[run.span])-Math.max(run.lo,at);
+      const docked=!stacked && outward===0 && contact>=48 && support.docked;
+      const result={...choice,placement:{...placement,...support,docked,manual:!docked,stacked,
+        reserveOrigin:{parent,sheet:target}}};
+      if(!stacked)return result;
+      fallback=result;
+    }
+    return fallback;
   }
 
   return {restoreLanding, proposeModule, slideProposal};

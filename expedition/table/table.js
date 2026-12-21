@@ -5422,7 +5422,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=66').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=91').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -5622,9 +5622,9 @@ window.installDeskPointerRelease = function ({
       // prefers clear desk space. The contact solver supplies the actual height.
       return [{...footprint,paperSupport:!mapPacked && !mapChanging && !mapTravel},
         periodicBounds(),{...woodBounds(),paperSupport:!woodCargo},collectionBook.snapshot.bounds,
-        ...paperFootprints(),...cards.filter(card => (includeSourceCard || card.id !== article.id) && !card.bookPull).map(card => {
+        ...paperFootprints().map(sheet=>({...sheet,stackableSheet:true})),...cards.filter(card => (includeSourceCard || card.id !== article.id) && !card.bookPull).map(card => {
           const {left,right,top,bottom} = cardRest.face(card,displayedPose(card)).bounds;
-          return {x:left,y:top,width:right-left,height:bottom-top,paperSupport:card.id!==article.id};
+          return {x:left,y:top,width:right-left,height:bottom-top,paperSupport:card.id!==article.id,cardFace:true};
         })].filter(Boolean);
     }
     const a08=window.NomadTablePapers.hasMovableGrowth(article,mode) && window.NomadA08;
@@ -6833,7 +6833,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=2039').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=91').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';

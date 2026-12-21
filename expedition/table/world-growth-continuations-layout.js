@@ -1,5 +1,5 @@
 import {visibleGrip} from './visible-grip.js?v=62';
-import { sameRect, overlaps } from './growth-split-placement.js?v=pull33';
+import { sameRect, overlaps } from './growth-split-placement.js?v=pull91';
 
 const arrow = {left:'←', right:'→', down:'↓', top:'↑'};
 const opposite = {left:'right', right:'left', down:'top'};

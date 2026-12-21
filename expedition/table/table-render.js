@@ -204,7 +204,7 @@ export async function makeTableRenderer({
     compilation = task.catch(() => {});
     return task;
   }
-  async function prepareGPU(root, includeHidden = false, grouped = false) {
+  async function prepareGPU(root, includeHidden = false, batchSize = 1) {
     const meshes = [];
     const seen = new Set();
     root[includeHidden ? 'traverse' : 'traverseVisible'](mesh => {
@@ -218,15 +218,15 @@ export async function makeTableRenderer({
       sample.frustumCulled = false;
       return sample;
     }
-    if (grouped && meshes.length) {
+    // Bound startup batches on large saved desks. The book uses one group.
+    while (batchSize > 1 && meshes.length && !dead && !lost && !isLost()) {
       const batch = new THREE.Group();
       try {
-        for (const mesh of meshes) batch.add(sampleOf(mesh));
+        for (const mesh of meshes.splice(0, batchSize)) batch.add(sampleOf(mesh));
         await compileOne(batch, view, scene, false);
       } finally {
         for (const sample of batch.children) sample.dispose();
       }
-      return;
     }
     while (meshes.length && !dead && !lost && !isLost()) {
       await compileOne(sampleOf(meshes.pop()));
@@ -515,7 +515,7 @@ export async function makeTableRenderer({
         if (gpu && model && collectionBook) {
           bookCompiling = true;
           model.set({...collectionBook, visible:true});
-          prepareGPU(model.root, false, phone).catch(error => {
+          prepareGPU(model.root, false, phone ? Infinity : 1).catch(error => {
             if (!dead && !lost) console.warn('Journal warmup skipped', error);
           }).finally(() => {
             bookCompiling = false;
@@ -768,7 +768,7 @@ export async function makeTableRenderer({
       // camera and layout on completion instead of drawing an obsolete pose.
       if (initialGPU === 'cold') {
         initialGPU = 'preparing';
-        prepareGPU(scene).catch(error => {
+        prepareGPU(scene, false, 12).catch(error => {
           if (!dead && !lost) console.warn('Initial WebGPU compilation skipped', error);
         }).finally(() => {
           initialGPU = 'ready';

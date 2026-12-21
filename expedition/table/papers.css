@@ -110,6 +110,13 @@
 
 .table-paper h2:focus { outline: 0; }
 
+/* Ink can extend a pixel below the line box. Let it paint without creating
+   a scroll container, and wrap oversized words within the measured sheet. */
+.table-paper--growth-root .reader-heading h2 {
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
 .table-paper .reader-heading {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--paper-rule);

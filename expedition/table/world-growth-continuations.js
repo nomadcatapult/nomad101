@@ -3,13 +3,13 @@ export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
 export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=66';
 export { paperActions } from './paper-actions.js';
-export { overviewFormat } from './module-paper-content.js?v=2.0.21';
-import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=2.0.21';
+export { overviewFormat } from './module-paper-content.js?v=91';
+import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=91';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
-import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull44';
+import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull91';
 import {createSnapGuides} from './snap-guides.js?v=64';
-import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=62';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=62';
+import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=91';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=91';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -379,9 +379,9 @@ export function createWorldGrowth({
       const {sheet,parent:anchor}=placement.reserveOrigin;
       const support=a08.place(sheet,`growth/${articleId}/${page.id}`,parent.rect);
       const occupied=!keyboard && readOccupied
-        ? readOccupied().some(box=>hardObstacle(box) && overlaps(sheet,box))
+        ? readOccupied().some(box=>hardObstacle(box) && !(placement.stacked && box.stackableSheet) && overlaps(sheet,box))
         : canPlace && !canPlace([sheet]);
-      if(!sameRect(parent.rect,anchor) || activeRows().some(row=>overlaps(sheet,row.rect)) ||
+      if(!sameRect(parent.rect,anchor) || (!placement.stacked && activeRows().some(row=>overlaps(sheet,row.rect))) ||
           card && overlaps(sheet,card) || support.blocked || occupied ||
           Math.abs(support.rect.elevation-placement.rect.elevation)>.1) {
         a08.blocked([sheet]);

@@ -68,13 +68,13 @@ export function modulePage(sections,locale,info,stage,available,unit=moduleUnit)
     width:format.width,height:format.height+extraHeight,extraHeight};
 }
 
-// Old partial saves may leave two fragments of one subject. Stop at
-// that boundary or a previously printed subject, never wrap to the start.
+// Printed topics disappear from the menu. Bundle the remaining topics in
+// reading order, stopping before a second fragment of the same subject.
 export function sequentialRanges(available,first) {
   const start=available.findIndex(r=>r.sourceId===first.sourceId && r.from===first.from);
   if(start<0)return [];
   let end=start+1;
-  while(end<available.length && available[end].order===available[end-1].order+1)end++;
+  while(end<available.length && available[end].order>available[end-1].order)end++;
   return available.slice(start,end);
 }
 
@@ -84,7 +84,7 @@ function rank(fit) {
   return score(fit)*(1+(fit.height-fit.ink)/fit.height)*(preferred.has(fit.format.id) ? .92 : 1);
 }
 
-export function moduleChoices({anchor,side,rows,sections,available,locale,stage,measure,unit=moduleUnit,bundle}) {
+export function moduleChoices({anchor,side,rows,sections,available,locale,stage,measure,unit=moduleUnit,bundle,orientation}) {
   const stock=readingStock(unit);
   const widths=[...new Set(stock.map(f=>f.width))];
   return (bundle?[bundle]:available.map(range=>[range])).flatMap(ranges=>{
@@ -94,10 +94,14 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
       const flows=blocks.length===2 && width>=13*unit-4 ? [flow,'pair'] : [flow];
       return flows.flatMap(mode=>{
         const ink=Math.ceil(measure(blocks,width,mode))+8;
-        const format=stock.filter(f=>f.width===width && ink<=f.height+maxExtra(f))
-          .sort(areaOrder)[0];
-        if(!format)return [];
-        return [{format,width,ink,flow:mode,height:Math.max(ink,format.height-maxExtra(format))}];
+        const sizes=stock.filter(f=>f.width===width && ink<=f.height+maxExtra(f)).sort(areaOrder);
+        if(!sizes.length)return [];
+        // Short text can fit square stock at every narrow width. Keep the
+        // smallest portrait alternative for rotation, plus the original fit.
+        const heightOf=f=>Math.max(ink,f.height-maxExtra(f));
+        const portrait=orientation==='tall' && sizes.find(f=>heightOf(f)>width);
+        const choices=portrait && portrait!==sizes[0] ? [portrait,sizes[0]] : [sizes[0]];
+        return choices.map(format=>({format,width,ink,flow:mode,height:heightOf(format)}));
       });
     });
     const format=longFormat(unit);
