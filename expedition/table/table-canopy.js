@@ -1,4 +1,5 @@
-// Article ink and the journal clasps are DOM above the main canvas.
+// Article ink is DOM above the main canvas. Only repeat opaque instances.
+// A palm yielding to a held card is already blended in the main pass.
 // Reuse the same camera, instanced geometry and graphics context. Copy only
 // the overlap, with the frond texture's real holes, before drawing the desk.
 export function createCanopy(T, renderer, canvas, viewport, scene) {
@@ -41,6 +42,7 @@ export function createCanopy(T, renderer, canvas, viewport, scene) {
       let hit = false;
       for (let i=0;i<mesh.count;i++) {
         mesh.getMatrixAt(i,matrix);
+        if (matrix.elements[10]<.0001) continue;
         matrix.premultiply(projection);
         bounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
         for (const region of regions) if (region.intersectsBox(bounds)) {

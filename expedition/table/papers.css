@@ -101,21 +101,16 @@
   color: var(--paper-ink);
   font: 700 46px/1.03 Georgia, serif;
   letter-spacing: -.045em;
-  overflow-wrap: normal;
+  /* Ink may extend a pixel below the line box. Keep every heading in flow
+     and let oversized words wrap without creating nested scroll areas. */
+  overflow-wrap: anywhere;
   word-break: normal;
   hyphens: none;
   text-wrap: balance;
-  overflow-x: auto;
+  overflow: visible;
 }
 
 .table-paper h2:focus { outline: 0; }
-
-/* Ink can extend a pixel below the line box. Let it paint without creating
-   a scroll container, and wrap oversized words within the measured sheet. */
-.table-paper--growth-root .reader-heading h2 {
-  overflow: visible;
-  overflow-wrap: anywhere;
-}
 
 .table-paper .reader-heading {
   padding-bottom: 18px;

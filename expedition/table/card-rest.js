@@ -152,6 +152,16 @@
     return region && highest - high > .001 ? closestToFlat(region) : { x: 0, y: 0 };
   }
 
+  // Leaves keep their printed XY footprint. Fit a height plane to that exact
+  // footprint, with the same centre-of-mass test as a rigid card.
+  function leafPlane(body, supporting) {
+    const samples=underneath(body,supporting,body.depth,0,0);
+    const {x:slopeX,y:slopeY}=solveSlope(samples);
+    const elevation=body.depth+Math.max(...samples.map(p=>
+      p.height-slopeX*(p.x+body.halfX)-slopeY*(p.y+body.halfY)));
+    return {elevation,slopeX,slopeY};
+  }
+
   function elevationFor(samples, thickness, tiltX, tiltY) {
     const p = tiltX * radians, r = tiltY * radians;
     const gx = -Math.tan(r) / Math.cos(p), gy = Math.tan(p);
@@ -375,5 +385,5 @@
     return {...placed,elevation};
   }
 
-  globalThis.NomadCardRest = { rectangle, face, underside, overlapRise, rest, minimum, stack, carried, slideCovered, supportedTravel };
+  globalThis.NomadCardRest = { rectangle, face, underside, overlapRise, rest, minimum, leafPlane, stack, carried, slideCovered, supportedTravel };
 })();

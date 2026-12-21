@@ -1581,7 +1581,7 @@ window.createDeskGestures = function ({
   cards, nodes, viewport, camera, physics, motion, cardDepth, cardRest, liftHeight, readyMeshes,
   collectionBook, placements, clamp, scenePoint, bookBlock, coveringPull, heldPose, hasOpenJournal,
   faceOffset, findGrip, applyAngles, displayedPose, releaseBookFocus, drawCards, select, advanceLift,
-  parkCard, savePositions, releaseVelocity, dropSalt, moveSaltCard, startThrow,
+  parkCard, savePositions, releaseVelocity, dropSalt, moveSaltCard, startThrow, settleAtRoots,
   state,
 }) {
   // A neighbour on the same plane can be pushed before lift. Keep the
@@ -1640,7 +1640,9 @@ window.createDeskGestures = function ({
     let poseChanged = false;
     if (!underStack && !motion.matches) {
       const lean = clamp((rise - 6) / (liftHeight - 6), 0, 1);
-      const pose = state.gesture.swing.step({ dx: world.x - previous.x, dy: world.y - previous.y, elapsed, lift: lean });
+      const dx=world.x-previous.x, dy=world.y-previous.y;
+      const brush=state.tableRenderer?.brushYaw?.(card,elevation,dx,dy,elapsed) ?? 0;
+      const pose = state.gesture.swing.step({dx,dy,elapsed,lift:lean,brush});
       const initial = 1 - rise / liftHeight;
       const tiltX = pose.tiltX + state.gesture.grabTilt.x * initial;
       const tiltY = pose.tiltY + state.gesture.grabTilt.y * initial;
@@ -1811,6 +1813,10 @@ window.createDeskGestures = function ({
     physics.end(card.id);
     if (released) dropSalt(card, state.gesture.cardStart);
     else if (card.id === state.salt?.id && state.salt.state?.mode === 'pinned') moveSaltCard(card, state.salt.state.anchor);
+    if (!released && state.gesture.rootPreview?.adjusted) {
+      Object.assign(card,state.gesture.cardStart);
+      card.turn=card.landing=undefined;
+    } else if (released && !coast && releasedClear) settleAtRoots?.(card,now,state.gesture.rootPreview);
     if (coast) startThrow(card, coast, Number(nodes.get(card.id).dataset.elevation) - cardDepth, turn, now);
     savePositions();
     return false;
@@ -3000,12 +3006,12 @@ window.installDeskPointerRelease = function ({
     const supports = tableSurfaces(paperFootprints()).map(cardRest.rectangle);
     for (const card of cards) if (!card.bookPull && nodes.has(card.id)) {
       const pose = displayedPose(card);
-      if (Number.isFinite(pose.elevation)) supports.push(cardRest.face(card,pose));
+      if (Number.isFinite(pose.elevation)) supports.push({...cardRest.face(card,pose),cardOrder:card.z});
     }
     return supports;
   }
   function noteElevation(body,supports=noteSupports()) {
-    return cardRest.minimum(body,supports,.45,0,0);
+    return cardRest.minimum(body,supports.filter(s=>!(s.cardOrder>body.cardOrder)),.45,0,0);
   }
 
   function captureWoodCargo() {
@@ -3188,6 +3194,75 @@ window.installDeskPointerRelease = function ({
     return true;
   }
 
+  // Adapt a desk item to the shared contact solver. Only deliberately
+  // planted roots reserve floor space. Automatic foliage makes way.
+  const landingOffsets = new WeakMap();
+  let landingMarker;
+  function rootDisk(plant) {
+    return {x:plant.x,y:plant.y,radius:plantBounds(plant).width/2+2};
+  }
+  function rootLanding(point, angle, previous) {
+    const body={x:point.x,y:point.y,angle,halfX:95,halfY:152};
+    const core=window.NomadContactCore;
+    if (!plantedLayout.some(p=>core.intersects(body,rootDisk(p))))
+      return {x:body.x,y:body.y,adjusted:false};
+    return core.resolve(body,plantedLayout.map(rootDisk),previous);
+  }
+
+  function previewLanding(drag, angle, physical) {
+    if (!drag || !physical.has(drag.card) || !plantedLayout.length || coveringPull(drag) || drag.bookScale < .99 ||
+        (collectionBook.open && drag.point && collectionBook.contains(drag.point))) {
+      if (landingMarker) landingMarker.hidden=true;
+      if (drag) drag.rootPreview=undefined;
+      return;
+    }
+    const pose = drag.rootPreview = rootLanding(drag.card, angle, drag.rootPreview);
+    if (!pose.adjusted) {
+      if (landingMarker) landingMarker.hidden=true;
+      return;
+    }
+    if (!landingMarker) {
+      landingMarker=document.createElement('div');
+      landingMarker.className='landing-shadow';
+      landingMarker.setAttribute('aria-hidden','true');
+      cardLayer.prepend(landingMarker);
+    }
+    landingMarker.hidden=false;
+    landingMarker.style.transform='translate3d('+(pose.x-95)+'px,'+(pose.y-152)+'px,'+drag.floor+'px) rotate('+angle+'deg)';
+    // The held card is on the GPU canvas below this overlay. Cut its
+    // projection out of the marker so no guide crosses the printed face.
+    const r=angle*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
+    const hole=physical.get(drag.card).surface.points.map(p=>{
+      const at=camera.toWorld(camera.toScreen(p,p.z),drag.floor);
+      const x=at.x-pose.x,y=at.y-pose.y;
+      return (95+c*x+s*y).toFixed(2)+' '+(152+c*y-s*x).toFixed(2);
+    });
+    landingMarker.style.clipPath='path(evenodd,"M0 0H190V304H0ZM'+hole.join('L')+'Z")';
+  }
+
+  function settleAtRoots(card, now, previous) {
+    if (!plantedLayout.length || card.id===salt?.id && salt.state?.mode==='pinned') return;
+    const pose=rootLanding(card,card.turn?.target.heading ?? card.angle,previous);
+    if (!pose.adjusted) return;
+    // Persist the final point immediately. Ease only the displayed position.
+    if (!motion.matches) landingOffsets.set(card,{x:card.x-pose.x,y:card.y-pose.y,start:now});
+    card.x=pose.x;
+    card.y=pose.y;
+    animateBodies();
+  }
+
+  function landingOffset(card, now, held) {
+    const delta=landingOffsets.get(card);
+    if (!delta) return;
+    const t=clamp((now-delta.start)/170,0,1);
+    if (held || t>=1 || motion.matches || throwFlight?.card===card) {
+      landingOffsets.delete(card);
+      return;
+    }
+    animateBodies();
+    const k=(1-t)**2;
+    return {x:delta.x*k,y:delta.y*k};
+  }
   function a08World(articleId) {
     const contactEnabled=()=>window.NomadTableSettings?.contactsEnabled()!==false;
     return {
@@ -3203,12 +3278,12 @@ window.installDeskPointerRelease = function ({
         const body=window.NomadA08.body(rect);
         const rest=this.rest(body,id,true);
         const placed={...rect,...rest};
-        const plants=plantedLayout.map(plant=>({x:plant.x-12,y:plant.y-12,width:24,height:24}));
+        const atRoot=plantedLayout.some(plant=>window.NomadContactCore.intersects(body,rootDisk(plant)));
         const moving=[
           ...(mapChanging || mapTravel ? [mapSurface()] : []),
           ...(collectionBook.snapshot.animating || bookSlide || bookDrag ? [bookWorldFootprint()] : []),
         ];
-        const blocked=placed.elevation-anchor.elevation>30 || [...plants,...moving].some(other=>worldOverlap(placed,other));
+        const blocked=placed.elevation-anchor.elevation>30 || atRoot || moving.some(other=>worldOverlap(placed,other));
         return {rect:placed,blocked,docked:Math.abs(placed.elevation-anchor.elevation)<=10};
       },
       blocked:rects=>openings.flash(`article:${articleId}`,rects),
@@ -3236,12 +3311,15 @@ window.installDeskPointerRelease = function ({
         const surfaces=tableSurfaces(paperFootprints().filter(sheet=>sheet.growthOwner!==id)).map(cardRest.rectangle);
         const arrangement=arrangeBoards(order,now,false,id);
         surfaces.push(...[...arrangement].filter(([card])=>!previous || previous[card.id]).map(([,row])=>row.surface));
-        const elevation=cardRest.minimum(body,surfaces,body.depth,0,0);
-        if (!remember) return elevation;
+        if (!remember) return cardRest.minimum(body,surfaces,body.depth,0,0);
+        const onWood=woodRect && cardRest.overlapRise(cardRest.underside(body,
+          {elevation:body.depth,tiltX:0,tiltY:0},body.depth),cardRest.rectangle(woodRect))!==undefined;
+        const pose=onWood ? cardRest.leafPlane(body,surfaces) :
+          {elevation:cardRest.minimum(body,surfaces,body.depth,0,0),slopeX:0,slopeY:0};
         const beneath=Object.fromEntries(order.filter(card => (!previous || previous[card.id]) &&
           window.NomadTableContact.overlaps(card,body))
           .map(card => [card.id,[card.x,card.y,card.z]]));
-        return {elevation,beneath};
+        return {...pose,beneath};
       },
       supportChanged(beneath) {
         return Object.keys(beneath).some(id=>{
@@ -3262,6 +3340,7 @@ window.installDeskPointerRelease = function ({
     if (pushed.size) navigation.persist();
     if (land) card.landing = { ...displayedPose(card), elevation: simulation.body.bottom + cardDepth, start: now };
     card.turn = turn && { ...turn, start: now };
+    settleAtRoots(card,now);
     savePositions();
   }
 
@@ -3357,6 +3436,8 @@ window.installDeskPointerRelease = function ({
         carrySupports.push({ ...slot.surface, card, slot });
       }
     } else carrySupports = [];
+    const drag=gesture?.mode==='card' ? gesture : null;
+    previewLanding(drag,drag && plantedLayout.length && !motion.matches ? drag.swing.release().target.heading : drag?.card.angle,physical);
     const models = [];
     const selectedSheet = selected && paperFor(selected.id);
     const treeFocusActive = selectedSheet?.mode === 'tree' && view === 'paper';
@@ -3368,6 +3449,8 @@ window.installDeskPointerRelease = function ({
       const isPeek = stack?.current === card.id;
       const pulled = card.bookPull;
       const held = Boolean(pulled && !pulled.deposit || gesture?.mode === 'card' && gesture.card === card);
+      const offset=landingOffset(card,now,held);
+      const drawX=card.x+(offset?.x??0),drawY=card.y+(offset?.y??0);
       const slot = physical.get(card) ?? {top:pulled.elevation, restingTop:pulled.elevation, depth:cardDepth*pulled.scale, tiltX:0, tiltY:0};
       let visualScale = pulled?.scale ?? (held ? gesture?.bookScale : undefined) ?? 1;
       if (card.bookGrow) {
@@ -3388,7 +3471,7 @@ window.installDeskPointerRelease = function ({
       // An offscreen card can be stationary before its first GPU upload.
       // Repaint when the mesh arrives or is evicted, even at the same pose.
       const meshReady = readyMeshes.has(card.id);
-      const stable = tableRenderer && !held && !active && !stack &&
+      const stable = tableRenderer && !offset && !held && !active && !stack &&
         !pocketTransfer && !lockTug && !slot.onPaper && !slot.periodicPaper && !slot.landing &&
         !journalOpen && throwFlight?.card !== card;
       const prior = paintedCards.get(node);
@@ -3399,8 +3482,8 @@ window.installDeskPointerRelease = function ({
         if (stable) paintedCards.set(node,{meshReady,isPeek,x:card.x,y:card.y,angle:card.angle,index,covered:slot.covered,
           dim:treeFocusActive,resting,elevation,depth,tiltX,tiltY});
         else paintedCards.delete(node);
-        node.style.left = `${card.x+(lockTug?.x??0)}px`;
-        node.style.top = `${card.y+(lockTug?.y??0)}px`;
+        node.style.left = `${drawX+(lockTug?.x??0)}px`;
+        node.style.top = `${drawY+(lockTug?.y??0)}px`;
         node.style.setProperty('--card-angle', `${card.angle}deg`);
         node.style.zIndex = lockTug ? 180 : isPeek ? 150 : 10 + index;
         node.dataset.x = String(card.x);
@@ -3436,7 +3519,7 @@ window.installDeskPointerRelease = function ({
       }
       if (tableRenderer) {
         models.push({
-          id: card.id, x: card.x, y: card.y, angle: card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
+          id: card.id, x: drawX, y: drawY, angle: card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
           scale:visualScale, flex:window.NomadTableDragPose.sampleFlex(card,now,motion.matches,animateBodies) ?? feeding?.get(card.id),
           pocketPrint:card.pocketPrint,
           batchReturn:Boolean(pulled && bookBatch?.plan.kind === 'restore'),
@@ -3457,7 +3540,7 @@ window.installDeskPointerRelease = function ({
     syncSceneFoldHandles();
     updateOcclusionOutline();
     syncPaper();
-    if (!woodCargo) woodNotes?.refreshSupports(noteSupports);
+    if (!woodCargo) woodNotes?.refreshSupports(noteSupports, physical, highest);
     syncAutoGrowth(physical);
     syncPlanting();
     scheduleArtwork();
@@ -4525,7 +4608,7 @@ window.installDeskPointerRelease = function ({
           y:intended.y + Math.sin(direction) * ring * 25});
       }
     }
-    const free = choices.find(point => !collides(point));
+    const free = choices.map(point=>rootLanding(point,angle)).find(point => !collides(point));
     if (!free) { notice(t('book.noRoom')); return false; }
     const result = placements.take(id, [free.x, free.y, angle, highest + 1]);
     if (!result.ok) { collectionBook.refresh(); return false; }
@@ -5422,7 +5505,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=91').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=93').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -6191,7 +6274,7 @@ window.installDeskPointerRelease = function ({
     cards, nodes, viewport, camera, physics, motion, cardDepth, cardRest, liftHeight, readyMeshes,
     collectionBook, placements, clamp, scenePoint, bookBlock, coveringPull, heldPose, hasOpenJournal,
     faceOffset, findGrip, applyAngles, displayedPose, releaseBookFocus, drawCards, select, advanceLift,
-    parkCard, savePositions, releaseVelocity, dropSalt, moveSaltCard, startThrow,
+    parkCard, savePositions, releaseVelocity, dropSalt, moveSaltCard, startThrow, settleAtRoots,
     state: {
       get gesture() { return gesture; },
       set gesture(value) { gesture = value; },
@@ -6833,7 +6916,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=91').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=94').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';

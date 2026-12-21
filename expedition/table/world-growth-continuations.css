@@ -526,8 +526,9 @@
 }
 
 .snap-relative {
-  outline:3px solid rgba(255,235,156,.94); outline-offset:4px;
-  box-shadow:0 0 24px 9px #ffe59799 !important;
+  /* The outside edge of the highlight is the physical snap boundary. */
+  outline:3px solid rgba(255,235,156,.94); outline-offset:-3px;
+  box-shadow:inset 0 0 14px 2px #ffe59780 !important;
 }
 .snap-guide {
   position:absolute; pointer-events:none; z-index:15;

@@ -1,4 +1,5 @@
 import {createPalm38} from './palm-38.js';
+import {createPlantContact} from './plant-contact.js?v=94';
 const maxVisible = 48;
 const maxAssetBytes = 100 * 1024;
 const assetId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -109,7 +110,7 @@ function contactTexture(THREE) {
 }
 
 function samePlant(a, b) {
-  return a && a.cardId === b.cardId && a.x === b.x && a.y === b.y && a.z === b.z
+  return a && a.id === b.id && a.cardId === b.cardId && a.x === b.x && a.y === b.y && a.z === b.z
     && a.yaw === b.yaw && a.height === b.height;
 }
 
@@ -120,6 +121,7 @@ function validPlant(plant) {
 
 export function createPlantedPlants3D(THREE, invalidate) {
   const group = new THREE.Group();
+  const contact = createPlantContact(THREE,group);
   group.name = 'Planted plants';
   const material = new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide});
   const ghostMaterial = new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide,
@@ -205,6 +207,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
     position.set(plant.x, -plant.y, plant.z);
     rotation.setFromAxisAngle(turnAxis, -THREE.MathUtils.degToRad(plant.yaw));
     scale.setScalar(plant.height);
+    return matrix.compose(position, rotation, scale);
   }
 
   function writeBatch(mesh, plants, prior, writeMatrix) {
@@ -297,8 +300,7 @@ export function createPlantedPlants3D(THREE, invalidate) {
     let changed = updatePreview(validPlant(preview) ? preview : undefined);
     for (const [id, {mesh, prior}] of loaded) {
       changed = writeBatch(mesh, bySpecies.get(id) ?? [], prior, (plant, index) => {
-        plantTransform(plant);
-        mesh.setMatrixAt(index, matrix.compose(position, rotation, scale));
+        mesh.setMatrixAt(index, plantTransform(plant));
       }) || changed;
     }
     return writeBatch(shadow, shadowPlants, previousShadows, (plant, index) => {
@@ -315,11 +317,16 @@ export function createPlantedPlants3D(THREE, invalidate) {
     return redraw();
   }
 
+  function react(view,cards,now) {
+    return contact.react(view,cards,now,loaded,latest.reduced,plantTransform);
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
     controller.abort();
     group.clear();
+    contact.dispose();
     for (const {mesh} of loaded.values()) {
       mesh.dispose();
       mesh.geometry.dispose();
@@ -351,5 +358,5 @@ export function createPlantedPlants3D(THREE, invalidate) {
     return hits.sort((a,b) => a.distance-b.distance)[0];
   }
 
-  return {group, load, update, pick, dispose, batches:loaded};
+  return {group, load, update, react, pick, dispose, batches:loaded};
 }

@@ -26,7 +26,7 @@
     let magnet=dock;
     const pushed=new Set();
     const physical=a08.body;
-    const place=(rect,dynamic=false)=>update(rect,dynamic);
+    const place=(rect,dynamic=false)=>update(dynamic ? {...rect,slopeX:0,slopeY:0} : rect,dynamic);
     function settle(rect) {
       place({...rect,...world.rest(physical(rect),id,true)});
       world.save();

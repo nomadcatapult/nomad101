@@ -29,7 +29,7 @@
     let torque = 0;
     let pose = { heading: initialHeading, yaw: 0, tiltX: 0, tiltY: 0 };
 
-    function step({ dx = 0, dy = 0, elapsed = 1000 / 60, lift = 1 } = {}) {
+    function step({ dx = 0, dy = 0, elapsed = 1000 / 60, lift = 1, brush = 0 } = {}) {
       if (elapsed <= 0) return pose;
       const deltaTime = Math.max(1, finite(elapsed, 1000 / 60));
       const airborne = clamp(finite(lift, 1), 0, 1);
@@ -45,7 +45,7 @@
 
       torque = clamp(.77 * (gripX * pullY + pullLever * pullX), -1, 1);
       pulled = clamp(pulled + .041 * (gripX * y + pullLever * x), -8, 8);
-      const yawTarget = (.38 + .62 * airborne) * clamp(pulled + 7.2 * torque, -yawLimit, yawLimit);
+      const yawTarget = (.38 + .62 * airborne) * clamp(pulled + 7.2 * torque + airborne * brush, -yawLimit, yawLimit);
       const nextHeading = constrain(initialHeading + follow(pose.yaw, yawTarget, deltaTime, 63), heldLimit);
       const pitch = airborne * clamp(2.35 * gripY + 4.55 * pullY, -tiltLimit, tiltLimit);
       // Keep the held edge high even during a fast sideways pull.

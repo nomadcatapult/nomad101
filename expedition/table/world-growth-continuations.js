@@ -320,7 +320,10 @@ export function createWorldGrowth({
 
   function paint(entry) {
     const { panel, element, progress } = entry;
-    const { x, y, width, height, elevation } = worldBounds(panel);
+    const { x, y, width, height, elevation, slopeX=0, slopeY=0 } = worldBounds(panel);
+    element.style.transformOrigin=slopeX || slopeY ? '0 0' : '';
+    element.style.transform=slopeX || slopeY ?
+      `matrix3d(1,0,${slopeX},0,0,1,${slopeY},0,0,0,1,0,0,0,${elevation},1)` : '';
     Object.assign(element.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height:`${height}px` });
     element.style.setProperty('--paper-elevation', `${elevation}px`);
     function publish() {
@@ -342,7 +345,7 @@ export function createWorldGrowth({
     element.hidden = !rootReady;
     element.inert = closingModules || moving || progress < .999;
     entry.loose?.paint({x,y,width,height,elevation},rootReady && !closingModules && !moving && progress>=.999);
-    const sheetBounds = { x, y, width, height };
+    const sheetBounds = { x, y, width, height, slopeX, slopeY };
     const feed=window.NomadLeafMotion.join(sheetBounds,anchorFor(entry.parent)?.rect ?? root,entry.side ?? panel.direction);
     return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact, feed,
       growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
@@ -773,6 +776,8 @@ export function createWorldGrowth({
           // representation of a deliberate overlap.
           placement.manual=!row.docked && (row.manual===true || row.manual==null && row.elevation>root.elevation+.2);
           const landing=restoreLanding(page,placement);
+          if(landing && !moves && row.inclined)
+            Object.assign(landing.rect,a08.rest(model.body(landing.rect),'growth/'+articleId+'/'+page.id,true,row.beneath));
           if(!landing || !next({animate:false,persist:false,restored:true,savedModule:{page,placement:landing}}))return false;
         }
         reconnect();refresh();
@@ -839,6 +844,7 @@ export function createWorldGrowth({
           const {x,y,elevation,beneath}={...natural(entry.panel),...entry.position};
           const dock=entry.loose.dock;
           return [entry.panel.id,{x,y,elevation,beneath,format:entry.panel.format,
+            ...((entry.position?.slopeX || entry.position?.slopeY) && {inclined:true}),
             parent:dock?.parent ?? entry.parent,side:dock?.side ?? entry.side,docked:Boolean(dock),
             ...(modules && {branchParent:entry.parent,manual:entry.manual}),
             ...(entry.reserves?.length && {reserves:entry.reserves,reserveOrigin:entry.reserveOrigin})}];

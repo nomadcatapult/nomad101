@@ -109,8 +109,8 @@
 #table-toolbox[data-context-layout] .selection-label { flex: 1 1 auto; min-width: 0; }
 #table-toolbox[data-context-layout] .selection-label :is(strong, i) {
   white-space: normal;
-  overflow-x: auto;
-  overflow-wrap: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
   word-break: normal;
   hyphens: none;
   text-wrap: balance;

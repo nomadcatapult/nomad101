@@ -4,12 +4,12 @@
 window.NomadNotes = {
   mount({camera, world, storage, language, noteElevation}) {
     const labels = {
-      ru:['Добавить стикер','Стикер','Личная карточка','Название','Запиши мысль…','Создать карточку','Удалить','Переместить','Изменения стикеров только в этой вкладке. Скопируй текст перед выходом.','На столе уже 64 записи'],
-      en:['Add note','Note','Personal card','Title','Write a thought…','Make card','Delete','Move','Changes only in this tab. Copy your notes before leaving.','64 notes on this table'],
-      es:['Añadir nota','Nota','Ficha personal','Título','Escribe una idea…','Crear ficha','Eliminar','Mover','Cambios solo en esta pestaña. Copia el texto antes de salir.','Ya hay 64 notas'],
-      id:['Tambah catatan','Catatan','Kartu pribadi','Judul','Tulis ide…','Jadikan kartu','Hapus','Geser','Perubahan hanya di tab ini. Salin teks sebelum keluar.','Sudah ada 64 catatan']
+      ru:['Добавить стикер','Стикер','Личная карточка','Название','Запиши мысль…','Удалить','Переместить','Изменения стикеров только в этой вкладке. Скопируй текст перед выходом.','На столе уже 64 записи'],
+      en:['Add note','Note','Personal card','Title','Write a thought…','Delete','Move','Changes only in this tab. Copy your notes before leaving.','64 notes on this table'],
+      es:['Añadir nota','Nota','Ficha personal','Título','Escribe una idea…','Eliminar','Mover','Cambios solo en esta pestaña. Copia el texto antes de salir.','Ya hay 64 notas'],
+      id:['Tambah catatan','Catatan','Kartu pribadi','Judul','Tulis ide…','Hapus','Geser','Perubahan hanya di tab ini. Salin teks sebelum keluar.','Sudah ada 64 catatan']
     };
-    const [add, sticky, card, title, body, promote, remove, move, warning, limit] = labels[language] || labels.en;
+    const [add, sticky, card, title, body, remove, move, warning, limit] = labels[language] || labels.en;
 
     const key = 'nomad101.notes.v1';
     const [resize, rotate] = ({
@@ -34,7 +34,8 @@ window.NomadNotes = {
     document.querySelector('.dock-d03-rail [data-flight="desk"]').after(button);
 
     let raw, notes = [], blocked = false;
-    let selected;
+    let selected, topOrder = 0;
+    const empty = note => !note.title.trim() && !note.body.trim();
     let blocks, loadingBlocks;
     function loadBlocks(ready) {
       if (blocks) return ready();
@@ -77,14 +78,14 @@ window.NomadNotes = {
           n.leaves.every(l=>l && Number.isFinite(l.x) && Number.isFinite(l.y) &&
             Number.isInteger(l.slot) && l.slot>=0 && l.slot<(n.body.match(/^##[ \t]+\S/gm)?.length??0)) &&
           new Set(n.leaves.map(l=>l.slot)).size===n.leaves.length))) throw Error('Invalid notes');
-      notes = data;
+      notes = data.filter(note=>note.card || !empty(note));
     } catch { unavailable(); }
 
     function save() {
       if (blocked) return;
       try {
         if (storage.getItem(key) !== raw) return unavailable();
-        const next = JSON.stringify(notes);
+        const next = JSON.stringify(notes.filter(note=>note.card || !empty(note)));
         storage.setItem(key,next);
         raw = next;
         status.textContent = '';
@@ -98,6 +99,53 @@ window.NomadNotes = {
     function supportHeight(note,node,supports) {
       const {angle:degrees,width:w,height:h} = noteBody(note,node);
       return noteElevation?.({...note,angle:degrees,halfX:w/2,halfY:h/2},supports) ?? 116;
+    }
+    // Notes are DOM elements above the GPU canvas. Subtract each higher card
+    // from the remaining visible pieces so stacked cards never punch a hole
+    // back through one another. The same path clips pointer events.
+    function subtract(polygon, corners) {
+      const pieces=[];
+      for(let i=0;i<4 && polygon.length>=3;i++){
+        const a=corners[i], b=corners[(i+1)%4];
+        const side=p=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+        const inside=[], outside=[];
+        for(let j=0;j<polygon.length;j++){
+          const p=polygon[j], q=polygon[(j+1)%polygon.length];
+          const u=side(p), v=side(q);
+          (u>=0?inside:outside).push(p);
+          if((u>=0)!==(v>=0)){
+            const t=u/(u-v), cut={x:p.x+t*(q.x-p.x),y:p.y+t*(q.y-p.y)};
+            inside.push(cut);
+            outside.push(cut);
+          }
+        }
+        if(outside.length>=3)pieces.push(outside);
+        polygon=inside;
+      }
+      return pieces;
+    }
+    function cover(note,node,physical) {
+      if(selected?.node===node)return;
+      const w=width(note), h=height(note), z=levels.get(node);
+      const r=angle(note)*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
+      let pieces;
+      for(const [card,slot] of physical){
+        if(!(card.z>note.cardOrder) || !slot.surface)continue;
+        const corners=slot.surface.points.map(p=>{
+          const at=camera.toWorld(camera.toScreen(p,p.z),z);
+          const dx=at.x-note.x,dy=at.y-note.y;
+          return {x:w/2+c*dx+s*dy,y:h/2+c*dy-s*dx};
+        });
+        if(corners.some(p=>!Number.isFinite(p.x+p.y)) ||
+           corners.every(p=>p.x<=0) || corners.every(p=>p.x>=w) ||
+           corners.every(p=>p.y<=0) || corners.every(p=>p.y>=h))continue;
+        pieces??=[[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]];
+        pieces=pieces.flatMap(piece=>subtract(piece,corners));
+        if(!pieces.length)break;
+      }
+      const path=pieces?.map(piece=>'M'+piece.map(p=>p.x.toFixed(2)+' '+p.y.toFixed(2)).join('L')+'Z').join('');
+      const clip=pieces ? (path ? 'path("'+path+'")' : 'inset(50%)') : '';
+      if(node.style.clipPath!==clip)node.style.clipPath=clip;
     }
     function place(note, node, elevation = supportHeight(note,node)) {
       const degrees = angle(note);
@@ -169,7 +217,7 @@ window.NomadNotes = {
       place(leaf,sheet);
       return sheet;
     }
-    function show(note) {
+    function show(note, fresh=false) {
       const node = document.createElement('article');
       node.className = 'notes-paper';
       node.innerHTML = '<button type="button" class="notes-move"></button><input maxlength="90" autocomplete="off"><textarea maxlength="4000"></textarea><footer><button type="button" class="notes-convert"></button></footer><div class="notes-tabs"><button type="button" class="notes-edit"></button><button type="button" class="notes-cancel"></button><button type="button" class="notes-delete"></button></div>';
@@ -331,7 +379,7 @@ window.NomadNotes = {
       name.addEventListener('focus',updateShifts);
       icon(discard,cancel,'M6 6l12 12M6 18L18 6');
       icon(handle,move,'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3');
-      convert.textContent = promote;
+      convert.textContent = done;
       for (const corner of ['nw','ne','sw','se','turn']) {
         const grip = document.createElement('button');
         grip.type = 'button';
@@ -344,17 +392,23 @@ window.NomadNotes = {
       const selection = {node,clear() {
         selected = null;
         arm(false);
+        if(!note.card){
+          if(empty(note))return erase();
+          finishNote();
+        }
         refresh();
       }};
       function select() {
         if (selected === selection) return;
         selected?.clear();
         selected = selection;
+        node.style.clipPath='';
+        note.cardOrder=topOrder;
         refresh();
       }
       action.onclick = () => {
         if (editing) {
-          if (!name.value.trim()) return name.focus({preventScroll:true});
+          if (!name.value.trim() && !text.value.trim()) return text.focus({preventScroll:true});
           if (note.leaves && blocks) {
             unmountLeaves();
             note.leaves=blocks.relinkLeaves(note.leaves,note.body,text.value);
@@ -415,35 +469,42 @@ window.NomadNotes = {
         place(note,node);
         save();
       };
-      convert.onclick = () => {
-        if (!note.card && !note.title.trim()) return name.focus({preventScroll:true});
+      function finishNote(){
         note.card = true;
         // Keep existing footprints intact. For a new long card reserve room
         // for the visible lines, without making the entire desk taller.
         const lines=note.body.split('\n').reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/26)),0);
         if (lines>5) note.height=Math.min(384,80+lines*26);
         arm(false);
-        select();
-        node.focus({preventScroll:true});
         save();
+      }
+      convert.onclick = () => {
+        if(empty(note))return del.click();
+        finishNote();
+        refresh();
+        node.focus({preventScroll:true});
       };
-      del.onclick = () => {
-        if ((note.title || note.body) && !armed) {
-          del.focus({preventScroll:true});
-          return arm(true);
-        }
+      function erase(){
         notes.splice(notes.indexOf(note),1);
         unmountLeaves();
         if (selected === selection) selected = null;
         papers.delete(note);
         node.remove();
         save();
+      }
+      del.onclick = () => {
+        if (!empty(note) && !armed) {
+          del.focus({preventScroll:true});
+          return arm(true);
+        }
+        erase();
         button.focus({preventScroll:true});
       };
       let drag;
       node.onpointerdown = e => {
         e.stopPropagation();
         if (drag || e.button !== 0 || !e.isPrimary) return;
+        if(!note.card)select();
         if (e.target !== handle && (!note.card || e.target.closest('.notes-tabs, .notes-reading button') || node.classList.contains('is-editing'))) return;
         if (reading.contains(e.target) && reading.scrollHeight>reading.clientHeight) {
           if (selected !== selection) select();
@@ -549,10 +610,12 @@ window.NomadNotes = {
       papers.set(note,node);
       world.append(node);
       place(note,node);
+      if(fresh)select();
       return text;
     }
-    notes.forEach(show);
+    notes.forEach(note=>show(note));
     button.onclick = () => {
+      selected?.clear();
       if (notes.length >= 64) {
         if (!blocked) status.textContent = limit;
         return;
@@ -564,21 +627,26 @@ window.NomadNotes = {
       const zoom=Math.min(.92,(innerWidth-110)/385,(innerHeight-82)/260);
       if (camera.pose.zoom < .67 || camera.pose.zoom > zoom) camera.fly(camera.anchored(point,{x:innerWidth/2-(innerWidth<600 ? 55 : 22),y:innerHeight*.42},zoom),220,false);
       notes.push(note);
-      show(note).focus({preventScroll:true});
-      save();
+      show(note,true).focus({preventScroll:true});
     };
     // Imported notes can mount before the card stack and article have settled.
     // Share one set of support faces, outside camera and drag frames.
     let settle;
     return {
-      refreshSupports(read) {
+      refreshSupports(read,physical,highest) {
+        topOrder=highest;
         if (!papers.size) return;
+        for(const [note,node] of papers) {
+          note.cardOrder??=highest;
+          if(note.card)cover(note,node,physical);
+        }
         clearTimeout(settle);
         settle=setTimeout(()=>{
           const supports=read();
           for (const [note,node] of papers) {
             const z=supportHeight(note,node,supports);
             if (Math.abs(z-levels.get(node))>.01) place(note,node,z);
+            if(note.card)cover(note,node,physical);
           }
         },80);
       },

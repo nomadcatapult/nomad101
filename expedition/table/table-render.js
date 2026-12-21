@@ -1,11 +1,12 @@
-import { createCanopy } from './table-canopy.js?v=62';
+import { createCanopy } from './table-canopy.js?v=94';
+import { crownContact } from './plant-contact.js?v=94';
 import { createTextureBudget } from './texture-budget.js?v=2037';
 import {Vector3} from '../card-3d/vendor/three.core.js';
 import {createBackend} from './table-backend.js?v=2037';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=2037';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=2037';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=93';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
@@ -346,7 +347,7 @@ export async function makeTableRenderer({
   }
 
   function ensurePlantRenderer() {
-    plantRendererPromise ??= import('./planted-plants-3d.js?v=64').then(({createPlantedPlants3D}) => {
+    plantRendererPromise ??= import('./planted-plants-3d.js?v=94').then(({createPlantedPlants3D}) => {
       if (dead) throw new Error('Table renderer is unavailable');
       plantRenderer = createPlantedPlants3D(THREE, invalidate);
       scene.add(plantRenderer.group);
@@ -661,6 +662,7 @@ export async function makeTableRenderer({
     // Plant contact shadows render with their instances and do not enter the scene shadow map.
     trace?.stage('objects');
     plantRenderer?.update({...planting,camera:view,reduced:reduceMotion.matches});
+    if (plantRenderer?.react(view,cards,now)) invalidate();
     if (worldPaper.layout(activePapers)) {
       for (const sheet of activePapers) sheet.paint();
       shadowsDirty = true;
@@ -989,6 +991,19 @@ export async function makeTableRenderer({
       if (!dead && !lost) terrain=createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
     }).catch(error=>console.warn('Terrain',error));
   }
-  return {update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+  function brushYaw(card,elevation,dx,dy,elapsed) {
+    if (!plantRenderer || !planting.plants.length || !(dx || dy)) return 0;
+    let strongest=0;
+    for (const plant of planting.plants) {
+      if (!['coconut','palmyra-palm','foxtail-palm'].includes(plant.cardId)) continue;
+      const hit=crownContact(plant,{x:card.x,y:card.y,angle:card.angle,elevation},view.position);
+      if (!hit) continue;
+      const cross=(dx*hit.y+dy*hit.x)/Math.max(1,elapsed);
+      const yaw=2.8*Math.tanh(cross)*4*hit.depth*(1-hit.depth);
+      if (Math.abs(yaw)>Math.abs(strongest)) strongest=yaw;
+    }
+    return strongest;
+  }
+  return {brushYaw, update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
     mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

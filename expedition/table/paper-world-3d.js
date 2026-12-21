@@ -204,6 +204,13 @@ export async function createWorldPaper(THREE, renderer) {
     const {sheetBounds:{x, y, width, height}, compact, controls, elevation, progress, foldout} = snapshot;
     const {root, spread, hinge, edgeFold} = entry;
     root.position.set(x, -y, elevation ?? paperContactHeight);
+    const {slopeX=0,slopeY=0}=snapshot.sheetBounds;
+    root.matrixAutoUpdate=!(slopeX || slopeY);
+    if (!root.matrixAutoUpdate) {
+      // Desk Y points down, Three Y points up. Keep ink and paper coincident.
+      root.matrix.set(1,0,0,x, 0,1,0,-y, slopeX,-slopeY,1,root.position.z, 0,0,0,1);
+      root.matrixWorldNeedsUpdate=true;
+    }
     root.visible = progress > .001;
     if (foldout) {
       hinge.visible = foldout.lower > .001;
