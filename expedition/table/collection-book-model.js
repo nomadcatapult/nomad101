@@ -462,9 +462,10 @@ export function create(T, materials, brassEnvironment) {
     const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;tex.mapping=T.EquirectangularReflectionMapping;
     return tex;
   }
-  const env=brassEnvironment || metalReflection();
-  const brass=mat(0xc59b66,{metalness:.80,roughness:.39,envMap:env,envMapIntensity:.78,vertexColors:true,side:T.DoubleSide});
-  const socket=mat(0x9c8050,{metalness:.7,roughness:.43,envMap:env,envMapIntensity:.72,vertexColors:true,side:T.DoubleSide});
+  const env=brassEnvironment === undefined ? metalReflection() : brassEnvironment;
+  // Keep a warm diffuse base and a direct specular highlight without a cubemap.
+  const brass=mat(0xc59b66,{metalness:env?.isTexture ? .80 : .42,roughness:env?.isTexture ? .39 : .32,envMap:env,envMapIntensity:.78,vertexColors:true,side:T.DoubleSide});
+  const socket=mat(0x9c8050,{metalness:env?.isTexture ? .7 : .38,roughness:.43,envMap:env,envMapIntensity:.72,vertexColors:true,side:T.DoubleSide});
   function turned(parent,name,profile,alloy){
     const geom=new T.LatheGeometry(profile.map(([r,z])=>new T.Vector2(r,z)),40);
     const pos=geom.attributes.position, colors=[];

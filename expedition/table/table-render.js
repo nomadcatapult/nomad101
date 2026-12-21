@@ -187,8 +187,8 @@ export async function makeTableRenderer({
   // A lighting variant is needed only once per context.
   const preparedViews = new Set();
   let mapWarmTimer;
-  // WebGPU compilation uses shared renderer state across awaits. Enqueue one
-  // mesh per producer so later requests can run between samples of a batch.
+  // WebGPU compilation uses shared renderer state across awaits. Serialize
+  // requests, including the mobile book's single group of material samples.
   let compilation = Promise.resolve();
   function compileOne(sample, camera = view, lighting = scene, temporary = true) {
     const task = compilation.then(async () => {
@@ -204,7 +204,7 @@ export async function makeTableRenderer({
     compilation = task.catch(() => {});
     return task;
   }
-  async function prepareGPU(root, includeHidden = false) {
+  async function prepareGPU(root, includeHidden = false, grouped = false) {
     const meshes = [];
     const seen = new Set();
     root[includeHidden ? 'traverse' : 'traverseVisible'](mesh => {
@@ -212,12 +212,24 @@ export async function makeTableRenderer({
       seen.add(mesh.material);
       meshes.push(mesh);
     });
-    while (meshes.length && !dead && !lost && !isLost()) {
-      const mesh = meshes.pop();
+    function sampleOf(mesh) {
       const sample = new THREE.Mesh(mesh.geometry, mesh.material);
       sample.receiveShadow = mesh.receiveShadow;
       sample.frustumCulled = false;
-      await compileOne(sample);
+      return sample;
+    }
+    if (grouped && meshes.length) {
+      const batch = new THREE.Group();
+      try {
+        for (const mesh of meshes) batch.add(sampleOf(mesh));
+        await compileOne(batch, view, scene, false);
+      } finally {
+        for (const sample of batch.children) sample.dispose();
+      }
+      return;
+    }
+    while (meshes.length && !dead && !lost && !isLost()) {
+      await compileOne(sampleOf(meshes.pop()));
     }
   }
   function queueGPUPrograms() {
@@ -491,7 +503,7 @@ export async function makeTableRenderer({
       }
       bookPending = true;
       window.NomadDiagnostics?.mark('book-import');
-      import('./collection-book-3d.js?v=2037').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=2039').then(({createCollectionBook3D}) => {
         if (!dead) window.NomadDiagnostics?.mark('book-create');
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone,
           gpu ? (root, camera, lighting) => compileOne(root, camera, lighting, false) : undefined);
@@ -503,7 +515,7 @@ export async function makeTableRenderer({
         if (gpu && model && collectionBook) {
           bookCompiling = true;
           model.set({...collectionBook, visible:true});
-          prepareGPU(model.root).catch(error => {
+          prepareGPU(model.root, false, phone).catch(error => {
             if (!dead && !lost) console.warn('Journal warmup skipped', error);
           }).finally(() => {
             bookCompiling = false;

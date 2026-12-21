@@ -49,7 +49,8 @@ function phoneSurface(name, image) {
 }
 
 export async function createBookMaterials(THREE, renderer, phone=false) {
-  const brassReady = decodeBrassEnvironment(THREE);
+  // null selects direct lighting. undefined still requests the canvas fallback.
+  const brassReady = phone && renderer.backend?.isWebGPUBackend ? null : decodeBrassEnvironment(THREE);
   const loader = new THREE.TextureLoader();
   const anisotropy = Math.min(8, renderer.getMaxAnisotropy?.() ?? renderer.capabilities.getMaxAnisotropy());
   const settled = await Promise.allSettled(maps.map(async name => {
