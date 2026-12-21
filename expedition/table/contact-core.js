@@ -114,5 +114,18 @@
     return {x:x+c*p.x-s*p.y,y:y+s*p.x+c*p.y,adjusted:true};
   }
 
-  globalThis.NomadContactCore = {resolve,intersects};
+  // Relative to a printed 190 x 304 card. Areal density and drag are
+  // independent: heavier paper transfers more momentum but need not slide less.
+  const referenceArea=190*304;
+  const density=Object.freeze({card:1,sheet:.32,note:.18});
+  const drag=Object.freeze({table:1,paper:1,card:1,wood:.91,leather:1.42,sheet:1.09,map:1.24,note:1.05});
+  const materials=Object.freeze({
+    mass(kind,width=190,height=304) {
+      const area=width*height;
+      const scale=Number.isFinite(area) && width>0 && height>0 ? area/referenceArea : 1;
+      return (Object.hasOwn(density,kind) ? density[kind] : 1)*scale;
+    },
+    friction(kind) { return Object.hasOwn(drag,kind) ? drag[kind] : 1; },
+  });
+  Object.assign(globalThis.NomadContactCore ??= {}, {resolve,intersects,materials});
 })();

@@ -1,6 +1,139 @@
 'use strict';
 
 (() => {
+  const epsilon = 1e-7;
+  const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+  const byPosition = (a,b) => a.x-b.x || a.y-b.y || a.r-b.r;
+  const clearance=(x,y,w,h,r)=>Math.hypot(Math.max(0,Math.abs(x)-w),Math.max(0,Math.abs(y)-h))-r;
+  function intersects(body,root) {
+    const a=(body.angle??0)*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    const x=root.x-body.x,y=root.y-body.y;
+    return clearance(c*x+s*y,c*y-s*x,body.halfX,body.halfY,root.radius)<-epsilon;
+  }
+
+  // Calculate the landing only. While held, the item follows the pointer.
+  // In the item's local axes each circular obstacle excludes a rounded
+  // rectangle of possible centres. The closest exposed boundary is either
+  // a projection onto a face or arc, or where two boundaries intersect.
+  function resolve(body, roots, previous) {
+    const {x,y,halfX:w,halfY:h,angle=0} = body;
+    const free = {x,y,adjusted:false};
+    if (!roots.length) return free;
+    const c = Math.cos(angle*Math.PI/180), s = Math.sin(angle*Math.PI/180);
+    const local = (dx,dy,r) => ({x:c*dx+s*dy,y:c*dy-s*dx,r});
+    const obstacles = [];
+    function gap(a,px,py) {
+      return clearance(px-a.x,py-a.y,w,h,a.r);
+    }
+    let blocked = false;
+    for (const root of roots) {
+      if (!(root.radius>0)) continue;
+      const a = local(root.x-x,root.y-y,root.radius);
+      if (gap(a,0,0)<-epsilon) blocked = true;
+      obstacles.push(a);
+    }
+    if (!blocked) return free;
+
+    // Prefer staying on the same side near a tie, never sticking to a
+    // previous position. The closest point on that side follows the drag.
+    const last = previous?.adjusted && local(previous.x-x,previous.y-y);
+    const band = last ? Math.min(4,Math.min(w,h)*.1) : 0;
+    const alignment = last && .9*Math.hypot(last.x,last.y);
+    let best = Infinity, point, retained = Infinity, nearby;
+    function offer(px,py) {
+      const d = Math.hypot(px,py);
+      if (d>best+band+epsilon) return;
+      for (const a of obstacles) if (gap(a,px,py)<-epsilon) return;
+      if (d<best-epsilon) {
+        best = d;
+        point = {x:px,y:py};
+      }
+      if (last && d<retained && px*last.x+py*last.y>alignment*d) {
+        retained = d;
+        nearby = {x:px,y:py};
+      }
+    }
+
+    obstacles.sort(byPosition);
+    const corners = [];
+    for (const a of obstacles) {
+      if (gap(a,0,0)>best+band) continue;
+      const dx = Math.max(0,Math.abs(a.x)-w), dy = Math.max(0,Math.abs(a.y)-h);
+      if (dx && dy) {
+        const k = 1-a.r/Math.hypot(dx,dy);
+        offer(Math.sign(a.x)*dx*k,Math.sign(a.y)*dy*k);
+      }
+      for (const sign of [-1,1]) {
+        offer(a.x+sign*(w+a.r),clamp(0,a.y-h,a.y+h));
+        offer(clamp(0,a.x-w,a.x+w),a.y+sign*(h+a.r));
+        for (const side of [-1,1]) corners.push({x:a.x+sign*w,y:a.y+side*h,r:a.r,owner:a});
+      }
+    }
+
+    // Straight edges against other edges and corner circles. The inward
+    // portions of full circles are rejected by the common gap test.
+    const close = obstacles.filter(a=>gap(a,0,0)<=best+band+epsilon);
+    for (const a of close) for (const sign of [-1,1]) {
+      const X = a.x+sign*(w+a.r), Y = a.y+sign*(h+a.r);
+      for (const b of close) {
+        if (a===b || Math.abs(X-b.x)>w) continue;
+        for (const side of [-1,1]) {
+          const py = b.y+side*(h+b.r);
+          if (Math.abs(py-a.y)<=h) offer(X,py);
+        }
+      }
+      for (const b of corners) {
+        if (a===b.owner) continue;
+        const dx = X-b.x, dy = Y-b.y;
+        if (Math.abs(dx)<=b.r) {
+          const t = Math.sqrt(Math.max(0,b.r*b.r-dx*dx));
+          if (Math.abs(b.y+t-a.y)<=h) offer(X,b.y+t);
+          if (Math.abs(b.y-t-a.y)<=h) offer(X,b.y-t);
+        }
+        if (Math.abs(dy)<=b.r) {
+          const t = Math.sqrt(Math.max(0,b.r*b.r-dy*dy));
+          if (Math.abs(b.x+t-a.x)<=w) offer(b.x+t,Y);
+          if (Math.abs(b.x-t-a.x)<=w) offer(b.x-t,Y);
+        }
+      }
+    }
+    for (let i=0;i<corners.length;i++) {
+      const a = corners[i];
+      if (Math.hypot(a.x,a.y)>best+band+a.r+epsilon) continue;
+      for (let j=0;j<i;j++) {
+        const b = corners[j];
+        if (a.owner===b.owner) continue;
+        const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy);
+        if (!d || d>a.r+b.r || d<Math.abs(a.r-b.r)) continue;
+        const u=(d*d+a.r*a.r-b.r*b.r)/(2*d);
+        const v=Math.sqrt(Math.max(0,a.r*a.r-u*u));
+        for (const sign of [-1,1]) offer(a.x+(dx*u-sign*dy*v)/d,a.y+(dy*u+sign*dx*v)/d);
+      }
+    }
+    const p = nearby && retained<=best+band ? nearby : point;
+    return {x:x+c*p.x-s*p.y,y:y+s*p.x+c*p.y,adjusted:true};
+  }
+
+  // Relative to a printed 190 x 304 card. Areal density and drag are
+  // independent: heavier paper transfers more momentum but need not slide less.
+  const referenceArea=190*304;
+  const density=Object.freeze({card:1,sheet:.32,note:.18});
+  const drag=Object.freeze({table:1,paper:1,card:1,wood:.91,leather:1.42,sheet:1.09,map:1.24,note:1.05});
+  const materials=Object.freeze({
+    mass(kind,width=190,height=304) {
+      const area=width*height;
+      const scale=Number.isFinite(area) && width>0 && height>0 ? area/referenceArea : 1;
+      return (Object.hasOwn(density,kind) ? density[kind] : 1)*scale;
+    },
+    friction(kind) { return Object.hasOwn(drag,kind) ? drag[kind] : 1; },
+  });
+  Object.assign(globalThis.NomadContactCore ??= {}, {resolve,intersects,materials});
+})();
+
+;
+'use strict';
+
+(() => {
   // Station rectangles use the unrotated upper-left corner and a yaw in degrees.
   function toLocal(rect, point) {
     const a = (rect.angle ?? 0) * Math.PI / 180;
@@ -760,21 +893,55 @@ window.createDeskContacts = function ({
 
   function supportsCard(surface, card) {
     const pose = surface.beneath?.[card.id];
-    return !pose || pose[0] !== card.x || pose[1] !== card.y || pose[2] !== card.z;
+    // Sliding changes the contact patch, only extraction changes layer order.
+    return !pose || pose[2] !== card.z;
   }
 
   function paperSupport(surface) {
     return { ...cardRest.rectangle(surface), beneath:surface.beneath };
   }
 
-  function settleStack(entries, terrain) {
+  function settleStack(entries, terrain, landing) {
     // Reused support arrays are immutable. A changed prefix creates new
     // arrays even when a card returns to its previous location.
-    const key = JSON.stringify([terrain, entries.map(({ card, bearing, fixedPose }) =>
+    const notes=desk.noteLoads?.() ?? [];
+    const key = JSON.stringify([terrain, landing, notes, entries.map(({ card, bearing, fixedPose }) =>
       [card.x, card.y, card.angle, card.z, bearing, fixedPose])]);
     if (restCache?.key !== key || entries.some(({card,below},i) =>
         card !== restCache.rows[i].card || below !== restCache.rows[i].below)) {
-      restCache = {key, rows:entries, result:cardRest.stack(entries, terrain.map(paperSupport), supportsCard)};
+      const surfaces=terrain.map(paperSupport);
+      const loads=[];
+      // Conservative bounds keep distant notes out of the iterative balance
+      // solver. Use the real projected contact polygon for the final reaction.
+      function nearby(body,allowed) {
+        const radius=Math.hypot(body.halfX,body.halfY)+Math.hypot(95,152,cardDepth);
+        return entries.filter(({card,bearing})=>bearing && allowed(card) &&
+          (card.x-body.x)**2+(card.y-body.y)**2<=radius*radius).map(entry=>entry.card);
+      }
+      function addSheet(body, previous, index) {
+        const cardsBelow=nearby(body,card=>!previous || !supportsCard({beneath:previous},card));
+        if (!cardsBelow.length) return;
+        // Only lower terrain can absorb part of this sheet's weight.
+        const bases=surfaces.filter((surface,i)=>index===undefined ||
+          (!terrain[i].leafBody || terrain[i].elevation<terrain[index].elevation));
+        const mass=window.NomadContactCore.materials.mass('sheet',2*body.halfX,2*body.halfY);
+        const inclined=desk.woodRect && cardRest.overlapRise(cardRest.underside(body,
+          {elevation:body.depth,tiltX:0,tiltY:0},body.depth),surfaces[0])!==undefined;
+        loads.push({body,mass,cardsBelow,bases,inclined});
+      }
+      terrain.forEach((s,index)=>{
+        if(s.leafBody && s.beneath)
+          addSheet({x:s.x+s.width/2,y:s.y+s.height/2,halfX:s.width/2,halfY:s.height/2,
+            angle:0,depth:s.depth},s.beneath,index);
+      });
+      if(landing) addSheet(landing.body,landing.previous);
+      for(const note of notes) {
+        const cardsBelow=nearby(note,card=>card.z<=note.cardOrder);
+        if(!cardsBelow.length) continue;
+        const mass=window.NomadContactCore.materials.mass('note',2*note.halfX,2*note.halfY);
+        loads.push({body:{...note,depth:.45},mass,cardsBelow,bases:surfaces});
+      }
+      restCache = {key, rows:entries, result:cardRest.stack(entries, surfaces, supportsCard,loads)};
     }
     return restCache.result;
   }
@@ -812,8 +979,9 @@ window.createDeskContacts = function ({
   }
 
   function coveringPull(drag, face) {
-    if (drag.raised || !drag.coverPoses.size) return false;
+    if (drag.raised || (!drag.coverPoses.size && !drag.coverSheets?.length)) return false;
     face ??= cardRest.face(drag.card, heldPose(drag));
+    if (drag.coverSheets?.some(sheet => cardRest.overlapRise(sheet, face) !== undefined)) return true;
     for (const [upper, pose] of drag.coverPoses) {
       if (cardRest.overlapRise(cardRest.underside(upper, pose, cardDepth), face) !== undefined) return true;
     }
@@ -831,11 +999,12 @@ window.createDeskContacts = function ({
     return { ...original, elevation: previous.elevation + (minimum - previous.elevation) * blend };
   }
 
-  function arrangeBoards(order, now, visual = true, exceptLeaf) {
+  function arrangeBoards(order, now, visual = true, exceptLeaf, restSheets, landing) {
     const beneath = new Map();
     const covered = new Set();
     const lowerCards = new Set();
-    const sheets = paperFootprints().filter(sheet => !exceptLeaf || sheet.growthOwner !== exceptLeaf);
+    // A leaf stores a settled height. Never feed a transient landing back into it.
+    const sheets = restSheets ?? paperFootprints().filter(sheet => !exceptLeaf || sheet.growthOwner !== exceptLeaf);
     const terrain = tableSurfaces(sheets);
     const periodicContact = periodicSupports();
     const surfaces = terrain.map(paperSupport);
@@ -843,11 +1012,11 @@ window.createDeskContacts = function ({
     const airborne = desk.gesture?.mode === 'card' && desk.gesture.raised ? desk.gesture.card : undefined;
     const heldFace = dragging && order.includes(dragging) && !desk.gesture.raised && cardRest.face(dragging, heldPose(desk.gesture));
     const shielding = heldFace && coveringPull(desk.gesture, heldFace);
-    for (const card of order) {
+    if (!restSheets) for (const card of order) {
       const caught = desk.gesture?.mode === 'pending' && desk.gesture.card === card && desk.gesture.caughtThrow;
       if (card.landing && card !== dragging && (motion.matches || !caught && now - card.landing.start >= 240)) card.landing = undefined;
     }
-    const canBear = card => card !== airborne && card !== desk.throwFlight?.card && (!card.landing || card.landing.supporting);
+    const canBear = card => card !== airborne && card !== desk.throwFlight?.card && (Boolean(restSheets) || !card.landing || card.landing.supporting);
     // Only bearing cards enter the ordered prefix. Moving a raised card
     // cannot change the supports of its stationary neighbours.
     let prefixValid = true;
@@ -876,7 +1045,7 @@ window.createDeskContacts = function ({
         fixedPose: shielding ? desk.gesture.coverPoses.get(card) : undefined,
         bearing: canBear(card) && (!held || shielding) };
     });
-    const targets = settleStack(entries.filter(entry => entry.bearing || lowerCards.has(entry.card)), terrain);
+    const targets = settleStack(entries.filter(entry => entry.bearing || lowerCards.has(entry.card)), terrain, landing);
     const arrangement = new Map();
     const raisedCovers = [];
     const atRest = new Set();
@@ -894,7 +1063,7 @@ window.createDeskContacts = function ({
       const beneathLeaf = nearbySheets.some(sheet=>sheet.leafBody && !supportsCard(sheet,card));
       const papers = !beneathLeaf && (periodicPaper || nearbySheets.length>0);
       let pose = rest;
-      if (card.landing && !held) {
+      if (!restSheets && card.landing && !held) {
         const caught = desk.gesture?.mode === 'pending' && desk.gesture.card === card && desk.gesture.caughtThrow;
         const t = caught ? 0 : clamp((now - card.landing.start) / 240, 0, 1);
         const remaining = 1 - t * t;
@@ -947,6 +1116,7 @@ window.createDeskContacts = function ({
     const arrangement = arrangeBoards(order, now, false, exceptLeaf);
     const sheets=paperFootprints().filter(sheet=>!exceptLeaf || sheet.growthOwner!==exceptLeaf);
     const solids=sheets.map((sheet,index)=>({
+      mass:window.NomadContactCore.materials.mass('sheet',sheet.width,sheet.height),
       material:'sheet', ...contactSurface(sheet,sheet.growthOwner ?? `paper-${index}`),leafBody:sheet.leafBody,beneath:sheet.beneath,
       ...(sheet.leafBody && {face:cardRest.rectangle(sheet), underside:cardRest.rectangle({...sheet,elevation:sheet.bottom,clearance:0})}),
     }));
@@ -961,6 +1131,7 @@ window.createDeskContacts = function ({
       const bottom = Math.min(...[[-95, -152], [95, -152], [95, 152], [-95, 152]].map(([x, y]) =>
         surfacePoint({ ...card, elevation: top, tiltX, tiltY }, { x, y, z: -depth }).z));
       const solid = { id: card.id, x: card.x, y: card.y, angle: card.angle, bottom,
+        material:'card', mass:window.NomadContactCore.materials.mass('card'),
         top: Math.max(...surface.points.map(surface.heightAt)), kind: 'paper',
         ...(solidLeaves.length && {face:surface, underside:cardRest.underside(card,{elevation:top,tiltX,tiltY},depth)}),
       };
@@ -973,7 +1144,9 @@ window.createDeskContacts = function ({
       sheet.under=solids.filter(solid=>solid!==sheet && touchesSolid(sheet,solid));
       sheet.onFloor=Math.abs(sheet.bottom-floor)<=.12;
     }
-    const unladen=solid=>!solids.some(other=>other.under?.includes(solid));
+    const graph=window.NomadContactCore.support.graph(solids, solid=>solid.under ?? []);
+    for (const solid of solids) if (solid.under) solid.under=graph.under.get(solid);
+    const unladen=solid=>!graph.above.get(solid).length;
     for(const sheet of solidLeaves){
       sheet.movable=sheet.leafBody.movable && (sheet.onFloor || sheet.under.length>0) && unladen(sheet);
     }
@@ -994,6 +1167,44 @@ window.createDeskContacts = function ({
     return Math.abs(body.bottom-support.top)<=.12 && window.NomadTableContact.overlaps(body,support);
   }
 
+  // Remember the contacts BEFORE a base is pulled out. The new scene alone
+  // cannot tell which upper leaves have just lost a support.
+  let leafStack;
+  function refreshLeafStack() {
+    const read = () => paperFootprints().filter(s => s.leafBody);
+    let sheets = read();
+    const old = leafStack;
+    let updated = false;
+    if (old) {
+      const current = new Map(sheets.map(s => [s.leafBody,s]));
+      const changed = new Set(old.order.filter(s => {
+        const next = current.get(s.leafBody);
+        return !next || s.x!==next.x || s.y!==next.y || s.elevation!==next.elevation ||
+          s.width!==next.width || s.height!==next.height ||
+          s.slopeX!==next.slopeX || s.slopeY!==next.slopeY;
+      }));
+      if (!changed.size && sheets.length===old.order.length) return false;
+      old.propagate(changed, sheet => {
+        const next = current.get(sheet.leafBody);
+        // A moved leaf has its own new landing, including on a different stack.
+        if (!next || next.x!==sheet.x || next.y!==sheet.y) return false;
+        const settled = next.leafBody.refreshSupport(true,false);
+        updated ||= settled;
+        return settled;
+      });
+      if (updated) sheets = read();
+    }
+    leafStack = undefined;
+    if (sheets.length<2) return updated;
+    const faces = new Map(sheets.map(s=>[s,cardRest.rectangle(s)]));
+    leafStack = window.NomadContactCore.support.graph(sheets, sheet => {
+      const bottom = cardRest.rectangle({...sheet,elevation:sheet.bottom,clearance:0});
+      return sheets.filter(base => base!==sheet && base.elevation<sheet.elevation &&
+        Math.abs(cardRest.overlapRise(bottom,faces.get(base)))<=.12);
+    });
+    return updated;
+  }
+
   function nudgeBody(id,next,solids,pushed) {
     const solid=solids.find(item=>item.id===id);
     if (!solid) return;
@@ -1011,7 +1222,7 @@ window.createDeskContacts = function ({
   function invalidateRest() { restCache = undefined; }
 
   return { tableSurfaces, supportsCard, heldPose, coveringPull, arrangeBoards,
-    contactSurface, contactSolids, nudgeBody, invalidateRest };
+    contactSurface, contactSolids, nudgeBody, invalidateRest, refreshLeafStack };
 };
 
 ;
@@ -1582,7 +1793,7 @@ window.createDeskGestures = function ({
   collectionBook, placements, clamp, scenePoint, bookBlock, coveringPull, heldPose, hasOpenJournal,
   faceOffset, findGrip, applyAngles, displayedPose, releaseBookFocus, drawCards, select, advanceLift,
   parkCard, savePositions, releaseVelocity, dropSalt, moveSaltCard, startThrow, settleAtRoots,
-  state,
+  state, sheetCovers,
 }) {
   // A neighbour on the same plane can be pushed before lift. Keep the
   // original covers with the extraction friction model, even on reversal.
@@ -1599,6 +1810,7 @@ window.createDeskGestures = function ({
     for (const surface of state.carrySupports) {
       const { card: other, slot, solid } = surface;
       if (!other) {
+        if (surface.overhead) continue;
         supports.push(surface);
         if (solid.top > bottom + .12) obstacles.push(solid);
         continue;
@@ -1615,8 +1827,14 @@ window.createDeskGestures = function ({
         if (slot.top > bottom + .12) obstacles.push(other);
       }
     }
-    const goal = underStack ? cardRest.slideCovered(card, supports, cardDepth, elevation, target) : target;
-    if (!movable.length) return underStack ? goal : undefined;
+    // An inclined stack changes height slightly during extraction. Bound the
+    // travel from the initial plane, never from the preceding pointer sample.
+    const inclined = underStack && drag.coverSheets?.length && !level;
+    const ceiling = inclined ? drag.floor + cardDepth / 2 : elevation;
+    const goal = underStack ? cardRest.slideCovered(card, supports, cardDepth, ceiling, target) : target;
+    const follow = point => inclined ? { ...point, elevation: Math.max(drag.floor,
+      cardRest.minimum({...card,x:point.x,y:point.y},supports,cardDepth,card.tiltX,card.tiltY)) } : point;
+    if (!movable.length) return underStack ? follow(goal) : undefined;
     const limit = bottom > window.NomadTableContact.floor + .12
       ? (other, direction) => cardRest.supportedTravel(other, direction, bottom, supports) : undefined;
     const slide = window.NomadTableContact.slideStation(card, goal, movable, obstacles, limit);
@@ -1627,7 +1845,7 @@ window.createDeskGestures = function ({
       move.card.x += move.x;
       move.card.y += move.y;
     }
-    return { x: card.x + slide.x, y: card.y + slide.y, elevation };
+    return follow({ x: card.x + slide.x, y: card.y + slide.y, elevation });
   }
 
   function moveHeld(point, time, heightChanged = false) {
@@ -1750,7 +1968,9 @@ window.createDeskGestures = function ({
       const pose = displayedPose(upper);
       if (cardRest.overlapRise(cardRest.underside(upper, pose, cardDepth), startingFace) !== undefined) current.coverPoses.set(upper, pose);
     }
-    current.startedCovered = current.coverPoses.size > 0;
+    current.coverSheets = (sheetCovers?.(card) ?? []).filter(sheet =>
+      cardRest.overlapRise(sheet, startingFace) !== undefined);
+    current.startedCovered = current.coverPoses.size > 0 || current.coverSheets.length > 0;
     physics.begin(card.id, (sample, upper) => {
       const upperPose = current.coverPoses.get(upper);
       if (upperPose) return cardRest.overlapRise(cardRest.underside(upper, upperPose, cardDepth),
@@ -2600,12 +2820,13 @@ window.installDeskPointerRelease = function ({
   const periodicFootprints = () => [periodicContactSurface()];
   const periodicSupports = () => [{...contactSurface(periodicContactSurface(), 'periodic'), walkable: true}];
   const { tableSurfaces, supportsCard, heldPose, coveringPull, arrangeBoards,
-    contactSurface, contactSolids, nudgeBody, invalidateRest } =
+    contactSurface, contactSolids, nudgeBody, invalidateRest, refreshLeafStack } =
     window.createDeskContacts({
       cards, cardRest, cardDepth, surfacePoint, clamp, motion, packageLabel, mapSurface,
       periodicFootprints, periodicSupports, bookSupports, paperFootprints,
       animateBodies, touchesBookMotion, hasOpenJournal,
       desk: {
+        noteLoads: () => woodNotes?.loads?.() ?? [],
         get woodRect() { return woodRect; },
         get collectionBook() { return collectionBook; },
         get bookSlide() { return bookSlide; },
@@ -3010,9 +3231,10 @@ window.installDeskPointerRelease = function ({
     }
     return supports;
   }
-  function noteElevation(body,supports=noteSupports()) {
-    return cardRest.minimum(body,supports.filter(s=>!(s.cardOrder>body.cardOrder)),.45,0,0);
+  function noteElevation(body,supports=noteSupports(),riders) {
+    return window.NomadContactCore.notes.height(cardRest,body,supports,riders);
   }
+  noteElevation.stack=(rows,supports=noteSupports())=>window.NomadContactCore.notes.stack(cardRest,rows,supports);
 
   function captureWoodCargo() {
     if (throwFlight || bookInsertion) return;
@@ -3305,18 +3527,21 @@ window.installDeskPointerRelease = function ({
       velocity:(trail,elevation,now)=>contactEnabled() && trail.length>1 && releaseVelocity({trail,elevation,card:{}},now),
       friction:()=>window.NomadTableSettings?.getFriction(),
       solids:(id,now)=>contactSolids(undefined,now,id),
-      rest(body,id,remember=false,previous){
+      rest(body,id,remember=false,previous,previousHeight=Infinity){
         const now=performance.now();
         const order=cards.filter(card=>!card.bookPull && card!==throwFlight?.card && card!==gesture?.card).sort((a,b)=>a.z-b.z);
-        const surfaces=tableSurfaces(paperFootprints().filter(sheet=>sheet.growthOwner!==id)).map(cardRest.rectangle);
-        const arrangement=arrangeBoards(order,now,false,id);
-        surfaces.push(...[...arrangement].filter(([card])=>!previous || previous[card.id]).map(([,row])=>row.surface));
+        const sheets=paperFootprints().filter(sheet=>sheet.growthOwner!==id &&
+          (!sheet.leafBody || sheet.elevation<previousHeight));
+        const surfaces=tableSurfaces(sheets).map(cardRest.rectangle);
+        const arrangement=arrangeBoards(order,now,false,id,sheets,remember ? {body,previous} : undefined);
+        const below = card => !previous || !supportsCard({beneath:previous},card);
+        surfaces.push(...[...arrangement].filter(([card])=>below(card)).map(([,row])=>row.surface));
         if (!remember) return cardRest.minimum(body,surfaces,body.depth,0,0);
         const onWood=woodRect && cardRest.overlapRise(cardRest.underside(body,
           {elevation:body.depth,tiltX:0,tiltY:0},body.depth),cardRest.rectangle(woodRect))!==undefined;
         const pose=onWood ? cardRest.leafPlane(body,surfaces) :
           {elevation:cardRest.minimum(body,surfaces,body.depth,0,0),slopeX:0,slopeY:0};
-        const beneath=Object.fromEntries(order.filter(card => (!previous || previous[card.id]) &&
+        const beneath=Object.fromEntries(order.filter(card => below(card) &&
           window.NomadTableContact.overlaps(card,body))
           .map(card => [card.id,[card.x,card.y,card.z]]));
         return {...pose,beneath};
@@ -3324,7 +3549,7 @@ window.installDeskPointerRelease = function ({
       supportChanged(beneath) {
         return Object.keys(beneath).some(id=>{
           const card=cards.find(item=>item.id===id);
-          return !card || supportsCard({beneath},card);
+          return !card || supportsCard({beneath},card) || beneath[id][0]!==card.x || beneath[id][1]!==card.y;
         });
       },
       nudgeBody,
@@ -3350,6 +3575,7 @@ window.installDeskPointerRelease = function ({
     window.NomadA08?.stopFlight();
     const flight = { card, turn, time: now, solids: contactSolids(card, now), pushed:new Set() };
     flight.simulation = window.NomadTableContact.create({ x: card.x, y: card.y, angle: card.angle, bottom,
+      mass:window.NomadContactCore.materials.mass('card'),
       friction: window.NomadTableSettings?.getFriction(),
       vx: velocity.x * 1000, vy: velocity.y * 1000, getSolids: () => flight.solids,
       moveCard:(id,next)=>nudgeBody(id,next,flight.solids,flight.pushed) });
@@ -3417,8 +3643,14 @@ window.installDeskPointerRelease = function ({
     }
     settleAngles(now);
     advanceThrow(now);
-    if(!gesture && !throwFlight && !leafMotion) {
-      for(const panel of journals.values()) panel.growth?.refreshSupports();
+    if((!gesture || (gesture.mode==='card' && gesture.raised && gesture.coverSheets?.length)) && !throwFlight && !leafMotion) {
+      let changed=false;
+      for(const panel of journals.values()) if(panel.growth?.refreshSupports(false)) changed=true;
+      // Commit once, after all the riders have their final supports.
+      if(refreshLeafStack() || changed) {
+        savePositions();
+        navigation.persist();
+      }
     }
     const feeding = paperFrames.size ? new Map() : undefined;
     if (!motion.matches && tableRenderer) for (const panel of paperFrames.keys()) {
@@ -3431,7 +3663,7 @@ window.installDeskPointerRelease = function ({
       ? [...physical].map(([card,slot])=>({card,surface:slot.surface,top:slot.top})) : [];
     if (gesture?.mode === 'card') {
       carrySupports = tableSurfaces(paperFootprints()).map(rect =>
-        ({ ...cardRest.rectangle(rect), solid: contactSurface(rect) }));
+        ({ ...cardRest.rectangle(rect), solid: contactSurface(rect), overhead: !supportsCard(rect,gesture.card) }));
       for (const [card, slot] of physical) if (gesture.card !== card) {
         carrySupports.push({ ...slot.surface, card, slot });
       }
@@ -5505,7 +5737,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=93').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=100').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -6271,6 +6503,7 @@ window.installDeskPointerRelease = function ({
   // A neighbour on the same plane can be pushed before lift. Keep the
   // original covers with the extraction friction model, even on reversal.
   const { beginCardDrag, moveCardDrag, endCardDrag } = window.createDeskGestures({
+    sheetCovers: card => paperFootprints().filter(sheet => !supportsCard(sheet,card)).map(cardRest.rectangle),
     cards, nodes, viewport, camera, physics, motion, cardDepth, cardRest, liftHeight, readyMeshes,
     collectionBook, placements, clamp, scenePoint, bookBlock, coveringPull, heldPose, hasOpenJournal,
     faceOffset, findGrip, applyAngles, displayedPose, releaseBookFocus, drawCards, select, advanceLift,
@@ -7036,5 +7269,6 @@ window.installDeskPointerRelease = function ({
   if (startupPage.dataset.tableStartup === 'pending') startWebGL();
   else if (location.protocol !== 'file:') retryWebGL.hidden = false;
   // Older cached entry pages may not load the optional notes module.
-  if (!contactsDemo) woodNotes = window.NomadNotes?.mount({camera, world, storage, language:locale.current().primary, noteElevation});
+  if (!contactsDemo) woodNotes = window.NomadNotes?.mount({camera, world, storage,
+    language:locale.current().primary, noteElevation, onLoadsChanged:animateBodies});
 })();

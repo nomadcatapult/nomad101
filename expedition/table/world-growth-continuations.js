@@ -272,6 +272,12 @@ export function createWorldGrowth({
       const dock=initial?.docked===false ? undefined : {parent:initial?.parent ?? 'root',side:initial?.side ?? panel.direction};
       let beforeMove;
       entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,
+        motion,repaint(){
+          const index=snapshots.findIndex(sheet=>sheet.leafBody===entry.loose);
+          if(index<0 || disposed) return;
+          snapshots[index]=paint(entry);
+          onLayout?.();
+        },
         grid:modules ? stockUnit : layoutVersion===leafGrid ? model.gridStep : undefined,onGrip:onCancelOpen??(()=>{}),
         snapGuides,panelId:panel.id,
         canAlign:pose=>!(card && overlaps(pose,card)) && (!canPlace || canPlace([pose],'growth/'+articleId+'/'+panel.id)),
@@ -320,7 +326,8 @@ export function createWorldGrowth({
 
   function paint(entry) {
     const { panel, element, progress } = entry;
-    const { x, y, width, height, elevation, slopeX=0, slopeY=0 } = worldBounds(panel);
+    const { x, y, width, height, elevation:restElevation, slopeX=0, slopeY=0 } = worldBounds(panel);
+    const elevation=entry.loose?.displayElevation ?? restElevation;
     element.style.transformOrigin=slopeX || slopeY ? '0 0' : '';
     element.style.transform=slopeX || slopeY ?
       `matrix3d(1,0,${slopeX},0,0,1,${slopeY},0,0,0,1,0,0,0,${elevation},1)` : '';
@@ -349,7 +356,7 @@ export function createWorldGrowth({
     const feed=window.NomadLeafMotion.join(sheetBounds,anchorFor(entry.parent)?.rect ?? root,entry.side ?? panel.direction);
     return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact, feed,
       growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
-      beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint:publish};
+      restElevation, beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint:publish};
   }
 
   function refresh() {
@@ -776,8 +783,9 @@ export function createWorldGrowth({
           // representation of a deliberate overlap.
           placement.manual=!row.docked && (row.manual===true || row.manual==null && row.elevation>root.elevation+.2);
           const landing=restoreLanding(page,placement);
-          if(landing && !moves && row.inclined)
-            Object.assign(landing.rect,a08.rest(model.body(landing.rect),'growth/'+articleId+'/'+page.id,true,row.beneath));
+          // Older saves could capture the height of a card in mid-air.
+          if(landing && !moves && (row.inclined || Object.keys(row.beneath ?? {}).length))
+            Object.assign(landing.rect,a08.rest(model.body(landing.rect),'growth/'+articleId+'/'+page.id,true,row.beneath,row.elevation));
           if(!landing || !next({animate:false,persist:false,restored:true,savedModule:{page,placement:landing}}))return false;
         }
         reconnect();refresh();
@@ -816,13 +824,17 @@ export function createWorldGrowth({
       onCursor?.(cursorSource());
     },
     followCamera(){ if(modules && rootReady && !animating)positionMarker(true); },
-    refreshSupports() {
-      if (model && rootReady && !animating) for(const entry of entries.values()) entry.loose.refreshSupport();
+    refreshSupports(persist=true) {
+      let changed=false;
+      if (model && rootReady && !animating) for(const entry of entries.values()) {
+        if(entry.loose.refreshSupport(false,persist)) changed=true;
+      }
+      return changed;
     },
     snapshots: () => snapshots,
     footprints: () => snapshots.filter(sheet => !sheet.moving && !sheet.dynamic && sheet.progress >= .999)
-      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.elevation,growthOwner:model?sheet.id:undefined,
-        ...(model?{depth:model.depth,bottom:sheet.elevation-model.depth,beneath:sheet.beneath,leafBody:sheet.leafBody}:{}) })),
+      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.restElevation,growthOwner:model?sheet.id:undefined,
+        ...(model?{depth:model.depth,bottom:sheet.restElevation-model.depth,beneath:sheet.beneath,leafBody:sheet.leafBody}:{}) })),
     get firstEdgeBounds() {
       return model ? {x:root.x-45,y:root.y-45,width:root.width+90,height:root.height+90} : markerBounds(forward.element);
     },

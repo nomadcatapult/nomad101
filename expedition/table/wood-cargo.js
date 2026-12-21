@@ -73,7 +73,7 @@
         const localUnderside = entry.underside.map(toLocal);
         // An overhanging card stays in world space, as do cards resting on it.
         if (!supportIds.length || !supportIds.every(support => anchored.has(support)) ||
-          localUnderside.some(({x,y}) => Math.abs(x)>board.width/2+epsilon || Math.abs(y)>board.height/2+epsilon)) {
+          (!entry.adhesive && localUnderside.some(({x,y}) => Math.abs(x)>board.width/2+epsilon || Math.abs(y)>board.height/2+epsilon))) {
           passive.add(cardId);
           continue;
         }

@@ -5,7 +5,7 @@
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
 
   function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree,
-    snapGuides,panelId,canAlign,onMoveStart}) {
+    snapGuides,panelId,canAlign,onMoveStart,motion,repaint}) {
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');
@@ -26,7 +26,37 @@
     let magnet=dock;
     const pushed=new Set();
     const physical=a08.body;
-    const place=(rect,dynamic=false)=>update(dynamic ? {...rect,slopeX:0,slopeY:0} : rect,dynamic);
+    let fallFrame, displayElevation;
+    function stopFall() {
+      if(fallFrame!==undefined) cancelAnimationFrame(fallFrame);
+      fallFrame=displayElevation=undefined;
+    }
+    function place(rect,dynamic=false) {
+      stopFall();
+      update(dynamic ? {...rect,slopeX:0,slopeY:0} : rect,dynamic);
+    }
+    // Commit the support immediately. Only the painted face follows gravity.
+    function resettle(rect,next) {
+      const from=displayElevation ?? rect.elevation;
+      stopFall();
+      const distance=from-next.elevation;
+      if(repaint && !motion?.matches && !magnet && distance>.1) {
+        // All riders released in one frame use the same time origin.
+        const start=document.timeline?.currentTime ?? performance.now(), duration=Math.min(155,55*Math.sqrt(distance));
+        displayElevation=from;
+        function fall(time) {
+          const t=Math.max(0,(time-start)/duration);
+          if(motion?.matches || t>=1) fallFrame=displayElevation=undefined;
+          else {
+            displayElevation=from-distance*t*t;
+            fallFrame=requestAnimationFrame(fall);
+          }
+          repaint();
+        }
+        fallFrame=requestAnimationFrame(fall);
+      }
+      update(next,false);
+    }
     function settle(rect) {
       place({...rect,...world.rest(physical(rect),id,true)});
       world.save();
@@ -47,6 +77,7 @@
       activeFlight.stop?.();
       let previous=performance.now(), solids=world.solids(id,previous);
       const shot=window.NomadTableContact.create({...physical(rect),bottom:rect.elevation-a08.depth,
+        mass:window.NomadContactCore.materials.mass('sheet',rect.width,rect.height),
         vx:velocity.x*1000,vy:velocity.y*1000,friction:world.friction(),getSolids:()=>solids,
         moveCard:(key,point)=>world.nudgeBody(key,point,solids,pushed)});
       flight=shot;
@@ -107,6 +138,7 @@
       world.stopCamera();
       onGrip();
       activeFlight.stop?.();
+      if(fallFrame!==undefined){stopFall();repaint();}
       const before=read(), time=performance.now(), elevation=before.elevation;
       const scale=world.axis?.(before,'right').scale || 1;
       const capture=Math.max(grid*.35,Math.min(grid*.85,(event.pointerType==='touch'?9:6)/scale));
@@ -180,6 +212,7 @@
       grip.hidden=!visible;
     }
     return {paint,
+      get displayElevation(){return displayElevation;},
       get movable(){return !magnet && !drag && !flight;},
       setDock(join) { if (!drag && !flight) magnet=join; },
       detachFrom(parent) {
@@ -187,6 +220,7 @@
         if(drag?.magnet?.parent===parent) drag.magnet=undefined;
       },
       freeze() {
+        stopFall();
         if(drag) {
           const {pointer}=drag;
           release({pointerId:pointer},true);
@@ -203,14 +237,19 @@
         const rect=read();
         place({...rect,...world.rest(physical(rect),id,true,rect.beneath ?? {})});
       },
-      refreshSupport() {
+      refreshSupport(force=false,persist=true) {
         const rect=read();
-        if (!drag && !flight && rect.beneath && world.supportChanged(rect.beneath)) {
-          place({...rect,...world.rest(physical(rect),id,true,rect.beneath)});
-          world.save();
+        if (!drag && !flight && (force || rect.beneath && world.supportChanged(rect.beneath))) {
+          const next={...rect,...world.rest(physical(rect),id,true,rect.beneath ?? {},rect.elevation)};
+          if(force && next.elevation===rect.elevation && (next.slopeX??0)===(rect.slopeX??0) &&
+            (next.slopeY??0)===(rect.slopeY??0) && JSON.stringify(next.beneath)===JSON.stringify(rect.beneath)) return false;
+          resettle(rect,next);
+          if(persist) world.save();
+          return true;
         }
+        return false;
       },
-      dispose(){snapGuides?.clear(panelId);if(drag)world.motion(false);stopFlight(false);preview.remove();grip.remove();},get dock(){return magnet&&{parent:magnet.parent,side:magnet.side};}};
+      dispose(){stopFall();snapGuides?.clear(panelId);if(drag)world.motion(false);stopFlight(false);preview.remove();grip.remove();},get dock(){return magnet&&{parent:magnet.parent,side:magnet.side};}};
   }
   a08.attach=attach;
   a08.stopFlight=()=>activeFlight.stop?.();

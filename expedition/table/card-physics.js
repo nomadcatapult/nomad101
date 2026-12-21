@@ -1,10 +1,52 @@
+'use strict';
+
+(() => {
+  // The grip controller samples displacement in milliseconds. Its carried
+  // neighbours retain a small impulse after they leave the stack.
+  const frameMs = 1000 / 60;
+  const restSpeed = .022;
+  const retention = .79;
+
+  function damping(ms) {
+    return Math.pow(retention, ms / frameMs);
+  }
+
+  function coast(body, ms) {
+    const factor = damping(ms);
+    const travel = frameMs * (1-factor) / -Math.log(retention);
+    body.x += body.vx * travel;
+    body.y += body.vy * travel;
+    body.vx *= factor;
+    body.vy *= factor;
+  }
+
+  function tug(traveled, travel) {
+    return .16 + .46 * Math.exp(-(traveled + travel / 2) / 25);
+  }
+
+  function transfer(body, depth, traction, speed, travel, ux, uy, reduced) {
+    const friction = Math.min(depth / 24, 1) * (traction + Math.min(speed * .04, .1));
+    const displacement = travel * friction;
+    body.x += ux * displacement;
+    body.y += uy * displacement;
+    const drift = reduced ? 0 : Math.min(speed * friction, .42);
+    body.vx = body.vx * .5 + ux * drift * .5;
+    body.vy = body.vy * .5 + uy * drift * .5;
+  }
+
+  const stack = {frameMs, restSpeed, damping, coast, tug, transfer};
+  const core=globalThis.NomadContactCore ??= {};
+  (core.motion ??= {}).stack=stack;
+})();
+
+;
 (function () {
   'use strict';
 
   const halfWidth = 95;
   const halfHeight = 152;
-  const frameMs = 1000 / 60;
-  const restSpeed = 0.022;
+  const {stack} = globalThis.NomadContactCore.motion;
+  const {frameMs, restSpeed} = stack;
 
   function axes(angle = 0) {
     const radians = angle * Math.PI / 180;
@@ -65,7 +107,6 @@
       frame = null;
       const ms = previousTime === null ? frameMs : Math.min(34, now - previousTime);
       previousTime = now;
-      const damping = Math.pow(0.79, ms / frameMs);
       let changed = false;
 
       for (const card of moving) {
@@ -75,12 +116,7 @@
           moving.delete(card);
           continue;
         }
-        // Integrate exponential drag exactly, including at high refresh rates.
-        const travel = frameMs*(1-damping)/-Math.log(.79);
-        card.x += card.vx * travel;
-        card.y += card.vy * travel;
-        card.vx *= damping;
-        card.vy *= damping;
+        stack.coast(card, ms);
         changed = true;
       }
 
@@ -134,7 +170,7 @@
       const idle = now - (held.lastMotion ?? now) - frameMs;
       held.lastMotion = now;
       if (idle <= 0) return;
-      const factor = Math.pow(.79, idle / frameMs);
+      const factor = stack.damping(idle);
       for (const card of held.occluders.keys()) {
         card.vx *= factor;
         card.vy *= factor;
@@ -161,7 +197,7 @@
         const orientationY = dy / distance;
         for (let step = 1; step <= steps && occluders.size; step++) {
           const sample = { x: card.x + orientationX * travel * step, y: card.y + orientationY * travel * step };
-          const tug = 0.16 + 0.46 * Math.exp(-(held.traveled + travel / 2) / 25);
+          const tug = stack.tug(held.traveled, travel);
           for (const [neighbor, neighborAxes] of occluders) {
             const depth = overlapDepth(sample, neighbor, cardAxes, neighborAxes);
             const rise = held.overlapRise?.(sample, neighbor);
@@ -175,13 +211,7 @@
 
             if (rise < -.01 || fixed(neighbor)) continue;
 
-            const friction = Math.min(depth / 24, 1) * (tug + Math.min(speed * 0.04, 0.1));
-            const displacement = travel * friction;
-            neighbor.x += orientationX * displacement;
-            neighbor.y += orientationY * displacement;
-            const drift = reduced?.matches ? 0 : Math.min(speed * friction, 0.42);
-            neighbor.vx = neighbor.vx * 0.5 + orientationX * drift * 0.5;
-            neighbor.vy = neighbor.vy * 0.5 + orientationY * drift * 0.5;
+            stack.transfer(neighbor, depth, tug, speed, travel, orientationX, orientationY, reduced?.matches);
           }
           held.traveled += travel;
         }

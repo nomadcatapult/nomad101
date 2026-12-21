@@ -1,13 +1,184 @@
 'use strict';
 
+// Motion is independent of meshes, input and the desk. The caller supplies
+// the contact queries for its geometry and the current list of supports.
+(() => {
+  const tuning = { table: 19, paper: 10, block: 16, air: 3.7, gravity: 4900 };
+  const stepTime = 1 / 240;
+  const clearance = .06;
+  // Drag belongs to the shared materials. The timber stop is rigid,
+  // a bound cover absorbs the impact, a folded map catches a sliding edge.
+  const response = {
+    wood:{bounce:.23,along:.82}, leather:{bounce:.055,along:.54},
+    sheet:{bounce:.06,along:.65}, map:{bounce:.075,along:.61}
+  };
+  const massOf = mass => Number.isFinite(mass) && mass > 0 ? mass : 1;
+  const dragOf = (material,kind) => core.materials?.friction(material ?? kind) ?? 1;
+
+  // Flight positions use table units and velocities use units per second.
+  function createFlight({x,y,bottom,angle=0,halfX,halfY,depth:bodyDepth,vx,vy,mass,
+    getSolids,friction={},moveBody=()=>{},emit=()=>{}},
+    {floor,tolerance,overlaps,support,intersect,validNudge}) {
+    const body = { x, y, bottom, angle, halfX, halfY, depth:bodyDepth, vx, vy, vz: 0, phase: 'air', surface: '', settled: false };
+    const dampingRate = { ...tuning, table: friction.table ?? tuning.table, paper: friction.paper ?? tuning.paper };
+    const movingMass = massOf(mass);
+    let accumulator = 0, age = 0, traveled = 0;
+    const nudges = new Map();
+    const hitCards = new Set();
+    const initialSolids = getSolids();
+    // The hand is kinematic and can release from within a solid. Resolve it as a placement.
+    const initialTop = Math.max(floor, ...initialSolids.filter(s => overlaps(body, s)).map(s => s.top));
+    if (body.bottom < initialTop - tolerance) {
+      body.bottom = initialTop;
+      body.vx = body.vy = 0;
+    }
+    const initialSupport = support(body, initialSolids);
+    if (initialSupport) touch(initialSupport, false);
+
+    function event(type, detail = {}) {
+      emit({ type, time: age, x: body.x, y: body.y, bottom: body.bottom, vx: body.vx, vy: body.vy, ...detail });
+    }
+
+    function touch(solid, announce = true) {
+      body.phase = 'slide';
+      body.surface = solid.kind;
+      body.material = solid.material;
+      body.bottom = solid.top;
+      body.vz = 0;
+      if (announce) event('touch', { target: solid.id, surface: solid.kind });
+    }
+
+    function integrate(move, t) {
+      body.x += move.x * t;
+      body.y += move.y * t;
+      body.bottom += move.z * t;
+      traveled += Math.hypot(move.x, move.y) * t;
+    }
+
+    function side(hit) {
+      const { solid, normal } = hit;
+      const closing = body.vx * normal.x + body.vy * normal.y;
+      const approaching = { x: body.vx, y: body.vy };
+      const bounce = response[solid.material]?.bounce ?? (solid.kind === 'block' ? .28 : .10);
+      const along = response[solid.material]?.along ?? (solid.kind === 'block' ? .84 : .70);
+      body.vx = (body.vx - closing * normal.x) * along - bounce * closing * normal.x;
+      body.vy = (body.vy - closing * normal.y) * along - bounce * closing * normal.y;
+      body.x += normal.x * clearance;
+      body.y += normal.y * clearance;
+      event('side', { target: solid.id, normal, approaching });
+      if (!solid.movable || hitCards.has(solid.id) || hitCards.size >= 2 || -closing < 190) return;
+      hitCards.add(solid.id);
+      // Relative to the calibrated equal-mass hit, scale the target velocity
+      // by the two-body normal impulse. Keep the 12-unit displacement limit.
+      const transfer = 2 / (1 + massOf(solid.mass) / movingMass);
+      const speed = Math.min(168, -closing * .27) * transfer;
+      nudges.set(solid.id, { x: -normal.x, y: -normal.y, speed, travel: 0, age: 0 });
+      event('nudge', { target: solid.id });
+    }
+
+    function advanceNudges(dt) {
+      for (const [id, nudge] of nudges) {
+        const solids = getSolids();
+        const target = solids.find(solid => solid.id === id);
+        const distance = Math.min(12 - nudge.travel, nudge.speed * dt);
+        const next = target && { ...target, x: target.x + nudge.x * distance, y: target.y + nudge.y * distance };
+        if (!next || !target.movable || distance <= 0 || !validNudge(target, next, solids)) {
+          nudges.delete(id);
+          continue;
+        }
+        moveBody(id, next);
+        // The struck body slows on its own supports, not on the surface
+        // below the projectile. Unspecified bodies retain the old damping.
+        let drag = 1;
+        if (mass !== undefined || target.mass !== undefined || target.under?.some(s=>s.material)) {
+          const base = target.under?.find(s=>overlaps(next,s));
+          const kind = base?.kind ?? 'table';
+          drag = dragOf(base?.material,kind) * (tuning[kind] ? dampingRate[kind] / tuning[kind] : 1);
+        }
+        nudge.speed *= Math.exp(-21 * dt * drag);
+        nudge.age += dt;
+        nudge.travel += distance;
+        if (nudge.speed < 12 || nudge.age > .20) nudges.delete(id);
+      }
+    }
+
+    function advanceBody(dt) {
+      const solids = getSolids();
+      if (body.phase === 'slide') {
+        const surface = support(body, solids);
+        if (!surface) {
+          body.phase = 'air';
+          body.surface = '';
+          event('leave');
+        } else if (surface.kind !== body.surface || surface.material !== body.material) touch(surface);
+      }
+      let left = dt;
+      for (let pass = 0; pass < 4 && left > 1e-6; pass++) {
+        const gravity = body.phase === 'air' ? tuning.gravity : 0;
+        const move = { x: body.vx * left, y: body.vy * left, z: body.vz * left - gravity * left ** 2 / 2 };
+        let first = move.z < 0 && body.bottom + move.z <= floor
+          ? { type: 'touch', time: Math.max(0, (floor - body.bottom) / move.z), solid: { id: 'table', kind: 'table', top: floor } }
+          : undefined;
+        for (const solid of solids) {
+          const hit = intersect(body, move, solid);
+          if (hit && (!first || hit.time < first.time - 1e-7 || hit.type === 'touch' && Math.abs(hit.time - first.time) < 1e-7)) first = hit;
+        }
+        const t = first?.time ?? 1;
+        integrate(move, t);
+        body.vz -= gravity * left * t;
+        if (!first) break;
+        if (first.type === 'touch') touch(first.solid);
+        else if (first.type === 'step') {
+          // Advance through the footprint tolerance before changing support.
+          body.x -= first.normal.x * clearance;
+          body.y -= first.normal.y * clearance;
+          touch(first.solid);
+        } else side(first);
+        left *= 1 - t;
+      }
+      const damping = Math.exp(-dampingRate[body.surface || 'air'] * dt * (body.surface ? dragOf(body.material,body.surface) : 1));
+      body.vx *= damping;
+      body.vy *= damping;
+      if (traveled >= 187 || age > .52) body.vx = body.vy = 0;
+      if (body.phase === 'slide' && !support(body, solids)) {
+        body.phase = 'air';
+        body.surface = '';
+        event('leave');
+      }
+      if (body.phase === 'slide' && Math.hypot(body.vx,body.vy) < 14) {
+        body.vx = body.vy = 0;
+        body.phase = 'rest';
+        body.settled = true;
+        event('rest', { distance: traveled, surface: body.surface });
+      }
+    }
+
+    function advance(seconds) {
+      accumulator += Math.max(0, Math.min(.7, seconds));
+      while (accumulator + 1e-9 >= stepTime && (!body.settled || nudges.size)) {
+        accumulator -= stepTime;
+        age += stepTime;
+        if (!body.settled) advanceBody(stepTime);
+        advanceNudges(stepTime);
+      }
+    }
+
+    return { body, advance, get moving() { return !body.settled || nudges.size > 0; } };
+  }
+
+  const core=globalThis.NomadContactCore ??= {};
+  Object.assign(core.motion ??= {}, {tuning, createFlight});
+})();
+
+;
+'use strict';
+
 (() => {
   const floor = .10;
   const depth = 2.8;
   const tolerance = .025;
-  const clearance = .06;
+  const {tuning, createFlight} = globalThis.NomadContactCore.motion;
   const box = { halfX: 95, halfY: 152 };
-  const tuning = { table: 19, paper: 10, block: 16, air: 3.7, gravity: 4900 };
-  const stepTime = 1 / 240;
   const block = { id: 'wood-stop', x: 228, y: -99, halfX: 39, halfY: 29, bottom: floor, top: 23.1, angle: 0, kind: 'block' };
   const demoCards = [
     ['ornate-sunbird', -356, -135], ['sea-salt', -485, 180], ['palmyra-palm', 165, 119],
@@ -165,145 +336,9 @@
         && s.top > target.bottom + tolerance && overlaps(next, s));
   }
 
-  function create({ x, y, bottom, angle = 0, halfX = box.halfX, halfY = box.halfY, depth:bodyDepth = depth, vx, vy, getSolids, friction = {}, moveCard = () => {}, emit = () => {} }) {
-    const body = { x, y, bottom, angle, halfX, halfY, depth:bodyDepth, vx, vy, vz: 0, phase: 'air', surface: '', settled: false };
-    // Surface drag relative to the user setting. The timber stop is rigid,
-    // a bound cover absorbs the impact, a folded map catches a sliding edge.
-    const response = {
-      wood:{drag:.91,bounce:.23,along:.82}, leather:{drag:1.42,bounce:.055,along:.54},
-      sheet:{drag:1.09,bounce:.06,along:.65}, map:{drag:1.24,bounce:.075,along:.61}
-    };
-    const dampingRate = { ...tuning, table: friction.table ?? tuning.table, paper: friction.paper ?? tuning.paper };
-    let accumulator = 0, age = 0, traveled = 0;
-    const nudges = new Map();
-    const hitCards = new Set();
-    const initialSolids = getSolids();
-    // The hand is kinematic and can release from within a solid. Resolve it as a placement.
-    const initialTop = Math.max(floor, ...initialSolids.filter(s => overlaps(body, s)).map(s => s.top));
-    if (body.bottom < initialTop - tolerance) {
-      body.bottom = initialTop;
-      body.vx = body.vy = 0;
-    }
-    const initialSupport = support(body, initialSolids);
-    if (initialSupport) touch(initialSupport, false);
-
-    function event(type, detail = {}) {
-      emit({ type, time: age, x: body.x, y: body.y, bottom: body.bottom, vx: body.vx, vy: body.vy, ...detail });
-    }
-
-    function touch(solid, announce = true) {
-      body.phase = 'slide';
-      body.surface = solid.kind;
-      body.material = solid.material;
-      body.bottom = solid.top;
-      body.vz = 0;
-      if (announce) event('touch', { target: solid.id, surface: solid.kind });
-    }
-
-    function integrate(move, t) {
-      body.x += move.x * t;
-      body.y += move.y * t;
-      body.bottom += move.z * t;
-      traveled += length(move) * t;
-    }
-
-    function side(hit) {
-      const { solid, normal } = hit;
-      const closing = body.vx * normal.x + body.vy * normal.y;
-      const approaching = { x: body.vx, y: body.vy };
-      const bounce = response[solid.material]?.bounce ?? (solid.kind === 'block' ? .28 : .10);
-      const along = response[solid.material]?.along ?? (solid.kind === 'block' ? .84 : .70);
-      body.vx = (body.vx - closing * normal.x) * along - bounce * closing * normal.x;
-      body.vy = (body.vy - closing * normal.y) * along - bounce * closing * normal.y;
-      body.x += normal.x * clearance;
-      body.y += normal.y * clearance;
-      event('side', { target: solid.id, normal, approaching });
-      if (!solid.movable || hitCards.has(solid.id) || hitCards.size >= 2 || -closing < 190) return;
-      hitCards.add(solid.id);
-      nudges.set(solid.id, { x: -normal.x, y: -normal.y, speed: Math.min(168, -closing * .27), travel: 0, age: 0 });
-      event('nudge', { target: solid.id });
-    }
-
-    function advanceNudges(dt) {
-      for (const [id, nudge] of nudges) {
-        const solids = getSolids();
-        const target = solids.find(solid => solid.id === id);
-        const distance = Math.min(12 - nudge.travel, nudge.speed * dt);
-        const next = target && { ...target, x: target.x + nudge.x * distance, y: target.y + nudge.y * distance };
-        if (!next || !target.movable || distance <= 0 || !validNudge(target, next, solids)) {
-          nudges.delete(id);
-          continue;
-        }
-        moveCard(id, next);
-        nudge.speed *= Math.exp(-21 * dt);
-        nudge.age += dt;
-        nudge.travel += distance;
-        if (nudge.speed < 12 || nudge.age > .20) nudges.delete(id);
-      }
-    }
-
-    function advanceBody(dt) {
-      const solids = getSolids();
-      if (body.phase === 'slide') {
-        const surface = support(body, solids);
-        if (!surface) {
-          body.phase = 'air';
-          body.surface = '';
-          event('leave');
-        } else if (surface.kind !== body.surface || surface.material !== body.material) touch(surface);
-      }
-      let left = dt;
-      for (let pass = 0; pass < 4 && left > 1e-6; pass++) {
-        const gravity = body.phase === 'air' ? tuning.gravity : 0;
-        const move = { x: body.vx * left, y: body.vy * left, z: body.vz * left - gravity * left ** 2 / 2 };
-        let first = move.z < 0 && body.bottom + move.z <= floor
-          ? { type: 'touch', time: Math.max(0, (floor - body.bottom) / move.z), solid: { id: 'table', kind: 'table', top: floor } }
-          : undefined;
-        for (const solid of solids) {
-          const hit = intersect(body, move, solid);
-          if (hit && (!first || hit.time < first.time - 1e-7 || hit.type === 'touch' && Math.abs(hit.time - first.time) < 1e-7)) first = hit;
-        }
-      const t = first?.time ?? 1;
-        integrate(move, t);
-        body.vz -= gravity * left * t;
-        if (!first) break;
-      if (first.type === 'touch') touch(first.solid);
-      else if (first.type === 'step') {
-        // Advance through the footprint tolerance before changing support.
-        body.x -= first.normal.x * clearance;
-        body.y -= first.normal.y * clearance;
-        touch(first.solid);
-      } else side(first);
-        left *= 1 - t;
-      }
-      const damping = Math.exp(-dampingRate[body.surface || 'air'] * dt * (body.surface && response[body.material]?.drag || 1));
-      body.vx *= damping;
-      body.vy *= damping;
-      if (traveled >= 187 || age > .52) body.vx = body.vy = 0;
-      if (body.phase === 'slide' && !support(body, solids)) {
-        body.phase = 'air';
-        body.surface = '';
-        event('leave');
-      }
-      if (body.phase === 'slide' && length({ x: body.vx, y: body.vy }) < 14) {
-        body.vx = body.vy = 0;
-        body.phase = 'rest';
-        body.settled = true;
-        event('rest', { distance: traveled, surface: body.surface });
-      }
-    }
-
-    function advance(seconds) {
-      accumulator += Math.max(0, Math.min(.7, seconds));
-      while (accumulator + 1e-9 >= stepTime && (!body.settled || nudges.size)) {
-        accumulator -= stepTime;
-        age += stepTime;
-        if (!body.settled) advanceBody(stepTime);
-        advanceNudges(stepTime);
-      }
-    }
-
-    return { body, advance, get moving() { return !body.settled || nudges.size > 0; } };
+  const geometry = {floor, tolerance, overlaps, support, intersect, validNudge};
+  function create({halfX=box.halfX, halfY=box.halfY, depth:bodyDepth=depth, moveCard, ...options}) {
+    return createFlight({...options, halfX, halfY, depth:bodyDepth, moveBody:moveCard}, geometry);
   }
 
   globalThis.NomadTableContact = { floor, depth, block, demoCards, shots, tuning, layout, overlaps, slideStation, create };
