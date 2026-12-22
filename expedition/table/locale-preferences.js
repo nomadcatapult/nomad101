@@ -10,6 +10,7 @@
   const defaults = {primary: 'ru', secondary: ['en', 'id'], order: codes};
 
   // Each UI string uses the same order as codes. Card content is stored separately.
+  const macMouse = /^Mac/.test(globalThis.navigator?.platform);
   const messages = {
     periodicAction: ['Таблица элементов', 'Element table', 'Tabel unsur', 'Tabla de elementos'],
     periodicHeading: ['Периодическая таблица элементов', 'Periodic table of the elements', 'Tabel periodik unsur', 'Tabla periódica de los elementos'],
@@ -204,14 +205,15 @@
     'reader.print': ['Печать', 'Print', 'Cetak', 'Imprimir'],
     'reader.lesson': ['Урок', 'Lesson', 'Pelajaran', 'Lección'],
     'reader.fallback': ['На выбранном языке пока нет этого материала. Открыта русская версия.', 'This material is not yet available in your selected language. The Russian version is open.', 'Materi ini belum tersedia dalam bahasa yang dipilih. Versi bahasa Rusia ditampilkan.', 'Este contenido aún no está disponible en el idioma seleccionado. Se muestra la versión en ruso.'],
-    'gesture.wheel': ["Колесо","Wheel","Roda gulir","Rueda"],
+    'gesture.wheel': ["Колесо или щипок","Wheel or pinch","Roda gulir atau cubit","Rueda o pellizco"],
     'gesture.wheelAction': ["Приблизить точку под курсором","Zoom around the pointer","Perbesar di sekitar penunjuk","Acercar en el punto del cursor"],
     'gesture.pan': ["Потянуть пустое место","Drag the empty table","Seret area meja yang kosong","Arrastrar un espacio vacío"],
+    'gesture.panMouse': macMouse ? ["Два пальца или Shift + правая кнопка","Two fingers or Shift + right drag","Dua jari atau Shift + seret kanan","Dos dedos o Mayús + arrastre derecho"] : ["Два пальца или правая кнопка","Two fingers or right drag","Dua jari atau seret kanan","Dos dedos o arrastre derecho"],
     'gesture.panAction': ["Передвинуть камеру","Pan the camera","Geser kamera","Desplazar la cámara"],
-    'gesture.orbitMouse': ["Потянуть правой кнопкой","Drag with the right button","Seret dengan tombol kanan","Arrastrar con el botón derecho"],
+    'gesture.orbitMouse': macMouse ? ["Потяни правой кнопкой или нажми двумя пальцами и веди","Right drag or press and drag with two fingers","Seret dengan tombol kanan atau tekan dan seret dengan dua jari","Arrastra con el botón derecho o pulsa y arrastra con dos dedos"] : ["Средняя кнопка, Alt + левая или Alt + прокрутка","Middle drag, Alt + left drag or Alt + scroll","Seret tombol tengah, Alt + seret kiri atau Alt + gulir","Botón central, Alt + arrastre izquierdo o Alt + rueda"],
     'gesture.orbitMouseAction': ["Повернуть камеру по горизонтали и вертикали","Orbit the camera horizontally and vertically","Orbitkan kamera secara horizontal dan vertikal","Orbitar la cámara en horizontal y vertical"],
-    'gesture.rollMouse': ["Shift + правая кнопка","Shift + right button","Shift + tombol kanan","Mayús + botón derecho"],
-    'gesture.rollMouseAction': ["Потянуть вбок, чтобы накренить изображение","Drag sideways to roll the view","Seret ke samping untuk memiringkan pandangan","Arrastrar lateralmente para inclinar la vista"],
+    'gesture.rollMouse': macMouse ? ["Option + прокрутка или Option + левая кнопка","Option + scroll or Option + left drag","Option + gulir atau Option + seret kiri","Opción + rueda u Opción + arrastre izquierdo"] : ["Shift + правая кнопка","Shift + right drag","Shift + seret kanan","Mayús + arrastre derecho"],
+    'gesture.rollMouseAction': ["Накренить изображение","Roll the view","Miringkan pandangan","Inclinar la vista"],
     'gesture.moveCard': ["Потянуть карточку","Drag a card","Seret kartu","Arrastrar una ficha"],
     'gesture.moveCardAction': ["Переложить её или вытащить из-под соседей","Move it or pull it out from under its neighbors","Pindahkan atau tarik dari bawah kartu lain","Moverla o sacarla de debajo de otras fichas"],
     'gesture.throwCard': ["Бросок","Flick","Lempar","Lanzar"],

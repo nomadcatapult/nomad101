@@ -1069,7 +1069,7 @@ export async function makeTableRenderer({
   async function openTerrain(key) {
     if (dead || lost) return;
     if (!terrain) {
-      terrainPending ??= import('./terrain-patch.js?v=116d').then(({createTerrainPatch}) => {
+      terrainPending ??= import('./terrain-patch.js?v=117').then(({createTerrainPatch}) => {
         if (!dead && !lost) terrain = createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
       }).finally(() => { terrainPending = undefined; });
       await terrainPending;

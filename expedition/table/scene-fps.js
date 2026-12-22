@@ -28,11 +28,21 @@
   // The most recent slow frame can predate a GPU reset by minutes. Keep
   // lifecycle evidence separately, even when no >100 ms frame was recorded.
   const lifecycleKey = key+'.lifecycle.1';
+  // Startup can finish before the user enables FPS. Keep only the first
+  // reason in this document, including after a successful manual retry.
+  let firstFallback, firstPhase;
+  window.nomadRecordFallback = (reason, phase) => {
+    if (firstFallback || !['requested','interrupted-3d','bootstrap-timeout','startup-timeout',
+      'book-timeout','book-mesh','module','renderer','scene','context','context-lost','draw'].includes(reason) ||
+      !['bootstrap','module','renderer','scene','book'].includes(phase)) return;
+    firstFallback = reason;
+    firstPhase = phase;
+  };
   const graphicsMode = () => startup() === 'webgl' && document.getElementById('table-viewport')?.dataset.renderer === 'webgpu' ? 'webgpu' : startup();
   const exportInfo = () => ({
     packageId:window.NOMAD_BUILD?.packageId,
     channel:window.NOMAD_BUILD?.channel,
-    api:graphicsMode()
+    api:graphicsMode(), firstFallback, firstPhase
   });
   const transitions = ['map-checked','map-repaired','map-check-failed','forced-gl','no-gpu','gpu-init-failed','try-gpu','try-gl','gpu-timeout','gpu-failed','start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','webgpu','error','rejection'];
   let lifecycle = [];

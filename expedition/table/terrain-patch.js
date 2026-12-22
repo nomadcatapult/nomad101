@@ -366,7 +366,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   function centerPose(){
     const {zoom,zoomTilt,manualPitch,side,roll}=camera.pose;
     return {...camera.toWorld({x:viewport.clientWidth/2,y:viewport.clientHeight/2},0),
-      zoom,zoomTilt,manualPitch,side,roll};
+      zoom,zoomTilt,manualPitch,side,roll,azimuth:camera.pose.azimuth||0};
   }
   function focus(){
     const w=viewport.clientWidth,h=viewport.clientHeight;

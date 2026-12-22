@@ -428,7 +428,8 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     const journal = shape({id,origin,backToSalt:optional(bool),insertOpen:optional(bool),
       lowerOpen:optional(bool),growth:optional(growth)});
     const pose = shape({...xy,zoom:number(.1,2.8),zoomTilt:number(0,1),
-      manualPitch:number(-44,44),side:number(-Math.PI/6,Math.PI/6),roll:number(-12,12)});
+      manualPitch:number(-67,67),side:number(-Math.PI/6,Math.PI/6),roll:number(-180,180),
+      azimuth:optional(number(-Math.PI,Math.PI))});
     return shape({pose,view:one('desk','free','map','salt','paper','periodic','book'),flatView:bool,
       hideZoomForMap:bool,mappedArticle:optional(id),selected:optional(id),active:optional(id),
       bookActive:bool,bookSelection:optional(nullable(index)),journals:list(journal,64)})(scene)
@@ -1453,7 +1454,13 @@ window.createDeskPrints = function ({
 window.createDeskCameraControls = function ({
   $, clamp, t, icon, notice, viewport, paperLayer, compactGrid, toolbox, catalog, motion, pointers, setView, desk,
 }) {
-  const { minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll } = window.NomadTableCamera;
+  const { minZoom, maxZoom, pitchStart, orbitRoll, wrap, tiltLimit } = window.NomadTableCamera;
+  const mac = /^Mac/.test(window.navigator?.platform);
+  function dragMode(event) {
+    if (event.button === 2) return mac ? (event.shiftKey ? 'mouse-pan' : 'orbit')
+      : (event.shiftKey ? 'mouse-roll' : 'mouse-pan');
+    return mac && event.button === 0 && event.altKey ? 'mouse-roll' : 'orbit';
+  }
   const zoomSpan = Math.log(maxZoom / minZoom);
   const zoomRange = $('#table-zoom');
   const zoomLabel = $('#zoom-percent');
@@ -1608,11 +1615,12 @@ window.createDeskCameraControls = function ({
     const center = touch ? { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 } : start;
     const origin = touch ? desk.camera.toWorld(center) : pivot(center, elevation);
     return { id, mode: 'orbit', start, center, origin, zoom: desk.camera.pose.zoom,
-      side: desk.camera.pose.side, pitch: desk.camera.optics.pitch, roll: desk.camera.pose.roll, moved: false, touch };
+      side: desk.camera.pose.side, azimuth:desk.camera.pose.azimuth || 0,
+      pitch: desk.camera.optics.pitch, roll: desk.camera.pose.roll, moved: false, touch };
   }
 
   function rollCamera(base, degrees) {
-    desk.camera.set(desk.camera.anchored(base.origin, base.center, base.zoom, { roll: clamp(base.roll + degrees, -orbitRoll, orbitRoll) }));
+    desk.camera.set(desk.camera.anchored(base.origin, base.center, base.zoom, { roll: wrap(base.roll + degrees, orbitRoll) }));
     if (!desk.openPaper && desk.view !== 'salt') setView('free');
   }
 
@@ -1622,9 +1630,9 @@ window.createDeskCameraControls = function ({
   }
 
   function turnOrbit(base, dx, dy) {
-    const side = orbitAngle(base.side, -dx * (base.touch ? .0035 : .006), orbitSide, Math.PI / 240);
-    const manualPitch = orbitAngle(base.pitch, -dy * (base.touch ? .13 : .29), orbitTilt, .75);
-    desk.camera.set(desk.camera.anchored(base.origin, base.center, base.zoom, { side, manualPitch, zoomTilt: 0, roll: base.roll }));
+    const azimuth = base.azimuth - dx * (base.touch ? .0035 : .006);
+    const manualPitch = orbitAngle(base.pitch, -dy * (base.touch ? .13 : .29), tiltLimit(base.side), .75);
+    desk.camera.set(desk.camera.anchored(base.origin, base.center, base.zoom, { azimuth, manualPitch, zoomTilt: 0, roll: base.roll }));
     if (!desk.openPaper && desk.view !== 'salt') setView('free');
   }
 
@@ -1633,7 +1641,7 @@ window.createDeskCameraControls = function ({
   let scrolling = -Infinity, ctrlAt = -Infinity, native, nativeEnd = -Infinity;
   function navigate(event, point, elevation, invalidate) {
     const camera = desk.camera, now = performance.now();
-    const {zoom,side} = camera.pose;
+    const {zoom,side,azimuth=0,roll} = camera.pose;
     let next;
     if (event.type === 'gesturestart') {
       native = { ...beginOrbit(null, point, false, elevation), wheel:now - ctrlAt < 100, at:now };
@@ -1653,7 +1661,7 @@ window.createDeskCameraControls = function ({
       // the gesture, it keeps the scale channel and Safari supplies yaw only.
       const target = native.wheel ? zoom : native.zoom * scale ** 1.6;
       next = camera.anchored(native.origin, native.center, target,
-        {side:clamp(native.side + rotation, -orbitSide, orbitSide)});
+        {azimuth:native.azimuth + rotation});
     } else {
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
       const dx = event.deltaX * unit, dy = event.deltaY * unit;
@@ -1667,9 +1675,11 @@ window.createDeskCameraControls = function ({
         const rate = event.ctrlKey && !detent ? .016 : .0023;
         next = camera.anchored(anchor, native?.center ?? point, zoom * Math.exp(clamp(-dy * rate, -.69, .69)));
       } else if (event.altKey) {
-        next = camera.anchored(anchor, point, zoom, {
-          side:clamp(side + dx * .006, -orbitSide, orbitSide),
-          manualPitch:clamp(camera.optics.pitch + dy * .29, -orbitTilt, orbitTilt), zoomTilt:0,
+        next = camera.anchored(anchor, point, zoom, mac ? {
+          roll:wrap(roll - (Math.abs(dx) >= Math.abs(dy) ? dx : dy) * .32, orbitRoll),
+        } : {
+          azimuth:azimuth + dx * .006,
+          manualPitch:clamp(camera.optics.pitch + dy * .29, -tiltLimit(side), tiltLimit(side)), zoomTilt:0,
         });
       } else {
         scrolling = now;
@@ -1692,7 +1702,7 @@ window.createDeskCameraControls = function ({
     const base = beginOrbit(id, point, true);
     if (touchOrbit) return { ...base, mode: 'touch-roll', bearing: pair.bearing };
     return { ...base, mode: 'touch-camera', pair, startPoints: new Map(pointers),
-      anchor: desk.camera.toWorld(pair.middle), angles: { side: base.side, manualPitch: base.pitch, zoomTilt: 0, roll: base.roll } };
+      anchor: desk.camera.toWorld(pair.middle), angles: { azimuth:base.azimuth, manualPitch: base.pitch, zoomTilt: 0, roll: base.roll } };
   }
 
   function twistCamera(base, bearing, current) {
@@ -1752,7 +1762,7 @@ window.createDeskCameraControls = function ({
 
   return {
     minZoom, maxZoom, zoomRuler, zoomHandle, paintZoom, setupZoomRuler, setupFullscreen, bindButtons, bindGlass,
-    zoomCentered, setTouchOrbit, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit, navigate,
+    zoomCentered, setTouchOrbit, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit, navigate, dragMode,
     touchPair, beginTouchCamera, twistCamera, updateTouchCamera, queueTouchCamera,
     get flatView() { return flatView; },
     get touchOrbit() { return touchOrbit; },
@@ -6577,7 +6587,7 @@ window.installDeskPointerRelease = function ({
     }
     if (wantsOrbit) {
       gesture = beginOrbit(event.pointerId, point, touch, navigationHeight(event.target));
-      if (event.button === 2) gesture.mode = event.shiftKey ? 'mouse-roll' : 'mouse-pan';
+      if (!touch) gesture.mode = cameraControls.dragMode(event);
       clearStack();
       return;
     }
@@ -6750,7 +6760,7 @@ window.installDeskPointerRelease = function ({
       return;
     }
     if (gesture.mode === 'mouse-roll') {
-      rollCamera(gesture, dx * .16);
+      rollCamera(gesture, dx * .32);
       return;
     }
     if (gesture.mode === 'mouse-pan') {
@@ -7177,6 +7187,9 @@ window.installDeskPointerRelease = function ({
   paintMapPose();
   const startupPage = document.documentElement;
   clearTimeout(window.nomadTableBootstrapTimer);
+  if (startupPage.dataset.tableStartup === 'flat') {
+    window.nomadRecordFallback?.(startupPage.dataset.fallbackReason,'bootstrap');
+  }
   const retryWebGL = $('[data-retry-webgl]');
   const terrainEntry = $('[data-terrain-action="open"]',toolbox);
   let terrainCSS;
@@ -7322,6 +7335,7 @@ window.installDeskPointerRelease = function ({
     let usingGPU = false;
     function recover(reason) {
       if (!currentAttempt()) return;
+      window.nomadRecordFallback?.(reason,phase);
       if (reason==='startup-timeout' || reason==='book-timeout')
         window.NomadDiagnostics?.mark(reason,{phase,tableReady,bookReady,bookInStartupFrame});
       if (usingGPU) window.NomadSceneFPS?.graphicsEvent?.(reason==='startup-timeout' || reason==='book-timeout' ? 'gpu-timeout' : 'gpu-failed');
@@ -7348,7 +7362,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=116d').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=117').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
@@ -7383,6 +7397,7 @@ window.installDeskPointerRelease = function ({
         onCollectionBookFrame(now, inFrame) { collectionBook.afterWebGLFrame(now, inFrame); },
         onCollectionBookError() {
           if (!currentAttempt()) return;
+          window.nomadRecordFallback?.('book-mesh','book');
           bookLoadFailed = true;
           retryWebGL.hidden = false;
           collectionBook.expectRenderer(false);

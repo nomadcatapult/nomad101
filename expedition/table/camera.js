@@ -4,9 +4,14 @@
   const minZoom = .10;
   const maxZoom = 2.8;
   const pitchStart = .65;
-  const orbitSide = Math.PI / 6;
-  const orbitTilt = 44;
-  const orbitRoll = 12;
+  const orbitSide = Math.PI;
+  const orbitTilt = 67;
+  const orbitRoll = 180;
+  // At the worst corner (square, 45° roll), tan(67°)*sqrt(2)/4.6 < .75.
+  // Every floor hit stays inside the renderer's 4x far plane on resize.
+  // Legacy side tilt consumes some of that budget.
+  const tiltLimit = side => Math.acos(Math.cos(orbitTilt*Math.PI/180) / Math.cos(side)) * 180/Math.PI;
+  const wrap = (value,half) => Math.abs(value)<=half ? value : ((value+half)%(2*half)+2*half)%(2*half)-half;
   const limitZoom = zoom => Math.max(minZoom, Math.min(maxZoom, zoom));
   const smooth = value => value * value * (3 - 2 * value);
   const between = (value, lower, upper) => Math.max(0, Math.min(1, (value - lower) / (upper - lower)));
@@ -31,23 +36,26 @@
   function projection(pose, size) {
     const approach = smooth(between(pose.zoom, .26, pitchStart));
     const near = between(pose.zoom, pitchStart, maxZoom);
-    const adaptivePitch = orbitTilt * .5 * (approach + 1 - (1 - near) ** 1.55);
-    const pitch = adaptivePitch * pose.zoomTilt + pose.manualPitch;
+    const adaptivePitch = 22 * (approach + 1 - (1 - near) ** 1.55);
+    const lateral = Math.max(-Math.PI/6,Math.min(Math.PI/6,pose.side || 0));
+    const limit = tiltLimit(lateral);
+    const pitch = Math.max(-limit,Math.min(limit,adaptivePitch * pose.zoomTilt + pose.manualPitch));
     const angle = pitch * Math.PI / 180;
     const focal = Math.max(size.width, size.height, 840) * 2.3;
     const sin = Math.sin(angle);
     const cos = Math.cos(angle);
-    const yaw = pose.side || 0;
-    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const yaw = pose.azimuth || 0;
+    const sy = Math.sin(lateral), cy = Math.cos(lateral);
+    const sa = Math.sin(yaw), ca = Math.cos(yaw);
     const roll = pose.roll || 0;
-    const right = [cy, 0, -sy];
-    const down = [-sy * sin, cos, -cy * sin];
+    const right = [ca*cy, -sa*cy, -sy];
+    const down = [-ca*sy*sin+sa*cos, sa*sy*sin+ca*cos, -cy*sin];
     const sr = Math.sin(roll * Math.PI / 180), cr = Math.cos(roll * Math.PI / 180);
     return {
       cx: size.width / 2, cy: size.height / 2, pitch, pitchRadians: angle, yaw, roll, focal, sin, cos,
       right: roll ? right.map((value, index) => cr * value - sr * down[index]) : right,
       down: roll ? down.map((value, index) => sr * right[index] + cr * value) : down,
-      normal: [sy * cos, sin, cy * cos],
+      normal: [ca*sy*cos+sa*sin, -sa*sy*cos+ca*sin, cy*cos],
     };
   }
 
@@ -145,8 +153,11 @@
     const printScale = !CSS.supports('-moz-appearance', 'none') && CSS.supports('zoom', '2') ? 2 : 1;
     world.style.zoom = String(printScale);
 
-    function anchored(worldPoint, screenPoint, zoom, { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch, roll = pose.roll } = {}) {
+    function anchored(worldPoint, screenPoint, zoom, angles = {}) {
+      const { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch, roll = pose.roll,
+        azimuth = angles.side === undefined ? pose.azimuth : 0 } = angles;
       const next = { zoom: limitZoom(zoom), zoomTilt, side, manualPitch, roll };
+      if (azimuth) next.azimuth = wrap(azimuth,orbitSide);
       const target = planePosition(screenPoint, next, size, worldPoint.anchorZ ?? 0);
       return { ...next, x: target.x - next.zoom * worldPoint.x, y: target.y - next.zoom * worldPoint.y };
     }
@@ -336,8 +347,9 @@
           center, zoom, {
             zoomTilt: start.zoomTilt + (next.zoomTilt - start.zoomTilt) * ease,
             side: start.side + (next.side - start.side) * ease,
+            azimuth: (start.azimuth||0) + wrap((next.azimuth||0)-(start.azimuth||0),orbitSide) * ease,
             manualPitch: start.manualPitch + (next.manualPitch - start.manualPitch) * ease,
-            roll: start.roll + (next.roll - start.roll) * ease,
+            roll: wrap(start.roll + wrap(next.roll - start.roll,orbitRoll) * ease,orbitRoll),
           }));
         flight = requestAnimationFrame(tick);
       }
@@ -354,5 +366,5 @@
     };
   }
 
-  window.NomadTableCamera = { create, classifyTouchGesture, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll };
+  window.NomadTableCamera = { create, classifyTouchGesture, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll, wrap, tiltLimit };
 })();
