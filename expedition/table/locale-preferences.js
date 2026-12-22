@@ -11,6 +11,7 @@
 
   // Each UI string uses the same order as codes. Card content is stored separately.
   const macMouse = /^Mac/.test(globalThis.navigator?.platform);
+  const windowsMouse = /^Win/.test(globalThis.navigator?.platform);
   const messages = {
     periodicAction: ['Таблица элементов', 'Element table', 'Tabel unsur', 'Tabla de elementos'],
     periodicHeading: ['Периодическая таблица элементов', 'Periodic table of the elements', 'Tabel periodik unsur', 'Tabla periódica de los elementos'],
@@ -208,9 +209,9 @@
     'gesture.wheel': ["Колесо или щипок","Wheel or pinch","Roda gulir atau cubit","Rueda o pellizco"],
     'gesture.wheelAction': ["Приблизить точку под курсором","Zoom around the pointer","Perbesar di sekitar penunjuk","Acercar en el punto del cursor"],
     'gesture.pan': ["Потянуть пустое место","Drag the empty table","Seret area meja yang kosong","Arrastrar un espacio vacío"],
-    'gesture.panMouse': macMouse ? ["Два пальца или Shift + правая кнопка","Two fingers or Shift + right drag","Dua jari atau Shift + seret kanan","Dos dedos o Mayús + arrastre derecho"] : ["Два пальца или правая кнопка","Two fingers or right drag","Dua jari atau seret kanan","Dos dedos o arrastre derecho"],
+    'gesture.panMouse': windowsMouse ? ["Два пальца или средняя кнопка","Two fingers or middle drag","Dua jari atau seret tengah","Dos dedos o arrastre central"] : macMouse ? ["Два пальца или Shift + правая кнопка","Two fingers or Shift + right drag","Dua jari atau Shift + seret kanan","Dos dedos o Mayús + arrastre derecho"] : ["Два пальца или правая кнопка","Two fingers or right drag","Dua jari atau seret kanan","Dos dedos o arrastre derecho"],
     'gesture.panAction': ["Передвинуть камеру","Pan the camera","Geser kamera","Desplazar la cámara"],
-    'gesture.orbitMouse': macMouse ? ["Потяни правой кнопкой или нажми двумя пальцами и веди","Right drag or press and drag with two fingers","Seret dengan tombol kanan atau tekan dan seret dengan dua jari","Arrastra con el botón derecho o pulsa y arrastra con dos dedos"] : ["Средняя кнопка, Alt + левая или Alt + прокрутка","Middle drag, Alt + left drag or Alt + scroll","Seret tombol tengah, Alt + seret kiri atau Alt + gulir","Botón central, Alt + arrastre izquierdo o Alt + rueda"],
+    'gesture.orbitMouse': windowsMouse ? ["Правая кнопка, Alt + левая или Alt + прокрутка","Right drag, Alt + left drag or Alt + scroll","Seret tombol kanan, Alt + seret kiri atau Alt + gulir","Botón derecho, Alt + arrastre izquierdo o Alt + rueda"] : macMouse ? ["Потяни правой кнопкой или нажми двумя пальцами и веди","Right drag or press and drag with two fingers","Seret dengan tombol kanan atau tekan dan seret dengan dua jari","Arrastra con el botón derecho o pulsa y arrastra con dos dedos"] : ["Средняя кнопка, Alt + левая или Alt + прокрутка","Middle drag, Alt + left drag or Alt + scroll","Seret tombol tengah, Alt + seret kiri atau Alt + gulir","Botón central, Alt + arrastre izquierdo o Alt + rueda"],
     'gesture.orbitMouseAction': ["Повернуть камеру по горизонтали и вертикали","Orbit the camera horizontally and vertically","Orbitkan kamera secara horizontal dan vertikal","Orbitar la cámara en horizontal y vertical"],
     'gesture.rollMouse': macMouse ? ["Option + прокрутка или Option + левая кнопка","Option + scroll or Option + left drag","Option + gulir atau Option + seret kiri","Opción + rueda u Opción + arrastre izquierdo"] : ["Shift + правая кнопка","Shift + right drag","Shift + seret kanan","Mayús + arrastre derecho"],
     'gesture.rollMouseAction': ["Накренить изображение","Roll the view","Miringkan pandangan","Inclinar la vista"],

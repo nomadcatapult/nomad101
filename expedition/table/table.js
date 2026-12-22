@@ -1456,7 +1456,10 @@ window.createDeskCameraControls = function ({
 }) {
   const { minZoom, maxZoom, pitchStart, orbitRoll, wrap, tiltLimit } = window.NomadTableCamera;
   const mac = /^Mac/.test(window.navigator?.platform);
+  const windows = /^Win/.test(window.navigator?.platform);
   function dragMode(event) {
+    if (windows && event.button === 1) return 'mouse-pan';
+    if (windows && event.button === 2 && !event.shiftKey) return 'orbit';
     if (event.button === 2) return mac ? (event.shiftKey ? 'mouse-pan' : 'orbit')
       : (event.shiftKey ? 'mouse-roll' : 'mouse-pan');
     return mac && event.button === 0 && event.altKey ? 'mouse-roll' : 'orbit';
