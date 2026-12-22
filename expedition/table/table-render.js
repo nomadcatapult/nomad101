@@ -1062,7 +1062,7 @@ export async function makeTableRenderer({
     invalidate();
   }
   if (new URLSearchParams(location.search).get('terrain')==='1') {
-    import('./terrain-patch.js?v=113c').then(({createTerrainPatch})=>{
+    import('./terrain-patch.js?v=115e').then(({createTerrainPatch})=>{
       if (!dead && !lost) terrain=createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
     }).catch(error=>console.warn('Terrain',error));
   }

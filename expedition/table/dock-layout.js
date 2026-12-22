@@ -202,9 +202,10 @@
     if (closed) overflowHint.textContent = '';
     for (const child of dock.children) {
       if (child === handle) continue;
-      const blocked = closed || child.hasAttribute('data-dock-away');
+      const terrain = dock.hasAttribute('data-terrain-dock');
+      const blocked = child.id === 'terrain-dock' ? !terrain : terrain || closed || child.hasAttribute('data-dock-away');
       if (blocked && child.contains(document.activeElement)) {
-        (closed ? handle : navigation.querySelector('[aria-pressed="true"]') || settings).focus({preventScroll:true});
+        (terrain ? dock.querySelector('#terrain-dock button:not([hidden])') || handle : closed ? handle : navigation.querySelector('[aria-pressed="true"]') || settings).focus({preventScroll:true});
       }
       if (child.inert !== blocked) child.inert = blocked;
     }
@@ -213,7 +214,7 @@
   const changes = new MutationObserver(records => {
     if (records.some(r => r.type !== 'attributes' || r.oldValue !== r.target.getAttribute(r.attributeName))) reconcile();
   });
-  changes.observe(dock,{attributes:true,attributeFilter:['class','data-book-selected']});
+  changes.observe(dock,{attributes:true,attributeFilter:['class','data-book-selected','data-terrain-dock'],attributeOldValue:true});
   changes.observe(viewport,{attributes:true,attributeFilter:['data-view']});
   for (const el of [bar,plant,salt,mapTools,originalReturn,bar.querySelector('[data-collapse]'),mapActions]) {
     changes.observe(el,{attributes:true,attributeOldValue:true,attributeFilter:['hidden','data-state']});

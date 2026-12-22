@@ -101,6 +101,14 @@ export function createDams(THREE,group,grid,paths=[]){
   function quad(a,b,c,d){
     faces.array.set([a,b,c,a,c,d],tri);tri+=6;
   }
+  function uploadPrefix(attribute,count){
+    // refresh rebuilds every active element. A later edit before the next
+    // draw supersedes the previous prefix, including after shrink or undo.
+    attribute.clearUpdateRanges();
+    if(!count)return;
+    attribute.addUpdateRange(0,count*attribute.itemSize);
+    attribute.needsUpdate=true;
+  }
   function refresh(){
     heights.fill(0);
     vertex=tri=0;
@@ -134,7 +142,9 @@ export function createDams(THREE,group,grid,paths=[]){
       }
     }
     mesh.visible=tri>0;geometry.setDrawRange(0,tri);
-    if(tri){positions.needsUpdate=colors.needsUpdate=faces.needsUpdate=true;}
+    uploadPrefix(positions,vertex);
+    uploadPrefix(colors,vertex);
+    uploadPrefix(faces,tri);
   }
   function stroke(x,y,erase=false){
     if(!Number.isFinite(x)||!Number.isFinite(y))return false;

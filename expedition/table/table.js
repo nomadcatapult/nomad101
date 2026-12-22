@@ -321,11 +321,31 @@ window.createTableStorage = function(onUnavailable,prefix='') {
   const integer = (min,max) => v => Number.isInteger(v) && v>=min && v<=max;
   const terrain = shape({version,tiles:list(integer(-4,7),61),rock:nullable(integer(0,60))});
   const saltern = shape({version,mask:integer(0,7),gate:bool,supply:bool,wet:bool,crust:optional(bool),bank:list(integer(-1,3),2)});
+  function constructionLines(lines){
+    let budget=1536,length=0;
+    const walls=lines.every(Array.isArray);
+    if(lines.length>96)return false;
+    for(const entry of lines){
+      const line=walls?entry:entry.points;
+      if(line.length<4||line.length%2||(budget-=line.length/2)<0)return false;
+      for(let k=2;k<line.length;k+=2){
+        const d=Math.hypot(line[k]-line[k-2],line[k+1]-line[k-1]);
+        if(!d||walls&&(length+=d)>24000)return false;
+      }
+    }
+    return true;
+  }
+  const buildPoints=list(integer(-320,320),3072);
+  const house=v=>Array.isArray(v)&&v.length===3&&integer(-288,288)(v[0])&&integer(-288,288)(v[1])&&integer(0,3)(v[2]);
   const landscape = shape({version,heights:list(integer(8,138),4225),
     paths:list(list(integer(-320,320),2048),128),
+    roads:optional(list(shape({width:integer(12,56),points:buildPoints}),96)),
+    walls:optional(list(buildPoints,96)),houses:optional(list(house,32)),
     sources:list(pair=>Array.isArray(pair)&&pair.length===2&&integer(0,4224)(pair[0])&&integer(9,139)(pair[1]),32)});
   function validLandscape(v) {
     if(!landscape(v)||v.heights.length!==4225||!unique(v.sources.map(pair=>pair[0])))return false;
+    if(!constructionLines(v.walls??[])||!constructionLines(v.roads??[]))return false;
+    if(v.houses?.some(([x,y],i)=>v.houses.slice(0,i).some(([a,b])=>(a-x)**2+(b-y)**2<3600)))return false;
     let points=0;
     for(const path of v.paths){
       if(path.length<4||path.length%2||(points+=path.length/2)>1024)return false;
@@ -7187,7 +7207,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=113c').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=115e').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';

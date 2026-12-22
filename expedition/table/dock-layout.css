@@ -411,3 +411,175 @@
     box-shadow: inset 0 1px 0 #fffdf2aa, 0 2px 4px #392b203b;
   }
 }
+
+/* Keep the same frosted shell and its safe-area anchor for the terrain tools.
+   The saved collapse and selection state remains owned by the ordinary dock. */
+#table-toolbox[data-context-layout][data-terrain-dock] {
+  --terrain-width: 500px;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--terrain-width), 100vw - 2 * var(--dock-side-inset));
+  max-width: calc(100vw - 2 * var(--dock-side-inset));
+  min-width: 0;
+  min-height: 0;
+  border-radius: 16px;
+  padding: 3px 4px;
+  align-items: stretch;
+  container-type: inline-size;
+  gap: 0;
+  overflow: visible;
+  transition: width .16s ease-out, background-color .15s;
+}
+#table-toolbox[data-context-layout][data-terrain-dock="saltworks"] { --terrain-width: 370px; }
+#table-toolbox[data-context-layout][data-terrain-dock="landscape"] { --terrain-width: 550px; }
+#table-toolbox[data-context-layout][data-terrain-dock="build"] { --terrain-width: 450px; }
+#table-toolbox[data-context-layout][data-terrain-dock] > :not(#terrain-dock) { display: none !important; }
+#table-toolbox[data-context-layout][data-terrain-dock] > #terrain-dock:not([hidden]) {
+  display: block !important;
+  width: 100%;
+  min-width: 0;
+}
+#table-toolbox #dock-navigation [data-terrain-action="open"] .tool-icon {
+  display:grid;place-items:center;font:600 22px/1 system-ui,sans-serif;
+}
+#table-toolbox #terrain-dock [data-terrain] {
+  --columns: 9;
+  display: grid;
+  grid-template-columns: repeat(var(--columns),minmax(0,1fr));
+  align-items: center;
+  color: var(--glass-ink);
+  width: 100%;
+}
+#table-toolbox[data-terrain-dock="saltworks"] #terrain-dock [data-terrain] { --columns: 5; }
+#table-toolbox #terrain-dock [role=status] {
+  display: flex !important;
+  align-items:center;
+  justify-content:center;
+  grid-area: 1 / 1 / 2 / -1;
+  margin: 0;
+  padding: 0 3px;
+  height: 30px;
+  font: 600 12px/1.15 system-ui, sans-serif;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--glass-ink);
+  pointer-events: none;
+}
+#table-toolbox #terrain-dock [role=status][hidden] { visibility:hidden; }
+/* The action row stays on the same bottom baseline when a hex hint appears. */
+#table-toolbox[data-terrain-dock="terrain"] #terrain-dock [role=status]:is([hidden],:empty) {
+  height:0;
+  overflow:hidden;
+}
+#table-toolbox #terrain-dock .terrain-editor {
+  grid-column:1/-1;
+  display:grid;
+  grid-template-columns:repeat(10,minmax(0,1fr));
+  align-items:center;
+  padding-top:42px;
+  position:relative;
+}
+#table-toolbox[data-terrain-dock="build"] #terrain-dock .terrain-editor {
+  grid-template-columns:repeat(7,minmax(0,1fr));
+}
+#table-toolbox #terrain-dock .terrain-tabs {
+  position:absolute;
+  display:flex;
+  top:0; left:0; height:40px;
+  width: max(132px,42%);
+  padding:2px;
+  gap:1px;
+  border-radius:10px;
+  background:rgb(95 73 47 / .09);
+}
+#table-toolbox #terrain-dock .terrain-tabs:only-child,
+#table-toolbox #terrain-dock .terrain-editor:not(:has(label:not([hidden]))) .terrain-tabs {
+  width:100%;
+}
+#table-toolbox #terrain-dock .terrain-editor label {
+  position:absolute;
+  display:flex;
+  align-items:center;
+  top:0; right:4px; height:40px;
+  left:max(139px,44%);
+  min-width:0;
+  gap:6px;
+  font:600 11px/1.1 system-ui,sans-serif;
+  white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+#table-toolbox #terrain-dock input[type=range] {
+  flex:1 1 0;
+  width:0;
+  min-width:0;
+  height:38px;
+  margin:0;
+  accent-color:#345843;
+  touch-action:pan-y;
+}
+#table-toolbox #terrain-dock button {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  width:100%;
+  min-width:0;
+  min-height:44px;
+  height:44px;
+  border:none;
+  border-radius:9px;
+  gap:2px;
+  padding:2px 0;
+  background:transparent;
+  color:inherit;
+  cursor:pointer;
+  font:600 10px/1.1 system-ui,sans-serif;
+  touch-action:manipulation;
+  transition:background-color .14s,color .14s;
+}
+#table-toolbox #terrain-dock button > span {
+  display:block;
+  font:500 19px/20px system-ui,sans-serif;
+}
+#table-toolbox #terrain-dock .terrain-tabs button {
+  flex:1;
+  height:36px;
+  min-height:36px;
+  font:700 12px/1.1 system-ui,sans-serif;
+}
+#table-toolbox #terrain-dock :is([data-landscape-action="back"],[data-terrain-action="back"]) {
+  order:-1;
+  color:#57442f;
+  background:rgb(255 250 230 / .38);
+}
+#table-toolbox #terrain-dock button:disabled {opacity:.42;cursor:default;}
+@media (hover:hover){
+  #table-toolbox #terrain-dock button:not(:disabled):not([aria-pressed=true]):hover { background-color:rgb(255 253 235 / .56); }
+}
+#table-toolbox #terrain-dock button[aria-pressed=true] {
+  background:#345843;
+  color:#fffaf0;
+  box-shadow:inset 0 1px 2px #243d3366;
+}
+@media(max-width:510px) {
+  #table-toolbox[data-terrain-dock="terrain"] #terrain-dock [data-terrain] {--columns:5;}
+  #table-toolbox[data-terrain-dock="landscape"] #terrain-dock .terrain-editor {grid-template-columns:repeat(5,minmax(0,1fr));}
+}
+@media(max-width:375px) {
+  #table-toolbox #terrain-dock [role=status] {font-size:11px;}
+  #table-toolbox[data-terrain-dock="build"] #terrain-dock .terrain-editor > button {font-size:9px;}
+}
+@media(prefers-reduced-motion:no-preference){
+  @keyframes terrain-dock-arrive {
+    from {opacity:.25;transform:translateY(4px);}
+    to {opacity:1;transform:translateY(0);}
+  }
+  #table-toolbox #terrain-dock:not([hidden]),
+  #table-toolbox #terrain-dock .terrain-editor > button:not([hidden]),
+  #table-toolbox:has(#terrain-dock [data-terrain]) #dock-navigation:not([hidden]){
+    animation:terrain-dock-arrive .16s ease-out;
+  }
+}
+@media(prefers-reduced-motion:reduce){
+  #table-toolbox[data-context-layout][data-terrain-dock], #table-toolbox #terrain-dock button {transition:none;}
+}

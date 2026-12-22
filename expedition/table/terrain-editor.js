@@ -1,20 +1,46 @@
-import {createGrid,groundMesh,startStroke,terrainProbe} from './terrain-surface-grid.js?v=113b';
-import {createDams,validDams} from './terrain-dam.js?v=113b';
-import {createLandscapeWater,validFloodSources} from './terrain-flood.js?v=113b';
+import {createGrid,groundMesh,startStroke,terrainProbe} from './terrain-surface-grid.js?v=115e';
+import {createContacts} from './terrain-contact.js?v=115e';
+import {createDams,validDams} from './terrain-dam.js?v=115e';
+import {createLandscapeWater,validFloodSources} from './terrain-flood.js?v=115e';
+import {createRoads,validRoads,roadGap} from './terrain-path.js?v=115e';
+import {createWalls,validWalls,wallNear} from './terrain-wall.js?v=115e';
+import {createHouses,validHouses} from './terrain-house.js?v=115e';
 
 const storageKey='nomad101.landscape.v1';
 export function validLandscape(v){
-  return !!v&&typeof v==='object'&&Object.keys(v).length===4&&v.version===1&&
+  return !!v&&typeof v==='object'&&Object.keys(v).every(k=>['version','heights','paths','sources','roads','walls','houses'].includes(k))&&v.version===1&&
+    (!('roads' in v)||validRoads(v.roads))&&(!('walls' in v)||validWalls(v.walls))&&(!('houses' in v)||validHouses(v.houses))&&
     Array.isArray(v.heights)&&v.heights.length===4225&&
     v.heights.every(h=>Number.isInteger(h)&&h>=8&&h<=138)&&validDams(v.paths)&&validFloodSources(v.sources,4225);
 }
 
-export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,ru,invalidate,listen,hint,leave,stop}){
+// Some touch strokes finish without a compatibility click. Cancel its synthesis
+// only on undo and back and dispatch one activation for each completed tap.
+export function touchAction(button,signal){
+  let touch;
+  const capture={capture:true,passive:true,signal};
+  window.addEventListener('touchstart',e=>{
+    touch=e.touches.length===1&&!button.disabled&&button.contains(e.target)?e.changedTouches[0]:null;
+  },capture);
+  window.addEventListener('touchcancel',()=>{touch=null;},capture);
+  const valid=t=>touch&&t.identifier===touch.identifier&&Math.hypot(t.clientX-touch.clientX,t.clientY-touch.clientY)<=10&&
+    button.contains(document.elementFromPoint(t.clientX,t.clientY));
+  button.addEventListener('touchmove',e=>{if(!valid(e.changedTouches[0]))touch=null;},{passive:true,signal});
+  button.addEventListener('touchend',e=>{
+    const tap=valid(e.changedTouches[0])&&!e.touches.length&&!e.defaultPrevented;
+    touch=null;
+    if(!e.cancelable)return;
+    e.preventDefault();
+    if(tap)button.click();
+  },{passive:false,signal});
+}
+
+export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,ru,invalidate,listen,hint,leave,stop,signal,build,dock}){
   let damaged=false,data;
   try{
     const text=storage.getItem(storageKey);
     if(text!=null){
-      if(typeof text!=='string'||text.length>65536)throw Error();
+      if(typeof text!=='string'||text.length>98304)throw Error();
       const parsed=JSON.parse(text);
       if(!validLandscape(parsed))throw Error();
       data=parsed;
@@ -26,18 +52,29 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
   const land=groundMesh(THREE,grid);
   root.add(land.mesh);
   const dams=createDams(THREE,root,grid,data?.paths??[]);
-  const water=createLandscapeWater({THREE,group:root,grid,blocked:dams.blocks,cut:dams.cut,initial:data?.sources??[[0,38]]});
+  const water=createLandscapeWater({THREE,group:root,grid,rim:land.rim,blocked:dams.blocks,cut:dams.cut,initial:data?.sources??[[0,38]]});
+  const roads=createRoads(THREE,root,grid,data?.roads);
+  const walls=createWalls(THREE,root,grid,data?.walls,roads.roads);
+  const houses=createHouses(THREE,root,grid,data?.houses,{water,dams,roads:()=>roads.roads,
+    wallNear:(x,y)=>wallNear(walls.walls,x,y,32)});
   const surface=terrainProbe(grid,site,water);
+  const contacts=createContacts(THREE,root,grid);
+  function shade(){
+    const h=houses.houses,w=walls.walls,r=roads.roads;
+    contacts.refresh(h,w,r);
+    land.details(h,w,r,water);
+  }
+  shade();
   const circle=new THREE.RingGeometry(1,2,72);
   const rim=new THREE.Mesh(circle,new THREE.MeshBasicMaterial({color:0xfff6cd,side:THREE.DoubleSide}));
   rim.frustumCulled=false;
   rim.visible=false;root.add(rim);
   function hover(hit){
-    if(!hit||!['raise','lower','flat'].includes(tool)){
+    if(!hit||!['raise','lower','flat','road'].includes(tool)){
       if(rim.visible){rim.visible=false;invalidate();}
       return;
     }
-    const position=circle.attributes.position,extent=Number(radius.input.value);
+    const position=circle.attributes.position,extent=tool==='road'?Number(width.input.value)/2:Number(radius.input.value);
     for(let i=0;i<position.count;i++){
       const angle=i%73*Math.PI/36,r=extent+(i<73?-2:2);
       const x=Math.min(320,Math.max(-320,hit.local.x+r*Math.cos(angle)));
@@ -49,11 +86,18 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
   }
   listen(viewport,'pointerleave',()=>hover());
   const history=[];
-  let tool='raise',confirmUntil=0,active=null;
+  let tool=build?'road':'raise',confirmUntil=0,active=null;
   const panel=document.createElement('div');
-  panel.style.cssText='display:grid;gap:1px;align-items:stretch';
+  panel.className='terrain-editor';
   controls.append(panel);
+  const tabs=document.createElement('div');
+  tabs.className='terrain-tabs';
+  panel.append(tabs);
   const instructions={
+    road:['Проведи дорожку по земле','Draw a path on the land'],
+    wall:['Пересеки дорожку стеной для прохода','Cross a path to make a gate'],
+    house:['Коснись свободного места на суше','Tap an open patch of dry land'],
+    remove:['Коснись дома, стены или дорожки','Tap a house, wall or path'],
     raise:['Проведи, чтобы поднять землю','Drag to raise land'],
     lower:['Проведи, чтобы вырыть русло','Drag to dig a channel'],
     flat:['Начни там, где нужна эта высота','Start at the desired height'],
@@ -64,16 +108,22 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
   };
   const buttons=new Map();
   for(const [key,icon,labels] of [
+    ['ground','',['Земля','Land']],['build','',['Строить','Build']],
+    ['road','〰',['Тропа','Path']],['wall','▥',['Стена','Wall']],['house','⌂',['Дом','House']],['remove','×',['Снести','Remove']],
     ['raise','↑',['Выше','Raise']],['lower','↓',['Ниже','Lower']],['flat','═',['Ровно','Level']],
     ['dam','╱',['Дамба','Dam']],['erase','×',['Снести','Erase']],['fill','≈',['Залить','Flood']],
     ['drain','∅',['Сушить','Drain']],['undo','↶',['Отмена','Undo']],['reset','↺',['Сброс','Reset']],['back','↩',['Назад','Back']]
   ]){
     const b=document.createElement('button');
     b.type='button';b.dataset.landscapeAction=key;
-    b.style.cssText='cursor:pointer;min-height:42px;min-width:0;padding:2px 0;color:inherit;background:transparent;border:none;border-radius:9px;font:600 10px system-ui';
     const mark=document.createElement('span');
-    mark.style.cssText='display:block;font:18px/20px system-ui';mark.textContent=icon;
-    b.append(mark,labels[ru?0:1]);panel.append(b);buttons.set(key,b);
+    mark.setAttribute('aria-hidden','true');mark.textContent=icon;
+    if(icon){b.append(mark,labels[ru?0:1]);panel.append(b);}
+    else{
+      b.textContent=labels[ru?0:1];tabs.append(b);
+    }
+    if(key==='undo'||key==='back')touchAction(b,signal);
+    buttons.set(key,b);
     listen(b,'click',()=>{
       stop();
       hover();
@@ -93,7 +143,10 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
         restore({heights:createGrid().heights,paths:[],sources:[[0,38]]});
         save(true);
       }else{
-        tool=key;
+        if(!icon){
+          build=key==='build';
+          tool=build?'road':'raise';
+        }else tool=key;
         hint(instructions[tool][ru?0:1]);
       }
       paint();
@@ -101,10 +154,8 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
   }
   function slider(name,label,min,max,value,step){
     const row=document.createElement('label'),text=document.createElement('span'),input=document.createElement('input');
-    row.style.cssText='grid-column:1/-1;display:flex;gap:8px;align-items:center;font:600 11px system-ui;padding:0 8px';
     input.type='range';input.setAttribute('data-landscape-'+name,'');
     Object.assign(input,{min,max,value,step});
-    input.style.cssText='margin:0;flex:1;min-width:0;height:30px;accent-color:#345843';
     const change=()=>{text.textContent=label+' '+input.value;};
     listen(input,'input',()=>{
       if(confirmUntil){confirmUntil=0;hint();}
@@ -114,26 +165,32 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
     return {input,row};
   }
   const radius=slider('radius',ru?'Радиус':'Radius',20,115,60,5);
+  const width=slider('width',ru?'Ширина':'Width',12,56,28,2);
   const level=slider('level',ru?'Уровень':'Level',9,139,52,1);
   function paint(){
-    const side=viewport.clientWidth>=620&&viewport.clientHeight<=530;
-    const wide=viewport.clientWidth>=600;
-    panel.style.gridTemplateColumns=side?'repeat(3,48px)':wide?'repeat(10,46px)':viewport.clientWidth<365?'repeat(5,40px)':'repeat(5,48px)';
-    panel.style.display='grid';
+    dock.dataset.terrainDock=build?'build':'landscape';
+    panel.hidden=false;
     for(const [key,b] of buttons){
-      const on=key===tool;
-      if(key in instructions)b.setAttribute('aria-pressed',String(on));
-      b.style.background=on?'#345843':'transparent';
-      b.style.color=on?'#fffaf0':'inherit';
+      const tab=key==='ground'||key==='build';
+      const on=tab?build===(key==='build'):key===tool;
+      b.hidden=key in instructions&&build!==['road','wall','house','remove'].includes(key);
+      if(key in instructions||tab)b.setAttribute('aria-pressed',String(on));
       b.disabled=key==='undo'&&!history.length;
-      b.style.opacity=b.disabled?'.45':'1';
     }
-    radius.row.style.display=['raise','lower','flat'].includes(tool)?'flex':'none';
-    level.row.style.display=tool==='fill'?'flex':'none';
+    radius.row.hidden=!['raise','lower','flat'].includes(tool);
+    width.row.hidden=tool!=='road';
+    level.row.hidden=tool!=='fill';
   }
-  function snapshot(){return {version:1,heights:Array.from(grid.heights),paths:dams.paths,sources:water.save()};}
+  function snapshot(){
+    const state={version:1,heights:Array.from(grid.heights),paths:dams.paths,sources:water.save()};
+    for(const [key,items] of [['roads',roads.roads],['walls',walls.walls],['houses',houses.houses]]){
+      if(items.length)state[key]=items;
+    }
+    return state;
+  }
   function restore(old){
-    grid.heights.set(old.heights);land.refresh();dams.restore(old.paths);water.restore(old.sources);invalidate();
+    grid.heights.set(old.heights);land.refresh();dams.restore(old.paths);water.restore(old.sources);
+    roads.restore(old.roads??[]);walls.restore(old.walls??[],roads.roads);houses.restore(old.houses??[]);shade();invalidate();
   }
   function save(reset=false){
     try{
@@ -149,29 +206,58 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
     confirmUntil=0;
     const point=hit.local;
     active={before:snapshot(),changed:false};
-    if(tool==='fill'||tool==='drain'){
+    if(tool==='house'){
+      active.changed=houses.place(point.x,point.y);
+      if(active.changed)shade();
+      if(!active.changed)hint(ru?'Нужно свободное место на суше':'Find open dry ground');
+      invalidate();
+    }else if(tool==='remove'){
+      const {x,y}=point;
+      if(houses.erase(x,y))active.changed=true;
+      // A gateway still has a hidden wall centre line. Pick the road there.
+      else if(!roads.roads.some(r=>roadGap(r,x,y)<=0)&&walls.erase(x,y)){active.wall=true;active.changed=true;}
+      else if(roads.erase(x,y)){walls.refresh(roads.roads);active.changed=true;}
+      if(!active.changed)hint(instructions.remove[ru?0:1]);
+      else shade();
+      invalidate();
+    }else if(tool==='fill'||tool==='drain'){
       active.changed=tool==='fill'?water.fill(point.x,point.y,Number(level.input.value)):water.remove(point.x,point.y);
+      if(active.changed)land.details(houses.houses,walls.walls,roads.roads,water);
       if(!active.changed)hint(tool==='fill'?(ru?'Подними уровень или выбери низину':'Choose a lower point or raise the level'):(ru?'Коснись заполненной области':'Tap a flooded area'));
       invalidate();
     }else{
-      if(tool!=='dam'&&tool!=='erase')active.brush=startStroke(grid,tool,Number(radius.input.value),point);
+      if(['raise','lower','flat'].includes(tool))active.brush=startStroke(grid,tool,Number(radius.input.value),point);
       move(hit);
     }
   }
   function move(hit){
-    if(!active||!hit||tool==='fill'||tool==='drain')return;
+    if(!active||!hit||['fill','drain','house','remove'].includes(tool))return;
     const p=hit.local;
+    if(tool==='road'||tool==='wall'){
+      const changed=tool==='road'?roads.stroke(p.x,p.y,Number(width.input.value)):walls.stroke(p.x,p.y,houses.houses);
+      if(changed){
+        if(tool==='road')walls.refresh(roads.roads);
+        shade();
+        active.changed=true;invalidate();
+      }
+      return;
+    }
     if(active.brush){
       if(!active.brush(p))return;
-      land.refresh();dams.refresh();
+      land.refresh();dams.refresh();roads.refresh();walls.refresh(roads.roads);houses.refresh();
     }else if(!dams.stroke(p.x,p.y,tool==='erase'))return;
     active.changed=true;
-    water.update();invalidate();
+    water.update();
+    if(active.brush)shade();
+    else land.details(houses.houses,walls.walls,roads.roads,water);
+    invalidate();
   }
   function end(commit){
     if(!active)return;
     hover();
     const {before}=active;
+    if(tool==='road')roads.end();
+    if(tool==='wall'||active.wall)active.changed=walls.end(commit);
     if(tool==='dam'||tool==='erase'){
       active.changed=dams.end(commit);water.update();invalidate();
     }
@@ -179,15 +265,15 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
     else if(active.changed){remember(before);save();}
     active=null;paint();
   }
-  return {root,surface,begin,move,end,paint,hover,
+  return {root,surface,begin,move,end,paint,hover,get removing(){return tool==='remove';},pickHouse:houses.pick,
     show(){
       root.visible=true;paint();
       hint(damaged?(ru?'Сохранение повреждено':'Invalid save'):instructions[tool][ru?0:1],true);
       invalidate();
     },
-    hide(){confirmUntil=0;hover();root.visible=false;panel.style.display='none';},
+    hide(){confirmUntil=0;hover();root.visible=false;panel.hidden=true;},
     dispose(){
       circle.dispose();rim.material.dispose();
-      panel.remove();dams.dispose();water.dispose();land.dispose();root.removeFromParent();
+      panel.remove();contacts.dispose();houses.dispose();walls.dispose();roads.dispose();dams.dispose();water.dispose();land.dispose();root.removeFromParent();
     }};
 }

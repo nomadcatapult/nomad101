@@ -1,4 +1,4 @@
-import {createTerrainEditor} from './terrain-editor.js?v=113c';
+import {createTerrainEditor,touchAction} from './terrain-editor.js?v=115e';
 import {salternState,bankIds,landProjection,landMesh} from './terrain-surface.js?v=112b';
 import {createTerrainWater,floodedCells,resolveWater,canEvaporate} from './terrain-water.js?v=112b';
 import {createDam} from './terrain-build.js?v=112b';
@@ -277,7 +277,10 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     ['Terrain','Pull','Raise','Lower','Water','Stone','Reset','Back','Ponds','Supply','Gate','Evaporate','Restart'];
   const controls=document.createElement('div');
   controls.dataset.terrain='closed';
-  controls.style.cssText='position:fixed;z-index:35;display:flex;gap:1px;top:calc(env(safe-area-inset-top,0px) + 119px);left:15px;padding:3px;background:#f4ecd9f5;border:1px solid #80654155;border-radius:14px;box-shadow:0 2px 6px #44270824;color:#344a39';
+  const dock=document.getElementById('table-toolbox');
+  const host=dock.querySelector('#terrain-dock');
+  const rail=dock.querySelector('.dock-d03-rail');
+  let scrollLeft=0;
   const actions=['open','pull','up','down','water','stone','reset','back','ponds','supply','gate','evaporate','restart'];
   actions.push('landscape');
   labels.push(ru?'Пейзаж':'Terrain+');
@@ -288,20 +291,25 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     const el=document.createElement('button');
     el.type='button';
     el.dataset.terrainAction=key;
-    el.style.cssText='cursor:pointer;min-height:44px;min-width:0;padding:3px 1px;color:inherit;background:transparent;border:none;border-radius:10px;font:600 10px system-ui';
     const icon=document.createElement('span');
-    icon.style.cssText='display:block;font:19px/20px system-ui';
     icon.textContent=['⬡','↕','↑','↓','≈','◆','↺','↩','≋','≈','⇅','☀','↺','⛰'][i];
+    icon.setAttribute('aria-hidden','true');
     el.append(icon,labels[i]);
     controls.append(el);
+    if(key==='back')touchAction(el,signal.signal);
     listen(el,'click',()=>action(key));
     return el;
   });
   const message=document.createElement('span');
   message.setAttribute('role','status');
-  message.style.cssText='position:absolute;top:calc(100% + 5px);left:50%;transform:translateX(-50%);box-sizing:border-box;width:max-content;max-width:100%;text-align:center;font:600 12px system-ui;border-radius:10px;background:#fff7e6;padding:5px 9px;pointer-events:none';
   controls.append(message);
-  document.body.append(controls);
+  host.append(controls);
+  const entry=buttons[0];
+  entry.firstChild.className='tool-icon';
+  entry.lastChild.remove();
+  entry.title=labels[0];
+  entry.setAttribute('aria-label',labels[0]);
+  rail.append(entry);
   function hint(text='',persistent=false){
     // Any new interaction supersedes the pending water instruction.
     guideOnSettlement=false;
@@ -338,60 +346,27 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     }
     if((gesture.pull?.changed||gesture.changed)&&!state.save())hint(ru?'Не сохранено':'Not saved');
   }
-  let foldedDock=false;
-  function dockForLandscape(active){
-    const button=document.querySelector('[data-panel-toggle="dock"]');
-    if(!button)return;
-    if(active&&button.getAttribute('aria-expanded')==='true'&&button.getClientRects().length){
-      button.click();
-      foldedDock=button.getAttribute('aria-expanded')==='false';
-    }else if(!active&&foldedDock){
-      if(button.getAttribute('aria-expanded')==='false')button.click();
-      foldedDock=false;
-    }
-  }
-  const sidePanel=()=>viewport.clientWidth>=620&&viewport.clientHeight<=530;
   function paint() {
     const open=Boolean(previous);
+    if(open&&host.hidden)scrollLeft=rail.scrollLeft;
+    host.hidden=!open;
+    if(open&&!landscape)dock.dataset.terrainDock=works?'saltworks':'terrain';
+    if(!open&&dock.hasAttribute('data-terrain-dock')){
+      entry.hidden=false;
+      delete dock.dataset.terrainDock;
+      rail.scrollLeft=scrollLeft;
+    }
     controls.dataset.terrain=landscape?'landscape':works?'saltworks':open?tool:'closed';
-    // Keep the row between the workspace button and the right zoom rail.
-    // On very narrow screens it wraps to two rows without reducing targets.
-    const narrow=viewport.clientWidth<525;
-    message.style.top=(works||landscape)&&viewport.clientHeight<630?'auto':viewport.clientHeight<630?'-32px':'calc(100% + 5px)';
-    message.style.bottom=(works||landscape)&&viewport.clientHeight<630?'calc(100% + 4px)':'auto';
-    controls.style.display=open?'grid':'flex';
-    controls.style.gridTemplateColumns=landscape?'auto':works?(viewport.clientWidth<374?'repeat(3,55px)':'repeat(5,52px)'):narrow?(viewport.clientWidth<355?'repeat(3,44px)':'repeat(5,44px)'):'repeat(9,42px)';
-    controls.style.left=open?'calc(50% - 4px)':'15px';
-    buttons[0].style.minWidth='50px';
-    controls.style.transform=open?'translateX(-50%)':'none';
-    controls.style.top=open?'calc(env(safe-area-inset-top,0px) + 60px)':'calc(env(safe-area-inset-top,0px) + 119px)';
     buttons.forEach((el,i)=>{
       el.hidden=landscape||(works?!['supply','gate','evaporate','restart','back'].includes(actions[i]):open?i===0||i>8&&actions[i]!=='landscape':i!==0);
-      el.style.order=works&&actions[i]==='back'?'1':'0';
       if(works&&actions[i]==='gate')el.lastChild.textContent=salt.state.flags.gate?(ru?'Закрыть':'Close'):(ru?'Открыть':'Open');
       if(works&&actions[i]==='supply')el.lastChild.textContent=salt.state.flags.supply?(ru?'Отсечь':'Stop'):(ru?'Подать':'Supply');
       el.disabled=works&&(actions[i]==='gate'&&!(salt.state.flags.mask&2)||
         actions[i]==='evaporate'&&!canEvaporate(salt.state.cells,salt.state.flags));
-      el.style.opacity=el.disabled?'.45':'1';
       const active=works?['supply','gate'].includes(actions[i])&&salt.state.flags[actions[i]]:actions[i]===tool;
-      if(i>=1 && i<=5)el.setAttribute('aria-pressed',String(active));
-      el.style.background=active?'#345843':'transparent';
-      el.style.color=active?'#fffaf0':'inherit';
+      if(i>=1&&i<=5||actions[i]==='gate'||actions[i]==='supply')el.setAttribute('aria-pressed',String(active));
     });
-    if(landscape){
-      if(sidePanel()){
-        controls.style.left='max(12px,env(safe-area-inset-left))';
-        controls.style.transform='none';
-        controls.style.top='calc(env(safe-area-inset-top,0px) + 99px)';
-        message.style.top='calc(100% + 4px)';
-        message.style.bottom='auto';
-      }else if(viewport.clientWidth<365){
-        controls.style.top='calc(env(safe-area-inset-top,0px) + 98px)';
-        message.style.top='calc(100% + 4px)';
-        message.style.bottom='auto';
-      }
-      editor.paint();
-    }
+    if(landscape)editor.paint();
   }
   let fitted;
   function centerPose(){
@@ -402,19 +377,18 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   function focus(){
     const w=viewport.clientWidth,h=viewport.clientHeight;
     camera.stop();
-    const short=w>=440&&h<530;
+    // Measure the permanent dock, not the animated offset of its contents.
+    const top=14,bottom=h-dock.offsetHeight-14,available=Math.max(120,bottom-top);
+    const center={x:(w-52)/2,y:(top+bottom)/2};
     if(landscape){
-      const side=sidePanel();
-      const top=side?26:controls.getBoundingClientRect().bottom+40;
-      const bottom=h-(foldedDock?57:113);
-      const zoom=Math.max(.17,Math.min(1.64,(w-(side?292:84))/725,(bottom-top)/595));
-      camera.set(camera.anchored(site,{x:w*.5+(side?60:-28),y:(top+bottom)/2+zoom*10},zoom,
+      const zoom=Math.max(.17,Math.min(1.64,(w-78)/725,available/595));
+      camera.set(camera.anchored(site,{x:center.x,y:center.y+zoom*10},zoom,
         {zoomTilt:0,manualPitch:39,side:.04,roll:0}));
     }else if(works){
-      const zoom=Math.min(2.2,(w-76)/310,(h-196)/223);
-      camera.set(camera.anchored({x:site.x+60,y:site.y+110},{x:(w-52)/2,y:h*.5+zoom*20},zoom,
+      const zoom=Math.min(2.2,(w-76)/310,available/223);
+      camera.set(camera.anchored({x:site.x+60,y:site.y+110},{x:center.x,y:center.y+zoom*20},zoom,
         {zoomTilt:0,manualPitch:36,side:.08,roll:0}));
-    }else camera.set(camera.anchored(site,{x:(w-58)/2,y:h*.5+(w<440?29:short?0:10)},Math.min(1.35,(w-81)/620,(h-236)/(short?590:525)),
+    }else camera.set(camera.anchored(site,center,Math.min(1.35,(w-81)/620,available/525),
       {zoomTilt:0,manualPitch:36,side:.16,roll:0}));
     fitted=centerPose();
   }
@@ -425,19 +399,20 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       previous={...camera.pose};
       camera.terrainReturnPose=previous;
       camera.terrainSurface=surface;
-      group.visible=true;
+      group.visible=true;paint();
       focus();
       refresh();
       if(state.damaged)hint(ru?'Сохранение повреждено. Для замены нажми «Сброс».':'Invalid saved terrain. Reset to replace.');
     } else if(key==='landscape'){
       editor??=createTerrainEditor({THREE,scene,site,storage,controls,viewport,ru,invalidate,listen,hint,
+        dock,signal:signal.signal,build:query.get('build')==='1',
         leave:()=>action('back'),stop:()=>finishBrush()});
       previous??={...camera.pose};
       camera.terrainReturnPose=previous;
       camera.terrainSurface=editor.surface;
       group.visible=false;
       landscape=true;
-      dockForLandscape(true);
+
       editor.show();paint();focus();
     } else if(key==='ponds'){
       salt??=makeSalt();
@@ -446,7 +421,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       camera.terrainSurface=salt.land;
       works=true;
       group.visible=false;
-      salt.root.visible=true;
+      salt.root.visible=true;paint();
       focus();
       salt.draw();
       salt.guide();
@@ -482,7 +457,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     } else if(key==='back'&&previous) {
       if(salt)salt.root.visible=false;
       editor?.hide();
-      dockForLandscape(false);
+
       landscape=false;
       works=false;
       camera.stop();
@@ -521,6 +496,12 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     else fitted=undefined;
   });
   resize.observe(viewport);
+  const dockResize=new ResizeObserver(()=>{
+    if(!previous||pointer||!fitted)return;
+    const pose=centerPose();
+    if(Object.keys(pose).every(k=>Math.abs(fitted[k]-pose[k])<1e-5))focus();
+  });
+  dockResize.observe(host);
   listen(window,'pagehide',()=>finishBrush(),true);
   listen(window,'blur',()=>finishBrush());
   listen(window,'pointerdown',e=>{
@@ -532,7 +513,15 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();
   function hit(e) {
     const box=viewport.getBoundingClientRect();
-    if(landscape)return editor.surface({x:e.clientX-box.left,y:e.clientY-box.top},camera)??undefined;
+    if(landscape){
+      if(editor.removing){
+        ndc.set((e.clientX-box.left)*2/box.width-1,1-(e.clientY-box.top)*2/box.height);
+        ray.setFromCamera(ndc,view);
+        const house=editor.pickHouse(ray);
+        if(house)return {local:{x:house[0],y:house[1]},house:true};
+      }
+      return editor.surface({x:e.clientX-box.left,y:e.clientY-box.top},camera)??undefined;
+    }
     if(!works&&tool==='stone'){
       const support=window.NomadWorldSupport.pick({x:e.clientX-box.left,y:e.clientY-box.top},camera,[],camera.terrainSurface);
       return support.cellId;
@@ -642,11 +631,11 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     else if(query.get('saltworks')==='1')action('ponds');
   }
   return {dispose(){
-    resize.disconnect();
+    resize.disconnect();dockResize.disconnect();
     signal.abort();
     if(previous) action('back');
     clearTimeout(timer);
-    controls.remove();
+    controls.remove();entry.remove();
     salt?.dispose();
     editor?.dispose();
     scene.remove(group);
