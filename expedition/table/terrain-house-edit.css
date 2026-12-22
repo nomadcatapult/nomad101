@@ -1,0 +1,17 @@
+#table-toolbox #terrain-dock .terrain-house-edit:not([hidden]) {
+  grid-column:1 / -1;
+  order:2;
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  gap:1px;
+  border-top:1px solid #95755352;
+  padding-top:2px;
+}
+#table-toolbox #terrain-dock .terrain-house-edit[hidden] {display:none}
+#table-toolbox #terrain-dock .terrain-house-edit button[aria-pressed="true"] {
+  background:#345843;
+  color:#fff9df;
+}
+#table-toolbox #terrain-dock .terrain-house-edit button:disabled {opacity:.36}
+#table-toolbox #terrain-dock .terrain-house-edit button {font-size:10px}
+

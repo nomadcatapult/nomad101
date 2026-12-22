@@ -169,18 +169,18 @@
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
   <link rel="stylesheet" href="../../plant-depth.css">
   <link rel="stylesheet" href="table-settings.css?v=42">
-  <link rel="stylesheet" href="dock-layout.css?v=115f">
+  <link rel="stylesheet" href="dock-layout.css?v=116c">
   <script defer src="compact-grid-pull.js?v=2"></script>
   <link rel="stylesheet" href="compact-grid-pull.css?v=2">
   <script defer src="locale-preferences.js?v=single-scene1"></script>
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.44"></script>
+  <script defer src="../../build-info.js?v=2.0.45"></script>
   <script defer src="diagnostics.js?v=109" data-recorder></script>
   <script defer src="build-label.js?v=64"></script>
   <script defer src="coconut-level0.js"></script>
-  <script defer src="../../content.js?v=2.0.44"></script>
+  <script defer src="../../content.js?v=2.0.45"></script>
   <script defer src="intro.js"></script>
   <script defer src="../../assets/depth/maize.js?v=lang4"></script>
   <script defer src="../../cards/sea-salt/scene-data.js"></script>
@@ -208,10 +208,10 @@
   <script defer src="card-physics.js?v=96"></script>
   <script defer src="drag-pose.js?v=94"></script>
   <script defer src="surface-orientation.js"></script>
-  <script defer src="scene-fps.js?v=84"></script>
+  <script defer src="scene-fps.js?v=116c"></script>
   <script defer src="table-settings.js?v=2.0.18"></script>
   <script defer src="card-rest.js?v=100"></script>
-  <script defer src="camera.js?v=68"></script>
+  <script defer src="camera.js?v=116c"></script>
   <script defer src="process-amed.js?v=54"></script>
   <script defer src="salt-table.js?v=54"></script>
   <script defer src="navigation.js?v=2037"></script>
@@ -234,7 +234,7 @@
   <script defer src="notes-editor.js?v=104"></script>
   <link rel="stylesheet" href="desk-inspect.css?v=66">
   <script defer src="desk-inspect.js?v=66"></script>
-  <script defer src="table.js?v=115e"></script>
+  <script defer src="table.js?v=116d"></script>
 </head>
 <body>
   <div id="desk-loading">
@@ -483,6 +483,11 @@
       <button type="button" data-catalog="search" title="Поиск"><span class="tool-icon" data-icon="search" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.search">Поиск</span></button>
       <button type="button" data-catalog="mine" title="Моя коллекция"><span class="dock-mine-icon" aria-hidden="true"><span class="tool-icon" data-icon="mine"></span><strong id="my-count">0</strong></span><span class="tool-caption" data-l10n="table.mine">Мои</span></button>
       <button type="button" data-gesture-help aria-expanded="false" aria-controls="gesture-details" data-l10n-title="table.gestures" title="Жесты"><span class="tool-icon" data-icon="help" aria-hidden="true"></span><span class="tool-caption" data-l10n="table.gestures">Жесты</span></button>
+      <button type="button" data-terrain-action="open" aria-label="Остров" aria-controls="terrain-dock" hidden>
+        <span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 18Q12 11 21 18ZM12 14.5Q12 9 9 6M3 8Q5 4 9 6Q11 1 16 4M5 3Q8 2 9 6Q14 5 16 9M9 6Q6 7 6 11M2 21Q4 22 7 21T12 21T17 21T22 21"/>
+        </svg></span><span class="tool-caption">Остров</span>
+      </button>
       </div>
       <button type="button" class="dock-d03-settings" data-table-settings-open aria-haspopup="dialog" aria-controls="table-settings" aria-expanded="false" data-l10n-aria="settings.title" aria-label="Настройки">
         <span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">

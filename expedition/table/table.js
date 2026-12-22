@@ -336,16 +336,35 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     return true;
   }
   const buildPoints=list(integer(-320,320),3072);
-  const house=v=>Array.isArray(v)&&v.length===3&&integer(-288,288)(v[0])&&integer(-288,288)(v[1])&&integer(0,3)(v[2]);
+  // The file reader also runs on ordinary desks without the 3D editor.
+  // Keep these bounds in sync with validHouses and validPlants.
+  function house(v){
+    if(!Array.isArray(v)||![3,6].includes(v.length))return false;
+    const [x,y,t,w=32,h=0,r=0]=v;
+    return integer(-288,288)(x)&&integer(-288,288)(y)&&integer(0,3)(t)&&
+      integer(32,68)(w)&&w%4===0&&integer(0,2)(h)&&integer(0,2)(r)&&Math.abs(t%2?y:x)+w/2+4<=320;
+  }
+  function separated(houses){
+    return houses.every((item,i)=>{
+      const [x,y,t,w=32]=item;
+      return houses.slice(0,i).every(other=>{
+        const [a,b,s,v=32]=other;
+        const across=Math.abs(t%2?y-b:x-a),along=Math.abs(t%2?x-a:y-b);
+        if((item.length===6||other.length===6)&&t===s&&!along&&across===(w+v)/2+2)return true;
+        return Math.hypot(a-x,b-y)>=60+(w+v-64)/2;
+      });
+    });
+  }
+  const landscapePlant=p=>Array.isArray(p)&&p.length===3&&integer(-315,315)(p[0])&&integer(-315,315)(p[1])&&integer(0,1)(p[2]);
   const landscape = shape({version,heights:list(integer(8,138),4225),
     paths:list(list(integer(-320,320),2048),128),
     roads:optional(list(shape({width:integer(12,56),points:buildPoints}),96)),
-    walls:optional(list(buildPoints,96)),houses:optional(list(house,32)),
+    walls:optional(list(buildPoints,96)),houses:optional(list(house,32)),plants:optional(list(landscapePlant,160)),
     sources:list(pair=>Array.isArray(pair)&&pair.length===2&&integer(0,4224)(pair[0])&&integer(9,139)(pair[1]),32)});
   function validLandscape(v) {
     if(!landscape(v)||v.heights.length!==4225||!unique(v.sources.map(pair=>pair[0])))return false;
     if(!constructionLines(v.walls??[])||!constructionLines(v.roads??[]))return false;
-    if(v.houses?.some(([x,y],i)=>v.houses.slice(0,i).some(([a,b])=>(a-x)**2+(b-y)**2<3600)))return false;
+    if(!separated(v.houses??[])||!unique((v.plants??[]).map(([x,y])=>x*1024+y)))return false;
     let points=0;
     for(const path of v.paths){
       if(path.length<4||path.length%2||(points+=path.length/2)>1024)return false;
@@ -1579,9 +1598,16 @@ window.createDeskCameraControls = function ({
       { zoomTilt: flatView ? 0 : 1, side: 0, manualPitch: 0, roll: 0 }));
   }
 
-  function beginOrbit(id, start, touch = false) {
-    const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
-    return { id, mode: 'orbit', start, center, origin: desk.camera.toWorld(center), zoom: desk.camera.pose.zoom,
+  function pivot(point, elevation = 0) {
+    const camera = desk.camera;
+    const anchorZ = Math.max(elevation, camera.terrainSurface?.(point, camera)?.z ?? 0);
+    return { ...camera.toWorld(point, anchorZ), anchorZ };
+  }
+
+  function beginOrbit(id, start, touch = false, elevation = 0) {
+    const center = touch ? { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 } : start;
+    const origin = touch ? desk.camera.toWorld(center) : pivot(center, elevation);
+    return { id, mode: 'orbit', start, center, origin, zoom: desk.camera.pose.zoom,
       side: desk.camera.pose.side, pitch: desk.camera.optics.pitch, roll: desk.camera.pose.roll, moved: false, touch };
   }
 
@@ -1596,10 +1622,63 @@ window.createDeskCameraControls = function ({
   }
 
   function turnOrbit(base, dx, dy) {
-    const side = orbitAngle(base.side, -dx * .0035, orbitSide, Math.PI / 240);
-    const manualPitch = orbitAngle(base.pitch, -dy * .13, orbitTilt, .75);
+    const side = orbitAngle(base.side, -dx * (base.touch ? .0035 : .006), orbitSide, Math.PI / 240);
+    const manualPitch = orbitAngle(base.pitch, -dy * (base.touch ? .13 : .29), orbitTilt, .75);
     desk.camera.set(desk.camera.anchored(base.origin, base.center, base.zoom, { side, manualPitch, zoomTilt: 0, roll: base.roll }));
     if (!desk.openPaper && desk.view !== 'salt') setView('free');
+  }
+
+  // Pixel wheels do not report the hardware. Keep a smooth two-axis burst
+  // together even when inertia happens to land on a common wheel detent.
+  let scrolling = -Infinity, ctrlAt = -Infinity, native, nativeEnd = -Infinity;
+  function navigate(event, point, elevation, invalidate) {
+    const camera = desk.camera, now = performance.now();
+    const {zoom,side} = camera.pose;
+    let next;
+    if (event.type === 'gesturestart') {
+      native = { ...beginOrbit(null, point, false, elevation), wheel:now - ctrlAt < 100, at:now };
+      return;
+    }
+    if (event.type === 'gestureend') {
+      if (native && !native.wheel) nativeEnd = now;
+      native = undefined;
+      return;
+    }
+    if (event.type === 'gesturechange') {
+      if (!native) return;
+      native.at = now;
+      const rotation = (event.rotation || 0) * Math.PI / 90;
+      const scale = event.scale > 0 ? event.scale : 1;
+      // Safari values are cumulative from gesturestart. When ctrl-wheel led
+      // the gesture, it keeps the scale channel and Safari supplies yaw only.
+      const target = native.wheel ? zoom : native.zoom * scale ** 1.6;
+      next = camera.anchored(native.origin, native.center, target,
+        {side:clamp(native.side + rotation, -orbitSide, orbitSide)});
+    } else {
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+      const dx = event.deltaX * unit, dy = event.deltaY * unit;
+      if (native && now - native.at > 900) native = undefined;
+      if (event.ctrlKey && ((native && !native.wheel) || now - nativeEnd < 100)) return;
+      const detent = event.deltaMode || (!dx && now - scrolling > 180 &&
+        (Math.abs(dy) % 100 === 0 || Math.abs(dy) % 120 === 0));
+      const anchor = native && event.ctrlKey ? native.origin : pivot(point, elevation);
+      if (event.ctrlKey || (!event.altKey && detent)) {
+        if (event.ctrlKey) ctrlAt = now;
+        const rate = event.ctrlKey && !detent ? .016 : .0023;
+        next = camera.anchored(anchor, native?.center ?? point, zoom * Math.exp(clamp(-dy * rate, -.69, .69)));
+      } else if (event.altKey) {
+        next = camera.anchored(anchor, point, zoom, {
+          side:clamp(side + dx * .006, -orbitSide, orbitSide),
+          manualPitch:clamp(camera.optics.pitch + dy * .29, -orbitTilt, orbitTilt), zoomTilt:0,
+        });
+      } else {
+        scrolling = now;
+        next = camera.anchored(anchor, {x:point.x-dx, y:point.y-dy}, zoom);
+      }
+    }
+    camera.stop();
+    camera.setWheel(next, invalidate);
+    if (!desk.openPaper && desk.view !== 'salt' && desk.view !== 'free') setView('free');
   }
 
   function touchPair() {
@@ -1673,7 +1752,7 @@ window.createDeskCameraControls = function ({
 
   return {
     minZoom, maxZoom, zoomRuler, zoomHandle, paintZoom, setupZoomRuler, setupFullscreen, bindButtons, bindGlass,
-    zoomCentered, setTouchOrbit, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit,
+    zoomCentered, setTouchOrbit, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit, navigate,
     touchPair, beginTouchCamera, twistCamera, updateTouchCamera, queueTouchCamera,
     get flatView() { return flatView; },
     get touchOrbit() { return touchOrbit; },
@@ -6312,18 +6391,31 @@ window.installDeskPointerRelease = function ({
       }
     };
   }
+  function navigationHeight(target) {
+    return Number(target.closest('[data-card]')?.dataset.elevation)
+      || parseFloat(target.closest('.table-paper')?.style.getPropertyValue('--paper-elevation')) || 0;
+  }
+
   viewport.addEventListener('wheel', timedInput(event => {
     if (!event.ctrlKey && !event.shiftKey && scrollableSheet(event.target)) return;
     event.preventDefault();
     pointer = scenePoint(event);
     if (event.shiftKey && showStack(pointer, event.deltaY >= 0 ? 1 : -1)) return;
     clearStack();
-    camera.stop();
-    const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
-    const next = camera.anchored(camera.toWorld(pointer), pointer, camera.pose.zoom * Math.exp(-clamp(amount, -300, 300) * .0023));
-    camera.setWheel(next, tableRenderer?.invalidate);
-    if (!openPaper && view !== 'salt' && view !== 'free') setView('free');
+    cameraControls.navigate(event, pointer, navigationHeight(event.target), tableRenderer?.invalidate);
   }), { passive: false });
+
+  for (const type of ['gesturestart','gesturechange','gestureend']) {
+    viewport.addEventListener(type, timedInput(event => {
+      // Touchscreen pinch already belongs to the two tracked pointers.
+      if (pointers.size || nativePaperPointer) return;
+      event.preventDefault();
+      const center = Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX || event.clientY)
+        ? scenePoint(event) : pointer ?? {x:viewport.clientWidth / 2, y:viewport.clientHeight / 2};
+      clearStack();
+      cameraControls.navigate(event, center, navigationHeight(event.target), tableRenderer?.invalidate);
+    }), {passive:false});
+  }
 
   function scrollableSheet(target) {
     const reading = target.closest('.sheet-reading');
@@ -6382,7 +6474,7 @@ window.installDeskPointerRelease = function ({
     const growthStep = !coveringCard && event.button === 0 && event.target.closest('[data-growth-step]:not([hidden])');
     if (touch) document.documentElement.dataset.touchInput = '';
     const control = !coveringCard && event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
-    const wantsOrbit = event.button === 2 || (event.button === 0 && (event.altKey || (touch && cameraControls.touchOrbit && !control)));
+    const wantsOrbit = event.button === 1 || event.button === 2 || (event.button === 0 && (event.altKey || (touch && cameraControls.touchOrbit && !control)));
     const cord = event.button === 0 && !wantsOrbit && !control && !objectTools.editing && !plantMode
       && !event.target.closest('.table-paper') && mapPacked && !mapChanging && tableRenderer?.mapCordAt(point);
     const joiningTouch = touch && Boolean(pointers.size || (nativePaperPointer && nativePaperPointer.id !== event.pointerId));
@@ -6468,7 +6560,7 @@ window.installDeskPointerRelease = function ({
       pointPlanting(point);
       return;
     }
-    if (bookButton) {
+    if (bookButton && !wantsOrbit) {
       const slot = Number(bookButton.dataset.collectionSlot);
       const occupied = collectionBook.open && !collectionBook.snapshot.animating && Number.isInteger(slot)
         ? placements.snapshot().pockets[slot] : undefined;
@@ -6484,8 +6576,8 @@ window.installDeskPointerRelease = function ({
       return;
     }
     if (wantsOrbit) {
-      gesture = beginOrbit(event.pointerId, point, touch);
-      if (event.button === 2 && event.shiftKey) gesture.mode = 'mouse-roll';
+      gesture = beginOrbit(event.pointerId, point, touch, navigationHeight(event.target));
+      if (event.button === 2) gesture.mode = event.shiftKey ? 'mouse-roll' : 'mouse-pan';
       clearStack();
       return;
     }
@@ -6659,6 +6751,16 @@ window.installDeskPointerRelease = function ({
     }
     if (gesture.mode === 'mouse-roll') {
       rollCamera(gesture, dx * .16);
+      return;
+    }
+    if (gesture.mode === 'mouse-pan') {
+      if (!gesture.moved && Math.hypot(dx, dy) < 3) return;
+      if (!gesture.moved) {
+        gesture.moved = true;
+        viewport.classList.add('is-panning');
+        if (!openPaper && view !== 'salt') setView('free');
+      }
+      camera.set(camera.anchored(gesture.origin, pointer, gesture.zoom));
       return;
     }
     if (gesture.mode === 'orbit') {
@@ -7076,6 +7178,44 @@ window.installDeskPointerRelease = function ({
   const startupPage = document.documentElement;
   clearTimeout(window.nomadTableBootstrapTimer);
   const retryWebGL = $('[data-retry-webgl]');
+  const terrainEntry = $('[data-terrain-action="open"]',toolbox);
+  let terrainCSS;
+  function loadTerrainCSS(){
+    if(terrainCSS)return;
+    terrainCSS=document.createElement('link');
+    terrainCSS.rel='stylesheet';terrainCSS.href='terrain-house-edit.css?v=116c';
+    terrainCSS.onerror=()=>{terrainCSS.remove();terrainCSS=undefined;};
+    document.head.append(terrainCSS);
+  }
+  const terrainQuery=new URLSearchParams(location.search);
+  const legacyLayout=terrainQuery.get('terrain')==='1'&&terrainQuery.get('landscape')!=='1';
+  const terrainRoute=legacyLayout?(terrainQuery.get('saltworks')==='1'?'ponds':'open'):'landscape';
+  if(terrainQuery.get('terrain')==='1')loadTerrainCSS();
+  function terrainLabel(){
+    const labels={
+      ru:{landscape:'Остров',open:'Гексы',ponds:'Солеварня'},
+      en:{landscape:'Island',open:'Hexes',ponds:'Saltworks'},
+      es:{landscape:'Isla',open:'Hexágonos',ponds:'Salinas'},
+      id:{landscape:'Pulau',open:'Heksagon',ponds:'Tambak garam'},
+    };
+    const title=(labels[locale.current().primary]??labels.en)[terrainRoute];
+    terrainEntry.title=title;
+    terrainEntry.setAttribute('aria-label',title);
+    terrainEntry.querySelector('.tool-caption').textContent=title;
+  }
+  terrainLabel();
+  locale.subscribe(terrainLabel);
+  terrainEntry.addEventListener('click',async()=>{
+    const owner=tableRenderer;
+    if(!owner||terrainEntry.disabled)return;
+    terrainEntry.disabled=true;
+    loadTerrainCSS();
+    try{await owner.openTerrain(terrainRoute);}
+    catch(error){
+      console.warn('Terrain',error);
+      if(owner===tableRenderer)$('#table-dock-status').textContent=locale.current().primary==='ru'?'Не удалось открыть редактор. Попробуй ещё раз.':'Cannot open the editor. Try again.';
+    }finally{terrainEntry.disabled=false;}
+  });
   let webGLAttempt = 0;
   let webGLTimer;
   let bookLoadFailed = false;
@@ -7140,6 +7280,7 @@ window.installDeskPointerRelease = function ({
     retryWebGL.hidden = location.protocol === 'file:';
     const renderer = tableRenderer;
     tableRenderer = undefined;
+    terrainEntry.hidden=true;
     autoGrowth?.dispose();
     autoGrowth = undefined;
     autoPlants = [];
@@ -7207,7 +7348,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=115e').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=116d').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
@@ -7282,6 +7423,7 @@ window.installDeskPointerRelease = function ({
       if (!currentAttempt()) { renderer.destroy(); return; }
       phase='scene';
       tableRenderer = renderer;
+      terrainEntry.hidden=false;
       periodic.paintCrystal();
       import('./auto-growth.js?v=2.0.24').then(module => {
         if (tableRenderer !== renderer) return;

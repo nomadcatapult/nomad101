@@ -34,7 +34,7 @@
     channel:window.NOMAD_BUILD?.channel,
     api:graphicsMode()
   });
-  const transitions = ['forced-gl','no-gpu','gpu-init-failed','try-gpu','try-gl','gpu-timeout','gpu-failed','start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','webgpu','error','rejection'];
+  const transitions = ['map-checked','map-repaired','map-check-failed','forced-gl','no-gpu','gpu-init-failed','try-gpu','try-gl','gpu-timeout','gpu-failed','start','hidden','visible','pagehide','pageshow','lost','restored','flat','webgl','webgpu','error','rejection'];
   let lifecycle = [];
   function lifecycleEvent(kind) {
     if (!window.NomadSceneFPS || !transitions.includes(kind)) return;

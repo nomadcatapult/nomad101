@@ -1,4 +1,4 @@
-import {sampleGround} from './terrain-surface-grid.js?v=115e';
+import {sampleGround} from './terrain-surface-grid.js?v=116c';
 
 const snap=v=>Math.round(Math.max(-320,Math.min(320,v)));
 const clone=lines=>lines.map(line=>line.slice());
@@ -177,13 +177,28 @@ export function createWalls(THREE,group,grid,initial=[],roads=[]){
     }
     return p;
   }
-  function stroke(x,y,houses=[]){
+  function stroke(x,y,houses=[],water,onShore){
     if(!Number.isFinite(x)||!Number.isFinite(y))return false;
     [x,y]=attach(snap(x),snap(y));
-    if(!state){state={x,y,line:[x,y]};return false;}
+    if(!state){
+      if(water?.at(x,y)!=null){onShore?.();return false;}
+      state={x,y,line:[x,y]};return false;
+    }
     const {x:a,y:b,line}=state;
     if(!line)return false;
-    const L=Math.hypot(x-a,y-b);
+    let L=Math.hypot(x-a,y-b);
+    if(water&&L>=5){
+      const steps=Math.ceil(L),dx=(x-a)/steps,dy=(y-b)/steps;
+      // Even a sparse pointer move must stop at the first submerged course.
+      for(let i=0;i<=steps;i++){
+        const u=snap(a+dx*i),v=snap(b+dy*i);
+        if(water.at(u,v)==null&&water.at(u+dy*5,v-dx*5)==null&&water.at(u-dy*5,v+dx*5)==null)continue;
+        onShore?.();
+        const last=Math.max(0,i-2);
+        x=snap(a+dx*last);y=snap(b+dy*last);L=Math.hypot(x-a,y-b);
+        break;
+      }
+    }
     if(L<5||houses.some(([u,v])=>dist2(u,v,a,b,x,y)<32**2))return false;
     const n=Math.ceil(L/12),next=line.slice();
     for(let j=1;j<=n;j++)next.push(snap(a+(x-a)*j/n),snap(b+(y-b)*j/n));

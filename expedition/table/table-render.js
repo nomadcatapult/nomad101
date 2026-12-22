@@ -10,7 +10,7 @@ import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=93';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
-import { createMapPaper } from './board-map-3d.js?v=2037';
+import { createMapPaper } from './board-map-3d.js?v=116c';
 import { createStationProps } from './station-props.js?v=2.0.18';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
@@ -34,6 +34,14 @@ export function overviewShadowWeight(bounds, rect, zoom) {
     bounds.bottom - rect.y, rect.y + rect.height - bounds.top);
   const t = Math.max(0, Math.min(1, overlap * zoom / 96, (.31 - zoom) / .04));
   return 1 - t * t * (3 - 2 * t);
+}
+
+// Keep the lit WebGPU pipelines when zooming beyond the last caster.
+// Unlike compact views, a desktop landscape starts without a shadow target.
+// Only reuse an existing map there, never allocate one for an empty view.
+export function setKeyShadow(key, gpu, compact, shadows, intensity) {
+  key.castShadow = shadows || compact || (gpu && Boolean(key.shadow.map));
+  key.shadow.intensity = shadows ? intensity : 0;
 }
 
 // Three's WebGPU ShadowNode reads the light's flags, not renderer.shadowMap.
@@ -238,6 +246,7 @@ export async function makeTableRenderer({
   let activeSalt;
   let activeNacl;
   let terrain;
+  let terrainPending;
   let activeSpecimen;
   let nacl;
   let collectionBook;
@@ -786,12 +795,7 @@ export async function makeTableRenderer({
     const shadowWeight = !mapOverview ? 1 : continuousPaper ? overviewShadowWeight(bounds, mapRect, pose.zoom) : 0;
     const shadows = !compactStationFlight && shadowWeight > 0 &&
       (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
-    // A book or map flight can precede the first depth pass.
-    // Use one lighting program even when a phone starts in map overview.
-    // Crossing the overview threshold must not relink every lit material.
-    // The cached texture is ignored until the fitter updates it again.
-    key.castShadow = shadows || compact;
-    key.shadow.intensity = shadows ? normalShadowIntensity * shadowWeight : 0;
+    setKeyShadow(key, gpu, compact, shadows, normalShadowIntensity * shadowWeight);
     const depthPass = scheduleKeyShadow(renderer, key, gpu);
     floor.visible = folded || !coversView || !mapPaper.ready;
     floor.material = (mapOverview && !continuousPaper) || (compact && bookAnimating) ? overviewStock : paper.material;
@@ -937,6 +941,7 @@ export async function makeTableRenderer({
   function suspend() {
     if (lost || dead) return;
     lost = true;
+    mapPaper.stopProbe?.();
     queueProbe?.stop();
     window.NomadDiagnostics?.mark('graphics-interrupted',{
       ...queueProbe?.snapshot(),
@@ -1061,11 +1066,17 @@ export async function makeTableRenderer({
     shadowsDirty = true;
     invalidate();
   }
-  if (new URLSearchParams(location.search).get('terrain')==='1') {
-    import('./terrain-patch.js?v=115e').then(({createTerrainPatch})=>{
-      if (!dead && !lost) terrain=createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
-    }).catch(error=>console.warn('Terrain',error));
+  async function openTerrain(key) {
+    if (dead || lost) return;
+    if (!terrain) {
+      terrainPending ??= import('./terrain-patch.js?v=116d').then(({createTerrainPatch}) => {
+        if (!dead && !lost) terrain = createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
+      }).finally(() => { terrainPending = undefined; });
+      await terrainPending;
+    }
+    if (key && !dead && !lost) terrain?.open(key);
   }
+  if (new URLSearchParams(location.search).get('terrain')==='1') openTerrain().catch(error=>console.warn('Terrain',error));
   function brushYaw(card,elevation,dx,dy,elapsed) {
     if (!plantRenderer || !planting.plants.length || !(dx || dy)) return 0;
     let strongest=0;
@@ -1079,6 +1090,6 @@ export async function makeTableRenderer({
     }
     return strongest;
   }
-  return {brushYaw, update, invalidate, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+  return {brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
     mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

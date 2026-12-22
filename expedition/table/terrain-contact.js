@@ -1,4 +1,4 @@
-import {wallRuns} from './terrain-wall.js?v=115e';
+import {wallRuns} from './terrain-wall.js?v=116c';
 
 // One translucent mesh, allocated only for buildings. Split each ground triangle
 // into four coplanar triangles. The half-step nodes are exact edge midpoints.
@@ -55,10 +55,16 @@ export function createContacts(THREE,group,grid){
   function footprint(x,y,w,h,r,alpha){
     shade(x-w,y-h,x+w,y+h,r,alpha,(u,v)=>Math.hypot(Math.max(0,Math.abs(u-x)-w),Math.max(0,Math.abs(v-y)-h)));
   }
-  function repaint(houses,walls,roads){
+  function repaint(houses,walls,roads,plants){
     mask.fill(0);
-    for(const [x,y,turn] of houses){
-      const w=turn%2?15:17,h=turn%2?17:15;
+    for(const [x,y,kind] of plants){
+      if(kind===0){
+        footprint(x+4,y+3,2,2,16,67);
+        footprint(x,y,1,1,7,144);
+      }else footprint(x+1,y+1,3,3,9,103);
+    }
+    for(const [x,y,turn,width=32] of houses){
+      const w=turn%2?15:width/2+1,h=turn%2?width/2+1:15;
       footprint(x+4,y+3,w,h,18,85);
       footprint(x,y,w,h,10,153);
       footprint(x+[0,-19,0,19][turn],y+[19,0,-19,0][turn],turn%2?4:6,turn%2?6:4,7,103);
@@ -86,15 +92,15 @@ export function createContacts(THREE,group,grid){
     }
     mesh.geometry.setDrawRange(0,count);mesh.visible=count>0;
   }
-  function refresh(houses,walls,roads){
-    if(!houses.length&&!walls.length){
+  function refresh(houses,walls,roads,plants=[]){
+    if(!houses.length&&!walls.length&&!plants.length){
       if(mesh)mesh.visible=false;
       lastShape=undefined;return;
     }
     if(!mesh)allocate();
     drape();
-    const shape=JSON.stringify([houses,walls,walls.length?roads:null]);
-    if(shape!==lastShape){repaint(houses,walls,roads);lastShape=shape;}
+    const shape=JSON.stringify([houses,walls,walls.length?roads:null,plants]);
+    if(shape!==lastShape){repaint(houses,walls,roads,plants);lastShape=shape;}
   }
   function dispose(){
     if(mesh){group.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}

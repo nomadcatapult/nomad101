@@ -147,7 +147,7 @@
 
     function anchored(worldPoint, screenPoint, zoom, { zoomTilt = pose.zoomTilt, side = pose.side, manualPitch = pose.manualPitch, roll = pose.roll } = {}) {
       const next = { zoom: limitZoom(zoom), zoomTilt, side, manualPitch, roll };
-      const target = planePosition(screenPoint, next, size);
+      const target = planePosition(screenPoint, next, size, worldPoint.anchorZ ?? 0);
       return { ...next, x: target.x - next.zoom * worldPoint.x, y: target.y - next.zoom * worldPoint.y };
     }
 

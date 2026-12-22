@@ -1,4 +1,4 @@
-import {islandEdge,islandAlpha} from './terrain-surface-grid.js?v=115e';
+import {islandEdge,islandAlpha} from './terrain-surface-grid.js?v=116c';
 
 // A source specifies a maintained free surface, not a finite volume. Water
 // can cross exactly the six edges of the terrain triangulation at each node.
@@ -81,6 +81,35 @@ export function createFloodModel({grid,blocked=()=>false,cut=()=>.5,initial=[[0,
     }
     return {id:nearest,z:null};
   }
+  // The last level that cannot spill into an existing pool or off the island.
+  // As in update(), an equal-height saddle is dry, and a dam holds up to its crest.
+  function basin(x,y){
+    const hit=locate(x,y);
+    if(!hit||hit.z||levels[hit.id])return null;
+    const visited=new Uint8Array(count);
+    let round=0;
+    function escapes(z){
+      let tail=1;
+      queue[0]=hit.id;visited[hit.id]=++round;
+      for(let head=0;head<tail;head++){
+        const i=queue[head];
+        if(levels[i]||i<n||i>=count-n||i%n===0||i%n===n-1)return true;
+        for(const j of edges[i]){
+          if(visited[j]===round||grid.heights[j]>=z||blocked(i,j,z))continue;
+          visited[j]=round;queue[tail++]=j;
+        }
+      }
+      return false;
+    }
+    const bed=grid.heights[hit.id];
+    let low=bed,high=140;
+    while(low+1<high){
+      const mid=(high+low)>>1;
+      if(escapes(mid))high=mid;
+      else low=mid;
+    }
+    return low>bed?low:null;
+  }
   function edit(x,y,z){
     const hit=locate(x,y);
     if(!hit)return false;
@@ -91,7 +120,7 @@ export function createFloodModel({grid,blocked=()=>false,cut=()=>.5,initial=[[0,
     if(z!==null)list.push([id,z]);
     return restore(list);
   }
-  return {levels,crossing,update,restore,save:()=>sources.map(pair=>pair.slice()),
+  return {levels,crossing,update,restore,basin,save:()=>sources.map(pair=>pair.slice()),
     fill:(x,y,z)=>edit(x,y,z),remove:(x,y)=>edit(x,y,null),at:(x,y)=>locate(x,y)?.z??null};
 }
 
@@ -304,7 +333,7 @@ export function createLandscapeWater(options){
   paint();
   // The first GPU allocation copies the complete typed arrays.
   pos.clearUpdateRanges();rgb.clearUpdateRanges();
-  return {fill:(x,y,z)=>change(model.fill,x,y,z),remove:(x,y)=>change(model.remove,x,y),
+  return {basin:model.basin,fill:(x,y,z)=>change(model.fill,x,y,z),remove:(x,y)=>change(model.remove,x,y),
     save:model.save,restore:list=>change(model.restore,list),at:model.at,
     update(){model.update();return paint();},
     dispose(){group.remove(mesh);geo.dispose();material.dispose();}};

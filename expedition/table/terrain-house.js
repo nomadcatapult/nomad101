@@ -1,19 +1,34 @@
-import {sampleGround} from './terrain-surface-grid.js?v=115e';
+import {sampleGround} from './terrain-surface-grid.js?v=116c';
 
 const limit=32;
 const axes=[[1,0],[0,1],[-1,0],[0,-1]];
 const copy=list=>list.map(h=>h.slice());
 
 export function houseNear(houses,x,y,radius=27){
-  return houses.some(([a,b])=>(a-x)**2+(b-y)**2<radius*radius);
+  return houses.some(([a,b,t,w=32])=>{
+    const [dx,dy]=axes[t],extra=(w-32)/2;
+    const d=Math.max(-extra,Math.min(extra,(x-a)*dx+(y-b)*dy));
+    return (a+d*dx-x)**2+(b+d*dy-y)**2<radius*radius;
+  });
+}
+function joint([x,y,t,w=32],[a,b,r,v=32]){
+  if(t!==r)return 0;
+  const [dx,dy]=axes[t],d=(a-x)*dx+(b-y)*dy;
+  return (a-x)*dy===(b-y)*dx&&Math.abs(d)===(w+v)/2+2?Math.sign(d):0;
 }
 export function validHouses(houses){
   if(!Array.isArray(houses)||houses.length>limit)return false;
   for(let i=0;i<houses.length;i++){
     const h=houses[i];
-    if(!Array.isArray(h)||h.length!==3||!h.every(Number.isInteger))return false;
+    if(!Array.isArray(h)||![3,6].includes(h.length)||!h.every(Number.isInteger))return false;
     if(Math.abs(h[0])>288||Math.abs(h[1])>288||h[2]<0||h[2]>3)return false;
-    if(houseNear(houses.slice(0,i),h[0],h[1],60))return false;
+    const [x,y,t,w=32,height=0,roof=0]=h;
+    if(w<32||w>68||w%4||height<0||height>2||roof<0||roof>2||Math.abs(t%2?y:x)+w/2+4>320)return false;
+    for(let j=0;j<i;j++){
+      const other=houses[j];
+      if((h.length===6||other.length===6)&&joint(h,other))continue;
+      if(Math.hypot(x-other[0],y-other[1])<60+(w+(other[3]??32)-64)/2)return false;
+    }
   }
   return true;
 }
@@ -21,7 +36,7 @@ export function validHouses(houses){
 // Extrema of a piecewise planar surface on an axis-aligned rectangle occur
 // at its corners, interior grid nodes or edge intersections with grid lines
 // and NW–SE diagonals. Include the front steps as a second rectangle.
-export function houseSupport(grid,[x,y,turn],water){
+export function houseSupport(grid,[x,y,turn,width=32],water){
   let min=Infinity,max=-Infinity,wet=false;
   const [dx,dy]=axes[turn];
   function sample(a,b){
@@ -46,7 +61,7 @@ export function houseSupport(grid,[x,y,turn],water){
       lines(top,bottom,grid.min,b=>sample(a,b));
     });
   }
-  rectangle(0,0,17,15);
+  rectangle(0,0,width/2+1,15);
   rectangle(0,19,6,4);
   return {min,max,wet,floor:max+3};
 }
@@ -75,24 +90,30 @@ const paints=[
   [0xe7a473,0x804038,0xa34b35,0x317277]
 ];
 
-export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wallNear,dams}={}){
+export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wallNear,dams,treeNear}={}){
   if(!validHouses(initial))throw new TypeError('Invalid houses');
   let houses=copy(initial);
-  const geometry=new THREE.BufferGeometry(),capacity=1800*limit;
+  const perHouse=2340,geometry=new THREE.BufferGeometry(),capacity=perHouse*limit;
   let position,color;
   const material=new THREE.MeshStandardMaterial({vertexColors:true,flatShading:true,roughness:.92,side:THREE.DoubleSide});
   const mesh=new THREE.Mesh(geometry,material);
   mesh.name='Village • timber cottages';
   group.add(mesh);
   const pigment=new THREE.Color(),cache=[];
-  let n=0,perHouse=0;
-  function build([x,y,turn],{min,floor}){
+  let n=0,selected=-1;
+  function build([x,y,turn,width=32,height=0,roof=0],{min,floor},links,active){
     const [dx,dy]=axes[turn],base=min-floor-1;
     const seed=((x*73856093)^(y*19349663))>>>0;
     const [plaster,tile,glaze,paint]=paints[(seed^(seed>>>7))&3];
     const timber=0x643a25,oak=0x91502d,trim=0xffe2a9,stone=0x8f7866,glass=0x274758;
-    const eaves=22+(seed%3),peak=eaves+14;
+    const extra=(width-32)/2;
+    const eaves=22+(seed%3)+height*15,peak=eaves+[14,23,18][roof];
     function point([u,v,h]){
+      // Keep the door, steps and timber widths constant while extending bays.
+      const sign=Math.sign(u);
+      if(h>=eaves-.01&&Math.abs(u)<=16&&Math.abs(v)>=14)u*=width/32;
+      else if(Math.abs(u)>6)u+=sign*extra*Math.min(1,(Math.abs(u)-6)/10);
+      if(links.includes(sign))u=sign*Math.min(Math.abs(u),width/2+.98);
       position.setXYZ(n,x+u*dx-v*dy,-(y+u*dy+v*dx),floor+h);
       color.setXYZW(n++,pigment.r,pigment.g,pigment.b,1);
     }
@@ -143,21 +164,28 @@ export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wal
       box(timber,0,sx*14.1,32,1.2,eaves-1,eaves+.6);
       box(oak,0,sx*14.1,1.6,1.2,eaves+.6,peak-1);
       // A roof skirt, rake trim and overlapping courses of fired clay.
-      const slope=(u,v,lift=0)=>[u*sx,v,peak+2-u*.8+lift];
-      for(const v of [-18,18])face(timber,slope(0,v,-2),slope(20,v,-2),slope(20,v),slope(0,v));
-      face(timber,slope(0,-18,-2),slope(20,-18,-2),slope(20,18,-2),slope(0,18,-2));
+      const slope=(u,v,lift=0)=>[u*sx,v,peak+2+lift-
+        (roof===2?u*.5+Math.max(0,u-12)*1.25:u*(peak-eaves+2)/20)];
+      if(roof===2)face(plaster,[0,sx*14,peak],slope(12,sx*14,-2),[16,sx*14,eaves]);
       face(oak,slope(20,-18,-2),slope(20,18,-2),slope(20,18),slope(20,-18));
       for(let k=0;k<5;k++){
         const a=k*4,b=a+4;
+        for(const v of [-18,18])face(timber,slope(a,v,-2),slope(b,v,-2),slope(b,v),slope(a,v));
+        face(timber,slope(a,-18,-2),slope(b,-18,-2),slope(b,18,-2),slope(a,18,-2));
         face(k%2?tile:glaze,slope(a,-18),slope(b,-18,.55),slope(b,18,.55),slope(a,18));
         face(tile,slope(b,-18),slope(b,18),slope(b,18,.55),slope(b,-18,.55));
       }
       // Recessed-looking windows on both long walls and opposite gables.
-      for(const v of [-6,6]){
+      if(!links.includes(sx))for(const v of [-6,6]){
         panel(timber,sx*16.2,v,.9,7,6,16);
         panel(glass,sx*16.8,v,.45,5,7,15);
         panel(trim,sx*17.1,v,.4,5,10.5,11.4);
         panel(oak,sx*16.8,v,2,8,5.3,6.5);
+        for(let j=1;j<=height;j++){
+          const z=j*15;
+          panel(timber,sx*16.25,v,.8,7,z+6,z+16);
+          panel(glass,sx*16.7,v,.6,5,z+7,z+15);
+        }
       }
       for(const sy of [-1,1]){
         const u=10*sx;
@@ -165,9 +193,18 @@ export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wal
         panel(glass,u,14.9*sy,4.8,.6,7,15);
         panel(trim,u,15.25*sy,5,.35,10.4,11.3);
         panel(oak,u,15*sy,8.4,2,5.4,6.4);
+        if(width>=44)for(let j=0;j<=height;j++)panel(trim,u,(j?15.1:15.4)*sy,.55,.2,j*15+7,j*15+15);
+        for(let j=1;j<=height;j++){
+          const z=j*15;
+          panel(timber,u,14.3*sy,7,1,z+6,z+16);
+          panel(glass,u,14.7*sy,5,1,z+7,z+15);
+          panel(trim,u,14.9*sy,5,1,z+10.5,z+11.4);
+        }
       }
+      if(links.includes(sx))box(timber,16.45*sx,0,1,28.9,.1,eaves);
     }
-    box(tile,0,0,2.5,37,peak+1,peak+3);
+    for(let j=1;j<=height;j++)box(timber,0,0,32.9,29,j*15+3,j*15+4.3);
+    box(active?0xffc753:tile,0,0,2.5,37,peak+1,peak+3);
     box(timber,0,14.2,10,1.4,0,17);
     box(paint,0,15,7.9,.8,.2,15.5);
     box(0xe8bd57,2.4,15.7,1.2,.8,7,8.3);
@@ -187,8 +224,8 @@ export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wal
       face(tint,[-w,y1,b],[w,y1,b],[w,y1,t-.38],[-w,y1,t-.38]);
       face(0xdfc296,[-w,y1,t-.38],[w,y1,t-.38],[w,y1,t],[-w,y1,t]);
     }
-    const chimneyX=(seed&32)?-8:8;
-    box(stone,chimneyX,-8,5,5,peak-8,peak+6);
+    const chimneyX=(seed&32)?-5:5;
+    box(stone,chimneyX,-8,4,5,peak-11,peak+6);
     box(0xb36344,chimneyX,-8,6.5,6.5,peak+6,peak+8);
     box(0x422d28,chimneyX,-8,4,4,peak+8,peak+8.3);
   }
@@ -202,12 +239,13 @@ export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wal
     let first=Infinity,last=0;
     for(let i=0;i<houses.length;i++){
       const h=houses[i],support=houseSupport(grid,h),[x,y,turn]=h,[dx,dy]=axes[turn];
-      const key=[...h,support.min,support.floor,sampleGround(grid,x-23*dy,y+23*dx).groundZ].join('/');
+      const links=houses.map(other=>joint(h,other)).filter(Boolean);
+      const key=[...h,support.min,support.floor,sampleGround(grid,x-23*dy,y+23*dx).groundZ,selected===i,...links].join('/');
       if(key===cache[i])continue;
       cache[i]=key;n=i*perHouse;
-      build(h,support);
-      if(!perHouse)perHouse=n;
-      if(n>capacity||n!==(i+1)*perHouse)throw new RangeError('House vertex count');
+      build(h,support,links,selected===i);
+      if(n>(i+1)*perHouse)throw new RangeError('House vertex count');
+      while(n<(i+1)*perHouse)position.setXYZ(n++,x,-y,support.floor);
       first=Math.min(first,i*perHouse);last=n;
     }
     cache.length=houses.length;
@@ -222,19 +260,52 @@ export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wal
       geometry.boundingSphere??=new THREE.Sphere(new THREE.Vector3(0,0,95),465);
     }
   }
-  function place(a,b){
-    const x=Math.round(a),y=Math.round(b);
-    if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>288||Math.abs(y)>288||
-      houses.length>=limit||houseNear(houses,x,y,60)||wallNear?.(x,y))return false;
-    if(dams?.paths?.some(line=>line.some((u,i)=>i%2===0&&Math.hypot(u-x,line[i+1]-y)<26)))return false;
-    const turn=approach(roads(),x,y);
-    if(turn===null)return false;
-    const h=[x,y,turn];
+  function install(index,h){
+    const next=houses.slice();
+    next[index]=h;
+    if(!validHouses(next))return false;
+    const [x,y,t,width=32]=h,[dx,dy]=axes[t],extra=(width-32)/2;
+    const lines=dams?.paths??[],paths=roads();
+    for(const offset of new Set([-extra,0,extra])){
+      const a=x+dx*offset,b=y+dy*offset;
+      if(treeNear?.(a,b,25)||wallNear?.(a,b)||approach(paths,a,b)===null||
+        lines.some(line=>line.some((u,i)=>i%2===0&&Math.hypot(u-a,line[i+1]-b)<26)))return false;
+    }
     if(houseSupport(grid,h,water).wet)return false;
-    houses.push(h);refresh();return true;
+    houses=next;refresh();return true;
+  }
+  function place(a,b){
+    const x=Math.round(a),y=Math.round(b),turn=approach(roads(),x,y);
+    return turn!==null&&install(houses.length,[x,y,turn]);
+  }
+  function edit(index,changes){
+    if(!houses[index])return false;
+    const [x,y,t,w=32,h=0,r=0]=houses[index],width=changes.width??w;
+    const next=[x,y,t,width,changes.height??h,changes.roof??r];
+    if(width===w&&next[4]===h&&next[5]===r)return false;
+    if(width!==w){
+      const links=houses.map(other=>joint(houses[index],other)).filter(Boolean);
+      if(links.length>1)return false;
+      const delta=(w-width)*(links[0]??0)/2;
+      next[0]+=axes[t][0]*delta;next[1]+=axes[t][1]*delta;
+      return install(index,next);
+    }
+    return restore(houses.map((v,i)=>i===index?next:v));
+  }
+  function attach(index,second=houses.length){
+    if(!houses[index]||index===second||second<0||second>houses.length)return false;
+    const [x,y,t,w=32]=houses[index],[dx,dy]=axes[t];
+    if(houses[second]&&houses.some(other=>joint(houses[second],other)))return false;
+    const [a,b,,width=32,height=0,roof=0]=houses[second]??[x,y,t,32,0,1];
+    const sign=(a-x)*dx+(b-y)*dy<0?-1:1;
+    const gap=(w+width)/2+2;
+    for(const direction of [sign,-sign]){
+      if(install(second,[x+dx*direction*gap,y+dy*direction*gap,t,width,height,roof]))return true;
+    }
+    return false;
   }
   function erase(x,y){
-    const i=houses.findIndex(([u,v])=>Math.hypot(x-u,y-v)<=28);
+    const i=houses.findIndex(h=>houseNear([h],x,y,28));
     if(i<0)return false;
     houses.splice(i,1);refresh();return true;
   }
@@ -250,8 +321,14 @@ export function createHouses(THREE,group,grid,initial=[],{water,roads=()=>[],wal
   }
   function dispose(){group.remove(mesh);geometry.dispose();material.dispose();}
   refresh();
-  return {place,erase,pick,refresh,restore,dispose,get houses(){return copy(houses);}};
+  function select(index){
+    if(index===selected)return;
+    selected=index;refresh();
+  }
+  return {place,erase,edit,attach,select,pick,refresh,restore,dispose,get houses(){return copy(houses);}};
 }
+
+
 
 
 

@@ -1,3 +1,4 @@
+import {createMapColorGuard} from './board-map-color.js?v=116c';
 import * as THREE from '../card-3d/vendor/three.core.js';
 import { curlPaperCorner, mapCornerSpan, mapCornerSegments, mapCornerRestAngle, mapCornerPullAngle } from './webgl-fold-mesh.js';
 
@@ -21,7 +22,9 @@ function halfSize(source) {
 
 export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, note, amedWorld}, invalidate, compactStart = false) {
   const group = new THREE.Group();
+  const colorGuard=createMapColorGuard(renderer,invalidate);
   let texture = new THREE.Texture(print);
+  colorGuard?.watch(texture,true);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   let ready = false;
@@ -141,6 +144,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       return map;
     }
     texture = replace(texture, next ? smallPrint : print);
+    if(!next)colorGuard?.watch(texture,true);
     face.map = caster.material.map = depthMaterial.map = texture;
     captions.material.map = replace(captions.material.map, next ? smallLettering : lettering.canvas);
     reduced = next;
@@ -222,6 +226,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
         break;
       }
       const map = new THREE.Texture(record.image);
+      colorGuard?.watch(map);
       map.colorSpace = THREE.SRGBColorSpace;
       map.generateMipmaps = false;
       map.minFilter = THREE.LinearFilter;
@@ -241,7 +246,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
   }
 
   return {
-    group, cornerGripPoint,
+    group, cornerGripPoint, stopProbe:colorGuard?.stop,
     get ready() { return ready; },
     setCornerGrip({progress = 0, highlighted = false} = {}) {
       if (disposed) return;
@@ -277,6 +282,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     },
     dispose() {
       disposed = true;
+      colorGuard?.stop();
       stock.geometry.dispose();
       mapGeometry.dispose();
       curlGeometry.dispose();

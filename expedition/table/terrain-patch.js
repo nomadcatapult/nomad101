@@ -1,4 +1,4 @@
-import {createTerrainEditor,touchAction} from './terrain-editor.js?v=115e';
+import {createTerrainEditor,touchAction} from './terrain-editor.js?v=116d';
 import {salternState,bankIds,landProjection,landMesh} from './terrain-surface.js?v=112b';
 import {createTerrainWater,floodedCells,resolveWater,canEvaporate} from './terrain-water.js?v=112b';
 import {createDam} from './terrain-build.js?v=112b';
@@ -282,8 +282,9 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   const rail=dock.querySelector('.dock-d03-rail');
   let scrollLeft=0;
   const actions=['open','pull','up','down','water','stone','reset','back','ponds','supply','gate','evaporate','restart'];
-  actions.push('landscape');
-  labels.push(ru?'Пейзаж':'Terrain+');
+  actions.push('landscape','terrain');
+  labels[8]=ru?'Солеварня':'Saltworks';
+  labels.push(ru?'Остров':'Island',ru?'Гексы':'Hexes');
   let previous,tool='up',pointer,confirmUntil=0,timer;
   const signal=new AbortController();
   const listen=(el,type,fn,capture=false)=>el.addEventListener(type,fn,{signal:signal.signal,capture});
@@ -292,10 +293,10 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     el.type='button';
     el.dataset.terrainAction=key;
     const icon=document.createElement('span');
-    icon.textContent=['⬡','↕','↑','↓','≈','◆','↺','↩','≋','≈','⇅','☀','↺','⛰'][i];
+    icon.textContent=['⬡','↕','↑','↓','≈','◆','↺','↩','≋','≈','⇅','☀','↺','⛰','⬡'][i];
     icon.setAttribute('aria-hidden','true');
     el.append(icon,labels[i]);
-    controls.append(el);
+    if(i)controls.append(el);
     if(key==='back')touchAction(el,signal.signal);
     listen(el,'click',()=>action(key));
     return el;
@@ -304,12 +305,6 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   message.setAttribute('role','status');
   controls.append(message);
   host.append(controls);
-  const entry=buttons[0];
-  entry.firstChild.className='tool-icon';
-  entry.lastChild.remove();
-  entry.title=labels[0];
-  entry.setAttribute('aria-label',labels[0]);
-  rail.append(entry);
   function hint(text='',persistent=false){
     // Any new interaction supersedes the pending water instruction.
     guideOnSettlement=false;
@@ -352,13 +347,12 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     host.hidden=!open;
     if(open&&!landscape)dock.dataset.terrainDock=works?'saltworks':'terrain';
     if(!open&&dock.hasAttribute('data-terrain-dock')){
-      entry.hidden=false;
       delete dock.dataset.terrainDock;
       rail.scrollLeft=scrollLeft;
     }
     controls.dataset.terrain=landscape?'landscape':works?'saltworks':open?tool:'closed';
     buttons.forEach((el,i)=>{
-      el.hidden=landscape||(works?!['supply','gate','evaporate','restart','back'].includes(actions[i]):open?i===0||i>8&&actions[i]!=='landscape':i!==0);
+      el.hidden=landscape||(works?!['supply','gate','evaporate','restart','back','landscape'].includes(actions[i]):open?i===0||i>7&&actions[i]!=='landscape':i!==0);
       if(works&&actions[i]==='gate')el.lastChild.textContent=salt.state.flags.gate?(ru?'Закрыть':'Close'):(ru?'Открыть':'Open');
       if(works&&actions[i]==='supply')el.lastChild.textContent=salt.state.flags.supply?(ru?'Отсечь':'Stop'):(ru?'Подать':'Supply');
       el.disabled=works&&(actions[i]==='gate'&&!(salt.state.flags.mask&2)||
@@ -395,8 +389,11 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   function action(key) {
     finishBrush();
     if(key!=='reset'&&key!=='restart')hint();
-    if(key==='open'&&!previous){
-      previous={...camera.pose};
+    if(key==='open'&&!previous||key==='terrain'){
+      if(salt)salt.root.visible=false;
+      editor?.hide();
+      landscape=false;works=false;
+      previous??={...camera.pose};
       camera.terrainReturnPose=previous;
       camera.terrainSurface=surface;
       group.visible=true;paint();
@@ -406,11 +403,13 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     } else if(key==='landscape'){
       editor??=createTerrainEditor({THREE,scene,site,storage,controls,viewport,ru,invalidate,listen,hint,
         dock,signal:signal.signal,build:query.get('build')==='1',
-        leave:()=>action('back'),stop:()=>finishBrush()});
+        leave:()=>action('back'),terrain:action,stop:()=>finishBrush()});
       previous??={...camera.pose};
       camera.terrainReturnPose=previous;
       camera.terrainSurface=editor.surface;
       group.visible=false;
+      if(salt)salt.root.visible=false;
+      works=false;
       landscape=true;
 
       editor.show();paint();focus();
@@ -419,6 +418,8 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       previous??={...camera.pose};
       camera.terrainReturnPose=previous;
       camera.terrainSurface=salt.land;
+      editor?.hide();
+      landscape=false;
       works=true;
       group.visible=false;
       salt.root.visible=true;paint();
@@ -455,6 +456,8 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       flags[key]=!flags[key];
       salt.save();
     } else if(key==='back'&&previous) {
+      resume=landscape?'landscape':works?'ponds':'open';
+      dock.dataset.terrainResume=landscape?'landscape':works?'saltworks':'terrain';
       if(salt)salt.root.visible=false;
       editor?.hide();
 
@@ -514,11 +517,13 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   function hit(e) {
     const box=viewport.getBoundingClientRect();
     if(landscape){
-      if(editor.removing){
+      if(!pointer&&editor.selecting&&e.type==='pointerdown'){
         ndc.set((e.clientX-box.left)*2/box.width-1,1-(e.clientY-box.top)*2/box.height);
         ray.setFromCamera(ndc,view);
         const house=editor.pickHouse(ray);
         if(house)return {local:{x:house[0],y:house[1]},house:true};
+        const plant=editor.removing&&editor.pickPlant(ray);
+        if(plant)return {local:{x:plant[0],y:plant[1]},plant:true};
       }
       return editor.surface({x:e.clientX-box.left,y:e.clientY-box.top},camera)??undefined;
     }
@@ -569,7 +574,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     }
   }
   listen(viewport,'pointerdown',e=>{
-    if(!previous||e.button!==0||e.target.closest('button,input,a')||e.isPrimary===false)return;
+    if(!previous||e.button!==0||e.altKey||e.target.closest('button,input,a')||e.isPrimary===false)return;
     const cellId=hit(e);
     if(cellId===undefined)return;
     e.stopImmediatePropagation();
@@ -626,16 +631,19 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     }
   },true);
   const query=new URLSearchParams(location.search);
+  let resume=query.get('terrain')==='1'?'open':'landscape';
   if((!query.has('view')||query.get('view')==='desk')&&!['card','article','scene'].some(key=>query.has(key))){
     if(query.get('landscape')==='1')action('landscape');
     else if(query.get('saltworks')==='1')action('ponds');
   }
-  return {dispose(){
+  return {open(key='resume'){
+    if(!previous)action(key==='resume'?resume:key);
+  },dispose(){
     resize.disconnect();dockResize.disconnect();
     signal.abort();
     if(previous) action('back');
     clearTimeout(timer);
-    controls.remove();entry.remove();
+    controls.remove();
     salt?.dispose();
     editor?.dispose();
     scene.remove(group);
