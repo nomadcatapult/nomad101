@@ -120,6 +120,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .board-card[data-card-print] .board-card-placeholder { display: none; }
 .board-card-face canvas { display: block; width: 100%; height: 100%; }
 
+:root {
+  --tab-hide: linear-gradient(165deg,#fff0c93b,transparent 42%,#32130530),
+    url('../../assets/design/card-3d/tab-leather.webp');
+  --tab-crease: inset 0 0 0 1px #fff2c963, inset 0 0 0 2px #47271235,
+    inset 0 0 0 2.7px #fff0cd35;
+  --tab-depth: 0 1px 0 var(--tab-edge,#714c2f), 0 2px 2px #39221040, 1px 4px 7px #39221024;
+}
 .table-tabs { z-index: 120; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
 .table-tabs:is([data-kind='resource'], [data-kind='plant']) { --tab-category: var(--nomad-category-plant); }
 .table-tabs:is([data-kind='substance'], [data-kind='element']) { --tab-category: var(--nomad-category-element); }
@@ -136,11 +143,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   --stamp-offset: 3px;
   position: absolute; display: grid; place-items: center; padding: 0;
   border: 1px solid var(--tab-edge, #8b603d); border-radius: 3px 5px 5px 3px;
-  background: var(--tab-face, #b0835b) url('../../assets/design/card-3d/tab-leather.webp') left top / 100% auto no-repeat border-box;
-  background-blend-mode: var(--tab-stock-blend, normal);
-  box-shadow: 0 1px 0 var(--tab-edge, #865937), 1px 2px 4px #4f332a53, inset 0 .65px var(--tab-light, #e1ad7e80);
+  background-color: var(--tab-face, #b0835b);
   pointer-events: auto;
   translate: calc(var(--tab-direction, -1) * var(--tab-closed, 1) * var(--tab-travel, 36px)) 0;
+}
+.notes-card .notes-tabs button.leather-tab:not(.armed) {
+  border: 1px solid var(--tab-edge,#805532);
+  --tab-stock-blend: luminosity;
+}
+.table-tabs button, .notes-card .notes-tabs button.leather-tab:not(.armed) {
+  background-image: var(--tab-hide);
+  background-size: cover;
+  background-origin: border-box;
+  background-blend-mode: normal, var(--tab-stock-blend, normal);
+  box-shadow: var(--tab-crease), var(--tab-depth);
 }
 .table-tabs button[data-side='left'] { border-radius: 4px 3px 3px 4px; --tab-direction: 1; --stamp-offset: -2px; }
 .table-tabs[inert] button, .table-tabs button:disabled { pointer-events: none; }

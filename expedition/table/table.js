@@ -290,7 +290,8 @@ window.createTableStorage = function(onUnavailable,prefix='') {
   const prefix = 'nomad101.table.';
   const keys = Object.freeze([...['positions.v1.placements.v4','positions.v1.book-binding.v1',
     'station-pose.v1.book','station-pose.v1.wood','station-pose.v1.periodic','world-map.pose.v1',
-    'plantings.v1','periodic-sheet.v1','salt-site.v1'].map(key => prefix + key),'nomad101.notes.v1']);
+    'plantings.v1','periodic-sheet.v1','salt-site.v1'].map(key => prefix + key),'nomad101.notes.v1',
+    'nomad101.terrain.v1','nomad101.saltern.v1','nomad101.landscape.v1']);
   const format = 'nomad101.desk';
   const check = ok => { if (!ok) throw new TypeError('Invalid Nomad101 desk'); };
   const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -316,6 +317,25 @@ window.createTableStorage = function(onUnavailable,prefix='') {
   const xy = {x:coord,y:coord};
   const station = {...xy,yaw:coord};
   const version = one(1);
+  // Keep the importer synchronous even on desks without the experimental renderer.
+  const integer = (min,max) => v => Number.isInteger(v) && v>=min && v<=max;
+  const terrain = shape({version,tiles:list(integer(-4,7),61),rock:nullable(integer(0,60))});
+  const saltern = shape({version,mask:integer(0,7),gate:bool,supply:bool,wet:bool,crust:optional(bool),bank:list(integer(-1,3),2)});
+  const landscape = shape({version,heights:list(integer(8,138),4225),
+    paths:list(list(integer(-320,320),2048),128),
+    sources:list(pair=>Array.isArray(pair)&&pair.length===2&&integer(0,4224)(pair[0])&&integer(9,139)(pair[1]),32)});
+  function validLandscape(v) {
+    if(!landscape(v)||v.heights.length!==4225||!unique(v.sources.map(pair=>pair[0])))return false;
+    let points=0;
+    for(const path of v.paths){
+      if(path.length<4||path.length%2||(points+=path.length/2)>1024)return false;
+      for(let k=2;k<path.length;k+=2){
+        const d=(path[k]-path[k-2])**2+(path[k+1]-path[k-1])**2;
+        if(!d||d>144)return false;
+      }
+    }
+    return true;
+  }
   const stations = list(s => typeof s === 'string' && s.length <= 256 && /^[0-9eE+.,-]+$/.test(s)
     && s.split(',').length === 8 && s.split(',').every(n => n && coord(Number(n))),128);
 
@@ -411,10 +431,13 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       list(v=>shape({...xy,title:v=>typeof v==='string' && v.length<=90,
         body:v=>typeof v==='string' && v.length<=4000,card:bool,
         width:optional(number(220,1200)),height:optional(number(160,1200)),
-        angle:optional(number(-180,180)),
-        leaves:optional(list(shape({...xy,slot:index,angle:optional(number(-180,180))}),8))
+        angle:optional(number(-180,180)),cardOrder:optional(coord),
+        leaves:optional(list(shape({...xy,slot:index,angle:optional(number(-180,180)),cardOrder:optional(coord)}),8))
       })(v) && (!v.leaves || v.card && unique(v.leaves.map(l=>l.slot)) &&
         v.leaves.every(l=>l.slot<(v.body.match(/^##[ \t]+\S/gm)?.length??0))),64),
+      v=>terrain(v) && v.tiles.length===61 && (v.rock===null || v.tiles[v.rock]>=-2),
+      v=>saltern(v) && v.bank.length===2 && (!v.gate || Boolean(v.mask&2)) && !(v.wet && v.crust),
+      validLandscape,
     ];
     for (const [key,raw] of Object.entries(entries)) {
       const validate = validators[keys.indexOf(key)];
@@ -1777,6 +1800,13 @@ window.showDeskRouteScene = function ({
     goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined,{queueBook:!initial,allowOpenBook});
     if (explicitArticle) requestPaper('article');
   } else if (initial && !contactsDemo && !route.view && !route.scene && !route.card) {
+    // The intro flight is deferred. It would take the camera back from the pond.
+    const params=new URLSearchParams(location.search);
+    if(params.get('terrain')==='1' && (params.get('saltworks')==='1'||params.get('landscape')==='1') &&
+       !params.has('article') && !document.documentElement.dataset.fallbackReason) {
+      flight('desk',0);
+      return;
+    }
     setView('desk');
     const first=getCard('nomad101');
     framing.intro(packageLabel,first,()=>select(first));
@@ -7117,6 +7147,10 @@ window.installDeskPointerRelease = function ({
     const attempt = ++webGLAttempt;
     const currentAttempt = () => webGLAttempt === attempt;
     let bookInStartupFrame = collectionBook.open;
+    // A restored spread already has an interactive DOM representation on iOS.
+    // Its optional mesh must not consume the remaining graphics startup budget.
+    const restoredSpread = Boolean(window.nomadGraphicsGuard && binding.open &&
+      collectionBook.open && !collectionBook.snapshot?.animating);
     let tableReady = false;
     let bookReady = false;
     delete startupPage.dataset.fallbackReason;
@@ -7127,6 +7161,8 @@ window.installDeskPointerRelease = function ({
     let usingGPU = false;
     function recover(reason) {
       if (!currentAttempt()) return;
+      if (reason==='startup-timeout' || reason==='book-timeout')
+        window.NomadDiagnostics?.mark(reason,{phase,tableReady,bookReady,bookInStartupFrame});
       if (usingGPU) window.NomadSceneFPS?.graphicsEvent?.(reason==='startup-timeout' || reason==='book-timeout' ? 'gpu-timeout' : 'gpu-failed');
       restoreFlatTable(reason);
       // A lost or timed-out device may still own all the previous buffers.
@@ -7139,9 +7175,11 @@ window.installDeskPointerRelease = function ({
       // fall back to GL. Guarded iOS sessions use the explicit retry above.
       if (allowGPU && usingGPU) startWebGL(reason === 'context-lost' && retryDevice, false);
     }
+    const waitingForBook = () => collectionBook.open && bookInStartupFrame && !bookReady &&
+      !(restoredSpread && !collectionBook.snapshot?.animating);
     webGLTimer = setTimeout(() => recover(tableReady ? 'book-timeout' : 'startup-timeout'), 12000);
     function reveal() {
-      if (!currentAttempt() || !tableReady || (collectionBook.open && bookInStartupFrame && !bookReady)) return;
+      if (!currentAttempt() || !tableReady || waitingForBook() || startupPage.dataset.tableStartup!=='pending') return;
       clearTimeout(webGLTimer);
       progress.update('frame');
       startupPage.dataset.tableStartup = 'webgl';
@@ -7149,7 +7187,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=94').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=113c').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
@@ -7175,6 +7213,7 @@ window.installDeskPointerRelease = function ({
         },
         onCollectionBookReady() {
           if (!currentAttempt()) return;
+          window.NomadDiagnostics?.mark('book-mesh-ready');
           collectionBook.setWebGL(true);
           bookReady = true;
           reveal();
@@ -7193,7 +7232,8 @@ window.installDeskPointerRelease = function ({
           if (!currentAttempt()) return;
           viewport.dataset.renderer = backend;
           tableReady = true;
-          if (collectionBook.open && bookInStartupFrame && !bookReady) progress.book();
+          window.NomadDiagnostics?.mark('table-frame',{api:backend,restoredSpread,bookInStartupFrame,waitingForBook:waitingForBook()});
+          if (waitingForBook()) progress.book();
           reveal();
           scheduleFlatPrints();
           drawCards();
@@ -7270,5 +7310,6 @@ window.installDeskPointerRelease = function ({
   else if (location.protocol !== 'file:') retryWebGL.hidden = false;
   // Older cached entry pages may not load the optional notes module.
   if (!contactsDemo) woodNotes = window.NomadNotes?.mount({camera, world, storage,
+    focusNote:rect=>camera.fly(camera.fit(rect,articleFrame(),1.24),motion.matches?0:320),
     language:locale.current().primary, noteElevation, onLoadsChanged:animateBodies});
 })();

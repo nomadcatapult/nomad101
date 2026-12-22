@@ -2,8 +2,8 @@ import { createCanopy } from './table-canopy.js?v=94';
 import { crownContact } from './plant-contact.js?v=94';
 import { createTextureBudget } from './texture-budget.js?v=2037';
 import {Vector3} from '../card-3d/vendor/three.core.js';
-import {createBackend} from './table-backend.js?v=2037';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=2037';
+import {createBackend} from './table-backend.js?v=108';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=104';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
 import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=93';
@@ -27,6 +27,64 @@ const {x:lightX, y:lightY, z:lightHeight} = globalThis.NomadTableLight.key;
 const keyOffset = new Vector3(lightX, lightY, lightHeight);
 import { makePeriodicCrystal } from './periodic-crystal.js?v=2037';
 
+// Fade only inside the overview. Use the same map-space bounds as mapFraming
+// so a rotated map and a reversed pan reach the same intensity at the edge.
+export function overviewShadowWeight(bounds, rect, zoom) {
+  const overlap = Math.min(bounds.right - rect.x, rect.x + rect.width - bounds.left,
+    bounds.bottom - rect.y, rect.y + rect.height - bounds.top);
+  const t = Math.max(0, Math.min(1, overlap * zoom / 96, (.31 - zoom) / .04));
+  return 1 - t * t * (3 - 2 * t);
+}
+
+// Three's WebGPU ShadowNode reads the light's flags, not renderer.shadowMap.
+// Keep the first allocation and explicit refreshes, then reuse the map while
+// its contribution is zero. A visible shadow updates on the very next draw.
+export function scheduleKeyShadow(renderer, key, gpu) {
+  const shadow = key.shadow;
+  if (gpu) {
+    shadow.autoUpdate = shadow.intensity !== 0 || !shadow.map;
+    return Number(key.castShadow && (shadow.autoUpdate || shadow.needsUpdate));
+  }
+  if (key.castShadow && !shadow.map) renderer.shadowMap.needsUpdate = true;
+  return Number(key.castShadow && renderer.shadowMap.needsUpdate);
+}
+
+// Measures JS notification latency, including event loop stalls. This is
+// neither GPU execution time nor a count of frames waiting for presentation.
+function createQueueProbe() {
+  let pending, frames = 0, next = 0, stopped = false;
+  let queueCallbackMs, queueCallbackFrames, queueProbeFailed;
+  function complete(failed) {
+    if (stopped) return;
+    if (failed) {
+      queueProbeFailed = true;
+    } else {
+      queueCallbackMs = Math.round(performance.now() - pending);
+      queueCallbackFrames = frames;
+      if (queueCallbackMs > 250) globalThis.NomadDiagnostics?.queueSlow?.(queueCallbackMs, frames);
+    }
+    pending = undefined;
+  }
+  function sample(queue) {
+    if (stopped || queueProbeFailed) return;
+    if (pending !== undefined) { frames++; return; }
+    const now = performance.now();
+    if (now < next) return;
+    next = now + 500;
+    frames = 0;
+    pending = now;
+    try {
+      queue.onSubmittedWorkDone().then(() => complete(false), () => complete(true));
+    } catch { complete(true); }
+  }
+  function snapshot() {
+    return {queueCallbackMs, queueCallbackFrames, queueProbeFailed,
+      queuePendingMs:pending === undefined ? undefined : Math.round(performance.now() - pending),
+      queuePendingFrames:pending === undefined ? undefined : frames};
+  }
+  return {sample, snapshot, stop() { stopped = true; }};
+}
+
 function disposeMesh(root) {
   root.traverse(object => {
     object.geometry?.dispose();
@@ -49,6 +107,7 @@ export async function makeTableRenderer({
     Math.min(viewport.clientWidth,viewport.clientHeight) <= 660;
   const mobile = phone || viewport.clientWidth <= 660;
   const budget = createTextureBudget({renderer,gpu,mobile});
+  const queueProbe = gpu && ios ? createQueueProbe() : undefined;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
@@ -316,6 +375,7 @@ export async function makeTableRenderer({
   let renderWidth = 0;
   let renderHeight = 0;
   let renderRatio = 0;
+  let lastBufferChange;
   let previousPose;
   let detailAfter = 0;
   let detailTimer;
@@ -504,7 +564,7 @@ export async function makeTableRenderer({
       }
       bookPending = true;
       window.NomadDiagnostics?.mark('book-import');
-      import('./collection-book-3d.js?v=2039').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=104').then(({createCollectionBook3D}) => {
         if (!dead) window.NomadDiagnostics?.mark('book-create');
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone,
           gpu ? (root, camera, lighting) => compileOne(root, camera, lighting, false) : undefined);
@@ -648,6 +708,7 @@ export async function makeTableRenderer({
       renderWidth = width;
       renderHeight = height;
       renderRatio = ratio;
+      lastBufferChange = performance.now();
       renderer.setDrawingBufferSize(width,height,ratio);
       // Keep WebGPU on its native swap chain even when Safari's bars change
       // the viewport height. Only WebGL needs the 2D presentation workaround.
@@ -721,17 +782,19 @@ export async function makeTableRenderer({
     trace?.stage('objects');
     const liveDesktopBook = !compact && collectionBook?.animating && bookLoaded?.root.visible;
     const reuseShadow = bookAnimating && !visiblePacket && !liveDesktopBook;
-    const shadows = !compactStationFlight && !mapOverview &&
+    const continuousPaper = gpu && !compactStationFlight && !bookAnimating;
+    const shadowWeight = !mapOverview ? 1 : continuousPaper ? overviewShadowWeight(bounds, mapRect, pose.zoom) : 0;
+    const shadows = !compactStationFlight && shadowWeight > 0 &&
       (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
     // A book or map flight can precede the first depth pass.
     // Use one lighting program even when a phone starts in map overview.
     // Crossing the overview threshold must not relink every lit material.
     // The cached texture is ignored until the fitter updates it again.
     key.castShadow = shadows || compact;
-    key.shadow.intensity = shadows ? normalShadowIntensity : 0;
-    if (key.castShadow && !key.shadow.map) renderer.shadowMap.needsUpdate = true;
+    key.shadow.intensity = shadows ? normalShadowIntensity * shadowWeight : 0;
+    const depthPass = scheduleKeyShadow(renderer, key, gpu);
     floor.visible = folded || !coversView || !mapPaper.ready;
-    floor.material = mapOverview || compact && bookAnimating ? overviewStock : paper.material;
+    floor.material = (mapOverview && !continuousPaper) || (compact && bookAnimating) ? overviewStock : paper.material;
     trace?.stage('book');
     const liveBookShadow = Boolean(compact && bookLoaded?.root.visible && floor.visible);
     if (liveBookShadow) bookShadow ??= createCollectionBookShadow(THREE, scene, keyOffset);
@@ -741,11 +804,10 @@ export async function makeTableRenderer({
     const inkReveal = map.inkReveal(now, visible && !folded && mapPaper.ready);
     if (mapPaper.update({compact, projectedWidth:mapRect.width * pose.zoom * ratio,
       settled:!camera.flying && now >= detailAfter && now >= printDensityUntil, visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
-      closeRevision:map.closeRevision, blend:map.blend, shadows, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
+      closeRevision:map.closeRevision, blend:map.blend, shadows:shadows && !mapOverview, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
     const variant = Number(key.castShadow) + (bookLoaded?.root.visible ? 2 : 0);
     const programsBefore = (renderer.info.programs?.length ?? 0);
     let canopyPass;
-    const depthPass = Number(key.castShadow && renderer.shadowMap.needsUpdate);
     trace?.stage('draw');
     try {
       // Submit links together before Three starts querying program status.
@@ -782,6 +844,9 @@ export async function makeTableRenderer({
       canopyPass = canopy.update(view, plantRenderer, activePapers, cards, width, height);
       trace?.stage('draw');
       renderer.render(scene, view);
+      if (queueProbe && window.NomadDiagnostics?.active) {
+        queueProbe.sample(renderer.backend.device.queue);
+      }
       if (budget.commit()) invalidate();
       if (presentation) {
         trace?.stage('copy');
@@ -872,6 +937,13 @@ export async function makeTableRenderer({
   function suspend() {
     if (lost || dead) return;
     lost = true;
+    queueProbe?.stop();
+    window.NomadDiagnostics?.mark('graphics-interrupted',{
+      ...queueProbe?.snapshot(),
+      api:gpu?'webgpu':'webgl2',width:renderWidth,height:renderHeight,ratio:renderRatio,
+      resizeAgoMs:lastBufferChange===undefined?undefined:Math.round(performance.now()-lastBufferChange),
+      gesture:cameraGesture(),bookVisible:Boolean(bookLoaded?.root.visible),bookCompiling
+    });
     budget.reset();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -920,6 +992,8 @@ export async function makeTableRenderer({
   function destroy() {
     if (dead) return;
     dead = true;
+    queueProbe?.stop();
+    detachProbe?.();
     terrain?.dispose();
     camera.useSharedFrame(false);
     if (frame) cancelAnimationFrame(frame);
@@ -974,6 +1048,7 @@ export async function makeTableRenderer({
     canvas.width = canvas.height = 0;
   }
 
+  const detachProbe = queueProbe && window.NomadDiagnostics?.queueSample?.(queueProbe.snapshot);
   if (gpu) canvas.addEventListener('nomaddevicelost', suspend);
   canvas.addEventListener('webglcontextlost', contextLost);
   canvas.addEventListener('webglcontextrestored', restored);
@@ -987,7 +1062,7 @@ export async function makeTableRenderer({
     invalidate();
   }
   if (new URLSearchParams(location.search).get('terrain')==='1') {
-    import('./terrain-patch.js?v=68').then(({createTerrainPatch})=>{
+    import('./terrain-patch.js?v=113c').then(({createTerrainPatch})=>{
       if (!dead && !lost) terrain=createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
     }).catch(error=>console.warn('Terrain',error));
   }

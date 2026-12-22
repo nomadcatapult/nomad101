@@ -1,6 +1,6 @@
 /* Millimetres, XY spread, positive Z towards the reader. The front carries the left half. */
 
-import {makeSticker} from './collection-book-stickers.js?v=folio-depth1';
+import {makeSticker} from './collection-book-stickers.js?v=104';
 
 export function create(THREE, materials, lowMemory = false) {
   const {pockets, miniatureScale, miniatureWidth, miniatureHeight, seatHeight} = globalThis.NomadCollectionBookLayout;

@@ -1,3 +1,4 @@
+import { loadTabLeather, paintTabLeather } from './tab-leather.js?v=104';
 import { createCardFlex } from './card-flex.js?v=58';
 import { makeBoard } from './card-geometry.js?v=2.0.17';
 import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=2037';
@@ -13,7 +14,6 @@ const tabStamps = {
   plant: 'M12 21v-9m0 4C6 16 4 12 4 7c5 0 8 3 8 7m0-2c1-6 4-8 8-8 0 5-3 8-8 8M7 21h10',
 };
 
-const tabLeatherURL = new URL('../../assets/design/card-3d/tab-leather.webp', import.meta.url);
 const tabCategory = {
   resource: 'plant', plant: 'plant', bird: 'bird', animal: 'animal', substance: 'element', element: 'element',
 };
@@ -33,15 +33,6 @@ function loadLeatherColors(THREE) {
     });
   }
   return colors;
-}
-
-function loadTabLeather() {
-  return new Promise(resolve => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => resolve(null);
-    image.src = tabLeatherURL.href;
-  });
 }
 
 function surface(width, height, readback=false) {
@@ -101,35 +92,22 @@ function edgeStock(THREE, stock, anisotropy) {
   };
 }
 
-function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align, tone, disabled }, anisotropy) {
+function leatherPrint(THREE, stamp, { width, height, leftSide, align, tone, disabled }, anisotropy) {
   const face = surface(Math.ceil(width * 8), Math.ceil(height * 8));
   const relief = surface(face.canvas.width, face.canvas.height);
   const iconScale = Math.min(21, height * .67, width * .5) / 24;
   const center = width / 2 + (leftSide ? -1 : 1) * (align === 'center' ? 3 : width * .16);
 
-  function prepare(context, color, opacity, tint = false) {
+  function prepare(context, color, options) {
     context.scale(context.canvas.width / width, context.canvas.height / height);
-    context.fillStyle = color;
-    context.fillRect(0, 0, width, height);
-    if (stock) {
-      const scale = Math.min(stock.width / width, stock.height / height);
-      context.globalAlpha = opacity;
-      context.drawImage(stock, 0, 0, width * scale, height * scale, 0, 0, width, height);
-      context.globalAlpha = 1;
-    }
-    if (tint) {
-      // Replace the stock hue while retaining the luminosity and grain of its surface.
-      context.globalCompositeOperation = 'color';
-      context.fillRect(0, 0, width, height);
-      context.globalCompositeOperation = 'source-over';
-    }
+    paintTabLeather(context, width, height, color, options);
     context.translate(center - 12 * iconScale, height / 2 - 12 * iconScale);
     context.scale(iconScale, iconScale);
     context.lineCap = 'round';
     context.lineJoin = 'round';
   }
 
-  prepare(face, tone.face, 1, tone.tint);
+  prepare(face, tone.face, { tint: Boolean(tone.tint) });
   face.lineWidth = 2.05;
   face.save();
   face.translate(.3, .46);
@@ -143,7 +121,7 @@ function leatherPrint(THREE, stock, stamp, { width, height, leftSide, align, ton
   face.strokeStyle = tone.dark;
   face.stroke(stamp);
 
-  prepare(relief, '#999', .62);
+  prepare(relief, '#999', { relief: true });
   relief.lineWidth = 2.25;
   relief.globalAlpha = impression;
   relief.strokeStyle = '#595959';
@@ -212,7 +190,7 @@ function foilTexture(THREE) {
 
 /** Meshes face +Z. Callers position them and set board.scale.z in scene units. */
 export async function createBoardMaterials(THREE, renderer, options) {
-  const [stock, { relief, roughness }, leather] = await Promise.all([
+  const [stock, { relief, roughness }] = await Promise.all([
     loadStudioStock(), makeCardMasks(THREE, options), loadTabLeather(),
   ]);
   const anisotropy = Math.min(12, renderer?.getMaxAnisotropy?.() ?? renderer?.capabilities?.getMaxAnisotropy() ?? 8);
@@ -237,7 +215,7 @@ export async function createBoardMaterials(THREE, renderer, options) {
     const key = `${action}/${width}/${height}/${leftSide}/${align}/${category}/${disabled}`;
     if (!tabPrints.has(key)) {
       if (!tabEdges.has(category)) tabEdges.set(category, new THREE.MeshStandardMaterial({ color: tone.edge, roughness: .94 }));
-      const leatherFace = leatherPrint(THREE, leather, new Path2D(stamp), { width, height, leftSide, align, tone, disabled }, anisotropy);
+      const leatherFace = leatherPrint(THREE, new Path2D(stamp), { width, height, leftSide, align, tone, disabled }, anisotropy);
       const print = new THREE.MeshStandardMaterial({ ...leatherFace, bumpScale: .24, roughness: .87 });
       tabPrints.set(key, [print, tabEdges.get(category)]);
     }

@@ -75,8 +75,10 @@
   height: 13px;
   border: 1px solid #7a5438;
   border-radius: 2px 7px 7px 2px;
-  background: #a87954 url('../../assets/design/card-3d/tab-leather.webp') center / auto 100% repeat-x;
-  box-shadow: inset 0 1px #dfb88c88, 1px 2px 3px #4f332a63;
+  background-color: #a87954;
+  background-image: var(--tab-hide);
+  background-size: 100% 100%, auto 100%;
+  box-shadow: var(--tab-crease), var(--tab-depth);
   clip-path: inset(0 0 0 calc(102px - var(--leather-shift)));
   transform: translate(-50%, -50%) rotate(var(--leather-angle)) translateX(calc(-46px + var(--leather-shift)));
   transition: transform 150ms cubic-bezier(.2,.7,.3,1), clip-path 150ms cubic-bezier(.2,.7,.3,1);

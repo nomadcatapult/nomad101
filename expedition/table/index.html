@@ -57,7 +57,7 @@
           const age = Date.now() - Number(value);
           return age >= 0 && age < 120000;
         };
-        let timer, active = false;
+        let timer, active = false, loss = false;
         function write(name,value) {
           try {
             if (value) sessionStorage.setItem(name,String(value));
@@ -84,6 +84,7 @@
         }
         function arm() {
           clearInterval(timer);
+          loss = false;
           write(cooldown,0);
           active = true;
           const tick = () => write(key,Date.now());
@@ -94,10 +95,38 @@
           write(cooldown,Date.now());
           disarm();
         }
-        const unclean = recent(key);
+        // Chromium can restore a pre-pagehide history snapshot on reload.
+        // Ignore only that exact stale copy, once, after a completed clean exit.
+        const clean = key+'.clean';
+        let cleanReload = false;
+        try {
+          const stamp = sessionStorage.getItem(clean);
+          if (stamp) {
+            sessionStorage.removeItem(clean);
+            cleanReload = performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
+              sessionStorage.getItem(key) === null && fresh(stamp) && history.state?.[key] === Number(stamp);
+          }
+        } catch {}
+        const unclean = !cleanReload && recent(key);
         interrupted = unclean || recent(cooldown);
         window.nomadGraphicsGuard = {arm,disarm,pause};
-        window.addEventListener('pagehide',()=>{ if (active) disarm(); });
+        const onLoss = () => { loss = true; };
+        window.addEventListener('nomaddevicelost',onLoss,true);
+        window.addEventListener('webglcontextlost',onLoss,true);
+        window.addEventListener('pagehide',event=>{
+          if (!active) return;
+          let stamp;
+          if (!event.persisted && !loss && page.dataset.tableStartup === 'webgl') {
+            try {
+              const current = sessionStorage.getItem(key);
+              if (fresh(current) && history.state?.[key] === Number(current)) stamp = current;
+            } catch {}
+          }
+          disarm();
+          if (stamp) {
+            try { sessionStorage.setItem(clean,stamp); } catch {}
+          }
+        });
         window.addEventListener('pageshow',e=>{
           if (e.persisted && ['webgl','pending'].includes(page.dataset.tableStartup)) arm();
         });
@@ -123,18 +152,18 @@
   <link rel="manifest" href="../../manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/design/app/apple-touch-180.png">
   <link rel="stylesheet" href="../../assets/design/category-tokens.css?v=fauna1">
-  <link rel="stylesheet" href="table.css?v=54">
+  <link rel="stylesheet" href="table.css?v=104">
   <link rel="stylesheet" href="object-tools.css?v=2.0.18">
   <link rel="stylesheet" href="scene-fold-handles.css?v=e06-crystal">
   <link rel="stylesheet" href="materials.css?v=94">
   <link rel="stylesheet" href="glass-overlay.css?v=unified-dock1">
   <link rel="stylesheet" href="camera-controls.css?v=42">
   <link rel="stylesheet" href="board-map.css?v=map-cord1">
-  <link rel="stylesheet" href="collection-book.css?v=49">
+  <link rel="stylesheet" href="collection-book.css?v=104">
   <link rel="stylesheet" href="vegetation.css">
   <link rel="stylesheet" href="papers.css?v=93">
-  <link rel="stylesheet" href="world-growth-continuations.css?v=94">
-  <link rel="stylesheet" href="a08.css?v=module-grid6">
+  <link rel="stylesheet" href="world-growth-continuations.css?v=104">
+  <link rel="stylesheet" href="a08.css?v=104">
   <link rel="stylesheet" href="nacl-sheet.css?v=table-stations1">
   <link rel="stylesheet" href="periodic-board.css?v=2.0.18">
   <link rel="stylesheet" href="salt-scene.css?v=polish1">
@@ -147,11 +176,11 @@
   <script defer src="../article-language-data.js?v=lang4"></script>
   <script defer src="../article-language.js?v=lang4"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.42"></script>
-  <script defer src="diagnostics.js?v=84" data-recorder></script>
+  <script defer src="../../build-info.js?v=2.0.43"></script>
+  <script defer src="diagnostics.js?v=109" data-recorder></script>
   <script defer src="build-label.js?v=64"></script>
   <script defer src="coconut-level0.js"></script>
-  <script defer src="../../content.js?v=2.0.42"></script>
+  <script defer src="../../content.js?v=2.0.43"></script>
   <script defer src="intro.js"></script>
   <script defer src="../../assets/depth/maize.js?v=lang4"></script>
   <script defer src="../../cards/sea-salt/scene-data.js"></script>
@@ -190,7 +219,7 @@
   <script defer src="collection-book-layout.js?v=folio-depth1"></script>
   <script defer src="collection-book-tabs.js?v=main-a12"></script>
   <script defer src="collection-placements.js?v=ux39"></script>
-  <script defer src="collection-book.js?v=70"></script>
+  <script defer src="collection-book.js?v=104"></script>
   <script defer src="collection-book-controller.js?v=70"></script>
   <script defer src="../card-3d/card-print.js?v=70"></script>
   <script defer src="planting.js?v=50"></script>
@@ -201,11 +230,11 @@
   <link rel="stylesheet" href="framing.css?v=2.0.18">
   <script defer src="framing.js?v=ux48"></script>
   <script defer src="leaf-motion.js"></script>
-  <link rel="stylesheet" href="notes-editor.css?v=102">
-  <script defer src="notes-editor.js?v=102"></script>
+  <link rel="stylesheet" href="notes-editor.css?v=104">
+  <script defer src="notes-editor.js?v=104"></script>
   <link rel="stylesheet" href="desk-inspect.css?v=66">
   <script defer src="desk-inspect.js?v=66"></script>
-  <script defer src="table.js?v=102"></script>
+  <script defer src="table.js?v=113c"></script>
 </head>
 <body>
   <div id="desk-loading">

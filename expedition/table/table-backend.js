@@ -10,9 +10,10 @@ function surface() {
 export async function createBackend(ios, allowGPU, attempt) {
   const attributes = {antialias:!ios, stencil:true, alpha:true, powerPreference:ios ? 'default' : 'high-performance'};
   const requested = new URLSearchParams(location.search).get('renderer');
-  if (allowGPU && (requested === 'webgl2' || requested === 'webgl')) window.NomadSceneFPS?.graphicsEvent?.('forced-gl');
+  const forcedGL = requested === 'webgl2' || requested === 'webgl';
+  if (allowGPU && forcedGL) window.NomadSceneFPS?.graphicsEvent?.('forced-gl');
   else if (allowGPU && !navigator.gpu) window.NomadSceneFPS?.graphicsEvent?.('no-gpu');
-  if (allowGPU && requested !== 'webgl2' && requested !== 'webgl' && navigator.gpu) {
+  if (allowGPU && !forcedGL && navigator.gpu) {
     attempt?.select(true);
     let renderer;
     try {
@@ -32,16 +33,26 @@ export async function createBackend(ios, allowGPU, attempt) {
       attempt?.check();
       if (renderer.backend.isWebGPUBackend) {
         let lost = false;
-        const notifyLoss = () => {
+        const notifyLoss = info => {
           if (lost) return;
           lost = true;
+          window.NomadDiagnostics?.mark('device-lost',{reason:info?.reason==='destroyed'?'destroyed':'unknown'});
           canvas.dispatchEvent(new Event('nomaddevicelost'));
         };
         renderer.onDeviceLost = notifyLoss;
+        const errors = new Set();
+        renderer.backend.device.addEventListener('uncapturederror', event => {
+          if (lost || !canvas.isConnected) return;
+          const name = event.error?.constructor?.name;
+          const type = ['GPUOutOfMemoryError','GPUValidationError','GPUInternalError'].includes(name) ? name : 'GPUError';
+          if (errors.has(type)) return;
+          errors.add(type);
+          window.NomadDiagnostics?.mark('gpu-error',{type});
+        });
         // Three ignores explicit device destruction. Treat it as a loss while
         // the scene is mounted. Teardown detaches its listener before dispose.
         renderer.backend.device.lost.then(info => {
-          if (info.reason === 'destroyed' && canvas.isConnected) notifyLoss();
+          if (info.reason === 'destroyed' && canvas.isConnected) notifyLoss(info);
         });
         return {THREE, canvas, renderer, gpu:true, isLost:() => lost, adapt:scene => adaptScene(THREE, scene)};
       }

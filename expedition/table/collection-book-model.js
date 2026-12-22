@@ -1,4 +1,4 @@
-import { create as createLeaves } from './collection-book-leaves.js?v=folio-depth1';
+import { create as createLeaves } from './collection-book-leaves.js?v=104';
 
 /* A hollow-back, cloth-bound field album. Distances are millimetres; Z is up.
  Built in the open pose. The front case rotates around its Y-axis shoulder. */

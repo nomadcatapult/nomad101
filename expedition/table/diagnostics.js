@@ -46,6 +46,22 @@
 
   // One key per document. A retry never edits the interrupted run.
   let key,run,lastFrame,lastGesture,previousZoom;
+  let queueGetter, slowMs, slowFrames;
+  function queueSample(getter) {
+    queueGetter=getter;
+    slowMs=slowFrames=undefined;
+    return () => {
+      if (queueGetter!==getter) return;
+      queueGetter=slowMs=slowFrames=undefined;
+    };
+  }
+  // Retain the longest JS callback delay until the next recorded frame.
+  // A fast completion between records must not erase the slow one.
+  function queueSlow(ms,frames) {
+    if (!run || !queueGetter || !Number.isFinite(ms) || ms<=250 || ms<=(slowMs??0)) return;
+    slowMs=Math.round(ms);
+    slowFrames=Number.isSafeInteger(frames) ? frames : undefined;
+  }
   function mark(kind,metrics={}) {
     if (!run) return;
     try {
@@ -58,8 +74,9 @@
     } catch { run=null; }
   }
   function enable(on) {
-    if (!on) { run=null; return; }
+    if (!on) { run=null; slowMs=slowFrames=undefined; return; }
     if (run) return;
+    slowMs=slowFrames=undefined;
     const started=Date.now();
     key=prefix+started+'-'+Math.random().toString(36).slice(2,10);
     lastFrame=lastGesture=-Infinity;
@@ -81,11 +98,28 @@
     lastFrame=now;
     previousZoom=e.zoom;
     // Only numeric counters and internal enum values, never the scene or user data.
-    mark('frame',{api:e.mode,view:e.scene,zoomPct:e.zoom,cards:e.cards,loads:e.loads,
+    const metrics={api:e.mode,view:e.scene,zoomPct:e.zoom,cards:e.cards,loads:e.loads,
       textures:e.textures,textureMiB:e.textureMiB,peakMiB:e.peakMiB,first:e.first,
-      durationMs:Math.round(duration),drawMs:e.stages?.draw,compileMs:e.stages?.compile});
+      durationMs:Math.round(duration),drawMs:e.stages?.draw,compileMs:e.stages?.compile};
+    if (Number.isFinite(e.gap) && e.gap>250) metrics.gapMs=Math.round(e.gap);
+    if (Number.isFinite(e.wait) && e.wait>250) metrics.waitMs=Math.round(e.wait);
+    if (queueGetter && e.mode==='webgpu') {
+      if (slowMs!==undefined) {
+        metrics.queueCallbackMs=slowMs;
+        metrics.queueCallbackFrames=slowFrames;
+        slowMs=slowFrames=undefined;
+      }
+      try {
+        const q=queueGetter();
+        if (Number.isFinite(q?.queuePendingMs) && q.queuePendingMs>250) {
+          metrics.queuePendingMs=Math.round(q.queuePendingMs);
+          if (Number.isSafeInteger(q.queuePendingFrames)) metrics.queuePendingFrames=q.queuePendingFrames;
+        }
+      } catch { /* A diagnostic probe must not interrupt presentation. */ }
+    }
+    mark('frame',metrics);
   }
-  window.NomadDiagnostics={enable,mark,gesture,frame};
+  window.NomadDiagnostics={enable,mark,gesture,frame,queueSample,queueSlow,get active() { return Boolean(run); }};
   try {
     enable((new URLSearchParams(location.search).get('fps') ?? localStorage.getItem('nomad101.table.fps.v1'))==='1');
   } catch {}

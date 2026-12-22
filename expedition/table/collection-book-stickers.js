@@ -1,39 +1,6 @@
-// All paper coordinates are in millimetres. Local X follows the top edge,
-// local Y points from the page seam towards the free end of the slip.
-let fibreTile;
-function paperFibres() {
-  if (fibreTile) return fibreTile;
-  const tile = document.createElement('canvas');
-  tile.width = tile.height = 192;
-  const ctx = tile.getContext('2d');
-  const grain = ctx.createImageData(tile.width,tile.height);
-  let seed = 1873;
-  function random() {
-    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  }
-  for (let i=0; i<grain.data.length; i+=4) {
-    const sample = random() + random() - 1;
-    const value = sample > 0 ? 255 : 30;
-    grain.data[i] = grain.data[i+1] = grain.data[i+2] = value;
-    grain.data[i+3] = Math.abs(sample) * 36;
-  }
-  ctx.putImageData(grain,0,0);
-  ctx.lineCap = 'round';
-  for (let i=0; i<600; i++) {
-    const x = random()*tile.width, y = random()*tile.height;
-    const angle = (random()-.5)*2.8, length = 1+random()*4;
-    ctx.strokeStyle = i%3 ? 'rgba(255,248,222,.10)' : 'rgba(71,57,38,.09)';
-    ctx.lineWidth = .35 + random()*.5;
-    ctx.beginPath();
-    ctx.moveTo(x,y);
-    ctx.lineTo(x+length*Math.cos(angle), y+length*Math.sin(angle));
-    ctx.stroke();
-  }
-  fibreTile = tile;
-  return tile;
-}
+import { paintTabLeather } from '../card-3d/tab-leather.js?v=104';
 
+// Coordinates in millimetres. Local Y points from the seam to the free end.
 // A single material and draw range include the face, its fine bevel, the cut
 // stock and the back. Edge UVs sample an unprinted margin of the same sheet.
 function cutSheet(THREE, width, reach, inset, reliefAt) {
@@ -47,7 +14,7 @@ function cutSheet(THREE, width, reach, inset, reliefAt) {
   }
   function rim(trim,z,shade,front) {
     const x=half-trim, low=-inset+trim, high=reach-trim;
-    const r=.38-trim;
+    const r=1.95-trim;
     const outline=[[-x+r,low],[-x/2,low],[0,low],[x/2,low],[x-r,low],[x-.28*r,low+.28*r],[x,low+r],
       [x,high-r],[x-.28*r,high-.28*r],[x-r,high],[x/2,high],[0,high],[-x/2,high],[-x+r,high],
       [-x+.28*r,high-.28*r],[-x,high-r],[-x,low+r],[-x+.28*r,low+.28*r]];
@@ -128,13 +95,13 @@ export function makeSticker(THREE,spec,paper,surfaceHeight) {
   canvas.width=384;
   canvas.height=288;
   const ctx=canvas.getContext('2d',{alpha:false});
-  const fibres=ctx.createPattern(paperFibres(),'repeat');
+
   const texture=new THREE.CanvasTexture(canvas);
-  texture.name='Category symbol printed on paper: '+spec.id;
+  texture.name='Category stamp on leather: '+spec.id;
   texture.colorSpace=THREE.SRGBColorSpace;
   texture.anisotropy=4;
   const stock=new THREE.MeshStandardMaterial({
-    name:'Dyed index paper and ink', map:texture, roughness:.98, vertexColors:true,
+    name:'Dyed index leather', map:texture, roughness:.87, vertexColors:true,
   });
   const tapeStock=new THREE.MeshStandardMaterial({
     name:'Matte paper tape', roughness:1, vertexColors:true, transparent:true,
@@ -142,7 +109,7 @@ export function makeSticker(THREE,spec,paper,surfaceHeight) {
     depthWrite:false, side:THREE.DoubleSide, forceSinglePass:true,
   });
   const sheet=new THREE.Mesh(new THREE.BufferGeometry(),[stock]);
-  sheet.name='Printed index slip';
+  sheet.name='Embossed index tab';
   sheet.castShadow=sheet.receiveShadow=true;
   const tape=new THREE.Mesh(new THREE.BufferGeometry(),tapeStock);
   tape.name='Translucent adhesive strip';
@@ -167,21 +134,16 @@ export function makeSticker(THREE,spec,paper,surfaceHeight) {
   }
   function print(p) {
     ctx.setTransform(1,0,0,1,0,0);
-    ctx.fillStyle=p.color;
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-    if (paper.map?.image) {
-      ctx.save();
-      ctx.globalCompositeOperation='multiply';
-      ctx.globalAlpha=.16;
-      ctx.drawImage(paper.map.image,0,0,canvas.width,canvas.height);
-      ctx.restore();
-    }
-    ctx.fillStyle=fibres;
-    ctx.fillRect(0,0,canvas.width,canvas.height);
     const icon=p.icon;
     ctx.setTransform(canvas.width/p.width,0,0,canvas.height/(p.reach+p.inset),0,0);
+    paintTabLeather(ctx,p.width,p.reach+p.inset,p.color);
     ctx.translate(icon.x,icon.y);
     ctx.scale(icon.size/24,icon.size/24);
+    ctx.save();
+    ctx.translate(.26,.42);
+    ctx.fillStyle='#fff0c98c';
+    ctx.fill(symbol,'evenodd');
+    ctx.restore();
     ctx.fillStyle=icon.color;
     ctx.fill(symbol,'evenodd');
     texture.needsUpdate=true;

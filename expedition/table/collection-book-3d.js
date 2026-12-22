@@ -1,4 +1,4 @@
-import { create as createBook } from './collection-book-model.js?v=2039';
+import { create as createBook } from './collection-book-model.js?v=104';
 import { createBookMaterials } from './collection-book-materials.js?v=2039';
 
 const {scale:unitsPerMillimetre, miniatureScale, columnsPerPage, rowsPerPage} = globalThis.NomadCollectionBookLayout;
