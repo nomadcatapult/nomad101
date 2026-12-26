@@ -46,4 +46,11 @@
 
 .world-object-contour[data-phase=trim] { color:#fff0ff; --halo:#db8aff; --edge:#521078; cursor:crosshair; }
 .world-object-contour[data-phase=trim][data-invalid] { --halo:#ff4c20; --edge:#8d1a0d; cursor:not-allowed; }
-.world-object-contour .wood-turn { stroke:currentColor; stroke-width:3; filter:drop-shadow(0 0 1px var(--edge)) drop-shadow(0 0 3px var(--halo)); }
+.world-object-contour .turn-guide {
+  stroke:currentColor;stroke-width:3;opacity:0;
+  filter:drop-shadow(0 0 1px var(--edge)) drop-shadow(0 0 3px var(--halo));
+}
+.world-object-contour .turn-guide[data-shown] {opacity:1}
+@media (prefers-reduced-motion:no-preference) {
+  .world-object-contour .turn-guide {transition:opacity .16s ease-out}
+}

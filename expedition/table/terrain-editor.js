@@ -97,7 +97,7 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
   listen(viewport,'pointerleave',()=>hover());
   const history=[];
   let section=build?'build':'ground',tool=build?'road':'raise',confirmUntil=0,active=null;
-  let models=false,automatic=true;
+  let automatic=true;
   const modes={ground:['raise','lower','flat','models'],water:['fill','drain','dam','erase'],
     build:['road','wall','house','tree','bush','remove']};
   const panel=document.createElement('div');
@@ -135,7 +135,6 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
     ['back','↩',['Назад','Back']],
     ['road','〰',['Тропа','Path']],['wall','▥',['Стена','Wall']],['house','⌂',['Дом','House']],
     ['tree','♠',['Дерево','Tree']],['bush','♣',['Куст','Bush']],['remove','×',['Снести','Remove']],
-    ['terrain','⬡',['Гексы','Hexes']],['ponds','☀',['Солеварня','Saltworks']],
     ['raise','↑',['Выше','Raise']],['lower','↓',['Ниже','Lower']],['flat','═',['Ровно','Level']],
     ['fill','≈',['Залить','Flood']],['drain','∅',['Сушить','Drain']],
     ['dam','╱',['Дамба','Dam']],['erase','×',['Снести','Erase']],
@@ -156,12 +155,8 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
       hover();
       hint();
       if(key!=='reset')confirmUntil=0;
-      if(key==='back'){
-        if(!models)return leave();
-        models=false;paint();return;
-      }
-      if(key==='models'){models=true;hint(ru?'Отдельные макеты со своими сохранениями':'Separate models with their own saves',true);paint();return;}
-      if(key==='terrain'||key==='ponds'){models=false;return terrain(key);}
+      if(key==='back')return leave();
+      if(key==='models')return terrain('terrain');
       if(key==='undo'){
         if(history.length){restore(history.pop());save();}
       }else if(key==='reset'){
@@ -206,18 +201,16 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
   const level=slider('level',ru?'Уровень':'Level',9,139,52,1);
   function paint(){
     dock.dataset.terrainDock=section==='build'?'build':'landscape';
-    panel.dataset.section=models?'models':section;
-    tabs.hidden=models;
+    panel.dataset.section=section;
     panel.hidden=false;
     for(const [key,b] of buttons){
       const tab=Object.hasOwn(modes,key);
       const on=tab?section===key:key===tool;
-      b.hidden=models?!['back','terrain','ponds'].includes(key):
-        !tab&&!['back','undo','reset'].includes(key)&&!modes[section].includes(key);
+      b.hidden=!tab&&!['back','undo','reset'].includes(key)&&!modes[section].includes(key);
       if(key in instructions||tab)b.setAttribute('aria-pressed',String(on));
       b.disabled=key==='undo'&&!history.length;
     }
-    radius.row.hidden=models||!['raise','lower','flat'].includes(tool);
+    radius.row.hidden=!['raise','lower','flat'].includes(tool);
     width.row.hidden=tool!=='road';
     level.row.hidden=tool!=='fill';
     houseEdit.show(tool==='house');
@@ -333,7 +326,7 @@ export function createTerrainEditor({THREE,scene,site,storage,controls,viewport,
       hint(damaged?(ru?'Сохранение повреждено':'Invalid save'):instructions[tool][ru?0:1],true);
       invalidate();
     },
-    hide(){confirmUntil=0;models=false;houseEdit.clear();hover();root.visible=false;panel.hidden=true;},
+    hide(){confirmUntil=0;houseEdit.clear();hover();root.visible=false;panel.hidden=true;},
     dispose(){
       circle.dispose();rim.material.dispose();
       garden.dispose();boundary.dispose();

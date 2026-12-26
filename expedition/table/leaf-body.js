@@ -5,7 +5,7 @@
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
 
   function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree,
-    snapGuides,panelId,canAlign,onMoveStart,motion,repaint}) {
+    snapGuides,panelId,canAlign,onMoveStart,motion,repaint,canGrab}) {
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');
@@ -16,13 +16,16 @@
     grip.dataset.boardInteractive='';
     grip.setAttribute('aria-label',(a08.strings[locale]??a08.strings.ru)[0]);
     element.append(grip);
+    // Register with the desk's native paper path. A second touch can then
+    // transfer capture to the camera and cancel our drag without a throw.
+    element.dataset.boardInteractive='';
     const preview=document.createElement('div');
     preview.className='a08-snap-preview';
     preview.setAttribute('aria-hidden','true');
     preview.hidden=true;
     layer.insertBefore(preview,element);
 
-    let drag, frame, flight;
+    let drag, frame, flight, pending;
     let magnet=dock;
     const pushed=new Set();
     const physical=a08.body;
@@ -101,6 +104,7 @@
       drag=undefined;
       snapGuides?.clear(panelId);
       delete grip.dataset.dragging;
+      delete element.dataset.sheetHeld;
       if(document.activeElement===grip) grip.blur();
       preview.hidden=true;
       world.motion(false);
@@ -131,8 +135,8 @@
       if (velocity) throwLeaf(rect,velocity);
       else { place(grounded); world.save(); }
     }
-    grip.addEventListener('pointerdown',event=>{
-      if(event.button!==0 || drag || world.covered(event)) return;
+    function begin(event,fromSheet=false) {
+      if(event.button!==0 || drag || (canGrab && !canGrab()) || world.covered(event)) return;
       if (event.pointerType !== 'touch') event.stopPropagation();
       event.preventDefault();
       world.stopCamera();
@@ -145,10 +149,14 @@
       drag={pointer:event.pointerId,before,elevation,magnet,scale,capture,start:world.toWorld(event,elevation),trail:[{...world.point(event),time}]};
       grip.dataset.dragging='';
       world.motion(true);
-      grip.focus({preventScroll:true});
-      grip.setPointerCapture(event.pointerId);
-    });
-    grip.addEventListener('pointermove',event=>{
+      if(fromSheet)element.dataset.sheetHeld='';
+      else {
+        grip.focus({preventScroll:true});
+        grip.setPointerCapture(event.pointerId);
+      }
+    }
+    grip.addEventListener('pointerdown',event=>begin(event));
+    function move(event) {
       if(drag?.pointer!==event.pointerId) return;
       const time=performance.now();
       drag.trail=drag.trail.filter(sample=>time-sample.time<100);
@@ -182,13 +190,42 @@
         Object.assign(preview.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,transform:`translateZ(${elevation+.3}px)`});
       }
       place({...(alignment?.pose ?? pose),elevation:ground+3},true);
+    }
+    grip.addEventListener('pointermove',move);
+    element.addEventListener('pointerdown',event=>{
+      if(event.button!==0 || !event.isPrimary || event.altKey || event.shiftKey || drag || grip.hidden ||
+        (canGrab && !canGrab()) || element.hasAttribute('data-module-stowing') ||
+        event.target.closest('a,button,input,select,textarea,[contenteditable],.a08-leather,[data-growth-step]') ||
+        event.target.closest('[data-board-interactive]')!==element || world.covered(event))return;
+      if(event.pointerType!=='touch')event.preventDefault();
+      pending=event;
+      element.setPointerCapture(event.pointerId);
     });
+    element.addEventListener('pointermove',event=>{
+      if(event.target===grip)return;
+      if(pending?.pointerId===event.pointerId) {
+        const distance=Math.hypot(event.clientX-pending.clientX,event.clientY-pending.clientY);
+        if(distance<(event.pointerType==='touch'?8:4))return;
+        const down=pending;
+        pending=undefined;
+        if(!(event.buttons&1))return;
+        begin(down,true);
+      }
+      if(element.dataset.sheetHeld!==undefined)move(event);
+    });
+    for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+      element.addEventListener(type,event=>{
+        if(event.target!==element)return;
+        if(pending?.pointerId===event.pointerId)pending=undefined;
+        if(element.dataset.sheetHeld!==undefined)release(event,type!=='pointerup');
+      });
+    }
     grip.addEventListener('pointerup',event=>release(event,false));
     grip.addEventListener('pointercancel',event=>release(event,true));
     grip.addEventListener('lostpointercapture',event=>release(event,true));
     grip.addEventListener('keydown',event=>{
       if(event.key==='Escape' && drag){event.stopPropagation();release({pointerId:drag.pointer},true);return;}
-      if(!arrow[event.key]) return;
+      if(!arrow[event.key] || (canGrab && !canGrab())) return;
       event.preventDefault();
       event.stopPropagation();
       onGrip();

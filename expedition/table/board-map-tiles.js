@@ -29,13 +29,17 @@
         left:`${column / columns * 100}%`, top:`${row / rows * 100}%`,
         width:`${100 / columns}%`, height:`${100 / rows}%`,
       });
+      // WebGPU copies the rendered dimensions of an HTMLImageElement.
+      // Keep the decoded GPU source detached and at its intrinsic size, as
+      // for the overview print. Only the fallback DOM copy gets CSS sizing.
       const image = new Image();
-      Object.assign(image.style, {
+      image.src = new URL(`${key}.webp`, directory).href;
+      const preview = image.cloneNode(false);
+      Object.assign(preview.style, {
         left:`${-100 * gutter / width}%`, top:`${-100 * gutter / height}%`,
         width:`${100 * (width + gutter * 2) / width}%`, height:`${100 * (height + gutter * 2) / height}%`,
       });
-      image.src = new URL(`${key}.webp`, directory).href;
-      cell.append(image);
+      cell.append(preview);
       cell.hidden = true;
       element.append(cell);
       const record = {column, row, image, cell, active:true, ready:false};
@@ -53,6 +57,21 @@
       return record;
     }
 
+    // The projected viewport is a convex quadrilateral in map space. The row
+    // and column bounds test its X/Y axes. Check the four remaining axes
+    // against the most inward corner of each tile, with a small pan margin.
+    function intersects(corners, column, row) {
+      if (!corners || (column === columns - 1 && row === rows - 1)) return true;
+      const x = layout.x + column * stepX, y = layout.y + row * stepY;
+      for (let i=0; i<4; i++) {
+        const a=corners[i], b=corners[(i+1)%4];
+        const nx=a.y-b.y, ny=b.x-a.x;
+        const px=x+(nx>0 ? stepX+12 : -12), py=y+(ny>0 ? stepY+12 : -12);
+        if (nx*(px-a.x)+ny*(py-a.y)<0) return false;
+      }
+      return true;
+    }
+
     function update(footprint) {
       let firstColumn = 0, lastColumn = 0, firstRow = 0, lastRow = 0;
       if (footprint) {
@@ -61,12 +80,22 @@
         firstRow = Math.max(0, Math.floor((footprint.top - layout.y) / stepY));
         lastRow = Math.min(rows, Math.ceil((footprint.bottom - layout.y) / stepY));
       }
-      const next = `${firstColumn}:${lastColumn}:${firstRow}:${lastRow}:${compact.matches}`;
+      // 8 x 4 tiles. A different tilt may change the visible set even if
+      // all four outer row/column indices are unchanged.
+      let mask = 0;
+      for (let row=firstRow; row<lastRow; row++) {
+        for (let column=firstColumn; column<lastColumn; column++) {
+          if (intersects(footprint.corners,column,row)) mask |= 1 << (row * columns + column);
+        }
+      }
+      const next = mask + ':' + compact.matches;
       if (windowKey === next) return;
       windowKey = next;
       const wanted = new Map();
       for (let row = firstRow; row < lastRow; row++) {
-        for (let column = firstColumn; column < lastColumn; column++) wanted.set(`${column}-${row}`, {column,row});
+        for (let column = firstColumn; column < lastColumn; column++) {
+          if (mask & (1 << (row * columns + column))) wanted.set(`${column}-${row}`, {column,row});
+        }
       }
       for (const [key, record] of records) {
         record.active = wanted.has(key);
@@ -78,11 +107,14 @@
         records.set(key, record);
       }
       // On narrow displays keep one spare tile during pan, and release detailed maps when leaving them.
-      const cached = ios ? wanted.size : compact.matches ? wanted.size + Number(wanted.size > 0) : Math.max(8,wanted.size);
+      const cached = !wanted.size || ios ? wanted.size : wanted.size + (compact.matches ? 1 : 2);
       for (const [key, record] of records) {
         if (records.size <= cached) break;
         if (record.active) continue;
-        if (ios && !record.ready) record.image.removeAttribute('src');
+        if (ios && !record.ready) {
+          record.image.removeAttribute('src');
+          record.cell.firstElementChild.removeAttribute('src');
+        }
         record.cell.remove();
         records.delete(key);
       }

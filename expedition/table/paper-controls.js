@@ -53,6 +53,15 @@
       tab.setAttribute('aria-label',`${labels[1]} ${labels[index+2]}`);
       const paper=document.createElement('span');
       paper.setAttribute('aria-hidden','true');
+      // Only the exposed tongue has a spine. The five faces share the same hide
+      // and follow the paper elevation without a running physics simulation.
+      if(moduleGrid){
+        for(let i=0;i<5;i++){
+          const face=document.createElement('i');
+          face.style.setProperty('--fold-index',i);
+          paper.append(face);
+        }
+      }
       tab.append(paper);
       leaf.append(tab);
       const threshold=moduleGrid ? 27 : 9;

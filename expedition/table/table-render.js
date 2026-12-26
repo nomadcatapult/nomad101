@@ -10,7 +10,7 @@ import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=93';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
-import { createMapPaper } from './board-map-3d.js?v=116c';
+import { createMapPaper } from './board-map-3d.js?v=119d';
 import { createStationProps } from './station-props.js?v=2.0.18';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
@@ -18,7 +18,7 @@ import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-r
 import './surface-orientation.js';
 import { boardHeight, createCardLayer } from './render-split-cards.js?v=66';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
-import { createRenderLayout } from './table-render-layout.js?v=split32';
+import { createRenderLayout } from './table-render-layout.js?v=119c';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
 const floorSize = 131072;
@@ -806,7 +806,7 @@ export async function makeTableRenderer({
     trace?.stage('map');
     if (map.wantsTiles) map.tiles.update(visible && !folded ? bounds : undefined);
     const inkReveal = map.inkReveal(now, visible && !folded && mapPaper.ready);
-    if (mapPaper.update({compact, projectedWidth:mapRect.width * pose.zoom * ratio,
+    if (mapPaper.update({camera:ios ? camera : null, compact, projectedWidth:mapRect.width * pose.zoom * ratio,
       settled:!camera.flying && now >= detailAfter && now >= printDensityUntil, visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
       closeRevision:map.closeRevision, blend:map.blend, shadows:shadows && !mapOverview, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
     const variant = Number(key.castShadow) + (bookLoaded?.root.visible ? 2 : 0);
@@ -1069,7 +1069,7 @@ export async function makeTableRenderer({
   async function openTerrain(key) {
     if (dead || lost) return;
     if (!terrain) {
-      terrainPending ??= import('./terrain-patch.js?v=117').then(({createTerrainPatch}) => {
+      terrainPending ??= import('./terrain-patch.js?v=119c').then(({createTerrainPatch}) => {
         if (!dead && !lost) terrain = createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
       }).finally(() => { terrainPending = undefined; });
       await terrainPending;

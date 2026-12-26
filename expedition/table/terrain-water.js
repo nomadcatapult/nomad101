@@ -13,7 +13,8 @@ function topology(cells) {
   neighbours.set(cells,result);
   return result;
 }
-function barrier(i,j,{mask,gate}) {
+function barrier(i,j,{mask,gate,free}) {
+  if(free)return false;
   if(i!==pond && j!==pond)return false;
   const side=dam.indexOf(i===pond?j:i);
   return side>=0 && !!(mask & (1<<side)) && !(side===1 && gate);
@@ -26,7 +27,7 @@ function fill(cells, flags, adjacent) {
     queue.push(i);
   }
   for(let i=0;i<cells.length;i++) {
-    if(!basin.has(i)&&cells[i].water&&cells[i].h<0)visit(i,0);
+    if((flags.free||!basin.has(i))&&cells[i].water&&cells[i].h<0)visit(i,0);
   }
   // An already filled isolated pond remains full after the inlet closes.
   // Visit it last so a newly opened inlet determines the wave direction.
@@ -34,13 +35,13 @@ function fill(cells, flags, adjacent) {
     for(let k=0;k<queue.length;k++){
       const i=queue[k];
       for(const j of adjacent[i]){
-        if(!basin.has(j)||depth.has(j)||cells[j].h>=0||barrier(i,j,flags))continue;
+        if(j<0||(!flags.free&&!basin.has(j))||depth.has(j)||cells[j].h>=0||barrier(i,j,flags))continue;
         visit(j,depth.get(i)+1);
       }
     }
   }
-  if(flags.supply)spread();
-  if(flags.wet && !depth.has(pond) && cells[pond].h<0){
+  if(flags.free||flags.supply)spread();
+  if(!flags.free && flags.wet && !depth.has(pond) && cells[pond].h<0){
     queue.length=0;
     visit(pond,1);
     spread();
@@ -72,7 +73,7 @@ export function createTerrainWater(THREE,{cells,flags,invalidate}) {
   geometry.setAttribute('color',color);
   const material=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide});
   const mesh=new THREE.Mesh(geometry,material);
-  mesh.name='Salt pan • water';
+  mesh.name=flags.free?'Hexes • water':'Salt pan • water';
   group.add(mesh);
   const shade=hex=>new THREE.Color(hex);
   const deep=shade(0x207e91), clear=shade(0x35b9b5), sand=shade(0x84decb);
@@ -90,7 +91,7 @@ export function createTerrainWater(THREE,{cells,flags,invalidate}) {
   }
   function build(nextCells,nextFlags,initial){
     const next=fill(nextCells,nextFlags,adjacent);
-    const crust=nextFlags.crust && !pans.some(id=>next.has(id));
+    const crust=!nextFlags.free && nextFlags.crust && !pans.some(id=>next.has(id));
     if(crust)for(const id of pans)next.set(id,1);
     const animate=!initial && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     for(const id of levels.keys())if(!next.has(id))levels.delete(id);
@@ -119,7 +120,7 @@ export function createTerrainWater(THREE,{cells,flags,invalidate}) {
         // Close exposed cut faces at the perimeter and the moving front.
         const n=adjacent[i][k];
         if(n<0 || (nextCells[n].h<0 && (!wet.has(n)||wet.get(n)>distance))){
-          const base=([a,b])=>[a,b,bottom,side];
+          const base=([a,b])=>[a,b,n<0?bottom:Math.max(bottom,seaZ+15*nextCells[n].h),side];
           quad(outer[j],outer[k],base(outer[k]),base(outer[j]));
         }
       }
@@ -131,8 +132,8 @@ export function createTerrainWater(THREE,{cells,flags,invalidate}) {
         const z=seaZ+.19,c=n===(seed%4)?light:foam;
         quad([u-len,v+1,z,c],[u+1,v-.8,z,c],[u+len,v-1,z,c],[u-1,v+.8,z,c]);
       }
-      if(!distance)continue;
-      const crystals=count, pan=pans.includes(i);
+      if(!distance){levels.set(i,{height:1,salt:0});continue;}
+      const crystals=count, pan=!nextFlags.free&&pans.includes(i);
       // Five faceted grains per pan. In the wet phase they lie under the bed.
       if(pan)for(let n=0;n<5;n++){
         const a=n*2.4+seed, r=4+n*4;
@@ -148,7 +149,8 @@ export function createTerrainWater(THREE,{cells,flags,invalidate}) {
       const from=levels.get(i)??{height:0,salt:0};
       const target=dry?{height:.04,salt:1}:{height:1,salt:0};
       const wave={i,first,shine,crystals,end:count,bottom,from,target,
-        delay:dry?0:180*(distance-1),duration:dry?1450:860,
+        delay:dry?0:nextFlags.free?Math.min(350,65*(distance-1)):180*(distance-1),
+        duration:dry?1450:nextFlags.free?450:860,
         rest:position.array.slice(first*3,count*3),rgb:color.array.slice(first*3,count*3)};
       if(animate && (from.height!==target.height||from.salt!==target.salt))waves.push(wave);
       else paintLevel(wave,1);

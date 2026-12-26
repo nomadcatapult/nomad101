@@ -1,6 +1,6 @@
-import {createTerrainEditor,touchAction} from './terrain-editor.js?v=116d';
-import {salternState,bankIds,landProjection,landMesh} from './terrain-surface.js?v=112b';
-import {createTerrainWater,floodedCells,resolveWater,canEvaporate} from './terrain-water.js?v=112b';
+import {createTerrainEditor,touchAction} from './terrain-editor.js?v=119c';
+import {salternState,bankIds,landProjection,landMesh} from './terrain-surface.js?v=119c';
+import {createTerrainWater,floodedCells,resolveWater,canEvaporate} from './terrain-water.js?v=119c';
 import {createDam} from './terrain-build.js?v=112b';
 
 const radius=38, step=15, site={x:-4800,y:-5200};
@@ -40,13 +40,13 @@ export const surfaceHeight=cell=>level(cell.water?0:cell.h);
 
 // Measure from the original surface, even after crossing a height limit.
 // Keep the same cell object for the surface query and the supported stone.
-export function beginTerrainPull(cell,startY) {
+export function beginTerrainPull(cell,startY,min=-2,max=7) {
   const {h,water}=cell;
   function preview(y) {
     const delta=startY-y;
     const steps=Math.sign(delta)*Math.floor((Math.abs(delta)+8)/18);
-    const next=steps?Math.max(-2,Math.min(7,(water?0:h)+steps)):h;
-    const wet=water&&!steps;
+    const next=Math.max(min,Math.min(max,h+steps));
+    const wet=water&&next<0;
     if(cell.h===next&&cell.water===wet)return false;
     cell.h=next;
     cell.water=wet;
@@ -88,7 +88,7 @@ export function terrainState(storage) {
     const cell=cells[id];
     if(!cell||!Number.isInteger(id))return false;
     if(tool==='stone'){
-      if(cell.water)return false;
+      if(id!==stone&&floodedCells(cells,{free:true}).has(id))return false;
       stone=id===stone?null:id;
     }else{
       if(tool==='water'&&stone===id)return false;
@@ -106,104 +106,36 @@ export function terrainState(storage) {
   return {cells,apply,save:()=>store(),reset,get stone(){return stone;},get damaged(){return damaged;}};
 }
 
-// A vertical world query and an oblique screen ray share exactly the same
-// pointy-top footprint. A ray may cross several cells, so prefer the highest.
-export function terrainProjection(cells) {
-  function find(pointAt) {
-    let best=null;
-    for(let i=0;i<cells.length;i++) {
-      const cell=cells[i],z=surfaceHeight(cell);
-      if(best&&best.z>=z)continue;
-      const point=pointAt(z),x=point.x-site.x-cell.x,y=point.y-site.y-cell.y;
-      if(Math.abs(x)>root3*radius/2 || Math.abs(y)+Math.abs(x)/root3>radius)continue;
-      best={surfaceId:'terrain',cellId:i,water:cell.water,z,point,local:{x,y},normal:{x:0,y:0,z:1},groundZ:level(cell.h),waterZ:cell.water?level(0):null};
-    }
-    return best;
+// The same triangulation supports the specimen, the camera and the visible mesh.
+export function terrainProjection(cells){
+  const land=landProjection(cells,site);
+  let heights='';
+  function sync(){
+    const next=cells.map(c=>c.h).join(',');
+    land.update(floodedCells(cells,{free:true}),heights!==next);
+    heights=next;
   }
-  function surface(screen,camera) {
-    const planes=new Map();
-    return find(z=>{
-      if(!planes.has(z))planes.set(z,camera.toWorld(screen,z));
-      return planes.get(z);
-    });
-  }
-  surface.at=point=>find(()=>point);
-  return surface;
+  const probe=(screen,camera)=>{sync();return land(screen,camera);};
+  probe.at=point=>{sync();return land.at(point);};
+  return probe;
 }
 
 export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage}) {
-  const state=terrainState(storage), {cells}=state,group=new THREE.Group();
-  const surface=terrainProjection(cells);
-  group.name='Terrain sample';
-  group.position.set(site.x,-site.y,0);
-  group.visible=false;
-  scene.add(group);
-  const material=new THREE.MeshStandardMaterial({roughness:.93,flatShading:true});
-  function batch(name,geometry,capacity) {
-    const mesh=new THREE.InstancedMesh(geometry,material,capacity);
-    mesh.name=name;
-    mesh.count=0;
-    group.add(mesh);
-    return mesh;
-  }
-  const hex=new THREE.CylinderGeometry(1,1,1,6).rotateX(Math.PI/2);
-  const bed=batch('Earth',hex,cells.length);
-  const top=batch('Surface',hex,cells.length);
-  const grit=batch('Pebbles',new THREE.DodecahedronGeometry(1,0),cells.length*14+1);
-  const matrix=new THREE.Object3D(),color=new THREE.Color();
-  function stamp(mesh,x,y,z,w,d,h,shade,angle=0) {
-    matrix.position.set(x,-y,z);
-    matrix.scale.set(w,d,h);
-    matrix.rotation.z=angle;
-    matrix.updateMatrix();
-    mesh.setMatrixAt(mesh.count,matrix.matrix);
-    mesh.setColorAt(mesh.count++,color.setHex(shade));
-  }
-  function refresh() {
-    for(const mesh of [bed,top,grit]) mesh.count=0;
-    // Reserve the first instance from the first draw. Adding a new final slot
-    // used to expose an uncoloured stone for a frame on WebGPU. Until placed,
-    // its tiny mesh sits inside the opaque centre column, below its top.
-    const rockCell=state.stone===null?null:cells[state.stone];
-    stamp(grit,rockCell?.x??0,rockCell?.y??0,rockCell?surfaceHeight(rockCell)+13:2,
-      rockCell?22:1,rockCell?20:1,rockCell?14:1,0x486665,.39);
-    for(const cell of cells) {
-      const {x,y,h,water,seed}=cell, rand=random(seed);
-      const z=surfaceHeight(cell), cap=water?z-level(h):5;
-      const palette=water?(h<-1?[0x358b93,0x3d949a]:[0x63b5aa,0x69bcb3]):
-        h<1?[0xe7bf7c,0xedd099]:h<3?[0x95af68,0x769c59]:h<5?[0x567d53,0x5e8657]:[0xafa28e,0x90897b];
-      stamp(bed,x,y,(z-cap)/2,radius,radius,z-cap,h>=4?0x766451:0xb57d52);
-      stamp(top,x,y,z-cap/2,radius,radius,cap,palette[Number(rand()>.5)]);
-      // Cell-local seed keeps scatter stable when a neighbour changes height.
-      const count=water?3:h<1?14:4;
-      for(let i=0;i<count;i++){
-        const a=rand()*Math.PI*2,r=Math.sqrt(rand())*radius*.69;
-        const size=water ? 3+rand()*5 : h<1 && i>1 ? 1+rand()*1.3 : 2+rand()*3;
-        const rock=rand()>.5?0x988875:0xc2b299;
-        stamp(grit,x+Math.cos(a)*r,y+Math.sin(a)*r,z+.18,size,
-          water ? 1.2 : size*.74,water ? .3 : size*.62,
-          water?0xafddd3:h<1&&i>1?0xf4ddad:rock,water ? .12 : rand()*Math.PI);
-      }
-    }
-    for(const mesh of [bed,top,grit]) {
-      mesh.instanceMatrix.needsUpdate=true;
-      mesh.instanceColor.needsUpdate=true;
-      mesh.computeBoundingSphere();
-    }
-    group.updateMatrixWorld(true);
-    invalidate();
-  }
-  let editor,landscape=false,salt,works=false,waterFrame=0,guideOnSettlement=false;
-  function makeSalt(){
-    const state=salternState(terrainCells(),storage);
-    const {cells,flags}=state;
+  let editor,landscape=false,salt,works=false,guideOnSettlement=false;
+  const state=terrainState(storage),{cells}=state;
+  let model;
+  const refresh=()=>model.draw();
+  function makeModel(free){
+    const data=free?state:salternState(terrainCells(),storage);
+    const {cells}=data,flags=free?{free:true}:data.flags;
+    let waterFrame=0;
     const land=landProjection(cells,site);
     const root=new THREE.Group();
-    root.position.copy(group.position);
+    root.position.set(site.x,-site.y,0);
     scene.add(root);
     const ground=landMesh(THREE,cells,land);
     const water=createTerrainWater(THREE,{cells,flags,invalidate});
-    const dam=createDam({THREE,group:root,cells});
+    const dam=free?null:createDam({THREE,group:root,cells});
     const stone=new THREE.Mesh(new THREE.DodecahedronGeometry(1,0),
       new THREE.MeshStandardMaterial({color:0x66615b,flatShading:true,roughness:.95}));
     stone.scale.set(16,13,11);
@@ -213,28 +145,28 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     function animate(now){
       waterFrame=water.tick(now)?requestAnimationFrame(animate):0;
       invalidate();
-      if(!waterFrame&&guideOnSettlement&&works&&!pointer)guide();
+      if(!free&&!waterFrame&&guideOnSettlement&&works&&!pointer)guide();
     }
     function draw(preview=flags){
-      const next=preview.bank.join(',');
+      const next=cells.map(c=>c.h).join(',');
       const changed=profile!==next;
       const wet=floodedCells(cells,preview);
       land.update(wet,changed);
-      if(changed){
-        ground.refresh();
-        const c=cells[47];
+      if(changed){ground.refresh();profile=next;}
+      const c=cells[free?data.stone:47];
+      stone.visible=!!c;
+      if(c){
         const hit=land.at({x:site.x+c.x,y:site.y+c.y});
         stone.position.set(c.x,-c.y,hit.groundZ+9);
-        profile=next;
       }
-      const waterState=[preview.crust,preview.mask,preview.gate,...wet].join(',');
+      const waterState=[next,preview.crust,preview.mask,preview.gate,...wet].join(',');
       if(waterKey!==waterState){
         waterKey=waterState;
         water.update(cells,preview);
         if(waterFrame)cancelAnimationFrame(waterFrame);
         waterFrame=water.tick(performance.now())?requestAnimationFrame(animate):0;
       }
-      dam.update({...preview,hints:true,preview:preview!==flags});
+      dam?.update({...preview,hints:true,preview:preview!==flags});
       root.updateMatrixWorld(true);
       invalidate();
     }
@@ -242,13 +174,13 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       flags.wet=resolveWater(cells,flags);
       if(flags.wet)flags.crust=false;
       draw();
-      const ok=state.save();
+      const ok=data.save();
       paint();
       if(!ok)hint(ru?'Не сохранено':'Not saved');
       else guide();
     }
     function guide(){
-      if(state.damaged)return hint(ru?'Сохранение повреждено':'Invalid save');
+      if(data.damaged)return hint(ru?'Сохранение повреждено':'Invalid save');
       if(waterFrame&&(flags.wet||flags.crust)){
         hint(flags.crust?(ru?'Время ускорено. Вода испаряется':'Time sped up. Water evaporating'):
           (ru?'Пруд наполняется':'Pond filling'),true);
@@ -267,10 +199,16 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     }
     function dispose(){
       cancelAnimationFrame(waterFrame);
-      root.removeFromParent();dam.dispose();water.dispose();ground.dispose();
+      root.removeFromParent();dam?.dispose();water.dispose();ground.dispose();
       stone.geometry.dispose();stone.material.dispose();
     }
-    return {root,state,land,draw,save,dispose,dam,guide};
+    function pick(ray,screen){
+      const sample=land(screen,camera);
+      const hit=ray.intersectObject(ground.mesh,false)[0];
+      if(hit&&(!sample||hit.point.z>sample.z+.01))return land.faces()[hit.faceIndex].id;
+      return sample?.cellId;
+    }
+    return {root,state:data,land,draw,save,dispose,dam,guide,pick};
   }
   const ru=document.documentElement.lang==='ru';
   const labels=ru?['Рельеф','Тянуть','Выше','Ниже','Вода','Камень','Сброс','Назад','Пруды','Подать','Затвор','Выпарить','Сначала']:
@@ -284,8 +222,8 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   const actions=['open','pull','up','down','water','stone','reset','back','ponds','supply','gate','evaporate','restart'];
   actions.push('landscape','terrain');
   labels[8]=ru?'Солеварня':'Saltworks';
-  labels.push(ru?'Остров':'Island',ru?'Гексы':'Hexes');
-  let previous,tool='up',pointer,confirmUntil=0,timer;
+  labels.push(ru?'Остров':'Island',ru?'Свободно':'Free');
+  let previous,tool='pull',pointer,confirmUntil=0,timer;
   const signal=new AbortController();
   const listen=(el,type,fn,capture=false)=>el.addEventListener(type,fn,{signal:signal.signal,capture});
   const buttons=actions.map((key,i)=>{
@@ -352,7 +290,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     }
     controls.dataset.terrain=landscape?'landscape':works?'saltworks':open?tool:'closed';
     buttons.forEach((el,i)=>{
-      el.hidden=landscape||(works?!['supply','gate','evaporate','restart','back','landscape'].includes(actions[i]):open?i===0||i>7&&actions[i]!=='landscape':i!==0);
+      el.hidden=landscape||(works?!['supply','gate','evaporate','restart','back','landscape','terrain'].includes(actions[i]):open?i===0||i>8&&actions[i]!=='landscape':i!==0);
       if(works&&actions[i]==='gate')el.lastChild.textContent=salt.state.flags.gate?(ru?'Закрыть':'Close'):(ru?'Открыть':'Open');
       if(works&&actions[i]==='supply')el.lastChild.textContent=salt.state.flags.supply?(ru?'Отсечь':'Stop'):(ru?'Подать':'Supply');
       el.disabled=works&&(actions[i]==='gate'&&!(salt.state.flags.mask&2)||
@@ -395,11 +333,13 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       landscape=false;works=false;
       previous??={...camera.pose};
       camera.terrainReturnPose=previous;
-      camera.terrainSurface=surface;
-      group.visible=true;paint();
+      model??=makeModel(true);
+      camera.terrainSurface=model.land;
+      model.root.visible=true;paint();
       focus();
       refresh();
       if(state.damaged)hint(ru?'Сохранение повреждено. Для замены нажми «Сброс».':'Invalid saved terrain. Reset to replace.');
+      else if(tool==='pull')hint(ru?'Тяни секцию вверх или вниз':'Drag a section up or down',true);
     } else if(key==='landscape'){
       editor??=createTerrainEditor({THREE,scene,site,storage,controls,viewport,ru,invalidate,listen,hint,
         dock,signal:signal.signal,build:query.get('build')==='1',
@@ -407,21 +347,21 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       previous??={...camera.pose};
       camera.terrainReturnPose=previous;
       camera.terrainSurface=editor.surface;
-      group.visible=false;
+      if(model)model.root.visible=false;
       if(salt)salt.root.visible=false;
       works=false;
       landscape=true;
 
       editor.show();paint();focus();
     } else if(key==='ponds'){
-      salt??=makeSalt();
+      salt??=makeModel(false);
       previous??={...camera.pose};
       camera.terrainReturnPose=previous;
       camera.terrainSurface=salt.land;
       editor?.hide();
       landscape=false;
       works=true;
-      group.visible=false;
+      if(model)model.root.visible=false;
       salt.root.visible=true;paint();
       focus();
       salt.draw();
@@ -464,7 +404,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       landscape=false;
       works=false;
       camera.stop();
-      group.visible=false;
+      if(model)model.root.visible=false;
       delete camera.terrainReturnPose;
       delete camera.terrainSurface;
       camera.set(previous);
@@ -483,6 +423,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     } else if(['pull','up','down','water','stone'].includes(key)) {
       tool=key;
       if(tool==='pull')hint(ru?'Тяни гекс вверх или вниз':'Drag a hex up or down');
+      if(tool==='water')hint(ru?'Касание добавляет или убирает источник':'Tap to add or remove a source',true);
       if(tool==='stone')hint(ru?'Касание ставит камень. Повторное убирает.':'Tap to place a stone. Tap it again to remove.');
     }
     paint();
@@ -527,30 +468,23 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       }
       return editor.surface({x:e.clientX-box.left,y:e.clientY-box.top},camera)??undefined;
     }
-    if(!works&&tool==='stone'){
-      const support=window.NomadWorldSupport.pick({x:e.clientX-box.left,y:e.clientY-box.top},camera,[],camera.terrainSurface);
-      return support.cellId;
-    }
     ndc.set((e.clientX-box.left)*2/box.width-1,1-(e.clientY-box.top)*2/box.height);
     ray.setFromCamera(ndc,view);
     if(works){
       const edge=salt.dam.pick(ray);
       if(edge!==null)return {edge};
-      const sample=salt.land({x:e.clientX-box.left,y:e.clientY-box.top},camera);
-      const bank=bankIds.indexOf(sample?.cellId);
+      const bank=bankIds.indexOf(salt.pick(ray,{x:e.clientX-box.left,y:e.clientY-box.top}));
       return bank<0?undefined:{bank};
     }
-    return ray.intersectObjects([top,bed],false)[0]?.instanceId;
+    return model.pick(ray,{x:e.clientX-box.left,y:e.clientY-box.top});
   }
   function editSalt(e,hitInfo){
     const {preview,bank,startY}=pointer;
     if(Math.hypot(e.clientX-pointer.startX,e.clientY-startY)>9)pointer.tapGate=false;
     if(bank!==undefined){
-      const delta=startY-e.clientY;
-      const h=Math.max(-1,Math.min(3,salt.state.flags.bank[bank]+Math.sign(delta)*Math.floor((Math.abs(delta)+8)/18)));
-      if(preview.bank[bank]===h)return;
+      if(!pointer.bankPull.preview(e.clientY))return;
+      const h=salt.state.cells[bankIds[bank]].h;
       preview.bank[bank]=h;
-      salt.state.cells[bankIds[bank]].h=h;
       pointer.changed=h!==salt.state.flags.bank[bank];
     }else{
       const edge=(hitInfo??hit(e))?.edge;
@@ -592,6 +526,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       const flags=salt.state.flags;
       pointer={id:e.pointerId,preview:{...flags,bank:flags.bank.slice()},bank:cellId.bank,
         tapGate:cellId.edge===1&&flags.mask===7,startX:e.clientX,startY:e.clientY};
+      if(cellId.bank!==undefined)pointer.bankPull=beginTerrainPull(salt.state.cells[bankIds[cellId.bank]],e.clientY,-1,3);
       editSalt(e,cellId);
       return;
     }
@@ -646,10 +581,6 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     controls.remove();
     salt?.dispose();
     editor?.dispose();
-    scene.remove(group);
-    for(const mesh of [bed,top,grit])mesh.dispose();
-    hex.dispose();
-    grit.geometry.dispose();
-    material.dispose();
+    model?.dispose();
   }};
 }

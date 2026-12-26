@@ -3633,6 +3633,9 @@ window.installDeskPointerRelease = function ({
       point:scenePoint,
       rememberSheet:placements.rememberSheet,forgetSheet:placements.forgetSheet,
       toScreen:(point,z)=>camera.toScreen(point,z),
+      followGrip(point,x,y) {
+        camera.set(camera.anchored(camera.toWorld(point),{x:point.x+x,y:point.y+y},camera.pose.zoom));
+      },
       gripFrame(){
         const f=visibleFrame();
         return {left:f.x,top:f.y,right:f.x+f.width,bottom:f.y+f.height,cx:viewport.clientWidth/2,cy:viewport.clientHeight/2};
@@ -5879,7 +5882,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=100').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=119e').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -6145,6 +6148,12 @@ window.installDeskPointerRelease = function ({
       },
       onInsertChange: () => navigation.persist(),
       onLowerChange: () => navigation.persist(),
+      onRootMove(x,y,elevation) {
+        if(!panel?.origin)return;
+        const previous=panel.origin.sheetPosition;
+        if(!previous || previous.x!==x || previous.y!==y)delete panel.origin.gridReserve;
+        Object.assign(panel.origin,{sheetPosition:{x,y},elevation});
+      },
       onClose: () => closeStudyPaper(panel),
       onLayout: () => {
         syncPaper();
@@ -6235,6 +6244,7 @@ window.installDeskPointerRelease = function ({
     if (mode === 'article') {
       restoringJournals.delete(article.id);
       journals.set(article.id, panel);
+      window.NomadTablePapers.selectArticle(panel.element);
     }
     if (!existing) panel.setProgress(0);
     setView('paper');
@@ -6467,8 +6477,34 @@ window.installDeskPointerRelease = function ({
     return front;
   }
 
+  // Own secondary drags before paper controls and edit handles consume the
+  // event. Chording a secondary button during a left drag is not pointerdown.
+  const startSecondaryDrag = timedInput(event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    viewport.dataset.focusInput = 'pointer';
+    const point = scenePoint(event);
+    pointers.set(event.pointerId, point);
+    viewport.setPointerCapture(event.pointerId);
+    camera.stop();
+    tableRenderer?.setMapCordFeedback(false);
+    gesture = beginOrbit(event.pointerId, point, false, navigationHeight(event.target));
+    gesture.mode = cameraControls.dragMode(event);
+    clearStack();
+  });
+  window.addEventListener('pointerdown', event => {
+    if (event.button !== 2 || event.pointerType !== 'mouse' || pointers.size) return;
+    if (viewport.contains(event.target) || event.target.closest('.glass-panel, .terrain-editor')) startSecondaryDrag(event);
+  }, {capture:true});
+  window.addEventListener('contextmenu', event => {
+    if (['orbit','mouse-pan','mouse-roll'].includes(gesture?.mode)) event.preventDefault();
+  }, {capture:true});
+
   viewport.addEventListener('pointerdown', timedInput(event => {
     if ((event.button < 0 || event.button > 2) || pointers.size >= 2) return;
+    // Terrain brushes capture valid hits. Empty space must not start a
+    // primary mouse pan while the terrain editor owns the table.
+    if (camera.terrainSurface && event.pointerType === 'mouse' && event.button === 0 && !event.altKey) return;
     const point = scenePoint(event);
     const extendedGrip = compactGrid.enabled && event.target.closest('#table-tabs [data-tab="article"]');
     const bounds = extendedGrip?.getBoundingClientRect();
@@ -7365,7 +7401,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=117').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=119d').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';

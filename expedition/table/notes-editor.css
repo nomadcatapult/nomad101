@@ -41,8 +41,17 @@
 .note-edge-shadow {--cast:2px;pointer-events:none}
 .note-fold,.note-facet,.note-print,.note-edge-shadow {position:absolute;inset:0}
 .note-fold {transform-style:preserve-3d}
-.note-facet {pointer-events:auto;user-select:none;-webkit-user-select:none}
-.note-print {isolation:isolate;overflow:hidden;padding:16px 20px;pointer-events:none}
+.notes-paper.notes-card.has-bend:not(.is-selected) textarea.can-scroll {pointer-events:auto;z-index:1}
+.note-facet {pointer-events:none;user-select:none;-webkit-user-select:none}
+.note-print {isolation:isolate;overflow:hidden;padding:16px 20px;pointer-events:auto}
+.note-print,.note-edge-shadow::after {clip-path:var(--note-mask,none)}
+.notes-card.has-bend.is-selected {outline:none}
+.notes-card.has-bend.is-selected .note-print {box-shadow:inset 0 0 0 1.5px #395c4ec9}
+.notes-card.has-bend :is(.notes-resize,.notes-rotate,[data-turn-corner],.notes-tabs button) {
+  pointer-events:auto;translate:0 0 var(--note-z,0px);
+}
+.notes-card.has-bend .notes-tabs {transform-style:preserve-3d}
+.notes-card.has-bend .note-print>* {pointer-events:none}
 .note-print::after {
   content:'';position:absolute;inset:0;background:var(--fold-shade);border-radius:1px 1px 14% 2% / 1px 1px 6px 2px;
 }
@@ -50,7 +59,7 @@
   box-sizing:border-box;height:40px;padding:1px 0 7px;
   font-size:22px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
 }
-.note-print-body {padding:5px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:26px}
+.note-print-body {translate:0 var(--ink-y,0px);clip-path:inset(calc(-1 * var(--ink-y,0px)) 0 0);padding:5px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:26px}
 @media (prefers-reduced-motion:no-preference) {
   .note-facet {animation:note-settle .22s cubic-bezier(.27,.12,.36,1)}
   @keyframes note-settle {from {transform:translateZ(0)}}
@@ -75,7 +84,7 @@
 .notes-paper button:hover {background:#fff4}
 @media print {.notes-layer,.notes-paper,#notes-add {display:none!important}}
 .notes-paper .notes-convert {border-bottom:1px dashed currentColor;font-size:16px;height:38px}
-.notes-paper .notes-resize,.notes-paper .notes-rotate {display:none}
+.notes-paper .notes-resize,.notes-paper [data-turn-corner] {display:none}
 .notes-card {display:flex;flex-direction:column;padding:16px 20px}
 .notes-paper.notes-card input {padding-left:0;flex:none;text-overflow:ellipsis}
 .notes-paper.notes-card textarea {flex:1;min-height:0;max-height:none;field-sizing:fixed;overflow:auto}
@@ -160,6 +169,13 @@
   position:static;width:62px;height:48px;border-radius:0 7px 7px 0;padding-left:16px;
   color:#213d32;background-color:#bdd3ae
 }
+.notes-card .notes-tabs button.leather-tab:not(.armed) {
+  --tab-edge:#712b23;
+  color:#fff0d3;background-color:#ae4534;
+  box-shadow:inset 0 1px #ffddb68c,inset 0 -2px #62221470,
+    0 1px #74261b,0 2px #60271e,0 3px 3px #502a204d;
+}
+.notes-card .notes-tabs button.leather-tab svg {filter:drop-shadow(0 1px #682719)}
 .notes-card .notes-tabs :is(.notes-delete,.notes-cancel) {background-color:#e0a37b;color:#592918}
 .notes-card.tabs-left .notes-tabs button {padding:0 16px 0 8px;border-radius:7px 0 0 7px}
 .notes-card .notes-tabs button.notes-shift {position:absolute;inset-inline:0}
@@ -174,7 +190,7 @@
   .notes-card.tabs-left {--start-shift:52px}
   @keyframes notes-slide {from {translate:var(--start-shift,-52px) 0}}
 }
-.notes-card.is-selected:not(.is-editing) :is(.notes-resize,.notes-rotate) {
+.notes-card.is-selected:not(.is-editing) .notes-resize {
   position:absolute;display:grid;touch-action:none;width:48px;height:48px;transform:translate(-50%,-50%);
   background:none;padding:0
 }
@@ -186,31 +202,35 @@
 .notes-card [data-corner=ne] {--corner:90deg;left:100%;top:0;cursor:nesw-resize}
 .notes-card [data-corner=sw] {--corner:-90deg;left:0;top:100%;cursor:nesw-resize}
 .notes-card [data-corner=se] {--corner:180deg;left:100%;top:100%;cursor:nwse-resize}
-/* A second hit zone beyond the resize grip. Touch and keyboard retain the top handle. */
-@media (any-pointer:fine) {
-  .notes-card.is-selected:not(.is-editing) [data-turn-corner] {
-    position:absolute;width:38px;height:38px;touch-action:none;cursor:grab;
-    transform:rotate(var(--angle));border-radius:50%;clip-path:polygon(0 0,100% 0,100% 55%,55% 55%,55% 100%,0 100%)
-  }
-  .notes-card [data-turn-corner^=n] {bottom:calc(100% + 7px)}
-  .notes-card [data-turn-corner^=s] {top:calc(100% + 7px)}
-  .notes-card [data-turn-corner$=w] {right:calc(100% + 7px)}
-  .notes-card [data-turn-corner$=e] {left:calc(100% + 7px)}
-  .notes-card [data-turn-corner=nw] {--angle:0deg}
-  .notes-card [data-turn-corner=ne] {--angle:90deg}
-  .notes-card [data-turn-corner=se] {--angle:180deg}
-  .notes-card [data-turn-corner=sw] {--angle:-90deg}
-  .notes-card [data-turn-corner]:hover::before {
-    content:'';position:absolute;inset:10px;border:2px solid #285448;
-    border-color:#285448 transparent transparent #285448;border-radius:90% 0 0
-  }
-  .notes-card [data-turn-corner]:hover::after {
-    content:'';position:absolute;top:6px;right:7px;border:5px solid transparent;border-left-color:#285448
-  }
+/* Keep the resize target on the corner and turn from outside it. */
+.notes-card.is-selected:not(.is-editing) [data-turn-corner] {
+  position:absolute;display:grid;width:44px;min-width:44px;height:44px;padding:0;
+  background:none;touch-action:none;cursor:grab;transform:rotate(var(--angle));
+  border-radius:50%;clip-path:polygon(0 0,100% 0,100% 60%,60% 60%,60% 100%,0 100%)
 }
-.notes-card .notes-rotate {left:50%;top:-36px;color:#fff1c6;cursor:grab}
-.notes-card .notes-rotate svg {width:28px;height:28px;padding:6px;background:#215449;border:2px solid currentColor;border-radius:50%;box-shadow:0 2px 6px #35281170}
-.notes-card .notes-rotate::after {content:'';position:absolute;width:3px;height:15px;background:#215449;top:calc(50% + 21px)}
+.notes-card [data-turn-corner^=n] {bottom:calc(100% + 8px)}
+.notes-card [data-turn-corner^=s] {top:calc(100% + 8px)}
+.notes-card [data-turn-corner$=w] {right:calc(100% + 8px)}
+.notes-card [data-turn-corner$=e] {left:calc(100% + 8px)}
+.notes-card [data-turn-corner=nw] {--angle:0deg}
+.notes-card [data-turn-corner=ne] {--angle:90deg}
+.notes-card [data-turn-corner=se] {--angle:180deg}
+.notes-card [data-turn-corner=sw] {--angle:-90deg}
+.notes-card [data-turn-corner] svg {
+  width:29px;height:29px;color:#215449;stroke-width:2.25;opacity:0;translate:5px 5px;
+  filter:drop-shadow(0 1px 1px #fff6d3) drop-shadow(0 -1px 0 #fff6d3)
+}
+@media (prefers-reduced-motion:no-preference) {
+  .notes-card [data-turn-corner] svg {transition:opacity .16s ease-out,translate .16s ease-out}
+}
+.notes-card .notes-resize:hover + [data-turn-corner] svg,
+.notes-card [data-turn-corner]:is(:hover,:focus-visible,[data-turn-active]) svg {
+  opacity:1;translate:0
+}
+.notes-card [data-turn-active] {cursor:grabbing}
+@media (any-pointer:coarse) {
+  .notes-card .notes-rotate svg {opacity:1;translate:0}
+}
 #notes-add {touch-action:none;cursor:grab;-webkit-touch-callout:none;user-select:none}
 #notes-add[aria-pressed=true] {cursor:grabbing;background-color:#f9e69b;color:#43381c}
 .notes-pull-preview {

@@ -148,7 +148,7 @@ export function createRenderLayout({
     const east = mapRect.x + mapRect.width;
     const south = mapRect.y + mapRect.height;
     return {
-      left, right, top, bottom, world:worldPaperFrame(world),
+      left, right, top, bottom, corners:[footprint[0],footprint[1],footprint[3],footprint[2]], world:worldPaperFrame(world),
       visible: right > mapRect.x && left < east && bottom > mapRect.y && top < south,
       coversView: left > mapRect.x + 8 && right < east - 8 && top > mapRect.y + 8 && bottom < south - 8,
     };

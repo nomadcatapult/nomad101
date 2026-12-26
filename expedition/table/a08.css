@@ -17,6 +17,8 @@
 .a08-move { top: 0; left: 0; width: min(72px, var(--growth-hit, 48px)); height: 38px; cursor: grab; font: 700 21px/1 system-ui,sans-serif; }
 .a08-move:active { cursor: grabbing; }
 .a08-move span { pointer-events: none; }
+.table-paper .a08-move:not(:focus-visible) { opacity:0; pointer-events:none; }
+.table-paper[data-sheet-held] { cursor:grabbing; user-select:none; -webkit-user-select:none; }
 [data-a08-edge] { width: min(86px, var(--growth-hit, 48px)); height: min(86px, var(--growth-hit, 48px)); cursor: grab; --tab-pull: 0px; }
 [data-a08-edge] span {
   position: absolute;

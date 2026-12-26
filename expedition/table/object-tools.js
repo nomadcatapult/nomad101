@@ -63,11 +63,13 @@
     lines.setAttribute('stroke-width','2');
     lines.setAttribute('stroke-dasharray','6 5');
     cue.before(lines);
+    // The curved guide is shared by the four corners. Its center sits
+    // outside the resize grip, with a full touch target around the arc.
     const turn=document.createElementNS('http://www.w3.org/2000/svg','path');
-    turn.setAttribute('class','axis wood-turn');
-    turn.setAttribute('d','M-10 4A11 11 0 1 1 10 4M4 1L10 5L14 -2');
+    turn.setAttribute('class','axis turn-guide');
+    turn.setAttribute('d','M18 -16Q32 0 18 16M19 -9L18 -16L25 -14M19 9L18 16L25 14');
     cue.after(turn);
-    let turnPoint;
+    let hover=-1;
     const groups = [...contour.querySelectorAll('g')];
     viewport.append(contour);
     viewport.setAttribute('aria-keyshortcuts','O');
@@ -89,7 +91,9 @@
         const p=point(i*w,j*h);
         const x=point(i*(w-Math.min(w*.46,21/ux)),j*h);
         const y=point(i*w,j*(h-Math.min(h*.46,21/uy)));
-        return {...p,d:`M${x.x} ${x.y}L${p.x} ${p.y}L${y.x} ${y.y}`};
+        const heading=angle(p,center);
+        const turn={x:p.x+31*Math.cos(heading),y:p.y+31*Math.sin(heading)};
+        return {...p,heading,turn,d:`M${x.x} ${x.y}L${p.x} ${p.y}L${y.x} ${y.y}`};
       });
     };
     function paint(enabled=!blocked) {
@@ -112,38 +116,53 @@
         return 'M'+a.x+' '+a.y+'L'+b.x+' '+b.y;
       }).join(' '):'');
       corners=project(shape);
-      turnPoint=undefined;
-      if (display.id==='wood' && !held?.visible) {
-        // Prefer an edge with room for a full rotation grip.
-        const center=camera.toScreen(shape,shape.z);
-        const options=corners.map((a,i)=>{
-          const b=corners[(i+1)%4];
-          const x=(a.x+b.x)/2,y=(a.y+b.y)/2;
-          const heading=Math.atan2(y-center.y,x-center.x);
-          return {x:x+25*Math.cos(heading),y:y+25*Math.sin(heading),heading};
-        });
-        turnPoint=options.find(p=>p.x>22 && p.x<viewport.clientWidth-22 && p.y>22 && p.y<viewport.clientHeight-22) ?? options[0];
-        turn.setAttribute('transform','translate('+turnPoint.x+' '+turnPoint.y+') rotate('+(90+turnPoint.heading*180/Math.PI)+')');
-      }
-      turn.setAttribute('visibility',turnPoint?'visible':'hidden');
-      const axis=active>=0 && (phase==='rotate'||phase==='scale');
-      cue.setAttribute('visibility',axis?'visible':'hidden');
-      if (axis) {
+      const scale=active>=0 && phase==='scale';
+      cue.setAttribute('visibility',scale?'visible':'hidden');
+      if (scale) {
         const p=corners[active],center=camera.toScreen(shape,shape.z);
-        const heading=angle(p,center)*180/Math.PI;
-        cue.setAttribute('transform',`translate(${p.x} ${p.y}) rotate(${heading})`);
-        cue.setAttribute('d',phase==='rotate'
-          ? 'M11 -18Q18 0 11 18M10 -12L11 -18L17 -15M10 12L11 18L17 15'
-          : 'M8 0H29M14 -4L8 0L14 4M23 -4L29 0L23 4');
+        cue.setAttribute('transform','translate('+p.x+' '+p.y+') rotate('+angle(p,center)*180/Math.PI+')');
+        cue.setAttribute('d','M8 0H29M14 -4L8 0L14 4M23 -4L29 0L23 4');
       }
+      let guide=phase==='rotate'?active:phase==='selected'&&!held?.visible?hover:-1;
+      if(guide<0 && phase==='selected' && !held?.visible && document.documentElement?.hasAttribute('data-touch-input')) {
+        guide=corners.findIndex(({turn:p})=>p.x>=23 && p.y>=23 && p.x<viewport.clientWidth-23 && p.y<viewport.clientHeight-23);
+      }
+      showTurn(guide);
       corners.forEach(({d},i)=>{
         groups[i].toggleAttribute('data-active',i===active);
         for (const path of groups[i].children) path.setAttribute('d',d);
       });
     }
+    function showTurn(index) {
+      if(index>=0) {
+        const p=corners[index];
+        turn.setAttribute('transform','translate('+p.x+' '+p.y+') rotate('+(p.heading*180/Math.PI)+')');
+      }
+      turn.toggleAttribute('data-shown',index>=0);
+    }
+    function nearest(point,outer) {
+      let best=outer?23:26,index=-1;
+      corners.forEach((p,i)=>{
+        const d=distance(outer?p.turn:p,point);
+        if(d<best) {best=d;index=i;}
+      });
+      return index;
+    }
+    function hoverTurn(next) {
+      if(hover===next) return;
+      hover=next;
+      if(phase==='selected') showTurn(hover);
+    }
+    contour.onpointermove=e=>{
+      if(e.pointerType==='touch'||e.buttons||!selected||phase!=='selected')return;
+      const p={x:e.clientX,y:e.clientY};
+      const outer=nearest(p,true);
+      hoverTurn(outer>=0?outer:nearest(p,false));
+    };
+    contour.onpointerleave=()=>hoverTurn(-1);
     function changed() { paint(); onChange(); }
     function choose(object) {
-      selected=object.id;
+      selected=object.id;hover=-1;
       phase='selected'; invalid=false; active=-1;
       adapter.onSelect?.(object);
       status.textContent=adapter.title(object)+' · '+({
@@ -214,13 +233,12 @@
       if (!base || element!==contour) return;
       const shape=adapter.footprint(base);
       const center=camera.toScreen(shape,shape.z);
-      active=corners.reduce((best,p,i)=>distance(p,start)<(best<0?26:distance(corners[best],start))?i:best,-1);
+      hover=-1;
+      const outer=nearest(start,true);
+      active=outer>=0?outer:nearest(start,false);
       const inBody=adapter.contains(base,start) || distance(start,center)<21;
-      let axis=active>=0?'axis':inBody?'move':'outside';
-      if (base.id==='wood') {
-        if (active>=0) axis='trim';
-        else if (turnPoint && distance(turnPoint,start)<23) axis='rotate';
-      }
+      let axis=outer>=0?'rotate':active>=0?'axis':inBody?'move':'outside';
+      if (base.id==='wood' && axis==='axis') axis='trim';
       const z=axis==='move'?base.z:shape.z;
       const at=camera.toWorld(start,z);
       phase=axis==='outside'?'selected':axis;

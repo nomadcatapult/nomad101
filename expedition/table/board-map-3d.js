@@ -10,6 +10,13 @@ export function useMapOverview(current, compact, projectedWidth, settled, visibl
   return !visible || projectedWidth < (current ? 960 : 750);
 }
 
+// Screen pixels per full-resolution texel. Reserve headroom for panning.
+// A tile can regain detail while moving, but only shrinks again at rest.
+export function useSmallTile(size, previous, settled) {
+  if (previous === false && !settled) return false;
+  return size < (previous ? .47 : .38);
+}
+
 function halfSize(source) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(source.width / 2);
@@ -200,15 +207,38 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     return { x: worldPoint.x, y: -worldPoint.y, z: worldPoint.z, direction: { x: direction.x, y: -direction.y } };
   }
 
+  function releaseTileMap(mesh) {
+    const map = mesh.material.map;
+    map.dispose();
+    if (mesh.userData.small) map.image.width = map.image.height = 0;
+  }
+
   function removeTile(key, mesh) {
     group.remove(mesh);
-    mesh.material.map.dispose();
+    releaseTileMap(mesh);
     mesh.material.dispose();
     tileMeshes.delete(key);
   }
 
-  function syncTiles() {
-    if (tileRevision === tiles.revision && !tileUploadPending) return false;
+  // Perspective magnification is bounded by hypot(1, cx/f, cy/f) divided
+  // by depth. Evaluate the nearest corner of the whole flat tile, with the
+  // map rotation and the actual render-buffer density, not screen DPR.
+  function tileScale(camera, projectedWidth) {
+    const {normal:n, cx, cy, focal} = camera.optics;
+    const {zoom, x, y} = camera.pose;
+    const co = Math.cos(group.rotation.z), si = Math.sin(group.rotation.z);
+    const sx = (n[0]*co-n[1]*si)*tileWidth*zoom/focal;
+    const sy = (-n[0]*si-n[1]*co)*tileHeight*zoom/focal;
+    const minDepth = 1 - (n[0]*(x+zoom*group.position.x-cx) + n[1]*(y-zoom*group.position.y-cy)
+      + n[2]*(rect.elevation+.011)*zoom)/focal - (Math.abs(sx)+Math.abs(sy))/2;
+    const pitch = projectedWidth/rect.width * Math.hypot(1,cx/focal,cy/focal) * Math.max(tileWidth/width,tileHeight/height);
+    return (column,row) => pitch / Math.max(.001,minDepth-sx*(column+.5-columns/2)-sy*(rows/2-row-.5));
+  }
+
+  let allowSmall = true;
+  function syncTiles(camera, projectedWidth, settled) {
+    const scale = camera && tiles.records.size && allowSmall ? tileScale(camera,projectedWidth) : null;
+    if (tileRevision === tiles.revision && !tileUploadPending && !camera) return false;
     if (tileRevision !== tiles.revision) {
       tileRevision = tiles.revision;
       for (const [key, mesh] of tileMeshes) {
@@ -220,12 +250,19 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     tileUploadPending = false;
     let uploaded = false;
     for (const [key, record] of tiles.records) {
-      if (!record.ready || !record.active || tileMeshes.has(key)) continue;
+      if (!record.ready || !record.active) continue;
+      const old = tileMeshes.get(key);
+      const curled = record.column === columns - 1 && record.row === rows - 1;
+      const size = scale && !curled ? scale(record.column,record.row) : 1;
+      const reduce = useSmallTile(size, old?.userData.small, settled);
+      if (old && old.userData.small === reduce) continue;
       if (uploaded) {
         tileUploadPending = true;
         break;
       }
-      const map = new THREE.Texture(record.image);
+      const small = reduce && halfSize(record.image);
+      if (reduce && !small) allowSmall = false;
+      const map = new THREE.Texture(small || record.image);
       colorGuard?.watch(map);
       map.colorSpace = THREE.SRGBColorSpace;
       map.generateMipmaps = false;
@@ -233,9 +270,16 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       map.offset.set(gutter / (width + 2 * gutter), gutter / (height + 2 * gutter));
       map.repeat.set(width / (width + 2 * gutter), height / (height + 2 * gutter));
       map.needsUpdate = true;
-      const curled = record.column === columns - 1 && record.row === rows - 1;
+      if (old) {
+        releaseTileMap(old);
+        old.material.map = map;
+        old.userData.small = Boolean(small);
+        uploaded = true;
+        continue;
+      }
       const mesh = new THREE.Mesh(curled ? lastTile.geometry : tileGeometry,
         new THREE.MeshBasicMaterial({map, alphaTest:.42, toneMapped:false}));
+      mesh.userData.small = Boolean(small);
       mesh.position.set(curled ? 0 : (record.column + .5 - columns / 2) * tileWidth,
         curled ? 0 : (rows / 2 - record.row - .5) * tileHeight, rect.elevation + .011);
       tileMeshes.set(key, mesh);
@@ -258,7 +302,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       invalidate();
     },
     update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale, inkReveal,
-      compact, projectedWidth, settled}) {
+      camera, compact, projectedWidth, settled}) {
       setPrintScale(useMapOverview(reduced, compact, projectedWidth, settled, visible));
       group.visible = visible && ready;
       revealPhase.value = inkReveal;
@@ -278,7 +322,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
         currentClose = closeRevision;
         detail.material.map.needsUpdate = true;
       }
-      return syncTiles();
+      return syncTiles(camera, projectedWidth, settled);
     },
     dispose() {
       disposed = true;

@@ -90,10 +90,10 @@
     }));
     const patch=edges.reduce(clip,[{x:-w,y:-h},{x:w,y:-h},{x:w,y:h},{x:-w,y:h}]);
     const fraction=area(patch)/(4*w*h);
-    if(fraction<.1) return;
+    if(area(patch)<=.02) return;
     const band=Math.min(48,2*h);
     const glued=area(clip(patch,{nx:0,ny:1,edge:band-h}))/(2*w*band);
-    return {edges,patch,attached:glued>=.25 || fraction>=.5};
+    return {edges,patch,attached:fraction>=.1 && (glued>=.25 || fraction>=.5)};
   }
   function adhesive(body,board) {
     return Boolean(contact(body,board)?.attached);
@@ -103,38 +103,53 @@
     // Paper thickness .45 plus .10 clearance above the timber.
     if(!board || Math.abs(elevation-board.elevation-.55)>.02 || elevation<=.55) return null;
     const hit=contact(body,board);
-    if(!hit?.attached) return null;
+    // Physical contact can be much smaller than the adhesive patch needed
+    // to carry a note when the board moves.
+    if(!hit || (!hit.attached && !supports.length)) return null;
     const {halfX:w,halfY:h}=body;
-    let best=0,axis;
-    // Around a corner use the dominant, physically supported crease only.
-    for(const {nx,ny,edge} of hit.edges) {
-      const extent=w*Math.abs(nx)+h*Math.abs(ny);
-      if(extent-edge<6) continue;
-      const ends=hit.patch.filter(p=>Math.abs(nx*p.x+ny*p.y-edge)<1e-6)
-        .map(p=>ny*p.x-nx*p.y);
-      const span=Math.max(...ends)-Math.min(...ends);
-      if(span<.4*Math.min(w,h)) continue;
-      const score=span*(extent-edge);
-      if(score>best) {best=score;axis={nx,ny,edge,extent};}
+    const sheet=[{x:-w,y:-h},{x:w,y:-h},{x:w,y:h},{x:-w,y:h}];
+    const distance=(p,d)=>p.x*d.nx+p.y*d.ny-d.edge;
+    const depth=elevation-.55, length=Math.max(92,depth*3.8);
+    // Approximate Euclidean distance from the supporting rectangle with
+    // tangent planes. Each corner fans out in 22.5 degree steps, joining
+    // the straight edges on shared lines with identical height.
+    const directions=hit.edges.filter(d=>sheet.some(p=>distance(p,d)>1e-6));
+    if(!directions.length) return null;
+    const axes=directions.slice();
+    for(const [i,a] of axes.entries()) for(const b of axes.slice(i+1)) {
+      if(Math.abs(a.nx*b.nx+a.ny*b.ny)>.01) continue;
+      if(area(clip(clip(sheet,inverse(a)),inverse(b)))<.001) continue;
+      for(let k=1;k<=3;k++){
+        const c=Math.cos(k*Math.PI/8),s=Math.sin(k*Math.PI/8);
+        directions.push({nx:c*a.nx+s*b.nx,ny:c*a.ny+s*b.ny,edge:c*a.edge+s*b.edge});
+      }
     }
-    if(!axis) return null;
-    const {nx,ny,edge,extent}=axis;
-    const depth=elevation-.55;
-    const length=Math.max(92,depth*3.8);
-    const segments=[{start:-extent,end:edge,drop:0,slope:0}];
-    // Horizontal tangent at the crease and where the tip rests on the table.
-    let start=edge,drop=0;
-    for(let i=1;i<=7;i++) {
-      const end=edge+Math.min(length,extent-edge)*i/7;
-      const t=(end-edge)/length;
-      const next=depth*t*t*(3-2*t);
-      segments.push({start,end,drop,slope:(next-drop)/(end-start)});
-      start=end;drop=next;
+    function inverse({nx,ny,edge}) {return {nx:-nx,ny:-ny,edge:-edge};}
+    const cut=(poly,d,pad=0)=>clip(poly,{...d,edge:d.edge+pad});
+    const {nx,ny,edge}=axes[0];
+    const segments=[{nx,ny,start:-w*Math.abs(nx)-h*Math.abs(ny),end:edge,drop:0,slope:0,
+      points:axes.reduce((poly,d)=>cut(poly,d,.45),sheet)}];
+    const regions=[];
+    for(const d of directions) {
+      const sides=directions.filter(q=>q!==d).map(q=>({nx:q.nx-d.nx,ny:q.ny-d.ny,edge:q.edge-d.edge}));
+      const zone=sides.reduce(clip,clip(sheet,inverse(d)));
+      if(area(zone)<1e-6) continue;
+      const reach=Math.max(...zone.map(p=>distance(p,d)));
+      const count=Math.min(7,Math.max(1,Math.ceil(reach/length*7)));
+      const startIndex=segments.length;
+      let start=d.edge,drop=0;
+      const paint=sides.reduce((poly,q)=>cut(poly,q,.45*Math.hypot(q.nx,q.ny)),sheet);
+      for(let i=1;i<=count+(reach>length?1:0);i++){
+        const offset=i>count?reach:Math.min(reach,length*i/7);
+        const end=d.edge+offset, next=profile(offset);
+        if(end-start<1e-7) continue;
+        const slope=(next-drop)/(end-start);
+        const strip=(poly,pad)=>cut(cut(poly,inverse({...d,edge:start}),pad),{...d,edge:end},pad);
+        segments.push({nx:d.nx,ny:d.ny,start,end,drop,slope,points:strip(paint,.45)});
+        start=end;drop=next;
+      }
+      regions.push({d,sides,startIndex,endIndex:segments.length});
     }
-    if(extent-start>1e-6) segments.push({start,end:extent,drop,slope:0});
-
-    // On each clipped strip the height difference is affine. Its minimum
-    // lies at a vertex, so even a narrow tilted support between strips counts.
     const a=(body.angle??0)*radians,c=Math.cos(a),s=Math.sin(a);
     const local=p=>({x:(p.x-body.x)*c+(p.y-body.y)*s,y:(p.y-body.y)*c-(p.x-body.x)*s});
     const world=p=>({x:body.x+p.x*c-p.y*s,y:body.y+p.x*s+p.y*c});
@@ -142,27 +157,35 @@
     for(const surface of supports) {
       if(surface.cardOrder>body.cardOrder) continue;
       const polygon=sides(w,h).reduce(clip,surface.points.map(local));
-      if(!polygon.some(p=>nx*p.x+ny*p.y>edge+1e-6)) continue;
-      for(const segment of segments.slice(1)) {
-        const strip=clip(clip(polygon,{nx:-nx,ny:-ny,edge:-segment.start}),{nx,ny,edge:segment.end});
-        for(const p of strip) {
-          const dz=segment.drop+segment.slope*(nx*p.x+ny*p.y-segment.start);
-          if(dz<=1e-7) continue;
-          scale=Math.min(scale,(elevation-.45-surface.heightAt(world(p)))/dz);
+      if(!polygon.length) continue;
+      for(const {d,sides,startIndex,endIndex} of regions) {
+        if(!polygon.some(p=>distance(p,d)>1e-6)) continue;
+        const zone=sides.reduce(clip,polygon);
+        for(let i=startIndex;i<endIndex;i++) {
+          const part=segments[i];
+          const strip=clip(clip(zone,inverse({...d,edge:part.start})),{...d,edge:part.end});
+          for(const p of strip) {
+            const dz=part.drop+part.slope*(distance(p,d)+d.edge-part.start);
+            if(dz>1e-7) scale=Math.min(scale,(elevation-.45-surface.heightAt(world(p)))/dz);
+          }
         }
       }
     }
-    if(scale*drop<.2) return null;
-    const sheet=[{x:-w,y:-h},{x:w,y:-h},{x:w,y:h},{x:-w,y:h}];
-    for(const segment of segments) {
-      segment.drop*=scale;
-      segment.slope*=scale;
-      // The extra overlap belongs only to the painted strips. Physical
-      // endpoints remain shared, including where the free tip meets the desk.
-      segment.points=clip(clip(sheet,{nx:-nx,ny:-ny,edge:.45-segment.start}),
-        {nx,ny,edge:segment.end+.45});
+    if(!segments.some(p=>(p.drop+p.slope*(p.end-p.start))*scale>=.2)) return null;
+    for(const part of segments) {part.drop*=scale;part.slope*=scale;}
+    // All sectors use the same knots. Even a short sector ending inside
+    // the bend must meet its neighbours at exactly the same height.
+    function profile(offset) {
+      const u=Math.min(7,offset*7/length),i=Math.floor(u);
+      const ease=t=>t*t*(3-2*t);
+      const low=ease(i/7);
+      return depth*(low+(u-i)*(ease((i+1)/7)-low));
     }
-    return {nx,ny,edge,segments};
+    function depthAt(x,y) {
+      const offset=Math.max(0,...directions.map(d=>distance({x,y},d)));
+      return scale*profile(offset);
+    }
+    return {nx,ny,edge,segments,depthAt,axes};
   }
   // Read the actual support face, including its clearance. Only a level
   // rectangular ledge can anchor a crease. Inclined planes still limit sag.
@@ -184,49 +207,76 @@
 ;
 'use strict';
 
-// The editable controls stay mounted. Only a resting, noninteractive print
+// The editable controls stay mounted. The read-only print
 // needs facets. Each strip shares a local coordinate system with the paper.
 window.NomadNoteSurface=(()=>{
   const prints=new WeakMap();
+  // Clipping the parent would flatten its 3D descendants. Apply the same
+  // occlusion mask to the ink and paper inside each facet instead.
+  const masks=new WeakMap();
+  function cover(node,clip,project) {
+    masks.set(node,clip);
+    const folded=prints.get(node);
+    const path=folded?'':clip;
+    if(node.style.clipPath!==path) node.style.clipPath=path;
+    const mask=folded && clip || '';
+    if(node.style.getPropertyValue('--note-mask')!==mask) node.style.setProperty('--note-mask',mask);
+    if(folded && (project || folded.masked)) {
+      folded.masked=Boolean(project);
+      for(const {ink,part} of folded.planes) {
+        const path=project ? project(part) || 'none' : '';
+        if(ink.style.clipPath!==path) ink.style.clipPath=path;
+      }
+    }
+  }
   function clear(node) {
     const print=prints.get(node);
     if(!print) return;
     print.layer.remove();
     prints.delete(node);
     node.classList.remove('has-bend');
+    cover(node,masks.get(node) || '');
+    for(const button of node.querySelectorAll('.notes-tabs button,[data-corner],[data-turn-corner]')) button.style.removeProperty('--note-z');
   }
   function paint(node,note,body,bend) {
-    if(!bend || node.matches('.is-selected,.is-editing,.has-sections') || node.style.clipPath) {
+    if(!bend || node.matches('.is-editing,.has-sections')) {
       clear(node);
       return;
     }
     const {halfX:w,halfY:h}=body;
-    const {nx,ny,segments}=bend;
-    const tip=segments.at(-1);
-    const depthAtTip=tip.drop+tip.slope*(tip.end-tip.start);
-    const key=JSON.stringify([w,h,note.title,note.body,nx,ny,bend.edge,depthAtTip,segments.length]);
+    const {segments,depthAt}=bend;
+    const left=node.classList.contains('tabs-left');
+    const key=JSON.stringify([w,h,body.angle,note.title,note.body,bend.axes,depthAt(-w,-h),depthAt(w,-h),depthAt(w,h),depthAt(-w,h)]);
     const last=prints.get(node);
+    if(node.classList.contains('is-selected')) {
+      const buttons=node.querySelectorAll('.notes-tabs button:not([hidden])');
+      const span=Math.min(207,h*2-48);
+      buttons.forEach((button,i)=>{
+        const y=span*((i+.5)/buttons.length-.5);
+        button.style.setProperty('--note-z',(-depthAt(left?-w:w,y)-.45)+'px');
+      });
+      for(const button of node.querySelectorAll('[data-corner],[data-turn-corner]')){
+        const corner=button.dataset.corner||button.dataset.turnCorner;
+        button.style.setProperty('--note-z',(1-depthAt(corner.endsWith('w')?-w:w,corner.startsWith('n')?-h:h))+'px');
+      }
+    }
     if(last?.key===key) return;
     const text=node.querySelector('textarea');
-    // Keep native scrolling for long notes and the accessible section editor.
-    if(text.scrollHeight>text.clientHeight+1) return clear(node);
+    // Scroll the original transparent textarea and offset the same ink on
+    // every visible plane. There is only one native scroll position.
+    if(!text.dataset.foldScroll) {
+      text.dataset.foldScroll='1';
+      text.addEventListener('scroll',()=>node.style.setProperty('--ink-y',-text.scrollTop+'px'));
+    }
+    node.style.setProperty('--ink-y',-text.scrollTop+'px');
     const layer=document.createElement('div');
     layer.className='note-fold';
     layer.setAttribute('aria-hidden','true');
-    // Two receiving planes. Keep both shadows below the corresponding paper
-    // and clip along the board edge, even when the page is rotated.
-    const far=3*(w+h);
-    for(const free of [false,true]) {
-      const depth=free ? depthAtTip : 0;
-      const shadow=document.createElement('div');
-      shadow.className='note-edge-shadow';
-      shadow.style.transform='translateZ('+(-depth-.25)+'px)';
-      const points=[bend.edge,free?far:-far].flatMap((d,i)=>
-        (i?[far,-far]:[-far,far]).map(t=>
-          (w+d*nx-t*ny)+'px '+(h+d*ny+t*nx)+'px'));
-      shadow.style.clipPath='polygon('+points.join(',')+')';
-      layer.append(shadow);
-    }
+    const tip=Math.max(...segments.map(p=>p.drop+p.slope*(p.end-p.start)));
+    const shadow=document.createElement('div');
+    shadow.className='note-edge-shadow';
+    shadow.style.transform='translateZ('+(-tip-.25)+'px)';
+    layer.append(shadow);
     const light=window.NomadTableLight.shadowOffset(1,body.angle);
     const print=document.createElement('div');
     print.className='note-print';
@@ -236,10 +286,17 @@ window.NomadNoteSurface=(()=>{
       line.textContent=value;
       print.append(line);
     }
-    for(const {start,drop,slope,points} of segments) {
+    const planes=[];
+    for(const part of segments) {
+      const {nx,ny,start,drop,slope,points}=part;
       const facet=document.createElement('div');
       facet.className='note-facet';
-      facet.style.clipPath='polygon('+points.map(p=>(p.x+w)+'px '+(p.y+h)+'px').join(',')+')';
+      // Clip the backing layer to the strip's bounds, not the full sheet.
+      const x=Math.min(...points.map(p=>p.x)),y=Math.min(...points.map(p=>p.y));
+      const right=Math.max(...points.map(p=>p.x)),bottom=Math.max(...points.map(p=>p.y));
+      facet.style.inset=[y+h,w-right,h-bottom,x+w].join('px ')+'px';
+      facet.style.transformOrigin=(-x)+'px '+(-y)+'px';
+      facet.style.clipPath='polygon('+points.map(p=>(p.x-x)+'px '+(p.y-y)+'px').join(',')+')';
       // CSS matrix columns map paper x and y to the height of the fitted plane.
       facet.style.transform='matrix3d('+[1,0,-slope*nx,0, 0,1,-slope*ny,0,
         0,0,1,0, 0,0,slope*start-drop,1].join(',')+')';
@@ -247,15 +304,19 @@ window.NomadNoteSurface=(()=>{
       const shade=Math.min(.19,Math.abs(diffuse-1)*.55);
       facet.style.setProperty('--fold-shade',diffuse<1?
         'rgba(75,51,16,'+shade+')':'rgba(255,255,241,'+shade+')');
-      facet.append(print.cloneNode(true));
+      const ink=print.cloneNode(true);
+      ink.style.inset=[-y-h,right-w,bottom-h,-x-w].join('px ')+'px';
+      planes.push({ink,part});
+      facet.append(ink);
       layer.append(facet);
     }
-    clear(node);
+    last?.layer.remove();
     node.append(layer);
     node.classList.add('has-bend');
-    prints.set(node,{layer,key});
+    prints.set(node,{layer,key,planes,tip});
+    cover(node,masks.get(node)||'');
   }
-  return {paint,clear};
+  return {paint,clear,cover,depth:node=>prints.get(node)?.tip??0};
 })();
 
 ;
@@ -379,12 +440,12 @@ window.NomadNotes = {
     // Keep the active controls above adjacent raised objects. The extra clearance
     // is temporary and never contributes to the load or the saved paper size.
     function clearance(note,node) {
-      return selected?.node===node && note.card ? 58 : 0;
+      return node.classList.contains('is-editing') && note.card ? 58 : 0;
     }
     function supportHeight(note,node,supports) {
       const {angle:degrees,width:w,height:h} = noteBody(note,node);
       const pad=clearance(note,node);
-      const riders=selected?.node===node ?
+      const riders=pad || moving.has(node) ?
         [...papers.values()].filter(n=>n!==node).map(n=>faces.get(n)).filter(Boolean) : [];
       return noteElevation?.({...note,angle:degrees,halfX:w/2+pad,halfY:h/2+pad},supports,riders) ?? 116;
     }
@@ -396,8 +457,8 @@ window.NomadNotes = {
         cacheLoads();
         const supports=readTerrain();
         const ordered=notes.flatMap(note=>[note,...(note.leaves??[])]).filter(note=>papers.has(note));
-        // Selection floats above the stack without remounting a focused input.
-        const active=ordered.findIndex(note=>papers.get(note)===selected?.node);
+        // Editing floats above the stack without remounting a focused input.
+        const active=ordered.findIndex(note=>papers.get(note).classList.contains('is-editing'));
         if(active>=0) ordered.push(...ordered.splice(active,1));
         const rows=ordered.map(note=>{
           const {x,y,width,height,angle}=noteBody(note,papers.get(note));
@@ -413,8 +474,8 @@ window.NomadNotes = {
             node.style.setProperty('--note-gap',pose.gap.toFixed(2)+'px');
           }
           if(Math.abs(z-levels.get(node))>.01) place(note,node,z);
-          if(note.card && lastPhysical) cover(note,node,lastPhysical);
           if(note.card) window.NomadNoteSurface?.paint(node,note,rows[i],pose?.bend);
+          if(note.card && lastPhysical) cover(note,node,lastPhysical);
         });
       },80);
     }
@@ -447,27 +508,48 @@ window.NomadNotes = {
       return pieces;
     }
     function cover(note,node,physical) {
-      if(selected?.node===node)return;
+      if(node.classList.contains('is-editing') || moving.has(node))return;
       const w=width(note), h=height(note), z=levels.get(node);
       const r=angle(note)*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
-      let pieces;
-      for(const [card,slot] of physical){
-        if(!(card.z>note.cardOrder) || !slot.surface)continue;
-        const corners=slot.surface.points.map(p=>{
-          const at=camera.toWorld(camera.toScreen(p,p.z),z);
-          const dx=at.x-note.x,dy=at.y-note.y;
-          return {x:w/2+c*dx+s*dy,y:h/2+c*dy-s*dx};
-        });
-        if(corners.some(p=>!Number.isFinite(p.x+p.y)) ||
-           corners.every(p=>p.x<=0) || corners.every(p=>p.x>=w) ||
-           corners.every(p=>p.y<=0) || corners.every(p=>p.y>=h))continue;
-        pieces??=[[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]];
-        pieces=pieces.flatMap(piece=>subtract(piece,corners));
-        if(!pieces.length)break;
+      const depth=window.NomadNoteSurface.depth(node);
+      const rays=[];
+      function project(screen,level) {
+        const at=camera.toWorld(screen,level);
+        const dx=at.x-note.x,dy=at.y-note.y;
+        return {x:w/2+c*dx+s*dy,y:h/2+c*dy-s*dx};
       }
-      const path=pieces?.map(piece=>'M'+piece.map(p=>p.x.toFixed(2)+' '+p.y.toFixed(2)).join('L')+'Z').join('');
-      const clip=pieces ? (path ? 'path("'+path+'")' : 'inset(50%)') : '';
-      if(node.style.clipPath!==clip)node.style.clipPath=clip;
+      for(const [card,slot] of physical){
+        if(!(card.z>note.cardOrder) || !slot.surface) continue;
+        const screen=slot.surface.points.map(p=>camera.toScreen(p,p.z));
+        const top=screen.map(p=>project(p,z));
+        const bottom=depth?screen.map(p=>project(p,z-depth)):top;
+        const box=depth?top.concat(bottom):top;
+        if(box.some(p=>!Number.isFinite(p.x+p.y)) ||
+           box.every(p=>p.x<=0) || box.every(p=>p.x>=w) ||
+           box.every(p=>p.y<=0) || box.every(p=>p.y>=h)) continue;
+        rays.push({top,bottom});
+      }
+      if(!rays.length) return window.NomadNoteSurface.cover(node,'');
+      // A corner's camera ray intersects each facet at a different point.
+      // Project just its two endpoints once, then solve the plane equation.
+      function pathAt(part) {
+        let pieces=[[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]];
+        for(const {top,bottom} of rays) {
+          const corners=!part ? top : top.map((p,i)=>{
+            const dx=bottom[i].x-p.x,dy=bottom[i].y-p.y;
+            const {drop,slope,nx,ny,start}=part;
+            const denominator=depth-slope*(nx*dx+ny*dy);
+            if(Math.abs(denominator)<1e-6) return p;
+            const t=(drop+slope*(nx*(p.x-w/2)+ny*(p.y-h/2)-start))/denominator;
+            return {x:p.x+t*dx,y:p.y+t*dy};
+          });
+          pieces=pieces.flatMap(piece=>subtract(piece,corners));
+          if(!pieces.length)return 'inset(50%)';
+        }
+        const path=pieces.map(piece=>'M'+piece.map(p=>p.x.toFixed(2)+' '+p.y.toFixed(2)).join('L')+'Z').join('');
+        return 'path("'+path+'")';
+      }
+      window.NomadNoteSurface.cover(node,pathAt(),depth?pathAt:undefined);
     }
     function place(note, node, elevation = supportHeight(note,node)) {
       const degrees = angle(note);
@@ -732,21 +814,21 @@ window.NomadNotes = {
       icon(discard,cancel,'M6 6l12 12M6 18L18 6');
       icon(handle,move,'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3');
       convert.textContent = done;
-      for (const corner of ['nw','ne','sw','se','turn']) {
+      for (const corner of ['nw','ne','sw','se']) {
         const grip = document.createElement('button');
         grip.type = 'button';
         grip.dataset.corner = corner;
-        grip.className = corner === 'turn' ? 'notes-rotate' : 'notes-resize';
-        if (corner === 'turn') icon(grip,rotate,'M20 10a8 8 0 1 0-1 7M20 4v6h-6');
-        else grip.setAttribute('aria-label',resize+' '+corner.toUpperCase());
+        grip.className = 'notes-resize';
+        grip.setAttribute('aria-label',resize+' '+corner.toUpperCase());
         node.append(grip);
-        if (corner !== 'turn') {
-          const turn = document.createElement('span');
-          turn.dataset.turnCorner = corner;
-          turn.title = rotate;
-          turn.setAttribute('aria-hidden','true');
-          node.append(turn);
-        }
+        const turn = document.createElement('button');
+        turn.type = 'button';
+        turn.dataset.turnCorner = corner;
+        // One keyboard stop, four equivalent pointer targets.
+        if (corner === 'ne') turn.className = 'notes-rotate';
+        else turn.tabIndex = -1;
+        icon(turn,rotate,'M4 20A16 16 0 0 1 20 4M1 16l3 4 4-4M16 1l4 3-4 4');
+        node.append(turn);
       }
       const selection = {node,clear() {
         selected = null;
@@ -757,12 +839,9 @@ window.NomadNotes = {
       }};
       function select() {
         if (selected === selection) return;
-        window.NomadNoteSurface?.clear(node);
         selected?.clear();
         selected = selection;
         queueStack();
-        node.style.clipPath='';
-        note.cardOrder=topOrder;
         refresh();
       }
       action.onclick = () => {
@@ -803,6 +882,11 @@ window.NomadNotes = {
         // An outside tap parks the draft until the user returns to the card.
         node.classList.toggle('is-selected',active);
         node.classList.toggle('is-editing',active && editing);
+        if(active && editing) {
+          window.NomadNoteSurface.clear(node);
+          window.NomadNoteSurface.cover(node,'');
+        }
+        if(note.card) queueStack();
         node.tabIndex = note.card ? 0 : -1;
         handle.hidden = convert.hidden = note.card;
         action.hidden = !note.card || !active;
@@ -818,7 +902,7 @@ window.NomadNotes = {
           name.value = note.title;
           text.value = note.body;
         }
-        place(note,node);
+        place(note,node,active && editing ? undefined : levels.get(node));
         if (!active && note.card) text.classList.toggle('can-scroll',text.scrollHeight>text.clientHeight+1);
       }
       refresh();
@@ -874,7 +958,8 @@ window.NomadNotes = {
         camera.stop();
         moving.add(node);
         drag = {id:e.pointerId, z:levels.get(node), start:worldPoint(e,levels.get(node)), x:e.clientX,y:e.clientY, initial:{...note},
-          corner:e.target.dataset.turnCorner ? 'turn' : e.target.dataset.corner};
+          corner:e.target.dataset.turnCorner ? 'turn' : e.target.dataset.corner,
+          turn:e.target.dataset.turnCorner ? e.target : null};
         node.setPointerCapture(e.pointerId);
       };
       function transform(initial,corner,dx,dy) {
@@ -898,12 +983,19 @@ window.NomadNotes = {
         if (!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5) return;
         if (e.pointerType === 'touch' && selected !== selection && text.classList.contains('can-scroll') &&
             Math.abs(e.clientY-drag.y)>Math.abs(e.clientX-drag.x)) return;
-        if (!drag.moved && note.card) select();
+        if (!drag.moved && note.card) {
+          select();
+          if(!drag.corner) note.cardOrder=topOrder;
+          window.NomadNoteSurface.cover(node,'');
+        }
         drag.moved = true;
         const {initial,start,corner} = drag;
         if (!corner) node.classList.add('is-lifted');
         const point = worldPoint(e,drag.z);
-        if (corner === 'turn') note.angle = wrap(angle(initial)+bearing(point,initial)-bearing(start,initial));
+        if (corner === 'turn') {
+          drag.turn?.toggleAttribute('data-turn-active',true);
+          note.angle = wrap(angle(initial)+bearing(point,initial)-bearing(start,initial));
+        }
         else {
           transform(initial,corner,point.x-start.x,point.y-start.y);
           // A change of support changes perspective. Keep the grabbed point
@@ -920,16 +1012,20 @@ window.NomadNotes = {
           }
         }
         place(note,node);
+        const layer=node.querySelector('.note-fold');
+        if(corner && layer) layer.style.scale=(width(note)/width(initial))+' '+(height(note)/height(initial));
       };
       node.onpointerup = node.onpointercancel = node.onlostpointercapture = e => {
         if (drag?.id !== e.pointerId) return;
         const {initial,moved} = drag;
+        drag.turn?.removeAttribute('data-turn-active');
+        node.querySelector('.note-fold')?.style.removeProperty('scale');
         drag = null;
         moving.delete(node);
         node.classList.remove('is-lifted');
         queueStack();
         if (e.type !== 'pointerup') {
-          for (const field of ['x','y','width','height','angle']) {
+          for (const field of ['x','y','width','height','angle','cardOrder']) {
             if (field in initial) note[field] = initial[field];
             else delete note[field];
           }
@@ -963,13 +1059,16 @@ window.NomadNotes = {
           return select();
         }
         if (!e.key.startsWith('Arrow') || (e.target !== handle &&
-          (selected !== selection || (e.target !== node && !e.target.dataset.corner)))) return;
+          (selected !== selection || (e.target !== node && !e.target.dataset.corner && !e.target.dataset.turnCorner)))) return;
         e.preventDefault();
         const dx = (e.key === 'ArrowRight')-(e.key === 'ArrowLeft');
         const dy = (e.key === 'ArrowDown')-(e.key === 'ArrowUp');
-        const corner = e.target.dataset.corner;
+        const corner = e.target.dataset.turnCorner ? 'turn' : e.target.dataset.corner;
         if (corner === 'turn') note.angle = wrap(angle(note)+5*(dx+dy));
-        else transform({...note},corner,10*dx,10*dy);
+        else {
+          if(!corner) note.cardOrder=topOrder;
+          transform({...note},corner,10*dx,10*dy);
+        }
         promote(note);
         place(note,node);
         save();
@@ -990,7 +1089,7 @@ window.NomadNotes = {
       }
       camera.stop();
       const point = camera.toWorld({x,y},0);
-      const note = {x:point.x,y:point.y,title:'',body:'',card:false};
+      const note = {x:point.x,y:point.y,title:'',body:'',card:false,cardOrder:topOrder};
       const field=show(note,true);
       const node=papers.get(note);
       // Reproject to the top face, including raised boards in a tilted view.

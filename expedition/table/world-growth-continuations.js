@@ -9,7 +9,7 @@ import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, mo
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull91';
 import {createSnapGuides} from './snap-guides.js?v=64';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=91';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=91';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=119e';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -227,6 +227,7 @@ export function createWorldGrowth({
     if (modules) element.setAttribute('data-module-grid','');
     if (panel.format) element.dataset.paperFormat=panel.format;
     element.dataset.paperCard = articleId;
+    element.toggleAttribute('data-article-selected',Boolean(rootElement?.hasAttribute('data-article-selected')));
     window.NomadTablePapers.crease(element,articleId,panel.id);
     element.dataset.growthStage = String(panel.stage);
     element.lang = locale;
@@ -822,6 +823,11 @@ export function createWorldGrowth({
       if(!modules || !height || (root.height===height && root.elevation===elevation)) return;
       resizeSpread(height,elevation);
       onCursor?.(cursorSource());
+    },
+    moveRoot(rect,dynamic) {
+      Object.assign(root,rect);
+      if(!dynamic)reconnect();
+      refresh();
     },
     followCamera(){ if(modules && rootReady && !animating)positionMarker(true); },
     refreshSupports(persist=true) {

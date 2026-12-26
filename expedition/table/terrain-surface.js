@@ -38,11 +38,11 @@ const corner=Array.from({length:6},(_,k)=>[38*Math.sin(k*Math.PI/3),-38*Math.cos
 // The central landing stays level. Two sloping rings lead to a shared lip.
 // High ground stays above sea level, even around an excavated pool.
 export function buildLand(cells){
-  const vertices=new Map();
+  const vertices=new Map(),edges=new Map();
   const faces=[];
   const outer=cells.map(c=>corner.map(([dx,dy])=>{
     const x=c.x+dx,y=c.y+dy,key=Math.round(x*100)+':'+Math.round(y*100);
-    const v=vertices.get(key)??{x,y,sum:0,n:0};
+    const v=vertices.get(key)??{x,y,sum:0,n:0,index:vertices.size};
     vertices.set(key,v);
     v.sum+=floor(c.h);v.n++;
     return v;
@@ -67,10 +67,23 @@ export function buildLand(cells){
       for(const [a,b] of [[inner,mid],[mid,rim]]){
         add(id,a[i],b[i],b[j]);add(id,a[i],b[j],a[j]);
       }
-      const p=rim[i],q=rim[j],u={...p,z:0},v={...q,z:0};
-      add(id,p,u,v,true);add(id,p,v,q,true);
+      const a=outer[id][i].index,b=outer[id][j].index;
+      const key=Math.min(a,b)+':'+Math.max(a,b);
+      const edge={id,p:rim[i],q:rim[j]},other=edges.get(key);
+      if(!other){edges.set(key,edge);continue;}
+      edges.delete(key);
+      // The lip function is monotone in cell height. Only the higher cell
+      // owns the exposed step, with the opposite edge traversed in reverse.
+      const [high,low]=c.h>cells[other.id].h?[edge,other]:[other,edge];
+      const {p,q}=high;
+      if(p.z-low.q.z>1e-6)add(high.id,p,low.q,low.p,true);
+      if(q.z-low.p.z>1e-6)add(high.id,p,low.p,q,true);
     }
   });
+  for(const {id,p,q} of edges.values()){
+    const u={...p,z:0},v={...q,z:0};
+    add(id,p,u,v,true);add(id,p,v,q,true);
+  }
   return faces;
 }
 
@@ -107,7 +120,8 @@ export function landProjection(cells,site){
 }
 
 export function landMesh(THREE,cells,projection){
-  const geometry=new THREE.BufferGeometry(),count=projection.faces().length*3;
+  // 30 top triangles and at most two visible wall triangles per edge.
+  const geometry=new THREE.BufferGeometry(),count=cells.length*42*3;
   const position=new THREE.BufferAttribute(new Float32Array(count*3),3);
   const colors=new THREE.BufferAttribute(new Float32Array(count*3),3);
   geometry.setAttribute('position',position);
@@ -127,6 +141,7 @@ export function landMesh(THREE,cells,projection){
         position.setXYZ(i,p.x,-p.y,p.z);colors.setXYZ(i++,color.r,color.g,color.b);
       }
     }
+    geometry.setDrawRange(0,i);
     position.needsUpdate=colors.needsUpdate=true;
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
