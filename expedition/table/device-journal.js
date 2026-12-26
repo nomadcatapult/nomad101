@@ -2,7 +2,7 @@
 (() => {
   const ownerDigest = 'be83479a2b97fcbef502c767a86d4c4c20b7577523e8be105d032636ff25f011';
   // Set only to the reviewed production deployment in a new build.
-  const service = '';
+  const service = 'https://nomad101-diag.nomadcatapult.workers.dev';
   const schema = {
   "kinds":["boot","recovery","frame","flight","terrain","retry","hidden","visible","pagehide","pageshow","error","rejection","book-cover","book-import","book-create","book-compile","book-mesh-ready","book-warmup","gpu-start","gpu-ready","gpu-lost","gpu-fallback","gpu-resume","settings-begin","settings-end","desks-begin","desks-end","device-lost","graphics-interrupted","gpu-error","startup-timeout","book-timeout","table-frame","map-checked","map-repaired","map-check-failed","try-gpu","try-gl","gpu-init-failed","gpu-failed","gpu-timeout","lost","restored","webgl","webgpu","flat","forced-gl","no-gpu","article","page","off"],
   "numbers":["width","height","ratio","zoomPct","cards","loads","textures","textureMiB","peakMiB","durationMs","drawMs","compileMs","queuePendingMs","queuePendingFrames","queueCallbackMs","queueCallbackFrames","resizeAgoMs","gapMs","waitMs"],
@@ -31,7 +31,7 @@
     if (!allowed || !owner()) return null;
     try {
       const value = JSON.parse(get(linkKey));
-      return value?.owner === owner() && tokenPattern.test(value.token) ? value : null;
+      return value?.owner === owner() && value.origin===service && tokenPattern.test(value.token) ? value : null;
     } catch { return null; }
   }
   const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
@@ -148,7 +148,7 @@
       if (response.status!==200) return feedback('Проверь одноразовый код и подключение.');
       const {token}=await response.json();
       if (!tokenPattern.test(token) || controller.signal.aborted || id!==owner() || !journal.active || link()) return;
-      localStorage.setItem(linkKey,JSON.stringify({owner:id,token,sent:{}}));
+      localStorage.setItem(linkKey,JSON.stringify({owner:id,origin:service,token,sent:{}}));
       render('Передача подключена.');
       schedule();
     } finally { clearTimeout(timeout); pairing=null; }
