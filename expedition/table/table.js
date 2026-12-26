@@ -1706,8 +1706,8 @@ window.createDeskCameraControls = function ({
     return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(dx, dy)), bearing: Math.atan2(dy, dx) };
   }
 
-  // Both positions describe a single transform. Anchor once in 3D at the
-  // initial midpoint, then map that same point to the moving centroid.
+  // The original midpoint stays fixed on screen. The pair's vertical travel
+  // controls pitch; a single finger still pans the desk.
   function beginTouchCamera(id, point, elevation = 0) {
     const pair = touchPair();
     const base = beginOrbit(id, pair.middle, true, elevation);
@@ -1722,22 +1722,27 @@ window.createDeskCameraControls = function ({
     if (base.tooClose) {
       const camera = desk.camera;
       Object.assign(base, {pair:current, tooClose:false, moved:false,
-        anchor:pivot(current.middle,base.anchor.anchorZ), zoom:camera.pose.zoom,
+        zoom:camera.pose.zoom,
         azimuth:camera.pose.azimuth || 0, roll:camera.pose.roll, pitch:camera.optics.pitch});
       return;
     }
     const start = base.pair;
     const delta = current.bearing - start.bearing;
     if (!base.moved) {
-      const travel = Math.hypot(current.middle.x-start.middle.x, current.middle.y-start.middle.y,
+      const travel = Math.hypot(current.middle.y-start.middle.y,
         (current.distance-start.distance)/2, Math.sqrt(current.distance*start.distance)*Math.sin(delta/2));
       if (travel < 3) return;
       base.moved = true;
     }
-    const angles = {manualPitch:base.pitch, zoomTilt:0};
+    const limit = tiltLimit(base.side);
+    const desired = base.pitch + (start.middle.y-current.middle.y)*.28;
+    const manualPitch = clamp(desired,-limit,limit);
+    // Drop travel past a stop so reversing direction works immediately.
+    base.pitch += manualPitch-desired;
+    const angles = {manualPitch, zoomTilt:0};
     if (base.mode === 'touch-roll') angles.roll = wrap(base.roll + delta*180/Math.PI, orbitRoll);
     else angles.azimuth = base.azimuth + delta;
-    const next = desk.camera.anchored(base.anchor, current.middle, base.zoom*current.distance/start.distance, angles);
+    const next = desk.camera.anchored(base.anchor, base.center, base.zoom*current.distance/start.distance, angles);
     desk.camera.setWheel(next, invalidate);
     if (!desk.openPaper && desk.view !== 'salt' && desk.view !== 'free') setView('free');
   }
