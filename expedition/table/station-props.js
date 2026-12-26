@@ -1,5 +1,7 @@
 // All dimensions are in table units. The props use the same Z-up world as the paper.
-export function createStationProps(THREE, {mapRect, periodicRect}) {
+import {createMapTools} from './station-flight.js?v=120b';
+export function createStationProps(THREE, options) {
+  const {mapRect,periodicRect}=options;
   const group = new THREE.Group();
   group.name = 'Table station props';
   const props = [];
@@ -197,7 +199,7 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
     // the exposed rim, original projection, lighting and all other props.
     anchor.renderOrder = 1;
     for (const part of [mesh, extra]) if (part) {
-      part.material.stencilWrite = true;
+      part.material.stencilWrite = periodic;
       part.material.stencilFunc = THREE.NotEqualStencilFunc;
       part.material.stencilRef = 1;
     }
@@ -228,6 +230,7 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
   }
 
   group.visible = false;
+  const tools = mapRect && options.viewport && createMapTools(THREE,options,props.filter(p=>!p.periodic));
   const box = new THREE.Box3();
   function setPose(periodic, transform, pose) {
     for (const prop of props) {
@@ -245,14 +248,15 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
     }
   }
 
-  function update(rect, mapProgress) {
-    let changed = false;
+  function update(rect, mapProgress, now) {
+    let changed = tools?.update(mapProgress,now) ?? false;
     let visible = false;
     const mapScale = mapProgress * mapProgress * (3 - 2 * mapProgress);
-    for (const {anchor,world,periodic} of props) {
-      const scale = periodic ? 1 : mapScale;
+    for (const prop of props) {
+      const {anchor,world,periodic} = prop;
+      const scale = periodic ? 1 : prop.scale ?? mapScale;
       const bounds = anchor.userData.worldBounds;
-      Object.assign(bounds,{x:anchor.position.x+(world.x-anchor.position.x)*scale,
+      if(periodic || !tools)Object.assign(bounds,{x:anchor.position.x+(world.x-anchor.position.x)*scale,
         y:-anchor.position.y+(world.y+anchor.position.y)*scale,
         width:world.width*scale,height:world.height*scale,elevation:world.elevation*scale});
       const show = Boolean(scale > .001 && rect && rect.x < bounds.x + bounds.width && rect.x + rect.width > bounds.x
@@ -267,12 +271,13 @@ export function createStationProps(THREE, {mapRect, periodicRect}) {
   }
 
   function dispose() {
+    tools?.dispose();
     group.removeFromParent();
     group.traverse(object => object.geometry?.dispose());
     for (const material of materials) material.dispose();
   }
 
-  return {group,update,dispose,
+  return {group,update,dispose,markDirty:()=>tools?.markDirty(),
     setPeriodicPose:(station,pose)=>setPose(true,station.point,pose),
-    setMapPose:(map,pose)=>setPose(false,map.fromBase,pose)};
+    setMapPose:(map,pose)=>tools?tools.setPose(map,pose):setPose(false,map.fromBase,pose)};
 }

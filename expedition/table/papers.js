@@ -1020,6 +1020,8 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       };
       body=window.NomadA08.attach({element:paper,layer,id:rootId,locale:primary,
         read,update,anchors:()=>[],grid:stockUnit,world:{...a08,velocity:()=>undefined},
+        links:()=>[{x:sourceCard?.x??x,y:sourceCard?.y??y,radius:1150},
+          {x,y,radius:2300},...(growth?.rootLinks?.()??[])],
         canGrab:()=>progress>=.999 && !growth?.animating,
         onGrip:()=>onGrowthCancel?.(),onMoveStart:()=>{beforeMove=read();}});
     }

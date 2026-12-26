@@ -3,9 +3,43 @@
   const a08=globalThis.NomadA08;
   const activeFlight={stop:null};
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
+  const travel=(distance,radius,soft)=>{
+    const band=Math.min(radius,soft);
+    if(!band)return Math.min(distance,radius);
+    const free=radius-band;
+    return distance<=free ? distance : free+band*Math.tanh((distance-free)/band);
+  };
+  a08.limitRadius=(point,center,radius,soft=0)=>{
+    const dx=point.x-center.x,dy=point.y-center.y,d=Math.hypot(dx,dy);
+    const t=d ? travel(d,radius,soft)/d : 0;
+    return {x:center.x+dx*t,y:center.y+dy*t};
+  };
+  a08.sheetThreshold=event=>event.pointerType==='touch'?11:7;
+  // Intersect the drag ray with every live tether. An old outlying
+  // position may move inward but is never snapped home or pushed farther.
+  function limiter(before,links) {
+    if(!links?.length)return p=>p;
+    const circles=links.map(({x,y,radius})=>{
+      const a=before.x+before.width/2-x,b=before.y+before.height/2-y;
+      return {a,b,spare:Math.max(0,radius*radius-a*a-b*b)};
+    });
+    return (p,soft=0)=>{
+      const dx=p.x-before.x,dy=p.y-before.y,d=Math.hypot(dx,dy);
+      if(!d)return p;
+      let cap=Infinity;
+      for(const {a,b,spare} of circles){
+        const dot=(a*dx+b*dy)/d;
+        cap=Math.min(cap,Math.sqrt(dot*dot+spare)-dot);
+      }
+      const t=travel(d,cap,soft)/d;
+      return t>=1-1e-10?p:{...p,x:before.x+t*dx,y:before.y+t*dy};
+    };
+  }
+  a08.sheetLimiter=limiter;
 
   function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree,
-    snapGuides,panelId,canAlign,onMoveStart,motion,repaint,canGrab}) {
+    snapGuides,panelId,canAlign,onMoveStart,motion,repaint,canGrab,links}) {
+    const constrain=rect=>limiter(rect,links?.());
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');
@@ -77,6 +111,7 @@
       world.motion(false);
     }
     function throwLeaf(rect,velocity) {
+      const bound=constrain(rect);
       activeFlight.stop?.();
       let previous=performance.now(), solids=world.solids(id,previous);
       const shot=window.NomadTableContact.create({...physical(rect),bottom:rect.elevation-a08.depth,
@@ -92,7 +127,10 @@
         shot.advance(Math.min(.075,(now-previous)/1000));
         previous=now;
         const {x,y,bottom}=shot.body;
-        place({...rect,x:x-rect.width/2,y:y-rect.height/2,elevation:bottom+a08.depth},true);
+        const target={...rect,x:x-rect.width/2,y:y-rect.height/2,elevation:bottom+a08.depth};
+        const next=bound(target);
+        place(next,true);
+        if(next!==target){stopFlight();return;}
         if(shot.moving) frame=requestAnimationFrame(advance);
         else stopFlight();
       }
@@ -108,7 +146,8 @@
       if(document.activeElement===grip) grip.blur();
       preview.hidden=true;
       world.motion(false);
-      if(cancelled || !current.moved){magnet=current.magnet;place(current.before);return;}
+      if(!current.moved)return;
+      if(cancelled){magnet=current.magnet;place(current.before);return;}
       const rect=current.alignment ? current.candidate : read();
       const velocity=world.velocity(current.trail,current.elevation,performance.now());
       const grounded={...rect,...world.rest(physical(rect),id,true)};
@@ -147,6 +186,8 @@
       const scale=world.axis?.(before,'right').scale || 1;
       const capture=Math.max(grid*.35,Math.min(grid*.85,(event.pointerType==='touch'?9:6)/scale));
       drag={pointer:event.pointerId,before,elevation,magnet,scale,capture,start:world.toWorld(event,elevation),trail:[{...world.point(event),time}]};
+      drag.limit=constrain(before);
+      drag.press=event;
       grip.dataset.dragging='';
       world.motion(true);
       if(fromSheet)element.dataset.sheetHeld='';
@@ -158,6 +199,7 @@
     grip.addEventListener('pointerdown',event=>begin(event));
     function move(event) {
       if(drag?.pointer!==event.pointerId) return;
+      if(!drag.moved && Math.hypot(event.clientX-drag.press.clientX,event.clientY-drag.press.clientY)<a08.sheetThreshold(event))return;
       const time=performance.now();
       drag.trail=drag.trail.filter(sample=>time-sample.time<100);
       const point=world.point(event);
@@ -167,9 +209,9 @@
       drag.moved=true;
       drag.trail.push({...point,time});
       const at=z=>{const next=world.toWorld(event,z);return {...drag.before,x:drag.before.x+next.x-drag.start.x,y:drag.before.y+next.y-drag.start.y};};
-      const tentative=at(drag.elevation);
+      const tentative=drag.limit(at(drag.elevation),110);
       const ground=world.rest(physical(tentative),id);
-      const pose=at(ground+3);
+      const pose=drag.limit(at(ground+3),110);
       magnet=undefined;
       const candidate={...pose,elevation:ground};
       const relatives=anchors();
@@ -182,7 +224,10 @@
         const nearby=a08.snap(candidate,relatives,grid);
         drag.preview=nearby && world.canDock(nearby.pose,id) ? nearby : undefined;
       }
-      const alignment=drag.alignment ?? snap?.gridGuide;
+      const valid=guide=>guide && drag.limit(guide.pose)===guide.pose ? guide : undefined;
+      drag.preview=valid(drag.preview);
+      drag.alignment=valid(drag.alignment);
+      const alignment=drag.alignment ?? valid(snap?.gridGuide);
       snapGuides?.show(panelId,relatives,alignment,drag.scale);
       preview.hidden=!drag.preview;
       if (drag.preview) {
@@ -205,7 +250,7 @@
       if(event.target===grip)return;
       if(pending?.pointerId===event.pointerId) {
         const distance=Math.hypot(event.clientX-pending.clientX,event.clientY-pending.clientY);
-        if(distance<(event.pointerType==='touch'?8:4))return;
+        if(distance<a08.sheetThreshold(event))return;
         const down=pending;
         pending=undefined;
         if(!(event.buttons&1))return;
@@ -232,13 +277,15 @@
       activeFlight.stop?.();
       onMoveStart?.();
       const [dx,dy]=arrow[event.key], rect=read();
-      const next={...rect,x:rect.x+(findJoin ? Math.sign(dx)*grid : dx),y:rect.y+(findJoin ? Math.sign(dy)*grid : dy)};
+      const bound=constrain(rect);
+      const next=bound({...rect,x:rect.x+(findJoin ? Math.sign(dx)*grid : dx),y:rect.y+(findJoin ? Math.sign(dy)*grid : dy)});
+      if(Math.hypot(next.x-rect.x,next.y-rect.y)<.001)return;
       if(findJoin) {
         const relatives=anchors();
         const snap=snapGuides?.resolve(next,relatives,grid,canAlign,undefined,findJoin);
-        if(snap?.alignment) {magnet=undefined;onFree?.();settle(snap.alignment.pose);return;}
+        if(snap?.alignment && bound(snap.alignment.pose)===snap.alignment.pose) {magnet=undefined;onFree?.();settle(snap.alignment.pose);return;}
         const join=snap ? snap.preview : findJoin(next,relatives);
-        if(join) {magnet=join;place(join.pose);world.save();return;}
+        if(join && bound(join.pose)===join.pose) {magnet=join;place(join.pose);world.save();return;}
       }
       magnet=undefined;
       onFree?.();
@@ -267,7 +314,7 @@
       },
       nudge(next) {
         const rect=read();
-        place({...rect,x:next.x-rect.width/2,y:next.y-rect.height/2});
+        place(constrain(rect)({...rect,x:next.x-rect.width/2,y:next.y-rect.height/2}));
       },
       landAfterNudge() {
         if (!element.isConnected || magnet || drag || flight) return;

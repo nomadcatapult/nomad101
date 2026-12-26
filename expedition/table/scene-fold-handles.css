@@ -15,6 +15,22 @@
 .scene-fold-handle[hidden] { display: none; }
 .scene-fold-handle:disabled { cursor: default; }
 .scene-fold-handle[data-fold-pulling] { cursor: grabbing; }
+.scene-fold-handle[data-scene-fold=map] {cursor:pointer}
+.scene-fold-handle[data-scene-fold=map] svg {
+  position:absolute;width:85%;height:85%;pointer-events:none;
+  transform:rotate(-45deg);filter:drop-shadow(0 2px 1px #46291770);
+}
+.scene-fold-handle[data-scene-fold=map][aria-expanded=true] svg {opacity:0}
+.scene-fold-handle[data-scene-fold=map][aria-expanded=true] svg path:last-child {
+  transform:rotate(180deg);transform-origin:14px 14px;
+}
+.scene-fold-handle[data-scene-fold=map]:is(:hover,:focus-visible,[data-fold-pulling]) svg {
+  opacity:1;scale:1.14;filter:drop-shadow(0 3px 2px #46291790) brightness(1.1);
+}
+.scene-fold-handle[data-scene-fold=map]:focus-visible {outline:2px solid #245845;border-radius:20%}
+@media (prefers-reduced-motion:no-preference) {
+  .scene-fold-handle[data-scene-fold=map] svg {transition:opacity .16s ease-out,scale .16s ease-out}
+}
 .scene-fold-handle[data-periodic-crystal]:focus-visible {
   outline: max(2px, var(--periodic-crystal-focus, 2px)) solid #934727;
   outline-offset: -2px;

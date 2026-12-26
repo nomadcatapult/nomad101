@@ -3,6 +3,40 @@
 // The editor owns the stable draw order
 // and passes only geometry, never text or DOM nodes, into the solver.
 (globalThis.NomadContactCore ??= {}).notes = {
+  // Five static cross sections. Sample in world space to handle a rotated
+  // timber edge and exclude a card that was put on top of the paper.
+  tabProfile(body,elevation,supports,depthAt,side,y) {
+    const a=body.angle*Math.PI/180, c=Math.cos(a),s=Math.sin(a);
+    const start=depthAt(side*body.halfX,y);
+    const drops=[start];
+    for(let i=1;i<=5;i++) {
+      const x=side*(body.halfX+i*11);
+      const p={x:body.x+c*x-s*y,y:body.y+s*x+c*y};
+      let level=.1;
+      for(const face of supports) {
+        if(face.cardOrder>body.cardOrder) continue;
+        const {bounds:b,points}=face;
+        if(p.x<b.left||p.x>b.right||p.y<b.top||p.y>b.bottom) continue;
+        if(points.every((v,j)=>{
+          const u=points[(j+1)%points.length];
+          return (u.x-v.x)*(p.y-v.y)-(u.y-v.y)*(p.x-v.x)>=-1e-5;
+        })) level=Math.max(level,face.heightAt(p));
+      }
+      drops.push(Math.max(start,elevation-.45-level));
+    }
+    // Ease into the free span only after the last supported section. The
+    // leather has limited reach if the ledge is taller than the tab is long.
+    const profile=[start];
+    for(let i=1;i<=5;i++) {
+      let drop=drops[i];
+      for(let j=0;j<i;j++){
+        const t=(i-j)/5;
+        drop=Math.min(drop,drops[j]+26*t*t*(3-2*t));
+      }
+      profile.push(drop-1.35*Math.sin(i*Math.PI/5));
+    }
+    return profile;
+  },
   // Estimate the exposed space under the free edge. A note on a tall book
   // should cast a short shadow unless it actually overhangs the cover.
   edgeGap(face,elevation,supports) {
@@ -211,6 +245,48 @@
 // needs facets. Each strip shares a local coordinate system with the paper.
 window.NomadNoteSurface=(()=>{
   const prints=new WeakMap();
+  const geometry=new WeakMap();
+  const zero=()=>0;
+  function tabs(node) {
+    const state=geometry.get(node);
+    if(!state || !node.matches('.notes-card.is-selected:not(.is-editing)')) return;
+    const {body,elevation,supports,depthAt}=state;
+    const side=node.classList.contains('tabs-left')?-1:1;
+    const buttons=node.querySelectorAll('.notes-tabs button:not([hidden])');
+    const span=Math.min(207,body.halfY*2-48);
+    buttons.forEach((button,i)=>{
+      if(button.classList.contains('armed')) return;
+      const y=span*((i+.5)/buttons.length-.5);
+      const z=window.NomadContactCore.notes.tabProfile(body,elevation,supports,depthAt,side,y);
+      // A single real button remains the hit area. Five 11px pieces share
+      // one leather texture and one embossed glyph, with no animation loop.
+      const glyph=button.querySelector('svg');
+      if(!glyph) return;
+      if(!button.querySelector('.tab-grain')) {
+        const pieces=[];
+        for(let k=0;k<5;k++){
+          const piece=document.createElement('span');
+          piece.className='tab-grain';
+          piece.setAttribute('aria-hidden','true');
+          piece.style.setProperty('--from',(k*11-.65)+'px');
+          piece.style.setProperty('--to',(44-k*11-.65)+'px');
+          piece.append(glyph.cloneNode(true));
+          pieces.push(piece);
+        }
+        button.replaceChildren(...pieces);
+      }
+      const grade=(z[5]-z[0])/55;
+      const dy=Math.min(24,span/buttons.length/2);
+      const cross=(depthAt(side*body.halfX,y-dy)-depthAt(side*body.halfX,y+dy))/(2*dy);
+      button.style.setProperty('--strap-shape','matrix3d('+[1,0,-grade*side,0,0,1,cross,0,0,0,1,0,0,0,-z[0]-.35,1]+')');
+      button.style.setProperty('--cast-gap',Math.min(9,2+Math.max(0,grade)*15)+'px');
+      for(const [k,piece] of Array.from(button.children).entries()){
+        const slope=(z[k]-z[k+1])/11+grade;
+        const at=z[0]-z[k]+(grade-slope)*11*k;
+        piece.style.transform='matrix3d('+[1,0,slope*side,0,0,1,0,0,0,0,1,0,0,0,at,1]+')';
+      }
+    });
+  }
   // Clipping the parent would flatten its 3D descendants. Apply the same
   // occlusion mask to the ink and paper inside each facet instead.
   const masks=new WeakMap();
@@ -236,25 +312,20 @@ window.NomadNoteSurface=(()=>{
     prints.delete(node);
     node.classList.remove('has-bend');
     cover(node,masks.get(node) || '');
-    for(const button of node.querySelectorAll('.notes-tabs button,[data-corner],[data-turn-corner]')) button.style.removeProperty('--note-z');
+    for(const button of node.querySelectorAll('[data-corner],[data-turn-corner]')) button.style.removeProperty('--note-z');
   }
-  function paint(node,note,body,bend) {
+  function paint(node,note,body,bend,elevation,supports) {
+    geometry.set(node,{body,elevation,supports,depthAt:bend?.depthAt??zero});
+    tabs(node);
     if(!bend || node.matches('.is-editing,.has-sections')) {
       clear(node);
       return;
     }
     const {halfX:w,halfY:h}=body;
     const {segments,depthAt}=bend;
-    const left=node.classList.contains('tabs-left');
     const key=JSON.stringify([w,h,body.angle,note.title,note.body,bend.axes,depthAt(-w,-h),depthAt(w,-h),depthAt(w,h),depthAt(-w,h)]);
     const last=prints.get(node);
     if(node.classList.contains('is-selected')) {
-      const buttons=node.querySelectorAll('.notes-tabs button:not([hidden])');
-      const span=Math.min(207,h*2-48);
-      buttons.forEach((button,i)=>{
-        const y=span*((i+.5)/buttons.length-.5);
-        button.style.setProperty('--note-z',(-depthAt(left?-w:w,y)-.45)+'px');
-      });
       for(const button of node.querySelectorAll('[data-corner],[data-turn-corner]')){
         const corner=button.dataset.corner||button.dataset.turnCorner;
         button.style.setProperty('--note-z',(1-depthAt(corner.endsWith('w')?-w:w,corner.startsWith('n')?-h:h))+'px');
@@ -287,7 +358,7 @@ window.NomadNoteSurface=(()=>{
       print.append(line);
     }
     const planes=[];
-    for(const part of segments) {
+    for(const [index,part] of segments.entries()) {
       const {nx,ny,start,drop,slope,points}=part;
       const facet=document.createElement('div');
       facet.className='note-facet';
@@ -300,10 +371,21 @@ window.NomadNoteSurface=(()=>{
       // CSS matrix columns map paper x and y to the height of the fitted plane.
       facet.style.transform='matrix3d('+[1,0,-slope*nx,0, 0,1,-slope*ny,0,
         0,0,1,0, 0,0,slope*start-drop,1].join(',')+')';
-      const diffuse=(1-slope*(nx*light.x+ny*light.y))/Math.hypot(1,slope);
-      const shade=Math.min(.19,Math.abs(diffuse-1)*.55);
-      facet.style.setProperty('--fold-shade',diffuse<1?
-        'rgba(75,51,16,'+shade+')':'rgba(255,255,241,'+shade+')');
+      // Interpolate illumination across each strip instead of drawing
+      // abrupt colour steps at the joint between two planes.
+      if(slope) {
+        const colour=q=>{
+          const diffuse=(1-q*(nx*light.x+ny*light.y))/Math.hypot(1,q);
+          const shade=Math.min(.16,Math.abs(diffuse-1)*.48);
+          return diffuse<1?'rgba(75,51,16,'+shade+')':'rgba(255,255,241,'+shade+')';
+        };
+        const mean=other=>other?.nx===nx && other.ny===ny && other.slope ?
+          (other.slope+slope)/2:0;
+        const origin=w*Math.abs(nx)+h*Math.abs(ny);
+        const from=colour(mean(segments[index-1])),to=colour(mean(segments[index+1]));
+        facet.style.setProperty('--fold-shade','linear-gradient('+Math.atan2(nx,-ny)+'rad,'+
+          from+' '+(origin+start)+'px,'+to+' '+(origin+part.end)+'px)');
+      }
       const ink=print.cloneNode(true);
       ink.style.inset=[-y-h,right-w,bottom-h,-x-w].join('px ')+'px';
       planes.push({ink,part});
@@ -316,7 +398,7 @@ window.NomadNoteSurface=(()=>{
     prints.set(node,{layer,key,planes,tip});
     cover(node,masks.get(node)||'');
   }
-  return {paint,clear,cover,depth:node=>prints.get(node)?.tip??0};
+  return {tabs,paint,clear,cover,depth:node=>prints.get(node)?.tip??0};
 })();
 
 ;
@@ -474,7 +556,7 @@ window.NomadNotes = {
             node.style.setProperty('--note-gap',pose.gap.toFixed(2)+'px');
           }
           if(Math.abs(z-levels.get(node))>.01) place(note,node,z);
-          if(note.card) window.NomadNoteSurface?.paint(node,note,rows[i],pose?.bend);
+          if(note.card) window.NomadNoteSurface?.paint(node,note,rows[i],pose?.bend,z,supports);
           if(note.card && lastPhysical) cover(note,node,lastPhysical);
         });
       },80);
@@ -645,10 +727,14 @@ window.NomadNotes = {
       const tick = 'M4 12l5 5L20 6';
       let editing = false, armed = false;
       function arm(value) {
+        if (!value && !armed && del.firstElementChild) return;
         armed = value;
         del.classList.toggle('armed',value);
         if (value) del.textContent=remove+'?';
-        else icon(del,remove,bin);
+        else {
+          icon(del,remove,bin);
+          if(note.card) window.NomadNoteSurface?.tabs(node);
+        }
       }
       del.onblur = ()=>arm(false);
       arm(false);
@@ -831,9 +917,9 @@ window.NomadNotes = {
         node.append(turn);
       }
       const selection = {node,clear() {
+        arm(false);
         selected = null;
         queueStack();
-        arm(false);
         if(!note.card) finishNote();
         refresh();
       }};
@@ -889,20 +975,24 @@ window.NomadNotes = {
         if(note.card) queueStack();
         node.tabIndex = note.card ? 0 : -1;
         handle.hidden = convert.hidden = note.card;
-        action.hidden = !note.card || !active;
-        align.hidden = zoom.hidden = !note.card || !active || editing;
+        action.parentElement.inert = note.card && !active;
+        action.hidden = !note.card;
+        align.hidden = zoom.hidden = !note.card || (active && editing);
         discard.hidden = !active || !editing;
-        del.hidden = note.card && (!active || editing);
+        del.hidden = note.card && active && editing;
         name.readOnly = text.readOnly = note.card && !(active && editing);
         readSections();
         updateShifts();
         name.tabIndex = text.tabIndex = name.readOnly ? -1 : 0;
-        icon(action,editing ? done : edit,editing ? tick : 'M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4');
+        // Keep the embossed print mounted throughout retraction.
+        if(action.title!==(editing ? done : edit))
+          icon(action,editing ? done : edit,editing ? tick : 'M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4');
         if (!editing) {
           name.value = note.title;
           text.value = note.body;
         }
         place(note,node,active && editing ? undefined : levels.get(node));
+        if (active && note.card && !editing) window.NomadNoteSurface?.tabs(node);
         if (!active && note.card) text.classList.toggle('can-scroll',text.scrollHeight>text.clientHeight+1);
       }
       refresh();

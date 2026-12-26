@@ -36,6 +36,9 @@
       }
       button.dataset.boardInteractive = '';
       button.innerHTML = '<span class="scene-fold-anchor" aria-hidden="true"></span>';
+      if(id==='map') {
+        button.insertAdjacentHTML('beforeend','<svg aria-hidden="true" viewBox="0 0 40 40"><path d="M3 36V6Q3 3 6 3H36Z" fill="#ead1a0" stroke="#946637"/><path d="M3 36Q7 22 12 13Q22 7 36 3Z" fill="#fff1ca"/><path d="M8 19V8H19M8 8L20 20" fill="none" stroke="#245845" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+      }
       const handle = {id,button,progress:0,hovered:false};
       button.addEventListener('pointerenter', event => {
         if (event.pointerType === 'touch') return;
@@ -137,14 +140,16 @@
       handle.pulling = true;
       button.setAttribute('data-fold-pulling','');
       feedback(handle);
-      return {handle,axis,start:point,ready:false};
+      return {handle,axis,start:point,ready:false,tap:handle.id==='map'};
     }
 
     function move(drag, point) {
       const {handle,axis,start} = drag;
       if (!handle.pose || handle.button.disabled) return;
       const dx=point.x-start.x, dy=point.y-start.y;
-      const along=dx*axis.x+dy*axis.y, across=dx*axis.y-dy*axis.x;
+      if (Math.hypot(dx,dy)>8) drag.tap=false;
+      const travel=dx*axis.x+dy*axis.y, across=dx*axis.y-dy*axis.x;
+      const along=handle.id==='map' && !handle.pose.expanded ? Math.abs(travel) : travel;
       const progress = along > Math.abs(across) ? Math.min(1,along/pullThreshold) : 0;
       drag.ready = progress === 1;
       handle.progress = progress;
@@ -155,7 +160,7 @@
 
     function end(drag, released) {
       const {handle,ready} = drag;
-      const completed = released && ready && handle.pose && !handle.button.disabled;
+      const completed = released && (ready || drag.tap) && handle.pose && !handle.button.disabled;
       const accepted = completed && onClose(handle.id) !== false;
       reset(handle,!accepted);
     }

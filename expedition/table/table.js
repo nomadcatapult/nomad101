@@ -402,7 +402,7 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       flow:one('one','pair','stack'),format:token,extraHeight:optional(number(-2000,2000))});
     const sheet = shape({...xy,elevation:optional(coord),beneath,format:optional(token),
       parent:optional(token),side:optional(one('top','down','left','right','bottom','up')),docked:bool,
-      branchParent:optional(token),manual:optional(bool),reserves:optional(list(rect,8)),
+      branchParent:optional(token),sourceParent:optional(token),manual:optional(bool),reserves:optional(list(rect,8)),
       reserveOrigin:optional(shape({sheet:rect,parent:rect}))});
     const growthData = shape({sourceId:optional(token),part:v => v === -1 || index(v),layout:token,
       locale:optional(token),rootHeight:optional(dimension),rootWidth:optional(dimension),
@@ -411,13 +411,13 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       if (!growthData(value)) return false;
       const sheets = value.sheets ?? {};
       for (const key of Object.keys(sheets)) {
-        for (const field of ['parent','branchParent']) {
+        for (const field of ['parent','branchParent','sourceParent']) {
           const seen = new Set();
           let current = key;
           while (current && Object.hasOwn(sheets,current)) {
             if (seen.has(current)) return false;
             seen.add(current);
-            current = sheets[current][field] ?? sheets[current].parent;
+            current = sheets[current][field] ?? (field==='sourceParent' ? 'root' : sheets[current].parent);
           }
         }
       }
@@ -463,7 +463,9 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       v => fixed(v) || shape({version,...station,width:number(200,3800),height:number(160,2300),
         grainX:optional(coord),grainY:optional(coord)})(v),
       fixed,
-      shape({version,...station,folded:bool}),
+      shape({version,...station,folded:bool,tools:optional(v=>record(v)&&Object.keys(v).length>0&&
+        Object.entries(v).every(([key,p])=>['ruler','compass'].includes(key)&&tuple(2)(p)&&
+          Math.hypot(p[0]-2578.5/2,p[1]-1148.85/2)<=1750.001))}),
       v => shape({version,plants:list(plant,256)})(v) && unique(v.plants.map(p => p.id)),
       shape({version,folded:bool,atomicNumber:nullable(n => Number.isInteger(n) && n >= 1 && n <= 118),level:one(1,2,3)}),
       shape({version,mode:one('free','pinned','away'),anchor:shape(xy),selected:nullable(token),
@@ -2546,8 +2548,7 @@ window.installDeskPointerRelease = function ({
   const mapSurface = (folded = mapPacked, pose = getMapPose()) => mapPose.support(mapFoot(folded), pose);
   function mapStation() {
     const footprint = mapFoot();
-    const frame = mapPacked ? {...footprint, width:footprint.width + 125} : footprint;
-    const {x,y,width,height} = mapPose.bounds(frame,getMapPose());
+    const {x,y,width,height} = mapPose.bounds(footprint,getMapPose());
     return {x, y:y-145, width, height:height+360};
   }
   const periodicBase = {x:1440, y:1290, width:1620, height:920, bottom:.10, elevation:7.10, angle:-3};
@@ -2780,7 +2781,7 @@ window.installDeskPointerRelease = function ({
   const sceneFoldHandles = window.NomadSceneFoldHandles.create({world,camera,motion,ids:['map','book','periodic'],
     onClose(id) {
       if (id === 'periodic') return togglePeriodicFold(!periodic.folded);
-      if (id === 'map' && !mapPacked) toggleMapFold();
+      if (id === 'map') toggleMapFold();
       if (id === 'book' && collectionBook.open && !collectionBook.snapshot.animating) closeCollectionBook();
     },
     onFeedback(id,state) {
@@ -2956,7 +2957,7 @@ window.installDeskPointerRelease = function ({
   };
   const mapText = key => mapWords[key][['ru','en','id','es'].indexOf(locale.current().primary)] ?? mapWords[key][0];
   const foldHandleCopy = {
-    map:['Потяни уголок внутрь, чтобы сложить карту','Pull the corner inward to fold the map','Tarik sudut ke dalam untuk melipat peta','Tira de la esquina hacia dentro para plegar el mapa'],
+    map:['Сложить карту · нажми или потяни уголок внутрь','Fold the map · tap or pull the corner inward','Lipat peta · ketuk atau tarik sudut ke dalam','Plegar el mapa · toca la esquina o tira de ella hacia dentro'],
     book:['Потяни язычок к середине, чтобы закрыть журнал','Pull the tab inward to close the journal','Tarik tab ke tengah untuk menutup jurnal','Tira de la pestaña hacia el centro para cerrar el diario'],
   };
   const periodicFootprints = () => [periodicContactSurface()];
@@ -3633,6 +3634,14 @@ window.installDeskPointerRelease = function ({
       point:scenePoint,
       rememberSheet:placements.rememberSheet,forgetSheet:placements.forgetSheet,
       toScreen:(point,z)=>camera.toScreen(point,z),
+      gripVelocity({x,y},dt) {
+        const w=viewport.clientWidth,h=viewport.clientHeight;
+        const margin=Math.min(58,Math.max(35,Math.min(w,h)*.108));
+        const ramp=d=>Math.min(1,Math.max(0,1-d/margin))**2;
+        const dx=ramp(x)-ramp(w-x),dy=ramp(y)-ramp(h-y);
+        const step=Math.min(38,Math.max(0,dt))*.42/Math.max(1,Math.hypot(dx,dy));
+        return {x:dx*step,y:dy*step};
+      },
       followGrip(point,x,y) {
         camera.set(camera.anchored(camera.toWorld(point),{x:point.x+x,y:point.y+y},camera.pose.zoom));
       },
@@ -4334,13 +4343,17 @@ window.installDeskPointerRelease = function ({
       const elevation=Math.max(Number(nodes.get(card.id).dataset.elevation)||0,
         ...sheets.map(r=>r.elevation))+liftHeight;
       const path=window.NomadJournalPath.begin(card,sheets,obstacles);
-      journalTug={card,gesture:current,start:deskPoint(card),elevation,path,
+      const root=sheets[0],cx=root.x+root.width/2,cy=root.y+root.height/2;
+      const limit=window.NomadA08.sheetLimiter(
+        {x:card.x,y:card.y,width:0,height:0},
+        [{x:cx,y:cy,radius:1150},{x:panel.origin.x,y:panel.origin.y,radius:2300}]);
+      journalTug={card,gesture:current,start:deskPoint(card),elevation,path,limit,
         guide:window.NomadJournalPath.guide(viewport,camera,card,path),
         grab:camera.toWorld(current.start,elevation)};
     }
     const {start,grab,elevation,path}=journalTug;
     const at=camera.toWorld(point,elevation);
-    const next=path.move({x:start[0]+at.x-grab.x,y:start[1]+at.y-grab.y});
+    const next=path.move(journalTug.limit({x:start[0]+at.x-grab.x,y:start[1]+at.y-grab.y},110));
     journalTug.point=next;
     animateBodies();
   }
@@ -4349,7 +4362,8 @@ window.installDeskPointerRelease = function ({
     if(!journalTug || journalTug.gesture!==current || journalTug.releasedAt!==undefined) return;
     const {card,start,path,point,elevation,guide}=journalTug;
     guide.remove();
-    const accepted=released && journals.has(card.id) && path.preview();
+    const proposed=released && journals.has(card.id) && path.preview();
+    const accepted=proposed && journalTug.limit(proposed)===proposed && proposed;
     const rest=accepted || {x:start[0],y:start[1]};
     journalTug={card,x:point.x-rest.x,y:point.y-rest.y,elevation,releasedAt:performance.now()};
     if(accepted) {
@@ -5205,7 +5219,6 @@ window.installDeskPointerRelease = function ({
   async function toggleMapFold(confirmed = false, anchor) {
     if (!tableRenderer || mapChanging || objectTools.editing) return;
     const renderer = tableRenderer;
-    renderer.setMapCordFeedback(false);
     if (mapPacked && !confirmed) { requestMapUnfold(); return; }
     if (!mapPacked && !mapClear(false)) { notice(mapText('blocked')); return; }
     const next = !mapPacked;
@@ -5238,7 +5251,7 @@ window.installDeskPointerRelease = function ({
     if (mapTools.hidden === visible) mapTools.hidden = !visible;
     const id = selected?.id || mappedArticle;
     map.updateLegend(visible && !mapPacked && !mapChanging && (view === 'map' || !(id && paperFor(id))));
-    // A packed map can be opened from its cord or the focused map command.
+    // A packed map can be opened from its upper-left corner or the focused map command.
     mapObjectActions.hidden = true;
     const foldButton = $('[data-map-fold]',mapObjectActions);
     foldButton.disabled = mapChanging;
@@ -5251,9 +5264,10 @@ window.installDeskPointerRelease = function ({
     const language = ['ru','en','id','es'].indexOf(locale.current().primary);
     const label = id => foldHandleCopy[id][language] ?? foldHandleCopy[id][0];
     let corner;
-    if (tableRenderer && !mapPacked && !mapChanging) {
-      const grip = tableRenderer.sceneGripPoint('map');
-      if (grip) corner = {point:grip,z:grip.z,direction:grip.direction,label:label('map')};
+    if (tableRenderer && !mapChanging && !objectTools.active && !plantMode) {
+      const grip = tableRenderer.sceneGripPoint('map',mapPacked);
+      if (grip) corner = {point:grip,z:grip.z,direction:grip.direction,expanded:!mapPacked,
+        label:mapPacked ? mapText('unfold') : label('map')};
     }
     sceneFoldHandles.set('map',corner);
     let tab;
@@ -5882,7 +5896,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=119e').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=120c').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -6487,7 +6501,6 @@ window.installDeskPointerRelease = function ({
     pointers.set(event.pointerId, point);
     viewport.setPointerCapture(event.pointerId);
     camera.stop();
-    tableRenderer?.setMapCordFeedback(false);
     gesture = beginOrbit(event.pointerId, point, false, navigationHeight(event.target));
     gesture.mode = cameraControls.dragMode(event);
     clearStack();
@@ -6524,8 +6537,6 @@ window.installDeskPointerRelease = function ({
     if (touch) document.documentElement.dataset.touchInput = '';
     const control = !coveringCard && event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
     const wantsOrbit = event.button === 1 || event.button === 2 || (event.button === 0 && (event.altKey || (touch && cameraControls.touchOrbit && !control)));
-    const cord = event.button === 0 && !wantsOrbit && !control && !objectTools.editing && !plantMode
-      && !event.target.closest('.table-paper') && mapPacked && !mapChanging && tableRenderer?.mapCordAt(point);
     const joiningTouch = touch && Boolean(pointers.size || (nativePaperPointer && nativePaperPointer.id !== event.pointerId));
     const periodicControl = touch && !foldHandle && control && control.closest('[data-periodic-board]')
       ? control : undefined;
@@ -6589,11 +6600,6 @@ window.installDeskPointerRelease = function ({
       }
       return;
     }
-    if (cord) {
-      gesture = {id:event.pointerId, mode:'map-cord', start:point, axis:cord};
-      tableRenderer.setMapCordFeedback(true);
-      return;
-    }
     if (growthStep && !wantsOrbit) {
       const target = growthStep.getBoundingClientRect();
       const stamp = growthStep.firstElementChild.getBoundingClientRect();
@@ -6603,7 +6609,6 @@ window.installDeskPointerRelease = function ({
       gesture = {id:event.pointerId,mode:'growth-step',start:point,button:growthStep,axis:{x:dx/length,y:dy/length}};
       return;
     }
-    tableRenderer?.setMapCordFeedback(false);
     if (plantMode && event.button === 0 && !wantsOrbit) {
       gesture = {id:event.pointerId, mode:'plant-place', start:point, point};
       pointPlanting(point);
@@ -6733,13 +6738,6 @@ window.installDeskPointerRelease = function ({
     pointer = scenePoint(event);
     if (nativePaperPointer?.id === event.pointerId) nativePaperPointer.point = pointer;
     if (!gesture || !pointers.has(event.pointerId)) {
-      if (event.pointerType === 'mouse') {
-        const hovering = mapPacked && !mapChanging && !objectTools.editing && !plantMode && !collectionBook.active
-          && !event.target.closest('.table-paper, [data-board-interactive], a, button:not(.board-card)')
-          && Boolean(tableRenderer?.mapCordAt(pointer));
-        tableRenderer?.setMapCordFeedback(hovering);
-        viewport.toggleAttribute('data-map-cord-hover', hovering);
-      }
       if (plantMode?.ready && event.pointerType !== 'touch') pointPlanting(pointer);
       if (event.shiftKey) showStack(pointer);
       else clearStack();
@@ -6749,18 +6747,6 @@ window.installDeskPointerRelease = function ({
     if(gesture.mode==='grid-article') {paintGridPull(gesture,pointer);return;}
     if (gesture.mode === 'scene-fold') { sceneFoldHandles.move(gesture.drag,pointer); return; }
     if (gesture.mode === 'growth-step') return;
-    if (gesture.mode === 'map-cord') {
-      const {start,axis} = gesture;
-      const progress = clamp(((pointer.x-start.x)*axis.x+(pointer.y-start.y)*axis.y)/axis.distance,0,1);
-      tableRenderer?.setMapCordFeedback(true, motion.matches ? 0 : progress);
-      if (progress === 1) {
-        gesture.mode = 'map-cord-done';
-        viewport.removeAttribute('data-map-cord-hover');
-        if (mapPacked) toggleMapFold();
-      }
-      return;
-    }
-    if (gesture.mode === 'map-cord-done') return;
     if (gesture.mode === 'plant-place') { pointPlanting(pointer); return; }
     if (gesture.mode === 'object-placement') { objectTools.updatePointer(gesture,pointer); return; }
     if (gesture.mode === 'object-held') { objectTools.dragHeld(gesture,pointer); return; }
@@ -6819,7 +6805,8 @@ window.installDeskPointerRelease = function ({
       return;
     }
     if (gesture.mode === 'pending') {
-      if (Math.hypot(dx, dy) < (event.pointerType === 'touch' ? 9 : 5)) return;
+      const threshold=gesture.card ? window.NomadA08.sheetThreshold(event) : (event.pointerType === 'touch' ? 9 : 5);
+      if (Math.hypot(dx, dy) < threshold) return;
       objectTools.cancelHold(gesture);
       clearStack();
       if (gesture.pendingThrow && !gesture.caughtThrow && !atCard(gesture.card, pointer)) {
@@ -6869,11 +6856,6 @@ window.installDeskPointerRelease = function ({
       if (Math.hypot(dx,dy) < 9 || (along >= 17 && along > Math.abs(dx*axis.y-dy*axis.x))) {
         button.dispatchEvent(new Event('nomad-paper-pull'));
       }
-      return;
-    }
-    if (gesture?.mode === 'map-cord' || gesture?.mode === 'map-cord-done') {
-      viewport.removeAttribute('data-map-cord-hover');
-      tableRenderer?.setMapCordFeedback(false);
       return;
     }
     if (gesture?.mode === 'object-placement') {
@@ -6935,15 +6917,6 @@ window.installDeskPointerRelease = function ({
     pointers.delete(id);
     if(viewport.hasPointerCapture(id))viewport.releasePointerCapture(id);
   });
-  viewport.addEventListener('pointerleave', () => {
-    viewport.removeAttribute('data-map-cord-hover');
-    if (!gesture) tableRenderer?.setMapCordFeedback(false);
-  });
-  $('[data-map-fold]').addEventListener('focus', () => {
-    if (mapPacked && !mapChanging) tableRenderer?.setMapCordFeedback(true);
-  });
-  $('[data-map-fold]').addEventListener('blur', () => tableRenderer?.setMapCordFeedback(false));
-
   function listCatalog() {
     const searchText = value => value.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu,'');
     const query = searchText($('#catalog-query').value.trim());
@@ -7401,13 +7374,17 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=119d').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=120b').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
       const renderer = await makeTableRenderer({
         storage,
         cameraGesture:() => gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
+        propSupports:()=>[...paperFootprints(),...periodicFootprints(),...bookSupports(),woodRect,packageLabel,
+          ...plantedLayout.map(plantBounds)],
+        canDragProp:()=>!gesture && !plantMode && !mapChanging && !mapPacked && !mapPreview &&
+          !objectTools.active && !camera.terrainSurface && !catalog.open,
         allowGPU,
         viewport, camera, tabs, woodRect, woodFrame:woodBounds(), map, mapRect, mapPose, getMapPose, periodicRect:periodicBase, periodicPose, packageLabel,
         backendAttempt: {

@@ -90,6 +90,12 @@
         auxiliary=new AbortController();
         const opts={capture:true,signal:auxiliary.signal,passive:false};
         const consume=e=>{e.preventDefault();e.stopImmediatePropagation();};
+        let middle,refresh;
+        window.addEventListener('wheel',()=>{
+          if(refresh || !choose.visible())return;
+          refresh=requestAnimationFrame(()=>{refresh=0;if(start)choose.reframe?.();});
+        },{capture:true,passive:true,signal:auxiliary.signal});
+        auxiliary.signal.addEventListener('abort',()=>cancelAnimationFrame(refresh),{once:true});
         let tap;
         window.addEventListener('pointerdown',e=>{
           if(!start || e.pointerId===start.id || e.pointerType!=='touch')return;
@@ -113,6 +119,14 @@
           consume(e);
         };
         window.addEventListener('pointermove',e=>{
+          if(e.pointerType==='mouse' && e.pointerId===start?.id && (e.buttons&4 || middle)){
+            if(e.buttons&4){
+              if(middle)choose.pan?.({clientX:e.clientX,clientY:e.clientY},e.clientX-middle.x,e.clientY-middle.y);
+              middle={x:e.clientX,y:e.clientY};
+            }else{middle=undefined;choose.resume?.();}
+            consume(e);
+            return;
+          }
           if(e.pointerType!=='mouse' || e.button!==2)return;
           if(e.buttons&2)turn(e);
           else right=false;

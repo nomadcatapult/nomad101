@@ -9,7 +9,7 @@ import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, mo
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull91';
 import {createSnapGuides} from './snap-guides.js?v=64';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=91';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=119e';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=120c';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -92,6 +92,16 @@ export function createWorldGrowth({
   const activeRows=()=>[rootAnchor,...[...entries.values()].map(({panel})=>({id:panel.id,rect:worldBounds(panel)}))];
   const snapGuides=modules ? createSnapGuides({layer,rootElement,entries}) : undefined;
   const anchorFor=id=>id==='root' ? rootAnchor : entries.has(id) && {id,rect:worldBounds(entries.get(id).panel)};
+  // Physical ancestry is independent from the changing reading/docking order.
+  function sheetLinks(id) {
+    const ring=rect=>({x:rect.x+rect.width/2,y:rect.y+rect.height/2,radius:1100});
+    const links=id==='root'?[]:[ring(anchorFor(entries.get(id)?.sourceParent)?.rect ?? root)];
+    for(const entry of entries.values()) {
+      const parent=entries.has(entry.sourceParent)?entry.sourceParent:'root';
+      if(parent===id)links.push(ring(worldBounds(entry.panel)));
+    }
+    return links;
+  }
   function outline(rows=activeRows(),nearby=readOccupied?.() || []){
     return outsideRuns(rows,[card,...nearby.filter(hardObstacle)].filter(Boolean))
       .filter(run=>!entries.get(run.row.id)?.dynamic);
@@ -210,7 +220,8 @@ export function createWorldGrowth({
             if(!proposal.blocked) return change(1,{focus:true,keyboard,which:proposal.placement.parent,side:proposal.placement.side,pullGesture:{proposal}});
           }
         }
-        change(1,{focus:true,keyboard,which:pullGesture?.proposal?.placement.parent ?? which,side,pullGesture});
+        change(1,{focus:keyboard || !pullGesture?.proposal?.manualCamera,keyboard,
+          which:pullGesture?.proposal?.placement.parent ?? which,side,pullGesture});
       }
       else {
         const placement=openingFrom(currentAnchor(),side,panelsFor(cursor+1));
@@ -242,6 +253,7 @@ export function createWorldGrowth({
     element.append(surface);
     layer.insertBefore(element, forward.element);
     const entry = { panel, element, heading, surface, progress: 0, manual:Boolean(initial?.manual) };
+    entry.sourceParent=initial?.sourceParent ?? initial?.branchParent ?? initial?.parent ?? 'root';
     element.classList.toggle('has-webgl-paper', graphics);
     if(initial) Object.assign(entry,{position:initial.rect,parent:initial.branchParent ?? initial.parent,side:initial.side,
       reserves:initial.reserves??[],reserveOrigin:initial.reserveOrigin});
@@ -273,6 +285,7 @@ export function createWorldGrowth({
       const dock=initial?.docked===false ? undefined : {parent:initial?.parent ?? 'root',side:initial?.side ?? panel.direction};
       let beforeMove;
       entry.loose=model.attach({element,layer,id:`growth/${articleId}/${panel.id}`,locale,read,world:a08,dock,
+        links:()=>sheetLinks(panel.id),
         motion,repaint(){
           const index=snapshots.findIndex(sheet=>sheet.leafBody===entry.loose);
           if(index<0 || disposed) return;
@@ -784,6 +797,7 @@ export function createWorldGrowth({
           // representation of a deliberate overlap.
           placement.manual=!row.docked && (row.manual===true || row.manual==null && row.elevation>root.elevation+.2);
           const landing=restoreLanding(page,placement);
+          if(landing)landing.sourceParent=row.sourceParent ?? row.branchParent ?? row.parent ?? 'root';
           // Older saves could capture the height of a card in mid-air.
           if(landing && !moves && (row.inclined || Object.keys(row.beneath ?? {}).length))
             Object.assign(landing.rect,a08.rest(model.body(landing.rect),'growth/'+articleId+'/'+page.id,true,row.beneath,row.elevation));
@@ -824,6 +838,7 @@ export function createWorldGrowth({
       resizeSpread(height,elevation);
       onCursor?.(cursorSource());
     },
+    rootLinks:()=>sheetLinks('root'),
     moveRoot(rect,dynamic) {
       Object.assign(root,rect);
       if(!dynamic)reconnect();
@@ -864,7 +879,7 @@ export function createWorldGrowth({
           return [entry.panel.id,{x,y,elevation,beneath,format:entry.panel.format,
             ...((entry.position?.slopeX || entry.position?.slopeY) && {inclined:true}),
             parent:dock?.parent ?? entry.parent,side:dock?.side ?? entry.side,docked:Boolean(dock),
-            ...(modules && {branchParent:entry.parent,manual:entry.manual}),
+            ...(modules && {branchParent:entry.parent,sourceParent:entries.has(entry.sourceParent)?entry.sourceParent:'root',manual:entry.manual}),
             ...(entry.reserves?.length && {reserves:entry.reserves,reserveOrigin:entry.reserveOrigin})}];
         }));
       return result;

@@ -53,7 +53,7 @@
 .notes-card.has-bend .notes-tabs {transform-style:preserve-3d}
 .notes-card.has-bend .note-print>* {pointer-events:none}
 .note-print::after {
-  content:'';position:absolute;inset:0;background:var(--fold-shade);border-radius:1px 1px 14% 2% / 1px 1px 6px 2px;
+  content:'';position:absolute;inset:0;background:var(--fold-shade,transparent);border-radius:1px 1px 14% 2% / 1px 1px 6px 2px;
 }
 .note-print-title {
   box-sizing:border-box;height:40px;padding:1px 0 7px;
@@ -161,10 +161,10 @@
   position:absolute;left:calc(100% - 8px);top:50%;transform:translateY(-50%);
   display:grid;gap:5px;z-index:-2
 }
-.notes-card.is-selected:not(.is-editing) .notes-tabs {
+.notes-card:not(.is-editing) .notes-tabs {
   height:min(207px,calc(100% - 48px));grid-auto-rows:minmax(0,1fr);gap:3px
 }
-.notes-card.is-selected:not(.is-editing) .notes-tabs button {height:100%}
+.notes-card:not(.is-editing) .notes-tabs button {height:100%}
 .notes-card .notes-tabs button {
   position:static;width:62px;height:48px;border-radius:0 7px 7px 0;padding-left:16px;
   color:#213d32;background-color:#bdd3ae
@@ -185,10 +185,69 @@
 .notes-card .notes-tabs .armed {background-color:#9d3929;color:white;width:max-content;padding-inline:12px;transform:translateX(calc(62px - 100%))}
 .notes-card .notes-tabs:has(.armed) {z-index:1}
 .notes-card .notes-tabs button:is(:hover,:focus-visible) {filter:brightness(1.2);outline-color:white}
+.notes-paper.notes-card:not(.is-editing,.has-sections) {
+  isolation:auto;container-type:normal;transform-style:preserve-3d
+}
+/* The moving material is cropped at the paper boundary. A parked set of
+   controls is inert and hidden, including all four shadows and stamped ink. */
+@property --strap-travel {
+  syntax:"<length>";inherits:true;initial-value:58px
+}
+.notes-card:not(.is-editing) .notes-tabs {
+  --strap-travel:58px;--out:1;pointer-events:none;
+  left:calc(100% - 1px);visibility:hidden;transform-style:preserve-3d;
+}
+.notes-card.tabs-left:not(.is-editing) .notes-tabs {left:auto;right:calc(100% - 1px);--out:-1}
+.notes-card.is-selected:not(.is-editing) .notes-tabs {
+  --strap-travel:0px;visibility:visible;pointer-events:none
+}
+.notes-card:not(.is-selected) .notes-tabs {pointer-events:none}
+.notes-card.is-selected .notes-tabs button {pointer-events:auto}
+.notes-paper.notes-card:not(.is-editing) .notes-tabs button.leather-tab:not(.armed) {
+  width:55px;min-width:55px;padding:0;background:none;box-shadow:none;border:0;
+  position:relative;inset:auto;display:grid;transform-style:preserve-3d;
+  transform-origin:0 50%;transform:var(--strap-shape,none);
+  translate:calc(-1 * var(--out) * var(--strap-travel)) 0;
+}
+.notes-card:not(.is-editing) .notes-tabs button.leather-tab[hidden] {display:none!important}
+.notes-paper.notes-card.tabs-left:not(.is-editing) .notes-tabs button.leather-tab:not(.armed) {transform-origin:100% 50%}
+.tab-grain,.notes-card:not(.is-editing) .notes-tabs button.leather-tab:not(.armed)::before {
+  position:absolute;inset:0;pointer-events:none;box-sizing:border-box;
+  border-radius:0 6px 6px 0;
+  clip-path:inset(-3px var(--to, -5px) -10px max(var(--from,0px),var(--strap-travel)));
+}
+.notes-card:not(.is-editing) .notes-tabs button.leather-tab:not(.armed)::before {
+  content:"";background:#56230f4f;
+  transform:translateZ(calc(-1 * var(--cast-gap,2px) - 1px));box-shadow:1px var(--cast-gap,2px) 4px #3b1f1059
+}
+.notes-card .tab-grain {
+  display:grid;place-items:center;transform-origin:0 50%;
+  background-color:#a34532;background-image:var(--tab-hide);
+  background-size:100% 100%,138px 138px;background-blend-mode:normal,luminosity;
+  border:1px solid #682b1d;border-left:0;
+  box-shadow:var(--tab-crease),inset 0 1px #ffdfaf78,inset 0 -2px #6023144d,0 1px #712310,0 2px #592515;
+}
+/* Stamp the flatter outer end of the same curved hide. */
+.notes-card .notes-tabs .tab-grain svg {translate:calc(var(--out) * 12px) 0}
+.notes-card .notes-tabs button:nth-child(3) .tab-grain {background-position:0 0,30px 54px}
+.notes-card .notes-tabs button:nth-child(4) .tab-grain {background-position:0 0,43px 98px}
+.notes-card .notes-tabs button:nth-child(5) .tab-grain {background-position:0 0,75px 24px}
+.notes-card.tabs-left .tab-grain,
+.notes-card.tabs-left:not(.is-editing) .notes-tabs button.leather-tab:not(.armed)::before {
+  transform-origin:100% 50%;border-radius:6px 0 0 6px;
+  clip-path:inset(-3px max(var(--from,0px),var(--strap-travel)) -10px var(--to, -5px));
+}
+.notes-card.tabs-left .tab-grain {border-left:1px solid #682b1d;border-right:0}
+.notes-card:not(.is-editing) .notes-tabs button:not(.armed):is(:hover,:focus-visible) {filter:none}
+.notes-card .notes-tabs button:is(:hover,:focus-visible) .tab-grain {background-color:#bd593c}
+.notes-card .notes-tabs button:not(.armed)>svg {pointer-events:none}
 @media (prefers-reduced-motion:no-preference) {
-  .notes-card.is-selected .notes-tabs {animation:notes-slide .17s ease-out}
-  .notes-card.tabs-left {--start-shift:52px}
-  @keyframes notes-slide {from {translate:var(--start-shift,-52px) 0}}
+  .notes-card:not(.is-editing) .notes-tabs {
+    transition:--strap-travel .21s cubic-bezier(.4,0,.4,1), visibility 0s linear .22s
+  }
+  .notes-card.is-selected:not(.is-editing) .notes-tabs {
+    transition:--strap-travel .25s cubic-bezier(.2,.65,.28,1), visibility 0s
+  }
 }
 .notes-card.is-selected:not(.is-editing) .notes-resize {
   position:absolute;display:grid;touch-action:none;width:48px;height:48px;transform:translate(-50%,-50%);

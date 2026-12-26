@@ -16,10 +16,11 @@ const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value))
 const smooth = value => value * value * (3 - 2 * value);
 
 export function mapFoldLayout(width, height) {
-  // These axes register with the folds baked into the accepted map print.
-  const west = width * .331;
-  const east = width * .667;
-  const middle = height * .506;
+  // Equal thirds and halves register both outside edges after reflection.
+  // A painted crease slightly off center must not change the paper dimensions.
+  const west = width / 3;
+  const east = 2 * west;
+  const middle = height / 2;
   const lower = height - middle;
   const eastWidth = width - east;
   const centreWidth = east - west;
@@ -298,32 +299,9 @@ function createCompactTrim(THREE, surface) {
   label.position.set(surface.width * .48, -surface.height * .51, .28);
   group.add(label);
 
-  // In the packet's local coordinates the cord leaves the right edge along +X.
-  const loopWidth = surface.height * .31;
-  const edge = surface.width;
-  const center = -surface.height * .5;
-  const point = (x, y, z) => new THREE.Vector3(edge + x * loopWidth, center + y * loopWidth, z * loopWidth);
-  const anchor = point(.80, 0, .09);
-  const curve = new THREE.CatmullRomCurve3([
-    point(-.17, .04, .035), point(.11, .20, .09), point(.54, .29, .08),
-    point(.84, .04, .09), point(.71, -.21, .02), point(.33, -.18, -.045), point(-.10, -.03, .025),
-  ]);
-  const material = new THREE.MeshStandardMaterial({ color: 0x876045, roughness: .91 });
-  const cord = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, loopWidth * .044, 6), material);
-  cord.name = 'map-compact-cord';
-  cord.castShadow = true;
-  group.add(cord);
-  const knot = new THREE.Mesh(new THREE.SphereGeometry(loopWidth * .063, 8, 5), material);
-  knot.name = 'map-compact-cord-knot';
-  knot.position.copy(point(-.13, .015, .055));
-  knot.scale.set(1.35, 1, .76);
-  knot.castShadow = true;
-  group.add(knot);
-
   let title;
-  let highlighted = false;
   return {
-    group, cord, anchor,
+    group,
     setLanguage(language) {
       const next = Object.hasOwn(compactTitles, language) ? compactTitles[language] : compactTitles.ru;
       if (title === next) return false;
@@ -337,25 +315,9 @@ function createCompactTrim(THREE, surface) {
       texture.needsUpdate = true;
       return true;
     },
-    highlight(enabled) {
-      if (highlighted === enabled) return false;
-      highlighted = enabled;
-      material.color.setHex(enabled ? 0xc79a5e : 0x876045);
-      material.emissive.setHex(enabled ? 0x65421d : 0x000000);
-      material.emissiveIntensity = enabled ? .38 : 0;
-      return true;
-    },
-    pull(progress) {
-      const scale = 1 + progress * .22;
-      if (cord.scale.x === scale) return false;
-      cord.scale.x = scale;
-      cord.position.x = edge * (1 - scale);
-      return true;
-    },
     dispose() {
       group.traverse(object => object.geometry?.dispose());
       label.material.dispose();
-      material.dispose();
       texture.dispose();
       group.removeFromParent();
     },
@@ -493,8 +455,7 @@ export async function createFoldMap(THREE, {
     cornerProgress = 0;
     cornerHighlighted = false;
     targetStage = stage;
-    trim.highlight(false);
-    trim.pull(0);
+
     if (!animate || motion.matches || depth === stage) {
       applyPose(stage);
       settledStage = stage;
@@ -553,20 +514,12 @@ export async function createFoldMap(THREE, {
     };
   }
 
-  function getCordAnchor() {
+  function packetGripPoint() {
     if (dead || moving || !trim.group.visible) return null;
-    const anchor = trim.group.localToWorld(trim.anchor.clone());
-    const direction = new THREE.Vector3(1, 0, 0).transformDirection(trim.group.matrixWorld);
-    const length = Math.hypot(direction.x, direction.y);
-    return { x: anchor.x, y: -anchor.y, z: anchor.z,
-      direction: length ? { x: direction.x / length, y: -direction.y / length } : { x: 1, y: 0 } };
-  }
-
-  function getCordBounds() {
-    if (dead || moving || !trim.group.visible) return null;
-    trim.group.updateWorldMatrix(true, false);
-    const { min, max } = new THREE.Box3().setFromObject(trim.cord, true);
-    return { minX: min.x, minY: -max.y, minZ: min.z, maxX: max.x, maxY: -min.y, maxZ: max.z };
+    const inset = Math.min(compactSurface.width,compactSurface.height) * .075;
+    const p = trim.group.localToWorld(new THREE.Vector3(inset,-inset,.8));
+    const axis = new THREE.Vector3(1,-1,0).transformDirection(trim.group.matrixWorld);
+    return {x:p.x,y:-p.y,z:p.z,direction:{x:axis.x,y:-axis.y}};
   }
 
   function cornerGripPoint() {
@@ -628,14 +581,9 @@ export async function createFoldMap(THREE, {
   });
 
   return {
-    group, setOpen, setStage, getState, getSurface, getCordAnchor, getCordBounds,
+    group, setOpen, setStage, getState, getSurface, packetGripPoint,
     cornerGripPoint, setCornerGrip, refreshPrint: inkMap, metrics,
     setLanguage(language) { if (!dead && trim.setLanguage(language)) invalidate(); },
-    setCordHighlight(enabled) { if (!dead && trim.highlight(Boolean(enabled && !moving && trim.group.visible))) invalidate(); },
-    setCordPull(progress) {
-      const pull = !motion.matches && !moving && trim.group.visible && Number.isFinite(progress) ? clamp(progress) : 0;
-      if (!dead && trim.pull(pull)) invalidate();
-    },
     toggle: options => setOpen(targetStage !== 0, options),
     get state() { return getState(); },
     dispose() {

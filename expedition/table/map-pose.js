@@ -33,7 +33,18 @@
     let pose = normalize(saved?.version === 1 ? saved : {}, defaults);
 
     function normalize(next, previous) {
+      let tools=previous.tools;
+      if (next.tools && next.tools!==tools) {
+        const valid={};
+        for (const name of ['compass','ruler']) {
+          const p=next.tools[name];
+          if (Array.isArray(p) && p.length===2 && p.every(Number.isFinite)
+            && Math.hypot(p[0]-base.width/2,p[1]-base.height/2)<=1750.001) valid[name]=Object.freeze([...p]);
+        }
+        if (Object.keys(valid).length) tools=Object.freeze(valid);
+      }
       return Object.freeze({
+        ...(tools && {tools}),
         x:Number.isFinite(next.x) ? next.x : previous.x,
         y:Number.isFinite(next.y) ? next.y : previous.y,
         yaw:Number.isFinite(next.yaw) ? heading(next.yaw) : previous.yaw,

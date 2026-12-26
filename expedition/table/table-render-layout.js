@@ -117,23 +117,16 @@ export function createRenderLayout({
     return salt.hit(tabRay);
   }
 
-  function mapCordAt(point) {
-    const {renderWidth, renderHeight, foldingMap} = frame;
-    if (!foldingMap?.group.visible || !renderWidth || !renderHeight) return;
-    const anchor = foldingMap.getCordAnchor();
-    if (!anchor) return;
-    const screen = camera.toScreen(anchor, anchor.z);
-    if (Math.abs(screen.x - point.x) > 25 || Math.abs(screen.y - point.y) > 24) return;
-    castAt(point, renderWidth, renderHeight);
-    const blockers = [];
+  function mapCornerCovered(anchor) {
+    const {renderWidth,renderHeight}=frame;
+    if (!anchor || !renderWidth || !renderHeight) return false;
+    const screen=camera.toScreen(anchor,anchor.z);
+    if (screen.x<0 || screen.y<0 || screen.x>renderWidth || screen.y>renderHeight) return false;
+    castAt(screen,renderWidth,renderHeight);
+    const blockers=[];
     for (const {pivot,model} of cards.values()) if (pivot?.visible) blockers.push(model.board);
-    const occlusion = tabRay.intersectObjects(blockers,false)[0];
-    const distance = tabRay.ray.origin.distanceTo(new THREE.Vector3(anchor.x,-anchor.y,anchor.z));
-    if (occlusion && occlusion.distance < distance) return;
-    const tip = camera.toScreen({x:anchor.x+60*anchor.direction.x,y:anchor.y+60*anchor.direction.y},anchor.z);
-    const dx=tip.x-screen.x, dy=tip.y-screen.y;
-    const length=Math.hypot(dx,dy);
-    if (length > 1) return {x:dx/length,y:dy/length, distance:Math.max(28,length)};
+    const hit=tabRay.intersectObjects(blockers,false)[0];
+    return Boolean(hit && hit.distance<tabRay.ray.origin.distanceTo(new THREE.Vector3(anchor.x,-anchor.y,anchor.z)));
   }
 
   function mapFraming(width, height) {
@@ -159,5 +152,5 @@ export function createRenderLayout({
     return {x,y,width:Math.max(...points.map(point=>point.x))-x,height:Math.max(...points.map(point=>point.y))-y};
   }
 
-  return {paperTabs, layoutTabs, pickTab, pickPlant, pickSalt, mapCordAt, mapFraming};
+  return {paperTabs, layoutTabs, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming};
 }

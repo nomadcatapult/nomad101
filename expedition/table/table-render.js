@@ -11,14 +11,14 @@ import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
 import { createMapPaper } from './board-map-3d.js?v=119d';
-import { createStationProps } from './station-props.js?v=2.0.18';
+import { createStationProps } from './station-props.js?v=120b';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
 import { boardHeight, createCardLayer } from './render-split-cards.js?v=66';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
-import { createRenderLayout } from './table-render-layout.js?v=119c';
+import { createRenderLayout } from './table-render-layout.js?v=120b';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
 const floorSize = 131072;
@@ -102,6 +102,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
+  propSupports, canDragProp,
   storage, allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
@@ -163,7 +164,7 @@ export async function makeTableRenderer({
   let strapPull = 0;
 
   function prepareMapFold() {
-    pendingMap ??= import('./webgl-fold-map.js?v=curl-grip1').then(async ({createFoldMap}) => {
+    pendingMap ??= import('./webgl-fold-map.js?v=120b').then(async ({createFoldMap}) => {
       const model = await createFoldMap(THREE, {
         mapRect, map, initialOpen:!getMapPose().folded,
         invalidate() { shadowsDirty = true; invalidate(); },
@@ -188,14 +189,13 @@ export async function makeTableRenderer({
     return foldingMap?.getSurface(!folded);
   }
 
-  function setMapCordFeedback(highlight, pull = 0) {
-    foldingMap?.setCordHighlight(highlight);
-    foldingMap?.setCordPull(pull);
-  }
-
-  function sceneGripPoint(id) {
+  function sceneGripPoint(id,packed=false) {
     if (id === 'map') {
       positionMap();
+      if (packed) {
+        const grip=foldingMap?.packetGripPoint();
+        return grip && !mapCornerCovered(grip) ? grip : null;
+      }
       return mapPaper.cornerGripPoint();
     }
     const point = bookLoaded?.strapGripPoint();
@@ -215,7 +215,11 @@ export async function makeTableRenderer({
     invalidate();
   }
   scene.add(mapPaper.group);
-  const props = createStationProps(THREE, {mapRect, periodicRect});
+  const props = createStationProps(THREE, {mapRect, periodicRect, viewport, camera, view, invalidate, canDragProp,
+    supports:()=>[...propSupports(), ...Array.from(cards.values(),({snapshot:s})=>{
+      const width=190*(s.scale??1),height=304*(s.scale??1);
+      return {x:s.x-width/2,y:s.y-height/2,width,height,angle:s.angle,elevation:s.elevation,bounce:.16};
+    })]});
   scene.add(props.group);
   let periodicCrystal;
 
@@ -355,7 +359,7 @@ export async function makeTableRenderer({
 
   const cards = new Map();
   let tabFrame;
-  const {paperTabs, layoutTabs, pickTab, pickPlant, pickSalt, mapCordAt, mapFraming} = createRenderLayout({
+  const {paperTabs, layoutTabs, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming} = createRenderLayout({
     THREE, scene, view, camera, cards, boards, tabs, salt, cardSurfaceAngles,
     mapRect, mapPose, getMapPose,
     frame: {
@@ -505,6 +509,7 @@ export async function makeTableRenderer({
   function setPapers(snapshots) {
     if (snapshots.length === activePapers.length && snapshots.every((item, i) => item === activePapers[i])) return;
     activePapers = snapshots;
+    props.markDirty();
     invalidate();
   }
 
@@ -667,6 +672,7 @@ export async function makeTableRenderer({
     if (dead) return;
     hasLayout = true;
     syncCards(snapshots);
+    props.markDirty();
     invalidate();
   }
 
@@ -762,7 +768,7 @@ export async function makeTableRenderer({
     const {visible, coversView} = bounds;
     const mapState = foldingMap?.state;
     trace?.stage('objects');
-    if (props.update(bounds.world,mapState?.progress ?? (getMapPose().folded ? 0 : 1))) {
+    if (props.update(bounds.world,mapState?.progress ?? (getMapPose().folded ? 0 : 1),now)) {
       shadowsDirty = true;
     }
     trace?.stage('map');
@@ -1091,5 +1097,5 @@ export async function makeTableRenderer({
     return strongest;
   }
   return {brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
-    mapCordAt, setMapCordFeedback, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
+    sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }
