@@ -464,7 +464,7 @@ window.createTableStorage = function(onUnavailable,prefix='') {
         grainX:optional(coord),grainY:optional(coord)})(v),
       fixed,
       shape({version,...station,folded:bool,tools:optional(v=>record(v)&&Object.keys(v).length>0&&
-        Object.entries(v).every(([key,p])=>['ruler','compass'].includes(key)&&tuple(2)(p)&&
+        Object.entries(v).every(([key,p])=>['ruler','compass'].includes(key)&&(tuple(2)(p)||tuple(3)(p)&&Math.abs(p[2])<=180)&&
           Math.hypot(p[0]-2578.5/2,p[1]-1148.85/2)<=1750.001))}),
       v => shape({version,plants:list(plant,256)})(v) && unique(v.plants.map(p => p.id)),
       shape({version,folded:bool,atomicNumber:nullable(n => Number.isInteger(n) && n >= 1 && n <= 118),level:one(1,2,3)}),
@@ -1175,7 +1175,7 @@ window.createDeskContacts = function ({
         + (rect.clearance ?? .10) };
   }
 
-  function contactSolids(movingCard, now, exceptLeaf) {
+  function contactSolids(movingCard, now, exceptLeaf, movingTool) {
     const order = cards.filter(card => card !== movingCard && !card.bookPull && !(desk.gesture?.mode === 'card' && desk.gesture.card === card))
       .sort((a, b) => a.z - b.z);
     const arrangement = arrangeBoards(order, now, false, exceptLeaf);
@@ -1189,6 +1189,7 @@ window.createDeskContacts = function ({
     solids.push(contactSurface(packageLabel, 'nameplate'), {...contactSurface(mapSurface(), 'map'), material:'map', walkable:true}, ...periodicSupports());
     solids.push(...bookSupports().map(surface => ({...contactSurface(surface, `collection-book-${surface.id}`, 'block'),material:'leather'})));
     if (desk.woodRect) solids.push({...contactSurface(desk.woodRect, 'wood', 'block'),material:'wood'});
+    for (const solid of desk.toolSolids ?? []) if (solid.tool!==movingTool) solids.push(solid);
     const cardSolids = [];
     for (const card of order) {
       const { depth, top, tiltX, tiltY, surface } = arrangement.get(card);
@@ -1216,8 +1217,8 @@ window.createDeskContacts = function ({
       sheet.movable=sheet.leafBody.movable && (sheet.onFloor || sheet.under.length>0) && unladen(sheet);
     }
     for (const {card, solid} of cardSolids) {
-      // A leaf can transfer an impulse to loose cards lying directly on the table.
-      solid.onFloor=Boolean(exceptLeaf && Math.abs(solid.bottom-floor)<=.12);
+      // A leaf or map instrument can push cards lying directly on the table.
+      solid.onFloor=Boolean((exceptLeaf || movingTool) && Math.abs(solid.bottom-floor)<=.12);
       solid.movable = Boolean(!hasOpenJournal(card.id) && !(card.id === desk.salt?.id && desk.salt.state?.mode === 'pinned')
         && (solid.onFloor || solid.under.length) && unladen(solid));
     }
@@ -1273,7 +1274,10 @@ window.createDeskContacts = function ({
   function nudgeBody(id,next,solids,pushed) {
     const solid=solids.find(item=>item.id===id);
     if (!solid) return;
-    if (solid.leafBody) {
+    if (solid.tool) {
+      solid.tool.nudge(next);
+      pushed.add(solid.tool.settle);
+    } else if (solid.leafBody) {
       solid.leafBody.nudge(next);
       pushed.add(solid.leafBody.landAfterNudge);
     } else {
@@ -1617,8 +1621,8 @@ window.createDeskCameraControls = function ({
   }
 
   function beginOrbit(id, start, touch = false, elevation = 0) {
-    const center = touch ? { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 } : start;
-    const origin = touch ? desk.camera.toWorld(center) : pivot(center, elevation);
+    const center = start;
+    const origin = pivot(center, elevation);
     return { id, mode: 'orbit', start, center, origin, zoom: desk.camera.pose.zoom,
       side: desk.camera.pose.side, azimuth:desk.camera.pose.azimuth || 0,
       pitch: desk.camera.optics.pitch, roll: desk.camera.pose.roll, moved: false, touch };
@@ -1702,52 +1706,50 @@ window.createDeskCameraControls = function ({
     return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(dx, dy)), bearing: Math.atan2(dy, dx) };
   }
 
-  function beginTouchCamera(id, point) {
+  // Both positions describe a single transform. Anchor once in 3D at the
+  // initial midpoint, then map that same point to the moving centroid.
+  function beginTouchCamera(id, point, elevation = 0) {
     const pair = touchPair();
-    const base = beginOrbit(id, point, true);
-    if (touchOrbit) return { ...base, mode: 'touch-roll', bearing: pair.bearing };
-    return { ...base, mode: 'touch-camera', pair, startPoints: new Map(pointers),
-      anchor: desk.camera.toWorld(pair.middle), angles: { azimuth:base.azimuth, manualPitch: base.pitch, zoomTilt: 0, roll: base.roll } };
+    const base = beginOrbit(id, pair.middle, true, elevation);
+    return { ...base, mode:touchOrbit?'touch-roll':'touch-camera', pair,
+      anchor:base.origin, bearing:pair.bearing, tooClose:pair.distance<18 };
   }
 
-  function twistCamera(base, bearing, current) {
-    if (current.distance < 18) return;
-    const delta = current.bearing - bearing;
-    rollCamera(base, Math.atan2(Math.sin(delta), Math.cos(delta)) * 180 / Math.PI);
-  }
-
-  function updateTouchCamera(base, current, parallel = true, invalidate) {
-    base.action ??= window.NomadTableCamera.classifyTouchGesture(base.pair, current, parallel);
-    if (base.action === 'pinch') {
-      if (current.distance < 18) return;
-      const next = desk.camera.anchored(base.anchor, base.pair.middle, base.zoom * current.distance / base.pair.distance, base.angles);
-      if (invalidate) desk.camera.setWheel(next, invalidate);
-      else desk.camera.set(next);
-      if (!desk.openPaper && desk.view !== 'salt') setView('free');
-    } else if (base.action === 'orbit') {
-      turnOrbit(base, current.middle.x - base.pair.middle.x, current.middle.y - base.pair.middle.y);
-    } else if (base.action === 'roll') twistCamera(base, base.pair.bearing, current);
+  function updateTouchCamera(base, current, invalidate) {
+    // At finger crossover the bearing is undefined. Restart from the last
+    // stable pose instead of spinning the table by half a revolution.
+    if (current.distance < 18) { base.tooClose = true; return; }
+    if (base.tooClose) {
+      const camera = desk.camera;
+      Object.assign(base, {pair:current, tooClose:false, moved:false,
+        anchor:pivot(current.middle,base.anchor.anchorZ), zoom:camera.pose.zoom,
+        azimuth:camera.pose.azimuth || 0, roll:camera.pose.roll, pitch:camera.optics.pitch});
+      return;
+    }
+    const start = base.pair;
+    const delta = current.bearing - start.bearing;
+    if (!base.moved) {
+      const travel = Math.hypot(current.middle.x-start.middle.x, current.middle.y-start.middle.y,
+        (current.distance-start.distance)/2, Math.sqrt(current.distance*start.distance)*Math.sin(delta/2));
+      if (travel < 3) return;
+      base.moved = true;
+    }
+    const angles = {manualPitch:base.pitch, zoomTilt:0};
+    if (base.mode === 'touch-roll') angles.roll = wrap(base.roll + delta*180/Math.PI, orbitRoll);
+    else angles.azimuth = base.azimuth + delta;
+    const next = desk.camera.anchored(base.anchor, current.middle, base.zoom*current.distance/start.distance, angles);
+    desk.camera.setWheel(next, invalidate);
+    if (!desk.openPaper && desk.view !== 'salt' && desk.view !== 'free') setView('free');
   }
 
   function queueTouchCamera(base, invalidate) {
-    // Once classified, use the renderer's existing wheel coalescer. Waiting for
-    // a separate camera frame here adds a display interval to each pinch.
-    if (base.action === 'pinch' && invalidate && desk.gesture === base && pointers.size === 2) {
-      updateTouchCamera(base, touchPair(), true, invalidate);
-      return;
-    }
+    if (desk.gesture !== base || pointers.size !== 2) return;
+    // The shared renderer already batches both move events into one draw.
+    if (base.moved && invalidate) return updateTouchCamera(base, touchPair(), invalidate);
     if (base.frame) return;
-    base.firstMove ??= performance.now();
-    base.frame = requestAnimationFrame(function update(now) {
+    base.frame = requestAnimationFrame(() => {
       base.frame = 0;
-      if (desk.gesture !== base || pointers.size !== 2) return;
-      // Group the two pointer events from the same touch sample before choosing a mode.
-      const bothMoved = [...pointers].every(([id, point]) => {
-        const start = base.startPoints.get(id);
-        return Math.hypot(point.x - start.x, point.y - start.y) >= 1;
-      });
-      if (base.action || bothMoved || now - base.firstMove >= 55) updateTouchCamera(base, touchPair(), bothMoved);
-      else base.frame = requestAnimationFrame(update);
+      if (desk.gesture === base && pointers.size === 2) updateTouchCamera(base, touchPair(), invalidate);
     });
   }
 
@@ -1768,7 +1770,7 @@ window.createDeskCameraControls = function ({
   return {
     minZoom, maxZoom, zoomRuler, zoomHandle, paintZoom, setupZoomRuler, setupFullscreen, bindButtons, bindGlass,
     zoomCentered, setTouchOrbit, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit, navigate, dragMode,
-    touchPair, beginTouchCamera, twistCamera, updateTouchCamera, queueTouchCamera,
+    touchPair, beginTouchCamera, updateTouchCamera, queueTouchCamera,
     get flatView() { return flatView; },
     get touchOrbit() { return touchOrbit; },
   };
@@ -2339,10 +2341,18 @@ window.installDeskPointerRelease = function ({
     }
     if (!pointers.has(event.pointerId) || !state.gesture) return;
     const previous = state.gesture;
+    // Chrome on Windows releases capture with the context menu event even
+    // when the primary button is still down after a chorded rotation.
+    if (event.type==='lostpointercapture' && event.pointerType==='mouse' && event.buttons &&
+        previous.mode==='object-placement' && previous.chorded) {
+      viewport.setPointerCapture(event.pointerId);
+      return;
+    }
     if (event.type === 'pointercancel' && previous.periodicPinch) state.recoverPeriodicTap = true;
     if (previous.frame) {
       cancelAnimationFrame(previous.frame);
-      if (event.type === 'pointerup' && previous.action) updateTouchCamera(previous, touchPair());
+      if (event.type === 'pointerup' && pointers.size===2 &&
+          (previous.mode==='touch-camera' || previous.mode==='touch-roll')) updateTouchCamera(previous, touchPair());
     }
     pointers.delete(event.pointerId);
     if (event.type === 'pointercancel' && viewport.hasPointerCapture(event.pointerId)) {
@@ -2352,7 +2362,12 @@ window.installDeskPointerRelease = function ({
       const [[id, point]] = pointers;
       if (event.type !== 'pointerup' || previous.mode === 'wait-release') state.gesture = { mode: 'wait-release' };
       else if (previous.mode === 'touch-roll' && cameraControls.touchOrbit) state.gesture = beginOrbit(id, point, true);
-      else state.gesture = { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
+      else {
+        const anchorZ=previous.anchor?.anchorZ ?? 0;
+        const origin=camera.toWorld(point,anchorZ);
+        if(anchorZ)origin.anchorZ=anchorZ;
+        state.gesture = { id, mode:'pan', start:point, origin, pose:{...camera.pose} };
+      }
       return;
     }
     endMove(event.type === 'pointerup' ? event.timeStamp : undefined, scenePoint(event));
@@ -2627,7 +2642,7 @@ window.installDeskPointerRelease = function ({
     },
   });
   const { minZoom, maxZoom, zoomRuler, zoomHandle, zoomCentered, setTouchOrbit, setCameraMode,
-    resetCameraAngle, beginOrbit, rollCamera, turnOrbit, touchPair, beginTouchCamera, twistCamera,
+    resetCameraAngle, beginOrbit, rollCamera, turnOrbit, touchPair, beginTouchCamera,
     updateTouchCamera, queueTouchCamera } = cameraControls;
   const mobileControls = matchMedia('(max-width: 660px), (any-pointer: coarse) and (max-height: 500px)');
   const seeds = contactsDemo ? [
@@ -2969,6 +2984,7 @@ window.installDeskPointerRelease = function ({
       periodicFootprints, periodicSupports, bookSupports, paperFootprints,
       animateBodies, touchesBookMotion, hasOpenJournal,
       desk: {
+        get toolSolids() { return tableRenderer?.toolSolids?.() ?? []; },
         noteLoads: () => woodNotes?.loads?.() ?? [],
         get woodRect() { return woodRect; },
         get collectionBook() { return collectionBook; },
@@ -4079,6 +4095,152 @@ window.installDeskPointerRelease = function ({
   }
 
   const plantGroupTool = new URLSearchParams(location.search).get('groups')==='1' ? createPlantGroupTool() : null;
+  function createModelActions() {
+    // The selection owns the same bottom dock as the card and the island.
+    // Clipboard and undo belong to this desk, not to the selected object's lifetime.
+    const labels={
+      ru:['Готово','Копировать','Вставить','Дублировать','Удалить','Вернуть','Скрыть','В буфере','Удалено','Выбери место на столе','Рядом нет места. Выбери другое место','Достигнут предел растений','В буфер','Копия рядом'],
+      en:['Done','Copy','Paste','Duplicate','Delete','Restore','Dismiss','Copied','Deleted','Choose a spot on the table','No room nearby. Choose another spot','Plant limit reached','Copy','Duplicate'],
+      es:['Listo','Copiar','Pegar','Duplicar','Eliminar','Restaurar','Cerrar','Copiado','Eliminado','Elige un sitio en la mesa','No hay espacio cerca. Elige otro sitio','Límite de plantas alcanzado','Copiar','Duplicar'],
+      id:['Selesai','Salin','Tempel','Duplikat','Hapus','Pulihkan','Tutup','Disalin','Dihapus','Pilih tempat di meja','Area penuh. Pilih tempat lain','Batas tanaman tercapai','Salin','Duplikat']
+    };
+    const words=labels[locale.current().primary] || labels.en;
+    const dock=document.createElement('section');
+    dock.id='model-actions';
+    dock.hidden=true;
+    dock.setAttribute('aria-labelledby','model-action-name');
+    const paths={
+      copy:'M8 8h12v13H8z M15 5V3H3v13h2',
+      paste:'M9 5H5v16h14V5h-4 M9 3h6v4H9z M8 13h8m-4-4v8',
+      duplicate:'M2 6h9v12H2z M14 6h8v12h-8z M16 12h4m-2-2v4',
+      delete:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+      restore:'M8 4 2 10l6 6M2 10h12q6 0 6 5t-6 5h-2',
+      done:'m5 12 5 5L20 6', dismiss:'M6 6l12 12m0-12L6 18'
+    };
+    const button=(action,index,short=index)=>
+      '<button type="button" data-model-action="'+action+'" aria-label="'+words[index]+'" title="'+words[index]+'">'+
+      '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[action]+'"/></svg>'+
+      '<span>'+words[index]+'</span>'+(short!==index?'<small>'+words[short]+'</small>':'')+'</button>';
+    dock.innerHTML='<div class="model-head"><span class="tool-icon">'+icon('plant')+'</span><strong id="model-action-name"></strong>'+
+      button('restore',5)+button('done',0)+button('dismiss',6)+'</div>'+
+      '<div class="model-row">'+button('copy',1,12)+button('paste',2)+button('duplicate',3,13)+button('delete',4)+'</div>';
+    plantContext.before(dock);
+    const name=$('#model-action-name',dock);
+    const buttons=Object.fromEntries([...dock.querySelectorAll('button')].map(button=>[button.dataset.modelAction,button]));
+    const row=$('.model-row',dock);
+    const deleted=[];
+    let clipboard, brief=true, wasActive=false;
+    const selectedPlant=()=>objectTools.selection?.find(item=>item.cardId);
+    const title=item=>displayTitle(byId.get(item.cardId));
+
+    function paint() {
+      const item=selectedPlant(), last=deleted.at(-1);
+      const recall=!item && !objectTools.active && !plantMode && !catalog.open && brief && (last || clipboard);
+      dock.hidden=!item&&!recall;
+      toolbox.toggleAttribute('data-model-dock',!!item);
+      if (item && !wasActive && toolbox.classList.contains('is-panel-collapsed')) {
+        toolbox.querySelector('.dock-handle').click();
+      }
+      wasActive=!!item;
+      if (dock.hidden) return;
+      const label=item ? (clipboard?.id===item.id?words[7]+' · ':'')+title(item)
+        : last ? words[8]+' · '+title(last.record) : words[7]+' · '+title(clipboard);
+      if (name.textContent!==label) name.textContent=label;
+      buttons.restore.hidden=!last;
+      buttons.done.hidden=!item;
+      buttons.dismiss.hidden=!!item;
+      buttons.paste.disabled=!clipboard;
+      for (const id of ['copy','duplicate','delete']) buttons[id].hidden=!item;
+      if (!item && !last) {
+        if (buttons.paste.parentElement===row) buttons.dismiss.before(buttons.paste);
+      } else if (buttons.paste.parentElement!==row) buttons.duplicate.before(buttons.paste);
+      row.hidden=!item;
+    }
+    function refresh(id) {
+      plantedLayout=plantings.layout(woodRect);
+      syncAutoGrowth(); syncPlanting(); drawCards();
+      const inserted=plantedLayout.find(p=>p.id===id);
+      if (inserted) objectTools.choose(inserted);
+      updateDock();
+    }
+    function insert(record) {
+      if (!plantings.insert(record)) {notice(t('plant.notSaved'));return false;}
+      refresh(record.id);
+      return true;
+    }
+    function duplicate(source) {
+      const item=plantings.copyOf(source);
+      const step=Math.max(32,source.height*.66);
+      const frame=articleFrame();
+      let nearest;
+      const inset=Math.min(frame.width*.35,frame.height*.3,source.height*camera.pose.zoom*.31);
+      for (const ring of [1,1.6,2.4]) for (const turn of [0,1,-1,2,-2,3,-3,4]) {
+        const a=turn*Math.PI/4;
+        const p=camera.toScreen({x:source.x+step*ring*Math.cos(a),y:source.y+step*ring*Math.sin(a)},source.z);
+        if (!inPlantRect(p,frame,-10)) continue;
+        const site=plantSite(p,item);
+        if (site.plant.blocked || site.plant.surfaceId!==source.surfaceId) continue;
+        const crown=camera.toScreen(site.plant,site.plant.z+site.plant.height*.8);
+        if (inPlantRect(crown,frame,-inset)) return insert(site.record);
+        nearest??=site.record;
+      }
+      if(nearest) return insert(nearest);
+      // No silent placement under paper or off screen.
+      beginPlanting(item);
+      notice(words[10]);
+    }
+    function run(action) {
+      if (gesture || plantMode || catalog.open || toolbox.hasAttribute('data-terrain-dock')) return false;
+      const item=selectedPlant();
+      if (action==='dismiss') {brief=false;paint();return true;}
+      if (action==='copy' && item) {
+        clipboard={...item}; brief=true; paint();return true;
+      }
+      if (action==='done' && item) return objectTools.clear(true);
+      if (action==='restore' && deleted.length) {
+        const last=deleted.at(-1), pose=plantings.pose(last.record,woodRect);
+        if (objectTools.active && !objectTools.clear(true)) return true;
+        if (!pose || !plantClear(pose)) {notice(t('plant.blocked'));return true;}
+        if (!plantings.insert(last.record,last.index)) {notice(t('plant.notSaved'));return true;}
+        deleted.pop();
+        refresh(pose.id);
+        return true;
+      }
+      if (action==='delete' && item) {
+        if (!objectTools.clear(true)) return true;
+        const last=plantings.remove(item.id);
+        if (last) {brief=true;deleted.push(last); if(deleted.length>16) deleted.shift();refresh();}
+        else notice(t('plant.notSaved'));
+        return true;
+      }
+      if (action==='duplicate' && item || action==='paste' && clipboard && (!objectTools.active || item)) {
+        if (plantings.full) {notice(words[11]);return true;}
+        if (item && !objectTools.clear(true)) return true;
+        if (action==='duplicate') duplicate(item);
+        else beginPlanting(plantings.copyOf(clipboard));
+        return true;
+      }
+      return false;
+    }
+    dock.onclick=e=>{
+      const button=e.target.closest('[data-model-action]');
+      if (!button || button.disabled) return;
+      run(button.dataset.modelAction);
+      if (button.hidden || !button.getClientRects().length) viewport.focus({preventScroll:true});
+    };
+    function key(e) {
+      if (e.defaultPrevented || e.altKey || e.shiftKey || e.isComposing || e.target.closest?.('input,textarea,select,[contenteditable],dialog')) return false;
+      if (dock.contains(e.target) && ['Enter',' '].includes(e.key)) return true;
+      const ctrl=e.ctrlKey||e.metaKey;
+      if (ctrl && !window.getSelection()?.isCollapsed) return false;
+      const action=ctrl ? ({KeyC:'copy',KeyV:'paste',KeyD:'duplicate',KeyZ:'restore'})[e.code]
+        : ['Delete','Backspace'].includes(e.key)?'delete':null;
+      if (!action || e.repeat || !run(action)) return false;
+      e.preventDefault();
+      return true;
+    }
+    return {key,paint,insert,words};
+  }
   function createPlantGroupTool() {
     const {marquee,translateGroup}=window.NomadTablePlanting;
     const box=document.createElement('div'), grip=document.createElement('button');
@@ -4270,9 +4432,10 @@ window.installDeskPointerRelease = function ({
     return Boolean(tableRenderer && ['webgl2','webgpu'].includes(viewport.dataset.renderer) && Object.hasOwn(plantSpecies, id));
   }
 
-  async function beginPlanting() {
-    if (plantMode || !selected || !canPlant(selected.id)) return;
-    const mode = {id:plantings.createId(),cardId:selected.id,ready:false};
+  async function beginPlanting(copy) {
+    const cardId=copy?.cardId ?? selected?.id;
+    if (plantMode || !cardId || !canPlant(cardId)) return;
+    const mode = copy ? {...copy,once:true,ready:false} : {id:plantings.createId(),cardId,ready:false};
     plantMode = mode;
     viewport.dataset.planting = 'loading';
     camera.stop();
@@ -4297,6 +4460,12 @@ window.installDeskPointerRelease = function ({
   function placePlant(screen) {
     const record = pointPlanting(screen);
     if (!record) { pointPlanting(null); notice(t('plant.blocked')); return; }
+    if (plantings.full) { notice(modelActions.words[11]); return; }
+    if (plantMode.once) {
+      finishPlanting();
+      modelActions.insert(record);
+      return;
+    }
     const result = plantings.commit(record);
     if (!result) return;
     plantedLayout = plantings.layout(woodRect);
@@ -4343,11 +4512,16 @@ window.installDeskPointerRelease = function ({
       const elevation=Math.max(Number(nodes.get(card.id).dataset.elevation)||0,
         ...sheets.map(r=>r.elevation))+liftHeight;
       const path=window.NomadJournalPath.begin(card,sheets,obstacles);
-      const root=sheets[0],cx=root.x+root.width/2,cy=root.y+root.height/2;
-      const limit=window.NomadA08.sheetLimiter(
-        {x:card.x,y:card.y,width:0,height:0},
-        [{x:cx,y:cy,radius:1150},{x:panel.origin.x,y:panel.origin.y,radius:2300}]);
-      journalTug={card,gesture:current,start:deskPoint(card),elevation,path,limit,
+      const half=window.NomadJournalPath.extent(card.angle);
+      const box=p=>({x:p.x-half.x,y:p.y-half.y,width:2*half.x,height:2*half.y});
+      const confine=window.NomadA08.familyLimiter(box(card),sheets);
+      const limit=(point,soft)=>{
+        const input=box(point),bounded=confine(input,soft);
+        return bounded===input ? point : {x:bounded.x+half.x,y:bounded.y+half.y};
+      };
+      const family=panel.growth?.snapGuides;
+      family?.show('card',[{id:'root'},...panel.growth.rootAnchors()],null,camera.pose.zoom);
+      journalTug={card,gesture:current,start:deskPoint(card),elevation,path,limit,family,
         guide:window.NomadJournalPath.guide(viewport,camera,card,path),
         grab:camera.toWorld(current.start,elevation)};
     }
@@ -4362,6 +4536,7 @@ window.installDeskPointerRelease = function ({
     if(!journalTug || journalTug.gesture!==current || journalTug.releasedAt!==undefined) return;
     const {card,start,path,point,elevation,guide}=journalTug;
     guide.remove();
+    journalTug.family?.clear('card');
     const proposed=released && journals.has(card.id) && path.preview();
     const accepted=proposed && journalTug.limit(proposed)===proposed && proposed;
     const rest=accepted || {x:start[0],y:start[1]};
@@ -5296,6 +5471,7 @@ window.installDeskPointerRelease = function ({
     sceneFoldHandles.set('periodic',grip);
   }
 
+  const modelActions=createModelActions();
   function updateDock() {
     $('#dock-navigation [data-flight="book"]').setAttribute('aria-pressed', String(collectionBook.active));
     updateMapTools();
@@ -5315,9 +5491,11 @@ window.installDeskPointerRelease = function ({
     mapReturn.setAttribute('aria-label',mapReturn.title);
     $('.tool-caption',mapReturn).textContent = mapReturn.title;
     plantContext.hidden = !plantMode;
+    modelActions.paint();
     if (plantMode) {
       $('[data-plant-title]', plantContext).textContent = displayTitle(byId.get(plantMode.cardId));
-      $('[data-plant-hint]', plantContext).textContent = t(plantMode.ready ? 'plant.place' : 'plant.loading');
+      $('[data-plant-hint]', plantContext).textContent = plantMode.ready && plantMode.once ?
+        modelActions.words[9] : t(plantMode.ready ? 'plant.place' : 'plant.loading');
     }
     $('#selection-bar').hidden = !article || Boolean(plantMode) || objectTools.active;
     if (!article) { delete toolbox.dataset.kind; return; }
@@ -5733,40 +5911,55 @@ window.installDeskPointerRelease = function ({
   }
 
   function syncPaperInk() {
-    const loose = inkSheets.filter(sheet=>sheet.looseLeaf && sheet.progress >= .999);
-    if (!loose.length) {
-      for (const {ink} of inkSheets) if (inkMask.get(ink)) {
-        inkMask.delete(ink);
-        ink.style.removeProperty('clip-path');
-      }
-      return;
+    // A moved overview can be above a module or another journal. Use the
+    // same world heights for the DOM hit targets and the ink cut-outs.
+    const paperCovers=[];
+    for(const sheet of inkSheets) {
+      if(sheet.progress<.999 || !(sheet.looseLeaf || sheet.mode==='article') || !sheet.ink)continue;
+      const {x,y,width,height,slopeX=0,slopeY=0}=sheet.sheetBounds;
+      const heightAt=p=>sheet.elevation+(p.x-x)*slopeX+(p.y-y)*slopeY;
+      const points=[{x,y},{x:x+width,y},{x:x+width,y:y+height},{x,y:y+height}];
+      const owner=sheet.ink.parentElement;
+      const order=String(5+Math.round(heightAt({x:x+width/2,y:y+height/2})*10));
+      if(owner && owner.style.zIndex!==order)owner.style.zIndex=order;
+      paperCovers.push({sheet,bounds:{left:x,top:y,right:x+width,bottom:y+height},
+        top:Math.max(...points.map(heightAt)),points,heightAt});
     }
-    const paperCovers=loose.map(({sheetBounds:{x,y,width,height},elevation})=>({
-      bounds:{left:x,top:y,right:x+width,bottom:y+height},top:elevation,
-      points:[{x,y},{x:x+width,y},{x:x+width,y:y+height},{x,y:y+height}],heightAt:()=>elevation,
-    }));
+    const cards=inkCards.map(({surface,top})=>({...surface,top}));
     for (const sheet of inkSheets) {
       if (!sheet.ink) continue;
-      const {x,y,width,height} = sheet.sheetBounds;
+      const {x,y,width,height,slopeX=0,slopeY=0} = sheet.sheetBounds;
+      const low=sheet.elevation+Math.min(0,width*slopeX)+Math.min(0,height*slopeY);
       const polygons = [];
-      const cardCovers=sheet.looseLeaf ? inkCards.map(({surface,top})=>({...surface,top})) : [];
-      if (sheet.progress >= .999) for (const cover of [...paperCovers,...cardCovers]) {
+      if (sheet.progress >= .999) for (const cover of sheet.looseLeaf ? paperCovers.concat(cards) : paperCovers) {
         const {left,top,right,bottom}=cover.bounds;
-        if (cover.top<=sheet.elevation+.2 || x+width+24<left || right+24<x || y+height+24<top || bottom+24<y) continue;
-        const points=cover.points.map(point=>({...point,z:cover.heightAt(point)}));
+        if (cover.sheet===sheet || cover.top<=low+.02 || x+width+24<left || right+24<x || y+height+24<top || bottom+24<y) continue;
+        const points=cover.points.map(point=>{
+          const z=cover.heightAt(point);
+          return {...point,z,delta:z-sheet.elevation-(point.x-x)*slopeX-(point.y-y)*slopeY};
+        });
         const above=[];
         for (const [index,a] of points.entries()) {
           const b=points[(index+1)%points.length];
-          if (a.z>=sheet.elevation) above.push(a);
-          if ((a.z>sheet.elevation)===(b.z>sheet.elevation)) continue;
-          const t=(sheet.elevation-a.z)/(b.z-a.z);
-          above.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:sheet.elevation});
+          if (a.delta>=0) above.push(a);
+          if ((a.delta>0)===(b.delta>0)) continue;
+          const t=a.delta/(a.delta-b.delta);
+          above.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
         }
         if (above.length<3) continue;
-        polygons.push(above.map(point=>{
-          const at=camera.toWorld(camera.toScreen(point,point.z),sheet.elevation);
-          return [at.x-x,at.y-y];
-        }));
+        const polygon=above.map(point=>{
+          const screen=camera.toScreen(point,point.z);
+          const at=camera.toWorld(screen,sheet.elevation);
+          if(!slopeX && !slopeY)return [at.x-x,at.y-y];
+          const next=camera.toWorld(screen,sheet.elevation+1);
+          const dx=next.x-at.x,dy=next.y-at.y;
+          const denom=1-dx*slopeX-dy*slopeY;
+          const rise=Math.abs(denom)<1e-6?0:((at.x-x)*slopeX+(at.y-y)*slopeY)/denom;
+          return [at.x-x+rise*dx,at.y-y+rise*dy];
+        });
+        if(polygon.every(([u])=>u<=.02)||polygon.every(([u])=>u>=width-.02)||
+          polygon.every(([,v])=>v<=.02)||polygon.every(([,v])=>v>=height-.02))continue;
+        polygons.push(polygon);
       }
       // A data-URL mask may still be decoding when the compositor paints.
       // Clip synchronously in the same style update as the moving leaf.
@@ -5896,7 +6089,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=120d').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=121b').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -6118,8 +6311,11 @@ window.installDeskPointerRelease = function ({
         const proposal=owner&&gridPlacement(owner,size);
         return proposal ? {...proposal.rect,reserve:proposal.reserve} : findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size);
       },
-      growthCanPlace:(rects,except) => {
-        const obstacles = growthObstacles(Boolean(except)).filter(rect => !except || rect.growthOwner !== except);
+      growthCanPlace:(rects,except,align=false) => {
+        // A flat map or a stationary board already supports a dragged sheet.
+        // Keep the stricter vacancy test for automatic layout and other cards.
+        const obstacles = growthObstacles(Boolean(except)).filter(rect =>
+          (!except || rect.growthOwner !== except) && !(align && rect.paperSupport && !rect.cardFace));
         return rects.every(rect => obstacles.every(other =>
           rect.x+rect.width <= other.x+.05 || rect.x >= other.x+other.width-.05 ||
           rect.y+rect.height <= other.y+.05 || rect.y >= other.y+other.height-.05));
@@ -6432,6 +6628,25 @@ window.installDeskPointerRelease = function ({
     return Number(target.closest('[data-card]')?.dataset.elevation)
       || parseFloat(target.closest('.table-paper')?.style.getPropertyValue('--paper-elevation')) || 0;
   }
+  function touchHeight(point) {
+    const surfaces=tableSurfaces(paperFootprints()).map(rect=>({rect}));
+    const z=window.NomadWorldSupport.pick(point,camera,surfaces).z;
+    const hit=document.elementFromPoint(point.x,point.y);
+    return Math.max(z,hit ? navigationHeight(hit) : 0);
+  }
+  // Terrain and hand-held tools can own the first pointer without putting
+  // it into the desk map. Retain the contact for the second-finger handoff.
+  let primaryTouch;
+  window.addEventListener('pointerdown',e=>{
+    if (e.pointerType==='touch' && e.isPrimary)
+      primaryTouch=viewport.contains(e.target)?{id:e.pointerId,point:scenePoint(e)}:undefined;
+  },true);
+  window.addEventListener('pointermove',e=>{
+    if (primaryTouch?.id===e.pointerId) primaryTouch.point=scenePoint(e);
+  },true);
+  for (const name of ['pointercancel','pointerup']) window.addEventListener(name,e=>{
+    if (primaryTouch?.id===e.pointerId) primaryTouch=undefined;
+  },true);
 
   viewport.addEventListener('wheel', timedInput(event => {
     if (!event.ctrlKey && !event.shiftKey && scrollableSheet(event.target)) return;
@@ -6445,7 +6660,7 @@ window.installDeskPointerRelease = function ({
   for (const type of ['gesturestart','gesturechange','gestureend']) {
     viewport.addEventListener(type, timedInput(event => {
       // Touchscreen pinch already belongs to the two tracked pointers.
-      if (pointers.size || nativePaperPointer) return;
+      if (pointers.size || primaryTouch || nativePaperPointer) { event.preventDefault(); return; }
       event.preventDefault();
       const center = Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX || event.clientY)
         ? scenePoint(event) : pointer ?? {x:viewport.clientWidth / 2, y:viewport.clientHeight / 2};
@@ -6501,8 +6716,14 @@ window.installDeskPointerRelease = function ({
     pointers.set(event.pointerId, point);
     viewport.setPointerCapture(event.pointerId);
     camera.stop();
-    gesture = beginOrbit(event.pointerId, point, false, navigationHeight(event.target));
-    gesture.mode = cameraControls.dragMode(event);
+    const aboveUI=event.target.closest('.glass-panel,.terrain-editor,button,input,textarea,a,[contenteditable],[data-board-interactive]');
+    const turn=!event.shiftKey && !event.altKey && (!aboveUI || aboveUI.matches('.world-object-contour'))
+      && objectTools.beginSecondary(point);
+    if (turn) gesture={id:event.pointerId,...turn};
+    else {
+      gesture = beginOrbit(event.pointerId, point, false, navigationHeight(event.target));
+      gesture.mode = cameraControls.dragMode(event);
+    }
     clearStack();
   });
   window.addEventListener('pointerdown', event => {
@@ -6510,7 +6731,7 @@ window.installDeskPointerRelease = function ({
     if (viewport.contains(event.target) || event.target.closest('.glass-panel, .terrain-editor')) startSecondaryDrag(event);
   }, {capture:true});
   window.addEventListener('contextmenu', event => {
-    if (['orbit','mouse-pan','mouse-roll'].includes(gesture?.mode)) event.preventDefault();
+    if (['orbit','mouse-pan','mouse-roll','object-held','object-placement'].includes(gesture?.mode)) event.preventDefault();
   }, {capture:true});
 
   viewport.addEventListener('pointerdown', timedInput(event => {
@@ -6537,6 +6758,8 @@ window.installDeskPointerRelease = function ({
     if (touch) document.documentElement.dataset.touchInput = '';
     const control = !coveringCard && event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
     const wantsOrbit = event.button === 1 || event.button === 2 || (event.button === 0 && (event.altKey || (touch && cameraControls.touchOrbit && !control)));
+    if (touch && !pointers.size && !nativePaperPointer && primaryTouch && primaryTouch.id!==event.pointerId)
+      nativePaperPointer=primaryTouch;
     const joiningTouch = touch && Boolean(pointers.size || (nativePaperPointer && nativePaperPointer.id !== event.pointerId));
     const periodicControl = touch && !foldHandle && control && control.closest('[data-periodic-board]')
       ? control : undefined;
@@ -6576,7 +6799,7 @@ window.installDeskPointerRelease = function ({
       const cancelExtract = gesture?.mode === 'book-extract' && gesture.card;
       releaseJournalTug(journalTug?.gesture, false);
       endMove();
-      gesture = beginTouchCamera(event.pointerId, point);
+      gesture = beginTouchCamera(event.pointerId, point, touchHeight(touchPair().middle));
       gesture.periodicPinch = Boolean(joiningPeriodicTouch);
       clearStack();
       if (cancelExtract) drawCards();
@@ -6748,14 +6971,12 @@ window.installDeskPointerRelease = function ({
     if (gesture.mode === 'scene-fold') { sceneFoldHandles.move(gesture.drag,pointer); return; }
     if (gesture.mode === 'growth-step') return;
     if (gesture.mode === 'plant-place') { pointPlanting(pointer); return; }
+    if (event.pointerType==='mouse' && (gesture.mode==='object-placement' || gesture.mode==='object-held'))
+      objectTools.changeButtons(gesture,pointer,event.buttons);
     if (gesture.mode === 'object-placement') { objectTools.updatePointer(gesture,pointer); return; }
     if (gesture.mode === 'object-held') { objectTools.dragHeld(gesture,pointer); return; }
     if (gesture.mode === 'wait-release' || gesture.mode === 'journal-folding') return;
-    if (gesture.mode === 'touch-roll') {
-      twistCamera(gesture, gesture.bearing, touchPair());
-      return;
-    }
-    if (gesture.mode === 'touch-camera') {
+    if (gesture.mode === 'touch-camera' || gesture.mode === 'touch-roll') {
       queueTouchCamera(gesture, tableRenderer?.invalidate);
       return;
     }
@@ -7044,6 +7265,7 @@ window.installDeskPointerRelease = function ({
       return;
     }
     if (event.key === 'Escape' && openings.escape()) { event.preventDefault(); return; }
+    if (modelActions.key(event)) return;
     if (!event.altKey && !event.ctrlKey && !event.metaKey && objectTools.key(event)) return;
     if (event.key === 'Escape') {
       if (plantMode) {
@@ -7374,13 +7596,23 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=120b').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=121b').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
       const renderer = await makeTableRenderer({
         storage,
         cameraGesture:() => gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
+        toolPhysics:{
+          velocity:(trail,elevation,now)=>trail.length>1 && window.NomadTableSettings?.contactsEnabled()!==false &&
+            releaseVelocity({trail,elevation,card:{}},now),
+          solids:(now,tool)=>contactSolids(undefined,now,undefined,tool),
+          push(id,next,solids,pushed) {
+            nudgeBody(id,next,solids,pushed);
+            animateBodies();
+          },
+          save(){savePositions(); navigation.persist();},
+        },
         propSupports:()=>[...paperFootprints(),...periodicFootprints(),...bookSupports(),woodRect,packageLabel,
           ...plantedLayout.map(plantBounds)],
         canDragProp:()=>!gesture && !plantMode && !mapChanging && !mapPacked && !mapPreview &&

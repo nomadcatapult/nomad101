@@ -36,9 +36,6 @@
       }
       button.dataset.boardInteractive = '';
       button.innerHTML = '<span class="scene-fold-anchor" aria-hidden="true"></span>';
-      if(id==='map') {
-        button.insertAdjacentHTML('beforeend','<svg aria-hidden="true" viewBox="0 0 40 40"><path d="M3 36V6Q3 3 6 3H36Z" fill="#ead1a0" stroke="#946637"/><path d="M3 36Q7 22 12 13Q22 7 36 3Z" fill="#fff1ca"/><path d="M8 19V8H19M8 8L20 20" fill="none" stroke="#245845" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>');
-      }
       const handle = {id,button,progress:0,hovered:false};
       button.addEventListener('pointerenter', event => {
         if (event.pointerType === 'touch') return;

@@ -103,7 +103,14 @@ export function terrainState(storage) {
     stone=null;
     return store(true);
   }
-  return {cells,apply,save:()=>store(),reset,get stone(){return stone;},get damaged(){return damaged;}};
+  function snapshot() {
+    const before=cells.map(({h,water})=>({h,water})),rock=stone;
+    return ()=>{
+      cells.forEach((cell,i)=>Object.assign(cell,before[i]));
+      stone=rock;
+    };
+  }
+  return {cells,apply,snapshot,save:()=>store(),reset,get stone(){return stone;},get damaged(){return damaged;}};
 }
 
 // The same triangulation supports the specimen, the camera and the visible mesh.
@@ -275,6 +282,10 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
     }
     if(gesture.pull&&!commit){
       if(gesture.pull.cancel())refresh();
+      return;
+    }
+    if(gesture.restore&&!commit){
+      if(gesture.changed){gesture.restore();refresh();}
       return;
     }
     if((gesture.pull?.changed||gesture.changed)&&!state.save())hint(ru?'Не сохранено':'Not saved');
@@ -449,7 +460,13 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   listen(window,'pagehide',()=>finishBrush(),true);
   listen(window,'blur',()=>finishBrush());
   listen(window,'pointerdown',e=>{
-    if(!(pointer?.pull||pointer?.preview||pointer?.free)||pointer.id===e.pointerId)return;
+    if(!pointer||pointer.id===e.pointerId)return;
+    if(e.pointerType==='touch'&&!e.isPrimary&&viewport.contains(e.target)){
+      // Roll back the first finger's preview and let the desk reclaim both
+      // contacts in the same pointerdown.
+      finishBrush();
+      return;
+    }
     e.stopImmediatePropagation();
     e.preventDefault();
     finishBrush();
@@ -509,6 +526,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   }
   listen(viewport,'pointerdown',e=>{
     if(!previous||e.button!==0||e.altKey||e.target.closest('button,input,a')||e.isPrimary===false)return;
+    if(e.pointerType==='touch'&&document.querySelector('[data-touch-orbit][aria-pressed="true"]'))return;
     const cellId=hit(e);
     if(cellId===undefined)return;
     e.stopImmediatePropagation();
@@ -534,7 +552,7 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
       pointer={id:e.pointerId,pull:beginTerrainPull(cells[cellId],e.clientY)};
       return;
     }
-    pointer={id:e.pointerId,visited:new Set()};
+    pointer={id:e.pointerId,visited:new Set(),restore:state.snapshot()};
     brush(e);
   },true);
   for(const name of ['pointermove','pointerup','lostpointercapture','pointercancel']){

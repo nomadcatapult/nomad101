@@ -1019,9 +1019,14 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         else onLayout?.();
       };
       body=window.NomadA08.attach({element:paper,layer,id:rootId,locale:primary,
-        read,update,anchors:()=>[],grid:stockUnit,world:{...a08,velocity:()=>undefined},
-        links:()=>[{x:sourceCard?.x??x,y:sourceCard?.y??y,radius:1150},
-          {x,y,radius:2300},...(growth?.rootLinks?.()??[])],
+        read,update,anchors:()=>growth?.rootAnchors?.()??[],grid:stockUnit,world:{...a08,velocity:()=>undefined},
+        links:()=>growth?.rootLinks?.()??[{x:(sourceCard?.x??x)-95,y:(sourceCard?.y??y)-152,width:190,height:304}],
+        panelId:'root',snapGuides:{
+          show:(...args)=>growth?.snapGuides?.show(...args),
+          clear:(...args)=>growth?.snapGuides?.clear(...args),
+          resolve:(...args)=>growth?.snapGuides?.resolve(...args)??{},
+        },
+        canAlign:pose=>!growthCanPlace || growthCanPlace([pose],rootId,true),
         canGrab:()=>progress>=.999 && !growth?.animating,
         onGrip:()=>onGrowthCancel?.(),onMoveStart:()=>{beforeMove=read();}});
     }

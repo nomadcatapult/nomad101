@@ -1,5 +1,5 @@
 // All dimensions are in table units. The props use the same Z-up world as the paper.
-import {createMapTools} from './station-flight.js?v=120b';
+import {createMapTools} from './station-flight.js?v=121b';
 export function createStationProps(THREE, options) {
   const {mapRect,periodicRect}=options;
   const group = new THREE.Group();
@@ -277,7 +277,7 @@ export function createStationProps(THREE, options) {
     for (const material of materials) material.dispose();
   }
 
-  return {group,update,dispose,markDirty:()=>tools?.markDirty(),
+  return {group,update,dispose,solids:tools?.solids,markDirty:()=>tools?.markDirty(),
     setPeriodicPose:(station,pose)=>setPose(true,station.point,pose),
     setMapPose:(map,pose)=>tools?tools.setPose(map,pose):setPose(false,map.fromBase,pose)};
 }

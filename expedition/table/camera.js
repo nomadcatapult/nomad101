@@ -17,22 +17,6 @@
   const between = (value, lower, upper) => Math.max(0, Math.min(1, (value - lower) / (upper - lower)));
   const dot = (vector, x, y, z = 0) => vector[0] * x + vector[1] * y + vector[2] * z;
 
-  function classifyTouchGesture(start, current, parallel = true) {
-    if (Math.min(start.distance, current.distance) < 18) return;
-    const pinch = Math.abs(current.distance - start.distance) / 2;
-    const orbit = parallel ? Math.hypot(current.middle.x - start.middle.x, current.middle.y - start.middle.y) : 0;
-    const angle = current.bearing - start.bearing;
-    // Compare all three motions as the equivalent travel of one fingertip, in screen pixels.
-    const roll = (start.distance + current.distance) / 2 * Math.abs(Math.sin(angle / 2));
-    const deadZone = 8;
-    // A centred two-finger spread is unambiguous sooner than an off-axis
-    // gesture. Keep the larger guard for one-finger drift and mixed motion.
-    const symmetric = parallel && pinch >= 2 * Math.max(orbit, roll);
-    if (pinch >= (symmetric ? 3 : deadZone) && pinch >= Math.max(orbit, roll) * 1.15) return 'pinch';
-    if (orbit >= deadZone && orbit >= Math.max(pinch, roll) * 1.32) return 'orbit';
-    if (roll >= deadZone && roll >= Math.max(pinch, orbit) * 1.32) return 'roll';
-  }
-
   function projection(pose, size) {
     const approach = smooth(between(pose.zoom, .26, pitchStart));
     const near = between(pose.zoom, pitchStart, maxZoom);
@@ -366,5 +350,5 @@
     };
   }
 
-  window.NomadTableCamera = { create, classifyTouchGesture, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll, wrap, tiltLimit };
+  window.NomadTableCamera = { create, minZoom, maxZoom, pitchStart, orbitSide, orbitTilt, orbitRoll, wrap, tiltLimit };
 })();

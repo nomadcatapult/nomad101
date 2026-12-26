@@ -527,10 +527,9 @@
   right:50%;top:auto;bottom:calc(100% + 7px);translate:50% 0;
 }
 
-.snap-relative {
-  /* The outside edge of the highlight is the physical snap boundary. */
-  outline:3px solid rgba(255,235,156,.94); outline-offset:-3px;
-  box-shadow:inset 0 0 14px 2px #ffe59780 !important;
+#table-viewport .snap-relative {
+  outline:var(--family-stroke,1.5px) solid rgba(68,103,83,.85) !important;
+  outline-offset:0;
 }
 .snap-guide {
   position:absolute; pointer-events:none; z-index:15;

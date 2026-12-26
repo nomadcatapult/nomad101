@@ -249,6 +249,34 @@ function createCrossFold(THREE, packet, centre, group) {
     });
   }
 
+  // The lowest printed panel becomes the exposed cover after the last
+  // half-turn. Replace it, not the stack beneath it, with a flexible leaf.
+  const coverIndex = parts[1].findIndex(({front,normal}) =>
+    normal.z > .99 && Math.abs(front[0].z - paperThickness - packet.lowest) < .001);
+  if (coverIndex < 0) throw new Error('Missing outer map leaf');
+  const [coverPanel] = parts[1].splice(coverIndex, 1);
+  const [tl, bl,, tr] = coverPanel.uv;
+  const cover = createFoldLeaf(THREE, {
+    width: centre.width / 2, height: packet.splitY, pivot: 'top', segments: 1,
+    cornerSpan: mapCornerSpan(centre.width / 2),
+    uv: { x: tl[0], y: 1-bl[1], w:tr[0]-tl[0], h:bl[1]-tl[1] },
+  });
+  cover.group.name = 'map-folded-cover';
+  const coverMount = new THREE.Group();
+  coverMount.position.set(0,-packet.splitY,packet.lowest-axisZ);
+  coverMount.rotation.x = Math.PI;
+  coverMount.add(cover.group);
+  cover.mesh.material.color.copy(packet.materials[1].color);
+  // Amber reads on the pale cover even when the line is one device pixel wide.
+  const rim = cover.group.children.find(child => child.isLine);
+  rim.material.color.setHex(0xb05a10);
+  rim.material.opacity = 1;
+  const print = cover.group.children[1];
+  print.material.map = packet.materials[0].map;
+  print.material.color.setHex(0xffffff);
+  print.material.alphaTest = .42;
+  print.position.z = -paperThickness;
+  axis.add(coverMount);
   for (const [index, side] of [stationary, axis].entries()) {
     const stock = createPacketStock(THREE, parts[index], packet.materials, side.position);
     stock.name = index ? 'map-perpendicular-moving' : 'map-perpendicular-fixed';
@@ -265,15 +293,18 @@ function createCrossFold(THREE, packet, centre, group) {
   return {
     group: pack, foldedElevation: 2 * axisZ - packet.lowest + landing,
     foldedBottom: group.position.z + packet.lowest + landing,
-    setStage(value) {
+    cover,
+    setStage(value, curl, highlighted) {
       const angle = -halfTurn * smooth(value);
       axis.rotation.y = angle;
       hinge.setAngle(angle);
+      cover.set({angle:0, curl:curl * smooth(clamp((value-.6)/.4)), highlighted});
       // The final stack settles as a unit. Use fold depth so reversing the
       // movement retraces the same clearance while the scene anchor stays put.
       pack.position.z = landing * smooth(clamp((value - contactStart) / (1 - contactStart)));
     },
     dispose() {
+      cover.dispose();
       pack.traverse(object => object.geometry?.dispose());
       pack.removeFromParent();
     },
@@ -434,7 +465,9 @@ export async function createFoldMap(THREE, {
     trim.group.visible = value === stages;
     if (leaves.visible) applyLeaves(value);
     else if (packet.group.visible) packet.setStage(value - mainFolds);
-    else crossFold.setStage(value - halfFoldStage);
+    else crossFold.setStage(value - halfFoldStage,
+      value===stages ? cornerRestAngle + cornerProgress * cornerPullAngle : departingCornerAngle,
+      value===stages && cornerHighlighted);
   }
   applyPose(depth);
 
@@ -451,7 +484,7 @@ export async function createFoldMap(THREE, {
     if (dead) return Promise.resolve(false);
     if (!Number.isInteger(stage) || stage < 0 || stage > stages) throw new RangeError('Unknown map fold stage');
     end(false);
-    if (depth === 0) departingCornerAngle = cornerRestAngle + cornerProgress * cornerPullAngle;
+    if (depth === 0 || depth === stages) departingCornerAngle = cornerRestAngle + cornerProgress * cornerPullAngle;
     cornerProgress = 0;
     cornerHighlighted = false;
     targetStage = stage;
@@ -516,9 +549,9 @@ export async function createFoldMap(THREE, {
 
   function packetGripPoint() {
     if (dead || moving || !trim.group.visible) return null;
-    const inset = Math.min(compactSurface.width,compactSurface.height) * .075;
-    const p = trim.group.localToWorld(new THREE.Vector3(inset,-inset,.8));
-    const axis = new THREE.Vector3(1,-1,0).transformDirection(trim.group.matrixWorld);
+    const {cover} = crossFold;
+    const p = cover.group.localToWorld(cover.cornerPoint(new THREE.Vector3()));
+    const axis = new THREE.Vector3(1,-1,0).transformDirection(group.matrixWorld);
     return {x:p.x,y:-p.y,z:p.z,direction:{x:axis.x,y:-axis.y}};
   }
 
@@ -534,7 +567,7 @@ export async function createFoldMap(THREE, {
   }
 
   function setCornerGrip({ progress = 0, highlighted = false } = {}) {
-    if (dead || moving || depth !== 0) return;
+    if (dead || moving || (depth !== 0 && depth !== stages)) return;
     // The crease resists the first part of the pull, retaining the resting curl.
     const strain = !motion.matches && Number.isFinite(progress) ? clamp(progress) : 0;
     const pull = strain*(.61+.39*strain);
@@ -542,7 +575,8 @@ export async function createFoldMap(THREE, {
     if (cornerProgress === pull && cornerHighlighted === light) return;
     cornerProgress = pull;
     cornerHighlighted = light;
-    cornerLeaf.set({ angle: 0, curl: cornerRestAngle + pull * cornerPullAngle, highlighted: light });
+    const leaf = depth === stages ? crossFold.cover : cornerLeaf;
+    leaf.set({ angle: 0, curl: cornerRestAngle + pull * cornerPullAngle, highlighted: light });
     invalidate();
   }
 

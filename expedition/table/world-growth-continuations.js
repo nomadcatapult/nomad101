@@ -7,7 +7,7 @@ export { overviewFormat } from './module-paper-content.js?v=91';
 import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=91';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull91';
-import {createSnapGuides} from './snap-guides.js?v=64';
+import {createSnapGuides} from './snap-guides.js?v=121b';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=91';
 import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=120d';
 
@@ -90,17 +90,11 @@ export function createWorldGrowth({
   const hasNext=()=>modules ? available().length>0 : cursor<plan.stages;
   const rootAnchor={id:'root',rect:root};
   const activeRows=()=>[rootAnchor,...[...entries.values()].map(({panel})=>({id:panel.id,rect:worldBounds(panel)}))];
-  const snapGuides=modules ? createSnapGuides({layer,rootElement,entries}) : undefined;
+  const snapGuides=modules ? createSnapGuides({layer,rootElement,entries,articleId}) : undefined;
   const anchorFor=id=>id==='root' ? rootAnchor : entries.has(id) && {id,rect:worldBounds(entries.get(id).panel)};
-  // Physical ancestry is independent from the changing reading/docking order.
+  // The saved reading order stays intact. Movement depends on live edges.
   function sheetLinks(id) {
-    const ring=rect=>({x:rect.x+rect.width/2,y:rect.y+rect.height/2,radius:1100});
-    const links=id==='root'?[]:[ring(anchorFor(entries.get(id)?.sourceParent)?.rect ?? root)];
-    for(const entry of entries.values()) {
-      const parent=entries.has(entry.sourceParent)?entry.sourceParent:'root';
-      if(parent===id)links.push(ring(worldBounds(entry.panel)));
-    }
-    return links;
+    return activeRows().filter(row=>row.id!==id).map(row=>({...row.rect})).concat(card?[{...card}]:[]);
   }
   function outline(rows=activeRows(),nearby=readOccupied?.() || []){
     return outsideRuns(rows,[card,...nearby.filter(hardObstacle)].filter(Boolean))
@@ -294,7 +288,7 @@ export function createWorldGrowth({
         },
         grid:modules ? stockUnit : layoutVersion===leafGrid ? model.gridStep : undefined,onGrip:onCancelOpen??(()=>{}),
         snapGuides,panelId:panel.id,
-        canAlign:pose=>!(card && overlaps(pose,card)) && (!canPlace || canPlace([pose],'growth/'+articleId+'/'+panel.id)),
+        canAlign:pose=>!(card && overlaps(pose,card)) && (!canPlace || canPlace([pose],'growth/'+articleId+'/'+panel.id,true)),
         onMoveStart(){beforeMove={...read()};},
         onFree:()=>{entry.manual=true;},
         findJoin:modules ? (rect,anchors)=>nearestModuleJoin(rect,anchors,
@@ -839,6 +833,8 @@ export function createWorldGrowth({
       onCursor?.(cursorSource());
     },
     rootLinks:()=>sheetLinks('root'),
+    rootAnchors:()=>activeRows().slice(1),
+    snapGuides,
     moveRoot(rect,dynamic) {
       Object.assign(root,rect);
       if(!dynamic)reconnect();

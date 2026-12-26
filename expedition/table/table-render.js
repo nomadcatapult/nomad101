@@ -11,7 +11,7 @@ import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
 import { createMapPaper } from './board-map-3d.js?v=119d';
-import { createStationProps } from './station-props.js?v=120b';
+import { createStationProps } from './station-props.js?v=121b';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
@@ -102,7 +102,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  propSupports, canDragProp,
+  propSupports, canDragProp, toolPhysics,
   storage, allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
@@ -164,7 +164,7 @@ export async function makeTableRenderer({
   let strapPull = 0;
 
   function prepareMapFold() {
-    pendingMap ??= import('./webgl-fold-map.js?v=120b').then(async ({createFoldMap}) => {
+    pendingMap ??= import('./webgl-fold-map.js?v=121b').then(async ({createFoldMap}) => {
       const model = await createFoldMap(THREE, {
         mapRect, map, initialOpen:!getMapPose().folded,
         invalidate() { shadowsDirty = true; invalidate(); },
@@ -215,7 +215,7 @@ export async function makeTableRenderer({
     invalidate();
   }
   scene.add(mapPaper.group);
-  const props = createStationProps(THREE, {mapRect, periodicRect, viewport, camera, view, invalidate, canDragProp,
+  const props = createStationProps(THREE, {mapRect, periodicRect, viewport, camera, view, invalidate, canDragProp, toolPhysics,
     supports:()=>[...propSupports(), ...Array.from(cards.values(),({snapshot:s})=>{
       const width=190*(s.scale??1),height=304*(s.scale??1);
       return {x:s.x-width/2,y:s.y-height/2,width,height,angle:s.angle,elevation:s.elevation,bounce:.16};
@@ -1075,7 +1075,7 @@ export async function makeTableRenderer({
   async function openTerrain(key) {
     if (dead || lost) return;
     if (!terrain) {
-      terrainPending ??= import('./terrain-patch.js?v=119c').then(({createTerrainPatch}) => {
+      terrainPending ??= import('./terrain-patch.js?v=121b').then(({createTerrainPatch}) => {
         if (!dead && !lost) terrain = createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,storage});
       }).finally(() => { terrainPending = undefined; });
       await terrainPending;
@@ -1097,5 +1097,5 @@ export async function makeTableRenderer({
     return strongest;
   }
   return {brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
-    sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
+    toolSolids:props.solids, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

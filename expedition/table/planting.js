@@ -85,6 +85,38 @@
       return {saved:save({version:1,plants})};
     }
 
+    // Removal and restoration are atomic. An unavailable store must never
+    // leave the live scene without the specimen that is still in the file.
+    function remove(id) {
+      const index=plants.findIndex(p=>p.id===id);
+      if (index<0 || !save({version:1,plants:plants.filter(p=>p.id!==id)})) return;
+      ids.delete(id);
+      return {record:plants.splice(index,1)[0],index};
+    }
+    function insert(record,index=plants.length) {
+      if (plants.length>=256 || !valid(record)) return false;
+      const next=plants.slice();
+      next.splice(index,0,{...record});
+      if (!save({version:1,plants:next})) return false;
+      plants.splice(0,plants.length,...next);
+      ids.add(record.id);
+      return true;
+    }
+
+    function copyOf(source) {
+      const {cardId,yaw,height}=source;
+      // Specimens vary by ID. Match the physical height rather than copying
+      // the nominal scale. Near the scale limits choose the closest legal fit.
+      let best;
+      for (let i=0;i<12;i++) {
+        const id=createId(), base=baseHeight(cardId)*(.9+.2*random(id,'height'));
+        const scale=size(height/base), error=Math.abs(scale*base-height);
+        if (!best || error<best.error) best={id,scale,error};
+        if (error<1e-6) break;
+      }
+      return {cardId,yaw,id:best.id,scale:best.scale};
+    }
+
     function move({id,surfaceId,x,y,yaw,scale}) {
       const plant = plants.find(item => item.id === id);
       if (!plant || !['table','wood'].includes(surfaceId) || ![x,y,yaw].every(Number.isFinite)) return undefined;
@@ -104,7 +136,8 @@
       plants.splice(0,plants.length,...next);
       return true;
     }
-    return {createId, pose, baseHeight, commit, move, moveGroup, clear, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
+    return {createId, pose, baseHeight, commit, move, moveGroup, clear, copyOf, insert, remove,
+      get full(){return plants.length>=256;}, layout:wood => plants.map(record => pose(record, wood)).filter(Boolean)};
   }
 
   function marquee(plants,a,b,project) {

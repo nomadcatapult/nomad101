@@ -252,6 +252,26 @@
       Object.assign(gesture,{mode:'object-placement',axis:'move',base,z,at,offset:{x:at.x-base.x,y:at.y-base.y}});
       updatePointer(gesture,screen);
     }
+    // A secondary drag starts over the selected model, never over the
+    // full-viewport SVG that also receives outside taps to finish an edit.
+    function beginSecondary(start) {
+      const base=item();
+      if (!base || blocked || !adapter.contains(base,start)) return;
+      return {mode:'object-placement',axis:'spin',secondary:true,base,start};
+    }
+    // Pointer Events report chording as a move with changed buttons. Freeze
+    // the current draft for the turn, then pick up at the new grab offset.
+    function changeButtons(g,screen,buttons) {
+      if (!selected || g.secondary) return;
+      if ((buttons&2) && (g.mode==='object-held' || g.axis==='move')) {
+        const base=item();
+        if (!base || base.blocked) return;
+        Object.assign(g,{mode:'object-placement',axis:'spin',base,start:screen,chorded:true,ready:false,moved:false});
+      } else if (g.axis==='spin' && (buttons&3)===1) {
+        const base=item(),z=base.z,at=camera.toWorld(screen,z);
+        Object.assign(g,{axis:'move',base,z,start:screen,at,offset:{x:at.x-base.x,y:at.y-base.y},ready:false,moved:false});
+      }
+    }
     function setTarget(target) {
       invalid=!target;
       if (target) edit.target=target;
@@ -271,10 +291,17 @@
         if (radial>tangent && !base.cardId) {g.axis='fixed';invalid=true;paint();return;}
         g.axis=radial>tangent?'scale':'rotate';
       }
-      phase=g.axis;
+      phase=g.axis==='spin'?'rotate':g.axis;
       if (!g.ready) {
-        if (!prepare(g.axis)) return;
+        if (!prepare(phase)) return;
         g.ready=true;
+      }
+      if (g.axis==='spin') {
+        const next={...base,yaw:base.yaw+(screen.x-start.x)*.45};
+        if (!adapter.valid(next)) return setTarget();
+        if (edit.movingPlant) edit.movingPlant=next;
+        setTarget(next);
+        return;
       }
       if (g.axis==='move') {
         g.guides=[];
@@ -356,7 +383,8 @@
     return {get active(){return Boolean(selected);},get editing(){return Boolean(edit);},
       get movingPlant(){return edit?.movingPlant;},
       get preview(){return edit?.target!==edit?.base?edit?.target:undefined;},
-      paint,clear,beginHold,cancelHold,beginHandle,dragHeld,updatePointer,endPointer,key,
+      get selection(){return selected ? [item()].filter(Boolean) : [];},
+      paint,clear,choose,beginHold,cancelHold,beginHandle,beginSecondary,changeButtons,dragHeld,updatePointer,endPointer,key,
       releaseHeld(released){if(!released)clear();},
       clearOutside(screen){if(selected&&!adapter.contains(item(),screen))return clear(true);return false;}};
   }

@@ -50,7 +50,7 @@ export function resolveSheetSnap(rect,anchors,unit,canAlign,capture,findJoin) {
   return {preview,gridGuide:{pose,guides:[guide]}};
 }
 
-export function createSnapGuides({layer,rootElement,entries}) {
+export function createSnapGuides({layer,rootElement,entries,articleId}) {
   const highlighted=new Set(), lines=[];
   let owner;
   function clear(panelId) {
@@ -64,10 +64,13 @@ export function createSnapGuides({layer,rootElement,entries}) {
     if(owner!==panelId) {
       clear();
       owner=panelId;
-      for(const {id} of anchors) {
+      for(const {id} of [...anchors,{id:panelId}]) {
         const el=id==='root'?rootElement:entries.get(id)?.element;
         if(el) { highlighted.add(el); el.classList.add('snap-relative'); }
       }
+      const card=articleId && layer.ownerDocument.querySelector('.board-card[data-card="'+CSS.escape(articleId)+'"]');
+      if(card){highlighted.add(card);card.classList.add('snap-relative');}
+      for(const el of highlighted)el.style.setProperty?.('--family-stroke',Math.max(.7,Math.min(5,1.35/scale))+'px');
     }
     const guides=alignment?.guides??[];
     while(lines.length>guides.length) lines.pop().remove();
@@ -82,7 +85,7 @@ export function createSnapGuides({layer,rootElement,entries}) {
       const start=Math.min(pose[along],other[along])-8;
       const length=Math.max(pose[along]+pose[span],other[along]+other[span])+8-start;
       lines[i].className=vertical?'snap-guide is-vertical':'snap-guide';
-      lines[i].style[vertical?'borderLeftWidth':'borderTopWidth']=Math.max(3,2/scale)+'px';
+      lines[i].style[vertical?'borderLeftWidth':'borderTopWidth']=Math.max(.9,1.6/scale)+'px';
       lines[i].style[vertical?'borderTopWidth':'borderLeftWidth']='0';
       Object.assign(lines[i].style,{
         left:(vertical?edge:start)+'px',top:(vertical?start:edge)+'px',

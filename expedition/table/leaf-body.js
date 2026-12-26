@@ -36,10 +36,50 @@
     };
   }
   a08.sheetLimiter=limiter;
+  // Distance between the nearest edges, including the corner-to-corner
+  // case. Build connected components once per grab, without the moving leaf.
+  const gap=(a,b)=>Math.hypot(Math.max(0,a.x-b.x-b.width,b.x-a.x-a.width),
+    Math.max(0,a.y-b.y-b.height,b.y-a.y-a.height));
+  function familyLimiter(before,others,reach=600) {
+    const remaining=new Set(others),groups=[];
+    while(remaining.size) {
+      const members=new Set([remaining.values().next().value]);
+      for(const a of members) {
+        remaining.delete(a);
+        for(const b of remaining)if(gap(a,b)<=reach+.01)members.add(b);
+      }
+      const distance=p=>Math.min(...Array.from(members,b=>gap(p,b)));
+      groups.push({distance,start:distance(before)});
+    }
+    // Don't bind old isolated sheets to an unrelated distant cluster.
+    const active=groups.filter(g=>g.start<=reach+.01);
+    if(!active.length && groups.length)active.push(groups.sort((a,b)=>a.start-b.start)[0]);
+    return (p,soft=0)=>{
+      if(!active.length)return p;
+      const margin=q=>Math.min(...active.map(g=>Math.max(reach,g.start)-g.distance(q)));
+      const free=margin(p);
+      if(free>=soft-.00001)return p;
+      // Work on the input ray. The drag origin is always admissible, even
+      // for restored sheets beyond the new reach. Never jump to another edge.
+      const dx=p.x-before.x,dy=p.y-before.y,d=Math.hypot(dx,dy);
+      if(!d)return p;
+      const at=t=>({...p,x:before.x+dx*t,y:before.y+dy*t});
+      const band=Math.min(soft,Math.max(0,margin(before)));
+      let lo=0,hi=1;
+      for(let i=0;i<20;i++){
+        const t=(lo+hi)/2;
+        if(margin(at(t))>=band)lo=t;else hi=t;
+      }
+      if(!band)return at(lo);
+      const t=lo+band*Math.tanh((1-lo)*d/band)/d;
+      return at(Math.min(1,t));
+    };
+  }
+  a08.familyLimiter=familyLimiter;
 
   function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree,
     snapGuides,panelId,canAlign,onMoveStart,motion,repaint,canGrab,links}) {
-    const constrain=rect=>limiter(rect,links?.());
+    const constrain=rect=>links?familyLimiter(rect,links()):p=>p;
     const grip=document.createElement('button');
     const glyph=document.createElement('span');
     glyph.setAttribute('aria-hidden','true');

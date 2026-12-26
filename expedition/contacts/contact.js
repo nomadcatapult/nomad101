@@ -17,7 +17,7 @@
 
   // Flight positions use table units and velocities use units per second.
   function createFlight({x,y,bottom,angle=0,halfX,halfY,depth:bodyDepth,vx,vy,mass,
-    getSolids,friction={},moveBody=()=>{},emit=()=>{}},
+    getSolids,friction={},moveBody=()=>{},emit=()=>{},restitution=0,tether,arc},
     {floor,tolerance,overlaps,support,intersect,validNudge}) {
     const body = { x, y, bottom, angle, halfX, halfY, depth:bodyDepth, vx, vy, vz: 0, phase: 'air', surface: '', settled: false };
     const dampingRate = { ...tuning, table: friction.table ?? tuning.table, paper: friction.paper ?? tuning.paper };
@@ -30,16 +30,36 @@
     const initialTop = Math.max(floor, ...initialSolids.filter(s => overlaps(body, s)).map(s => s.top));
     if (body.bottom < initialTop - tolerance) {
       body.bottom = initialTop;
-      body.vx = body.vy = 0;
+      if (!arc) body.vx = body.vy = 0;
     }
     const initialSupport = support(body, initialSolids);
-    if (initialSupport) touch(initialSupport, false);
+    if (arc) body.vz=(arc.top-body.bottom)/arc.seconds+tuning.gravity*arc.seconds/2;
+    else if (initialSupport) touch(initialSupport, false);
 
     function event(type, detail = {}) {
       emit({ type, time: age, x: body.x, y: body.y, bottom: body.bottom, vx: body.vx, vy: body.vy, ...detail });
     }
 
     function touch(solid, announce = true) {
+      if (arc) {
+        // Correct the sub-step interpolation residual only on the intended plane.
+        if (Math.abs(solid.top-arc.top)<.12 && Math.abs(age-arc.seconds)<=stepTime+.000001) {
+          body.x=x+vx*arc.seconds;
+          body.y=y+vy*arc.seconds;
+        }
+        body.vx=body.vy=0;
+        arc=undefined;
+      }
+      const rebound=-body.vz * (restitution ? solid.rebound ?? restitution : 0);
+      if (rebound>48) {
+        body.phase='air';
+        body.bottom=solid.top+clearance;
+        body.vz=rebound;
+        body.vx*=.8;
+        body.vy*=.8;
+        event('bounce',{target:solid.id});
+        return;
+      }
       body.phase = 'slide';
       body.surface = solid.kind;
       body.material = solid.material;
@@ -56,6 +76,7 @@
     }
 
     function side(hit) {
+      arc=undefined;
       const { solid, normal } = hit;
       const closing = body.vx * normal.x + body.vy * normal.y;
       const approaching = { x: body.vx, y: body.vy };
@@ -136,10 +157,22 @@
         } else side(first);
         left *= 1 - t;
       }
-      const damping = Math.exp(-dampingRate[body.surface || 'air'] * dt * (body.surface ? dragOf(body.material,body.surface) : 1));
+      if (tether) {
+        const dx=body.x-tether.x, dy=body.y-tether.y, distance=Math.hypot(dx,dy);
+        if (distance>tether.radius) {
+          const x=dx/distance, y=dy/distance;
+          body.x=tether.x+x*tether.radius;
+          body.y=tether.y+y*tether.radius;
+          const outward=Math.max(0,body.vx*x+body.vy*y);
+          body.vx-=1.24*outward*x;
+          body.vy-=1.24*outward*y;
+          event('tether');
+        }
+      }
+      const damping = arc ? 1 : Math.exp(-dampingRate[body.surface || 'air'] * dt * (body.surface ? dragOf(body.material,body.surface) : 1));
       body.vx *= damping;
       body.vy *= damping;
-      if (traveled >= 187 || age > .52) body.vx = body.vy = 0;
+      if (arc ? age>=arc.seconds : traveled >= 187 || age > .52) body.vx = body.vy = 0;
       if (body.phase === 'slide' && !support(body, solids)) {
         body.phase = 'air';
         body.surface = '';
