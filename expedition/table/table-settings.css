@@ -198,3 +198,14 @@
   border-radius:8px; background:#fffaf0; color:inherit; padding:0 7px; font:16px system-ui;
   user-select:text; -webkit-user-select:text; }
 #desk-files .desk-name[aria-current=true] { cursor:text; }
+
+#device-journal:not([hidden]) {
+  margin:12px 0; padding:12px; border-radius:12px;
+  background:#fffaef77; border:1px solid #99764f66; font:14px/1.4 system-ui;
+}
+#device-journal strong, #device-journal a {display:block}
+#device-journal a {color:#37533c;padding-block:9px}
+#device-journal button {border:1px solid #75613d80;border-radius:9px;min-height:44px;background:#fffaf1;color:#344636;font:inherit;padding:8px 12px;margin:3px 4px 3px 0}
+#device-journal button:first-of-type {background:#37533c;color:white}
+#device-journal input {font:16px system-ui;border:1px solid #937c56;border-radius:8px;padding:10px;width:100%}
+#device-journal p:empty{display:none}

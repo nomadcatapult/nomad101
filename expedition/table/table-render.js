@@ -117,6 +117,15 @@ export async function makeTableRenderer({
   const mobile = phone || viewport.clientWidth <= 660;
   const budget = createTextureBudget({renderer,gpu,mobile});
   const queueProbe = gpu && ios ? createQueueProbe() : undefined;
+  let nextLocalSample = 0, coverReported = false;
+  function graphicsSample() {
+    return {api:gpu?'webgpu':'webgl2',width:canvas.width,height:canvas.height,
+      textures:renderer.info.memory.textures,
+      textureMiB:budget.signal.tracked ? Math.round(budget.signal.bytes/104857.6)/10 : undefined,
+      peakMiB:budget.signal.tracked ? Math.round(budget.signal.peakBytes/104857.6)/10 : undefined,
+      bookVisible:Boolean(bookLoaded?.root.visible),bookCompiling,
+      ...queueProbe?.snapshot()};
+  }
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
@@ -564,7 +573,13 @@ export async function makeTableRenderer({
     // On phones the printed cover stays interactive until the first opening.
     // target can already be true while progress is zero and waiting for a mesh.
     const wantsBook = collectionBook.target || collectionBook.open > 0 || collectionBook.animating;
-    if (mobile && !wantsBook && !bookLoaded) return visible;
+    if (mobile && !wantsBook && !bookLoaded) {
+      if (visible && !coverReported && window.NomadLocalJournal?.active) {
+        coverReported = true;
+        window.NomadLocalJournal.mark('book-cover',graphicsSample());
+      }
+      return visible;
+    }
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       // Keep the printed cover during camera motion. Wake up even at 10%,
       // where the normal detail pass sleeps. Explicit opening takes priority.
@@ -589,6 +604,7 @@ export async function makeTableRenderer({
         useBookCasters = undefined;
         if (gpu && model && collectionBook) {
           bookCompiling = true;
+          if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('book-compile',graphicsSample());
           model.set({...collectionBook, visible:true});
           prepareGPU(model.root, false, phone ? Infinity : 1).catch(error => {
             if (!dead && !lost) console.warn('Journal warmup skipped', error);
@@ -698,6 +714,7 @@ export async function makeTableRenderer({
     frame = 0;
     if (initialGPU === 'preparing') return;
     if (dead || !hasLayout) return;
+    const localStart = window.NomadLocalJournal?.active && now>=nextLocalSample ? performance.now() : undefined;
     const trace=window.NomadSceneFPS?.journal;
     trace?.begin();
     const width = viewport.clientWidth;
@@ -854,7 +871,7 @@ export async function makeTableRenderer({
       canopyPass = canopy.update(view, plantRenderer, activePapers, cards, width, height);
       trace?.stage('draw');
       renderer.render(scene, view);
-      if (queueProbe && window.NomadDiagnostics?.active) {
+      if (queueProbe && (window.NomadDiagnostics?.active || localStart!==undefined)) {
         queueProbe.sample(renderer.backend.device.queue);
       }
       if (budget.commit()) invalidate();
@@ -901,10 +918,18 @@ export async function makeTableRenderer({
       viewport.classList.add('has-table-webgl', 'has-webgl-plants');
       viewport.classList.toggle('has-webgl-build-label',Boolean(versionLabel));
       presented = true;
+      if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('gpu-ready',graphicsSample());
       queueMapPrograms();
       onFirstFrame?.(gpu ? 'webgpu' : 'webgl2');
       // Start the remaining artwork after the first scene has been presented.
       if (collectionBook || [...cards.values()].some(entry => !entry.model)) invalidate();
+    }
+    if (localStart!==undefined && window.NomadLocalJournal?.active) {
+      nextLocalSample = now+2000;
+      let cardsInFrame=0;
+      for (const entry of cards.values()) if (entry.inView && entry.pivot?.visible) cardsInFrame++;
+      window.NomadLocalJournal.frame({...graphicsSample(),view:destination,zoomPct:Math.round(pose.zoom*100),
+        cards:cardsInFrame,durationMs:Math.round(performance.now()-localStart)});
     }
     if (window.NomadSceneFPS) {
       let visibleCards=0, sheets=0;
@@ -947,6 +972,7 @@ export async function makeTableRenderer({
   function suspend() {
     if (lost || dead) return;
     lost = true;
+    if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('gpu-lost',graphicsSample());
     mapPaper.stopProbe?.();
     queueProbe?.stop();
     window.NomadDiagnostics?.mark('graphics-interrupted',{
@@ -987,6 +1013,7 @@ export async function makeTableRenderer({
     preparedViews.clear();
     queueMapPrograms();
     window.NomadSceneFPS?.context(false);
+    if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('gpu-resume',graphicsSample());
     if (stats) stats.restores++;
     renderWidth = 0;
     shadowsDirty = true;

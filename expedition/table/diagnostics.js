@@ -1,4 +1,203 @@
 'use strict';
+// The developer journal is independent of FPS. No query string, URL,
+// entered text, exception message or identifier from the desk is recorded.
+(() => {
+  const schema={
+  "kinds":["boot","recovery","frame","flight","terrain","retry","hidden","visible","pagehide","pageshow","error","rejection","book-cover","book-import","book-create","book-compile","book-mesh-ready","book-warmup","gpu-start","gpu-ready","gpu-lost","gpu-fallback","gpu-resume","settings-begin","settings-end","desks-begin","desks-end","device-lost","graphics-interrupted","gpu-error","startup-timeout","book-timeout","table-frame","map-checked","map-repaired","map-check-failed","try-gpu","try-gl","gpu-init-failed","gpu-failed","gpu-timeout","lost","restored","webgl","webgpu","flat","forced-gl","no-gpu","article","page","off"],
+  "numbers":["width","height","ratio","zoomPct","cards","loads","textures","textureMiB","peakMiB","durationMs","drawMs","compileMs","queuePendingMs","queuePendingFrames","queueCallbackMs","queueCallbackFrames","resizeAgoMs","gapMs","waitMs"],
+  "booleans":["bookVisible","bookCompiling","gesture","tableReady","bookReady","bookInStartupFrame","restoredSpread","waitingForBook","queueProbeFailed","persisted"],
+  "enums":{
+    "api":["webgpu","webgl2","webgl","flat","pending"],
+    "view":["desk","free","map","book","paper","article","periodic","tree","pocket","intro","collection","salt","terrain","landscape","saltworks"],
+    "reason":["requested","interrupted-3d","bootstrap-timeout","startup-timeout","book-timeout","book-mesh","module","renderer","scene","context","context-lost","draw","destroyed","unknown"],
+    "phase":["bootstrap","module","renderer","scene","book"],
+    "type":["GPUOutOfMemoryError","GPUValidationError","GPUInternalError","GPUError"],
+    "navigation":["navigate","reload","back_forward","unknown"]
+  }
+};
+  const ownerKey='nomad101.journal-owner.v1',enabledKey='nomad101.local-journal.v1.enabled';
+  const prefix='nomad101.local-journal.v1.run.';
+  const recorder=document.currentScript.hasAttribute('data-recorder');
+  const alarms=new Set(['recovery','device-lost','graphics-interrupted','startup-timeout','book-timeout','gpu-error','gpu-lost']);
+  let enabled=false, owner, run, key, timer, pending;
+  function allowedOwner(){
+    const id=localStorage.getItem(ownerKey);
+    return typeof id==='string' && /^[a-f0-9]{32}$/.test(id)?id:undefined;
+  }
+  const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
+  const version=s=>typeof s==='string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(s)?s:'0.0.0';
+  const packageId=s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s)?s:undefined;
+  function event(kind,ms,data){
+    if(!schema.kinds.includes(kind)||!valid(ms))return;
+    const row={kind,ms};
+    for(const k of schema.numbers){
+      const v=data?.[k];
+      if(Number.isFinite(v)&&v>=0&&v<=2147483647)row[k]=Math.round(v*100)/100;
+    }
+    for(const k of schema.booleans)if(typeof data?.[k]==='boolean')row[k]=data[k];
+    for(const [k,options] of Object.entries(schema.enums))if(options.includes(data?.[k]))row[k]=data[k];
+    return row;
+  }
+  const keys=()=>Object.keys(localStorage).filter(k=>k.startsWith(prefix)).sort().reverse();
+  // Rebuild from the allowlist on BOTH boundaries. Stored JSON isn't trusted.
+  function report(){
+    const sessions=[];
+    try {
+      const id=allowedOwner();
+      if(id) for(const k of keys().slice(0,6)){
+        try {
+          const raw=localStorage.getItem(k);
+          if(!raw||raw.length>15800)continue;
+          const row=JSON.parse(raw);
+          if(!Number.isSafeInteger(row?.started)||row.started<0||!valid(row.seq)||!row.seq||
+            typeof row.id!=='string'||!/^[a-f0-9]{32}$/.test(row.id)||
+            k!==prefix+row.started+'-'+id+'-'+row.id||!Array.isArray(row.events))continue;
+          const events=row.events.slice(-20).map(e=>event(e?.kind,e?.ms,e)).filter(Boolean);
+          if(events.length)sessions.push({id:row.id,seq:row.seq,started:row.started,version:version(row.version),packageId:packageId(row.packageId),events});
+        } catch {}
+      }
+    } catch {}
+    return {schema:1,sessions};
+  }
+  const tabKey='nomad101.local-journal.v1.tab';
+  function detach(){
+    try {
+      if(run && sessionStorage.getItem(tabKey)===run.id) sessionStorage.removeItem(tabKey);
+    } catch {}
+  }
+  function attach(reason){
+    if (!run) return;
+    try {
+      const prior=sessionStorage.getItem(tabKey);
+      sessionStorage.setItem(tabKey,run.id);
+      // A new window with an opener may inherit a copy of sessionStorage.
+      if(reason!=='interrupted-3d'||window.opener||!/^[a-f0-9]{32}$/.test(prior))return;
+      const prev=report().sessions.find(s=>s.id===prior);
+      if(!prev||prev.seq>=2147483647)return;
+      const last=prev.events.at(-1);
+      if(['pagehide','off','graphics-interrupted'].includes(last.kind) ||
+          (last.kind==='hidden' && prev.events.at(-2)?.kind==='pagehide'))return;
+      const saved=prefix+prev.started+'-'+owner+'-'+prior;
+      if(!localStorage.getItem(saved)||localStorage.getItem(enabledKey)!==owner)return;
+      prev.events.push({kind:'graphics-interrupted',ms:last.ms,reason});
+      prev.seq++;
+      while(prev.events.length>20||JSON.stringify(prev).length>15800)prev.events.splice(1,1);
+      localStorage.setItem(saved,JSON.stringify(prev));
+    } catch {}
+  }
+  function stop(){
+    detach();
+    if(timer!==undefined)clearTimeout(timer);
+    timer=pending=key=run=owner=undefined;
+    enabled=false;
+  }
+  function ready(){
+    setTimeout(()=>{if(enabled)window.dispatchEvent(new Event('nomad-journal-ready'));},0);
+  }
+  function write(row){
+    try {
+      if(!run||owner!==allowedOwner()||localStorage.getItem(enabledKey)!==owner||
+        (run.seq && localStorage.getItem(key)===null))return stop();
+      if(row)run.events.push(row);
+      run.seq++;
+      while(run.events.length>20 || (run.events.length>2&&JSON.stringify(run).length>15800))run.events.splice(1,1);
+      localStorage.setItem(key,JSON.stringify(run));
+      if(run.seq===1)for(const old of keys().slice(6))localStorage.removeItem(old);
+      if(alarms.has(row?.kind))ready();
+    }catch{stop();}
+  }
+  function mark(kind,metrics){
+    if(!run)return;
+    const row=event(kind,Math.round(performance.now()),metrics);
+    if(!row)return;
+    if(pending){
+      clearTimeout(timer);
+      run.events.push(pending);
+      timer=pending=undefined;
+    }
+    write(row);
+  }
+  // Rendering supplies a sparse snapshot. Never access storage on this path.
+  function frame(data){
+    if(!run)return;
+    pending=event('frame',Math.round(performance.now()),data);
+    if(timer===undefined)timer=setTimeout(()=>{
+      const row=pending;
+      pending=timer=undefined;
+      if(row)write(row);
+    },1400);
+  }
+  function start(id){
+    if(enabled && owner===id)return;
+    stop();
+    enabled=true;
+    owner=id;
+    if(!recorder)return;
+    const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    run={id:nonce,seq:0,started:Date.now(),version:version(window.NOMAD_BUILD?.version),
+      packageId:packageId(window.NOMAD_BUILD?.packageId),events:[]};
+    key=prefix+run.started+'-'+id+'-'+nonce;
+    const reason=document.documentElement.dataset.fallbackReason;
+    attach(reason);
+    mark('boot',{width:innerWidth,height:innerHeight,ratio:devicePixelRatio,reason,
+      navigation:performance.getEntriesByType?.('navigation')?.[0]?.type});
+    if(reason==='interrupted-3d')mark('recovery',{reason});
+  }
+  function sync(){
+    try {
+      const id=allowedOwner();
+      if(id&&localStorage.getItem(enabledKey)===id)start(id);
+      else stop();
+    } catch{stop();}
+  }
+  function setEnabled(on){
+    try {
+      if(on===true){
+        const id=allowedOwner();
+        if(!id){stop();return false;}
+        localStorage.setItem(enabledKey,id);
+        start(id);
+        return enabled;
+      }
+      mark('off');
+      stop();
+      localStorage.removeItem(enabledKey);
+      return true;
+    }catch{stop();return false;}
+  }
+  function clear(){
+    stop();
+    try {
+      for(const k of keys())localStorage.removeItem(k);
+      return true;
+    }catch{return false;}
+  }
+  window.NomadLocalJournal={setEnabled,mark,frame,report,clear,get active(){return enabled;}};
+  window.addEventListener?.('storage',e=>{
+    if(e.key===null||e.key===enabledKey||e.key===ownerKey)sync();
+    else if(e.key===key&&e.newValue===null)stop();
+  });
+  sync();
+  if(!recorder)return;
+  window.addEventListener?.('pagehide',e=>{detach();mark('pagehide',{persisted:e.persisted});});
+  window.addEventListener?.('pageshow',e=>{if(e.persisted){sync();attach();}mark('pageshow',{persisted:e.persisted});});
+  window.addEventListener?.('error',()=>mark('error'));
+  window.addEventListener?.('unhandledrejection',()=>mark('rejection'));
+  document.addEventListener?.('visibilitychange',()=>mark(document.hidden?'hidden':'visible'));
+  function beforeAction(e){
+    if(e.type==='click'&&e.detail!==0)return;
+    if(!run)return;
+    const button=e.target.closest?.('[data-flight],[data-terrain-action],[data-retry-webgl],[data-a08-edge],[data-growth-step],[data-book-prev],[data-book-next],[data-paper]');
+    if(!button)return;
+    if(button.dataset.flight)mark('flight',{view:button.dataset.flight});
+    else if(button.hasAttribute('data-retry-webgl'))mark('retry');
+    else if(button.hasAttribute('data-terrain-action'))mark('terrain',{view:button.dataset.terrainAction});
+    else if(button.dataset.paper)mark('article',{view:button.dataset.paper});
+    else mark('page');
+  }
+  document.addEventListener?.('pointerdown',beforeAction,true);
+  document.addEventListener?.('click',beforeAction,true);
+})();
 (() => {
   const prefix='nomad101.diagnostics.v1.';
   const keys=()=>Object.keys(localStorage).filter(k=>k.startsWith(prefix)).sort().reverse();
@@ -63,6 +262,8 @@
     slowFrames=Number.isSafeInteger(frames) ? frames : undefined;
   }
   function mark(kind,metrics={}) {
+    if (window.NomadLocalJournal.active && !['frame','boot','hidden','visible','pagehide','pageshow','error','rejection'].includes(kind))
+      window.NomadLocalJournal.mark(kind,metrics);
     if (!run) return;
     try {
       // Respect deletion in a different tab and eviction by a newer session.

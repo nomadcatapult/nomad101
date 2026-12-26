@@ -14,13 +14,25 @@ nav{display:flex;flex-wrap:wrap;gap:10px}button,textarea{border:1px solid #86725
 button{padding:11px 14px;cursor:pointer}button:disabled{opacity:.55;cursor:default}#copy{background:#37533c;color:white}
 textarea{width:100%;height:35vh;min-height:180px;padding:12px;font:16px/1.4 monospace;resize:vertical}
 #clear{color:#86371f;margin-top:14px}#status{font-weight:600}small{display:block;margin:14px 0}
+#device-journal{border:1px solid #aa9372;padding:14px;border-radius:12px;background:#fffaf1}
+#device-journal strong,#device-journal input{display:block;width:100%}
+#device-journal input{font:inherit;border-radius:8px;padding:10px;border:1px solid #927855;margin:10px 0}
+#device-journal button{margin:4px 6px 4px 0;border-color:#37533c;color:#284937}
+#device-journal button:first-of-type{background:#37533c;color:white}
+#device-journal p:empty{display:none}
+#device-journal article{padding:10px 0;margin:8px 0;border-top:1px solid #aa937266;overflow-wrap:anywhere}
+#device-journal article b{color:#37533c}
+#device-journal summary{cursor:pointer;color:#37533c;padding:12px 0;font-weight:600}
 </style>
-<script defer src="diagnostics.js?v=84"></script>
+<script defer src="diagnostics.js?v=123c"></script>
+<script defer src="device-journal.js?v=123c"></script>
 </head>
 <body><main>
 <header>NOMAD101</header>
 <h1>Журнал запусков</h1>
 <p>Здесь можно получить отчёт, даже если стол перестал открываться. Эта страница работает без 3D.</p>
+<div id="device-journal"></div>
+<h2>Записи счётчика FPS</h2>
 <nav><button id="copy" disabled>Копировать JSON</button><button id="refresh">Обновить</button></nav>
 <p id="status" role="status">Читаем записи…</p>
 <textarea id="report" readonly spellcheck="false" aria-label="Отчёт JSON"></textarea>

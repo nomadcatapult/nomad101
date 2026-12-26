@@ -626,7 +626,15 @@ window.NomadWorkspace = (() => {
         trigger.setAttribute('aria-expanded',String(open));
         panel.removeAttribute('data-confirm');
       };
-      trigger.onclick=()=>toggle(panel.hidden);
+      trigger.onclick=()=>{
+        const start=panel.hidden && window.NomadLocalJournal?.active ? performance.now() : undefined;
+        if(start!==undefined)window.NomadLocalJournal.mark('desks-begin');
+        toggle(panel.hidden);
+        if(start!==undefined)requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          if(window.NomadLocalJournal?.active)
+            window.NomadLocalJournal.mark('desks-end',{durationMs:Math.round(performance.now()-start)});
+        }));
+      };
       document.addEventListener('pointerdown',event=>{
         if(!panel.hidden && !host.contains(event.target))toggle(false);
       },true);
@@ -7574,6 +7582,8 @@ window.installDeskPointerRelease = function ({
     let usingGPU = false;
     function recover(reason) {
       if (!currentAttempt()) return;
+      if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('gpu-fallback',
+        {reason,tableReady,bookReady,bookInStartupFrame});
       window.nomadRecordFallback?.(reason,phase);
       if (reason==='startup-timeout' || reason==='book-timeout')
         window.NomadDiagnostics?.mark(reason,{phase,tableReady,bookReady,bookInStartupFrame});
@@ -7601,7 +7611,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=121b').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=123').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
@@ -7628,6 +7638,7 @@ window.installDeskPointerRelease = function ({
           ready(key) { if (currentAttempt()) progress.update(key); },
           select(gpu) {
             usingGPU = gpu;
+            if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('gpu-start',{api:gpu?'webgpu':'webgl2'});
             window.NomadSceneFPS?.graphicsEvent?.(gpu ? 'try-gpu' : 'try-gl');
           },
           check() { if (!currentAttempt()) throw new Error('Superseded graphics startup'); },
@@ -7650,6 +7661,7 @@ window.installDeskPointerRelease = function ({
         onCollectionBookFrame(now, inFrame) { collectionBook.afterWebGLFrame(now, inFrame); },
         onCollectionBookError() {
           if (!currentAttempt()) return;
+          if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('book-cover',{reason:'book-mesh'});
           window.nomadRecordFallback?.('book-mesh','book');
           bookLoadFailed = true;
           retryWebGL.hidden = false;
@@ -7724,6 +7736,7 @@ window.installDeskPointerRelease = function ({
   }
 
   retryWebGL.addEventListener('click', () => {
+    if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('gpu-resume');
     if (bookLoadFailed) {
       location.reload();
       return;

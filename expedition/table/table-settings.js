@@ -62,8 +62,14 @@
   });
 
   trigger.addEventListener('click', () => {
+    const start=window.NomadLocalJournal?.active ? performance.now() : undefined;
+    if (start!==undefined) window.NomadLocalJournal.mark('settings-begin');
     panel.showModal();
     trigger.setAttribute('aria-expanded', 'true');
+    if (start!==undefined) requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if (window.NomadLocalJournal?.active)
+        window.NomadLocalJournal.mark('settings-end',{durationMs:Math.round(performance.now()-start)});
+    }));
   });
   const locale = window.NomadLocale;
   const form = document.querySelector('#table-languages');
