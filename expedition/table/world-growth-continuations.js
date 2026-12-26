@@ -9,7 +9,7 @@ import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, mo
 import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull91';
 import {createSnapGuides} from './snap-guides.js?v=64';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=91';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=120c';
+import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=120d';
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],

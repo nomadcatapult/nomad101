@@ -5896,7 +5896,7 @@ window.installDeskPointerRelease = function ({
   let growthRequest;
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=120c').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=120d').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }

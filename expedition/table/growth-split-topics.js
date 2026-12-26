@@ -234,7 +234,11 @@ export function createTopicGesture({
       // labels on screen when the extra margin would consume their room.
       if(box.right-box.left>frame.right-20)frame.right=innerWidth;
       const dock=document.getElementById('table-toolbox')?.getBoundingClientRect();
-      if(dock?.height && dock.top>innerHeight/2 && box.left<dock.right && box.right>dock.left)frame.bottom=dock.top-28;
+      // Horizontal fitting itself can bring the tray above the dock.
+      const fittedX=followOffset(box,frame).x;
+      if(dock?.height && dock.top>innerHeight/2 && box.left+fittedX<dock.right && box.right+fittedX>dock.left)frame.bottom=dock.top-28;
+      if(frame.bottom<innerHeight && box.bottom-box.top>frame.bottom-20)frame.bottom=dock.top-3;
+      if(box.bottom-box.top>frame.bottom-20)frame.bottom=innerHeight;
       const {x,y}=followOffset(box,frame);
       if(Math.hypot(x,y)<2)return;
       const point={x:pointer.clientX,y:pointer.clientY};
@@ -355,6 +359,7 @@ export function createTopicGesture({
       // Moving back onto a visible label selects it, even when the menu was
       // shifted by the ruler. Retracting to the grip always cancels above.
       const onLabel=session.boxes?.find(b=>inside(b));
+      const reading=onLabel || handle && session.arrowBox && inside(session.arrowBox,8);
       const progress=sign*axisPoint;
       const back=handle && sign*(vertical?(sign>0?handle.right:handle.left):(sign>0?handle.bottom:handle.top));
       // Lock to the chosen seam and its tangential coordinate while reading.
@@ -457,7 +462,12 @@ export function createTopicGesture({
       session.handle.style.setProperty('--stamp-y',vertical ? 0 : offset);
       session.placeTip?.(session.origin,event,session.pan);
       if(changed && !panning)follow();
-      if(!panning)edgeMotion();
+      if(!panning){
+        // A printed label or an arrow can be at the viewport margin before
+        // the fit finishes. Holding that target is a choice, not a pan.
+        if(reading || session.follow && changed && (!handle || session.touch))stopEdge();
+        else edgeMotion();
+      }
       // All distances refer to displayed labels, including camera perspective,
       // varying line counts and viewport clamping. Ignore the captured target.
 
@@ -614,16 +624,18 @@ export function createTopicGesture({
     const projected = Math.max(.24, factor * scale);
     const columns = trayColumns(rows.length,horizontal);
     if(columns===3)track.classList.add('topic-three');
+    const short=horizontal && innerWidth>660 && innerHeight<500 && limit>4 && count>=3;
+    if(short)track.classList.add('topic-short');
     rows.forEach((row,i)=>row.style.gridRow=String(1+Math.floor(i/columns)));
     track.style.gridTemplateColumns='repeat('+columns+',minmax(0,1fr))';
-    const available = Math.min(innerWidth-(compact?32:50),columns===1?(compact?145:166):compact?(columns===3?302:260):346);
+    const available = Math.min(innerWidth-(compact?32:50),short?660:columns===1?(compact?145:166):compact?(columns===3?302:260):346);
     const width = horizontal
-      ? Math.min(available, Math.max(162,columns * (110+Math.min(30,scale*32)))) / projected
+      ? Math.min(available, Math.max(162,columns * (short?220:110+Math.min(30,scale*32)))) / projected
       : available / projected;
     track.style.setProperty('--topic-columns',columns);
     const labelWidth = width*projected / columns;
     track.style.setProperty('--topic-width',width+'px');
-    track.style.setProperty('--topic-font',Math.max(11.5,Math.min(14,(labelWidth-9)/8.8))/projected+'px');
+    track.style.setProperty('--topic-font',(short?12:Math.max(11.5,Math.min(14,(labelWidth-9)/8.8)))/projected+'px');
     topicStrip.dataset.side=side;
     Object.assign(topicStrip.style,{
       left:(dx?rect.x+rect.width*(dx+1)/2+dx*reach:at)+'px',top:(dy?rect.y+rect.height*(dy+1)/2+dy*reach:at)+'px',
@@ -666,6 +678,20 @@ export function createTopicGesture({
     handle.append(arrow);
     topicStrip.replaceChildren(track,hint);
     topicStrip.hidden=false;
+    // The horizontal stock on a short screen can cross the raised book.
+    // Lift only that temporary chooser and measure its actual projection.
+    topicStrip.style.removeProperty?.('--topic-outline-lift');
+    if(short){
+      const book=document.querySelector('.collection-book-cover');
+      const cover=book?.getBoundingClientRect();
+      const tray=track.getBoundingClientRect();
+      if(cover && cover.right>tray.left && cover.left<tray.right && cover.bottom>tray.top && cover.top<tray.bottom){
+        const style=getComputedStyle(book);
+        const top=(parseFloat(style.getPropertyValue('--book-elevation'))||20)+
+          (parseFloat(style.getPropertyValue('--book-cover-rise'))||0);
+        topicStrip.style.setProperty('--topic-outline-lift',Math.max(30,top-z+4)+'px');
+      }
+    }
 
     // Keep the visual strip inside the viewport without moving its gesture anchor.
     // Measure the projected local axes once, as perspective can skew both.

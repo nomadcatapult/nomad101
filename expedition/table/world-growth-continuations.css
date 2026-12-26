@@ -855,6 +855,8 @@
   letter-spacing:-.024em;
 }
 .topic-pull-strip .topic-pull-label > span {hyphens:auto}
+.topic-pull-strip .topic-short [data-topic-option] {padding-block:5px;line-height:1.1}
+.topic-pull-strip .topic-short .topic-pull-label {padding-block:1px}
 @media (prefers-reduced-motion:no-preference) {
   .topic-pull-strip .topic-move-band {animation:none}
   .topic-pull-strip[data-phase=choose] .topic-rotate-tip {animation:stamp-tip 220ms ease-out}
