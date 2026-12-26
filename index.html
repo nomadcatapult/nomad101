@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
   <link rel="stylesheet" href="app-selection.css?v=1">
   <script defer src="app-selection.js?v=1"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -38,7 +39,7 @@
   <link rel="stylesheet" href="plant-depth.css?v=2">
   <link rel="stylesheet" href="theme.css?v=3">
   <style id="print-sheet">@page{size:A4 portrait;margin:12mm}</style>
-  <script src="content.js?v=2.0.53" defer></script>
+  <script src="content.js?v=2.0.54" defer></script>
   <script src="expedition/table/locale-preferences.js?v=fauna1" defer></script>
   <script src="expedition/article-language-data.js?v=lang4" defer></script>
 <script src="expedition/article-language.js?v=reader-nav1" defer></script>
@@ -49,6 +50,23 @@
   <script src="taxon-tree.js?v=5" defer></script>
   <script src="assets/depth/maize.js?v=lang4" defer></script>
 <script src="app.js?v=66" defer></script>
+  <script>
+  (() => {
+    if (window.top !== window || location.origin !== 'https://nomadcatapult.com' ||
+        !["/nomad101/index.html","/nomad101/"].includes(location.pathname)) return;
+    if (!location.hash || document.documentElement.hasAttribute('data-table-redirect')) return;
+    try {
+      if (localStorage.getItem('nomad101.journal-owner.v1') !== null) return;
+    } catch { return; }
+    if (document.querySelector('script[data-cf-beacon]')) return;
+    const tag = document.createElement('script');
+    tag.type = 'module';
+    tag.referrerPolicy = 'no-referrer';
+    tag.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    tag.setAttribute('data-cf-beacon', '{"token":"b8030b1a9612492ca29167aecab881ac","spa":false}');
+    document.head.append(tag);
+  })();
+  </script>
 </head>
 <body>
 <header class="brandbar">

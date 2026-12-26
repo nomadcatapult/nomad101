@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
   <link rel="stylesheet" href="app-selection.css?v=1">
   <script defer src="app-selection.js?v=1"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,6 +10,23 @@
   <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="theme.css">
+  <script>
+  (() => {
+    if (window.top !== window || location.origin !== 'https://nomadcatapult.com' ||
+        !["/nomad101/credits.html"].includes(location.pathname)) return;
+    
+    try {
+      if (localStorage.getItem('nomad101.journal-owner.v1') !== null) return;
+    } catch { return; }
+    if (document.querySelector('script[data-cf-beacon]')) return;
+    const tag = document.createElement('script');
+    tag.type = 'module';
+    tag.referrerPolicy = 'no-referrer';
+    tag.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    tag.setAttribute('data-cf-beacon', '{"token":"b8030b1a9612492ca29167aecab881ac","spa":false}');
+    document.head.append(tag);
+  })();
+  </script>
 </head>
 <body>
 <main class="article credits">
@@ -17,6 +35,11 @@
     <h1>Лицензии и атрибуция</h1>
   </header>
   <div class="article-body">
+    <section class="section">
+      <h2>Статистика посещений</h2>
+      <p>На сайте Cloudflare Web Analytics считает открытия страниц и измеряет скорость загрузки. Переходы внутри стола не считаются отдельными просмотрами. <a href="https://www.cloudflare.com/web-analytics/">Подробнее о сервисе</a>.</p>
+      <p>На устройствах с доступом к журналу разработчика счётчик отключён. Для отправки отчётов об ошибках требуется отдельное согласие.</p>
+    </section>
     <section class="section">
       <h2>Код</h2>
       <p>Код Nomad101 © 2026 Nomad Catapult. <a href="LICENSE">MIT License</a>.</p>

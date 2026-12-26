@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
   <link rel="stylesheet" href="app-selection.css?v=1">
   <script defer src="app-selection.js?v=1"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,6 +11,23 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="contribute.css">
   <script src="contribute.js" defer></script>
+  <script>
+  (() => {
+    if (window.top !== window || location.origin !== 'https://nomadcatapult.com' ||
+        !["/nomad101/contribute.html"].includes(location.pathname)) return;
+    
+    try {
+      if (localStorage.getItem('nomad101.journal-owner.v1') !== null) return;
+    } catch { return; }
+    if (document.querySelector('script[data-cf-beacon]')) return;
+    const tag = document.createElement('script');
+    tag.type = 'module';
+    tag.referrerPolicy = 'no-referrer';
+    tag.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    tag.setAttribute('data-cf-beacon', '{"token":"b8030b1a9612492ca29167aecab881ac","spa":false}');
+    document.head.append(tag);
+  })();
+  </script>
 </head>
 <body class="contribute-page">
   <header class="contribute-bar"><a href="index.html#catalog" class="contribute-brand">Nomad<span>101</span></a><a href="index.html#catalog">К энциклопедии</a></header>
