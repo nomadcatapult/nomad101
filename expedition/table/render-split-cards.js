@@ -82,7 +82,7 @@ export function createCardLayer({
     const cached = faces.get(key);
     return boards.card({signal,
       id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
-      illustration: data.illustration, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
+      illustration: data.illustration, alternateArtwork:data.alternateArtwork, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
       width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint ?? cached?.source.data,
     }).then(model => {
       if (frame.dead || signal.aborted || cards.get(data.id) !== entry) {
@@ -171,7 +171,7 @@ export function createCardLayer({
     if (stats && reduce) stats.reductions = (stats.reductions || 0) + 1;
     else if (stats) stats[entry.model ? 'upgrades' : 'loads']++;
     const work = entry.model
-      ? entry.model.update({signal,level,illustration,printScale}).then(changed => {
+      ? entry.model.update({signal,level,illustration,alternateArtwork:data.alternateArtwork,printScale}).then(changed => {
           if (!changed || frame.dead || signal.aborted) return;
           forgetFace(entry);
           Object.assign(entry,{level,illustration,scale:printScale});

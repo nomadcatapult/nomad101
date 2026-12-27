@@ -41,13 +41,9 @@
     const sides=[...new Set([preferred,'right','left','down'])];
     const owner={x:face.left,y:face.top,width:face.right-face.left,height:face.bottom-face.top};
     const flatFixed=[...fixed,owner].map(toBody);
-    const deepest=Math.max(...bodies.map(body=>body.y+body.halfY+body.halfX));
     const collides=(rect,body)=>overlaps(toBody(rect),body);
-    const clearance = rect => size.growsDown ?
-      {...rect,height:Math.max(rect.height,deepest-rect.y)} : rect;
-
     function place(rect,side,displace) {
-      const footprint=clearance(rect);
+      const footprint=rect;
       if(fixed.some(obstacle=>!separated(footprint,obstacle)))return;
       const nr=[...nextSlots(rect,side)].filter(slot=>[...fixed,owner].every(obstacle=>separated(slot,obstacle)));
       for(const reserve of nr){

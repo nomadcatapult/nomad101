@@ -417,7 +417,6 @@
     toggle.nextElementSibling.textContent=t[0];
     const historyLink=$('fps-history');
     if (historyLink) historyLink.textContent=({ru:'Журнал запусков',es:'Registro de sesiones',id:'Riwayat sesi'})[window.NomadLocale.current().primary] || 'Session log';
-    $('fps-json').textContent=words()[3];
     $('fps-reset').textContent=t[1];
     $('fps-copy').textContent=t[2];
     $('fps-description').textContent=t[6];
@@ -460,7 +459,6 @@
     feedback.textContent=language()[12];
   });
   $('fps-copy').addEventListener('click',()=>copy(false));
-  $('fps-json').addEventListener('click',()=>copy(true));
   async function copy(json) {
     const meter=window.NomadSceneFPS;
     if (!meter) return;

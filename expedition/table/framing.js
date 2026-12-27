@@ -1,6 +1,6 @@
 'use strict';
 
-window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
+window.NomadFraming = function ({camera, toolbox, frame, language, go, invalidate}) {
   const labels = {
     ru:['Показать ареал','Вернуться'],
     en:['Show range','Go back'],
@@ -16,6 +16,7 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
     return el;
   };
   let introFrame;
+  let glintTimer;
   const action = make('button','range');
   const place = () => {
     const f = frame();
@@ -27,7 +28,12 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
   addEventListener('resize',place);
   const dismiss = () => {
     cancelAnimationFrame(introFrame);
-    document.querySelector('.intro-glint')?.classList.remove('intro-glint');
+    clearTimeout(glintTimer);
+    const glint = document.querySelector('.intro-glint');
+    if (glint) {
+      glint.classList.remove('intro-glint');
+      invalidate?.();
+    }
   };
   for (const type of ['pointerdown','wheel','keydown']) {
     addEventListener(type,dismiss,{capture:true,passive:true});
@@ -69,7 +75,7 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
 
   function paperPose(panel, pose) {
     const {sheetBounds,elevation} = panel.layout();
-    return camera.reveal({...sheetBounds,elevation},readingFrames(),pose);
+    return camera.reveal({...sheetBounds,height:sheetBounds.height+(panel.growth?.tabDepth||0),elevation},readingFrames(),pose);
   }
 
   function leave() {
@@ -132,7 +138,8 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go}) {
                 const tab=document.querySelector('#table-tabs:not([hidden]) [data-tab="article"]');
                 if(!tab)return;
                 tab.classList.add('intro-glint');
-                tab.addEventListener('animationend',()=>tab.classList.remove('intro-glint'),{once:true});
+                invalidate?.();
+                glintTimer=setTimeout(dismiss,1900);
               });
             return;
           }

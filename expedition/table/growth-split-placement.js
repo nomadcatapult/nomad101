@@ -1,4 +1,4 @@
-import { makeMeasure } from './paper-measure.js';
+import { makeMeasure } from './paper-measure.js?v=140b';
 import { moduleChoices } from './module-paper-content.js?v=91';
 import { moduleSeam, outsideRuns } from './module-paper-grid.js?v=compact-release1';
 
@@ -271,5 +271,33 @@ export function createModulePlacement({
     return fallback;
   }
 
-  return {restoreLanding, proposeModule, slideProposal};
+  // A section is always measured at the primary sheet. The neighbours can
+  // change its landing, never its source, reading range, or the tab order.
+  function rootTopic(range,stage,gap){
+    const anchor={id:'root',rect:root};
+    const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
+    let variants;
+    try{
+      variants=moduleChoices({anchor,side:'down',rows:[anchor],sections,locale,stage,
+        available:available(),bundle:[range],unit:stockUnit,measure:probe.measureModule});
+    }finally{probe.remove();}
+    const page=variants.find(v=>v.page.width>=10*stockUnit-4 && v.page.width<=13*stockUnit)?.page
+      ??variants[0]?.page;
+    if(!page)return;
+    const obstacles=[card,...activeRows().map(row=>row.rect),...(readOccupied?.()||[]).filter(hardObstacle)].filter(Boolean);
+    const start={...natural(page),x:root.x+(root.width-page.width)/2,y:root.y+root.height+gap};
+    const near=[start.x,...obstacles.flatMap(o=>[o.x-page.width-16,o.x+o.width+16])]
+      .sort((a,b)=>Math.abs(a-start.x)-Math.abs(b-start.x));
+    const ys=[start.y,...obstacles.map(o=>o.y+o.height+16).filter(y=>y>start.y)].sort((a,b)=>a-b);
+    for(const y of new Set(ys))for(const x of new Set(near)){
+      if(Math.abs(x-start.x)>1850 || y-start.y>3000)continue;
+      const sheet={...start,x,y};
+      if(obstacles.some(o=>overlaps(o,sheet)))continue;
+      const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,root);
+      if(!support.blocked)return {page,placement:{...support,docked:false,parent:'root',side:'down',
+        sourceParent:'root',reserves:[],reserveOrigin:{parent:root,sheet}}};
+    }
+  }
+
+  return {restoreLanding, proposeModule, slideProposal, rootTopic};
 }

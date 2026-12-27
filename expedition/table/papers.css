@@ -868,23 +868,6 @@
   position:absolute; top:calc(var(--foldout-half) - 34px); right:0; width:34px; height:34px;
   border:0; background:#ead5a9; color:#503d2b; font:bold 23px Georgia; border-radius:50% 0 0 50%;cursor:pointer;
 }
-.table-paper > .paper-source-note {
-  position:absolute; z-index:30; transform:translateZ(6px); width:min(436px,calc(100% - 14px));
-  box-sizing:border-box; padding:17px 19px; color:#392d1e; text-align:left;
-  font:18px/1.28 Georgia,serif; background:linear-gradient(105deg,#fff7d8,#f7e7bd);
-  border-radius:4px 2px 6px 2px; border:1px solid #a67b4766; box-shadow:1px 5px 12px #3c281644;
-  overflow-wrap:anywhere; white-space:normal; pointer-events:auto;
-}
-.paper-source-note strong { display:block; font:700 19px/1.2 system-ui; color:#254d40; }
-.paper-source-note p { margin:7px 0 12px; }
-.paper-source-note div { display:flex;flex-wrap:wrap;gap:10px; }
-#paper-layer .paper-source-note :is(a,button) {
-  font:600 16px/1.3 system-ui; padding:8px 14px; border-radius:4px;
-  border:1px solid #8b7349; background:none; color:#533f2a; text-decoration:none; cursor:pointer;
-}
-#paper-layer .paper-source-note a { background:#365a49; color:#fff5d9; border-color:#365a49; }
-.paper-source-note bdi { display:block; margin-top:12px; font:14px/1.4 monospace; user-select:text; }
-
 #paper-layer .table-paper--module-overview .table-paper-content { padding-bottom:19px; }
 #paper-layer .table-paper--article > .paper-turn:focus-visible::after {
   content:attr(title); position:absolute; bottom:100%; right:15px;
@@ -913,3 +896,34 @@
 .table-paper .salt-explorations button:is(:hover,:focus-visible) { background:#a88b4630; }
 .table-paper .salt-explorations small { display:block; margin-top:3px; font:13px/1.15 system-ui,sans-serif; color:#634927; }
 .salt-explorations svg { width:28px; height:28px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; }
+
+/* Hit regions follow the transformed article. Their visible strokes are
+   drawn by the shared scene manipulator, except on the flat desk. */
+.table-paper--article[data-habitat] > .paper-turn[hidden],
+.table-paper--article[data-habitat] .table-paper-content > [hidden] {display:none!important}
+.table-paper--article[data-habitat] > .habitat-corner {
+  position:absolute; z-index:8; width:34px; height:34px; padding:0; margin:0;
+  background:none; border:0; pointer-events:auto; touch-action:none; cursor:nwse-resize;
+}
+.table-paper--article > .habitat-corner[data-corner=nw] {inset:0 auto auto 0}
+.table-paper--article > .habitat-corner[data-corner=ne] {inset:0 0 auto auto;cursor:nesw-resize}
+.table-paper--article > .habitat-corner[data-corner=sw] {inset:auto auto 0 0;cursor:nesw-resize}
+.table-paper--article > .habitat-corner[data-corner=se] {inset:auto 0 0 auto}
+.table-paper--article[data-habitat-selected]:not(.has-webgl-paper) > .habitat-corner:before {
+  content:'↘';font:18px Georgia,serif;color:#564b34;display:block;
+}
+.table-paper--article .habitat-corner[data-corner=nw]:before {transform:rotate(180deg)}
+.table-paper--article .habitat-corner[data-corner=sw]:before {transform:rotate(90deg)}
+.table-paper--article .habitat-corner[data-corner=ne]:before {transform:rotate(-90deg)}
+#paper-layer .table-paper--article[data-root-sized] > .table-paper-surface {
+  min-height:0; height:100%; box-sizing:border-box; overflow:auto; scrollbar-width:thin;
+}
+#paper-layer .table-paper--article[data-root-sized] .reader-heading {overflow-wrap:anywhere}
+#paper-layer .table-paper--article[data-root-sized] .reader-heading {padding-inline:0}
+#paper-layer .table-paper--article[data-root-compact] .reader-names {display:none}
+#paper-layer .table-paper--article[data-root-compact] .reader-heading h2 {
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--root-lines,2);overflow:hidden
+}
+.table-paper--article .root-detail {margin:0;font:18px/1.28 Georgia,serif;overflow-wrap:anywhere}
+.table-paper--article .root-detail strong {display:block;color:#244f3a}
+.table-paper--article .habitat-level {position:absolute;top:5px;right:15px;font:italic 13px Georgia,serif;color:#6c5647;pointer-events:none}

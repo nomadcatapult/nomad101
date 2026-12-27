@@ -61,7 +61,8 @@ export async function createBackend(ios, allowGPU, attempt) {
     }
     if (renderer?.initialized) renderer.dispose();
     attempt?.check();
-    window.NomadSceneFPS?.graphicsEvent?.('gpu-init-failed');
+    if (window.NomadSceneFPS) window.NomadSceneFPS.graphicsEvent?.('gpu-init-failed');
+    else window.NomadLocalJournal?.mark('gpu-init-failed',{api:'webgpu',phase:'renderer'});
   }
   attempt?.check();
   attempt?.select(false);

@@ -1,0 +1,11 @@
+/* Accessible confirmation for the 3D scene. No visible screen-space card. */
+.patch-access-link {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; pointer-events: none;
+}
+.patch-inline-link {
+  position: absolute; z-index: 3; box-sizing: border-box;
+  width: min(300px,100%); padding: 16px; overflow-wrap: anywhere;
+  background: #f2dfb3; border: 1px solid #987b53; box-shadow: 0 2px 3px #56370f40;
+  color: #234638; font: bold 18px/1.35 Georgia,serif; transform: rotate(-1deg);
+}

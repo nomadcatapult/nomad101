@@ -1,0 +1,44 @@
+#table-toolbox[data-personal-editor]:not(.is-panel-collapsed) > :not(#personal-editor,.dock-handle,.table-dock-status,.dock-d03-hint) {
+  display:none!important;
+}
+#table-toolbox #personal-editor:not([hidden]) {
+  display:grid!important; gap:5px; padding:6px 8px 3px;
+  color:var(--glass-ink,#302e28); font:500 13px/1.3 system-ui,sans-serif;
+}
+#personal-editor > div {display:flex; gap:4px; min-width:0; align-items:center}
+#table-toolbox #personal-editor :is(input,select,textarea) {
+  box-sizing:border-box; color:inherit; background:rgba(255,255,255,.62); border:1px solid var(--glass-line,#d1cabd);
+  padding:6px 8px; border-radius:8px; min-width:0; font:400 16px/1.3 system-ui,sans-serif;
+  user-select:text; -webkit-user-select:text; touch-action:auto;
+}
+#table-toolbox #personal-editor input {flex:1; font-weight:600}
+#table-toolbox #personal-editor select {max-width:42%}
+#table-toolbox #personal-editor textarea {width:100%; height:clamp(52px,12dvh,116px); resize:vertical; max-height:32dvh}
+#personal-editor .personal-tools {gap:0}
+#table-toolbox #personal-editor button:not([hidden]) {
+  display:flex; align-items:center; justify-content:center;
+  min-height:42px; width:auto; min-width:34px; border-radius:9px; padding:3px 6px;
+  color:inherit; font:600 20px/1 system-ui,sans-serif;
+}
+#table-toolbox #personal-editor button:disabled {opacity:.45}
+#table-toolbox #personal-editor button:nth-last-child(-n+2) {font-size:13px}
+#table-toolbox #personal-editor button:nth-last-child(2) {margin-left:auto; color:#882f20}
+#table-toolbox #personal-editor button:last-child {background:#375744; color:#fff9e9; padding:3px 10px}
+#desk-files .desk-personal:not([hidden]) {display:grid; gap:6px; margin-block:6px; min-width:0}
+#desk-files .desk-personal > div {display:flex; flex-wrap:wrap; gap:4px}
+#desk-files .desk-personal > div > button {flex:1; width:auto; padding:5px; white-space:normal; min-height:38px; overflow-wrap:anywhere}
+#desk-files .desk-personal .personal-list {display:grid; max-height:24dvh; overflow:auto}
+#desk-files .desk-personal .personal-list:empty {display:none}
+#desk-files .desk-personal .personal-list button {text-align:left; justify-content:flex-start}
+@container (width < 350px) {
+  #table-toolbox #personal-editor button:not([hidden]) {padding-inline:4px; min-width:30px}
+}
+#table-toolbox #personal-editor[data-inline] > :is(div:first-child,textarea:not(.personal-paper-input)) {display:none!important}
+#table-toolbox #personal-editor #personal-mode:not([hidden]) {min-width:36px;color:#375744}
+#table-toolbox #personal-editor #personal-mode:is(:hover,:focus-visible) {background:#fff9eb}
+#table-toolbox #personal-editor[data-inline]:not([hidden]) {padding-top:0}
+#table-toolbox #personal-editor .personal-tools {flex-wrap:wrap}
+#table-toolbox #personal-editor .personal-paper-input {display:block!important}
+@media (max-width:660px) {
+  .zoom-ruler[data-personal-page].is-panel-collapsed .zoom-handle {top:-51px}
+}

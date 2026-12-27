@@ -29,6 +29,33 @@ function moduleContent(blocks,flow,layoutById) {
     for(const child of [...contentFor(block).children]) {
       (child.matches('.world-growth-eyebrow,h3') ? section : prose).append(child);
     }
+    // A complete table becomes one indivisible unit. Imported partial
+    // ranges continue to print the exact text they originally contained.
+    if(block.table) {
+      const {caption,rows}=block.table;
+      const lines=[caption,...rows.map(row=>row.join(' · '))];
+      const children=[...prose.children];
+      const start=children.findIndex(p=>p.textContent===caption);
+      if(start>=0 && lines.every((line,i)=>children[start+i]?.textContent===line)){
+        const unit=document.createElement('figure');
+        unit.className='module-data-table';
+        const table=document.createElement('table');
+        table.createCaption().textContent=caption;
+        const head=table.createTHead(), body=table.createTBody();
+        rows.forEach((row,i)=>{
+          const tr=(i?body:head).insertRow();
+          row.forEach((value,j)=>{
+            const cell=document.createElement(i&&j?'td':'th');
+            if(!i||!j)cell.scope=i?'row':'col';
+            cell.textContent=value;
+            tr.append(cell);
+          });
+        });
+        unit.append(table);
+        children[start].before(unit);
+        children.slice(start,start+lines.length).forEach(p=>p.remove());
+      }
+    }
     // Preserve the reader's inline links. Pictures use the same fixed
     // reservation and caption renderer as editor-supplied content.
     const lang=block.locale || 'ru';

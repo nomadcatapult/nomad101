@@ -1,0 +1,21 @@
+#table-toolbox #personal-editor .personal-card-tools:not([hidden]){
+  display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;
+}
+#table-toolbox #personal-editor .personal-card-tools [hidden]{display:none!important}
+#table-toolbox #personal-editor .personal-card-tools button:not([hidden]),
+#table-toolbox #personal-editor .personal-card-tools select{
+  font-size:13px;min-width:30px;min-height:38px;padding:4px 7px;
+  margin:0;background:rgba(255,255,255,.54);color:inherit;
+}
+#table-toolbox #personal-editor .personal-card-tools input[type=color]{
+  cursor:pointer;flex:0 0 38px;height:38px;padding:2px;
+}
+#table-toolbox #personal-editor .personal-card-tools output:empty{display:none}
+#table-toolbox #personal-editor .personal-card-tools output{width:100%;font-size:12px}
+#table-toolbox #personal-editor:has(.personal-card-tools:not([hidden])) > textarea{
+  height:clamp(40px,7dvh,68px)
+}
+@media (max-width:420px) {
+  #table-toolbox #personal-editor .personal-card-tools button:not([hidden]),
+  #table-toolbox #personal-editor .personal-card-tools select{font-size:12px;padding:3px}
+}

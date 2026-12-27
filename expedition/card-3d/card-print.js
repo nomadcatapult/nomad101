@@ -399,10 +399,32 @@
     return grainPromise;
   }
 
-  async function render({ title, latin, category, categoryLabel, nameLines = [], illustration, level = 0, printScale = 1.5, strongPrint = false, requireArtwork = false, signal }) {
+  // A successful image load alone doesn't guarantee that drawImage painted
+  // the JPEG. Reject a no-op before a blank sheet can replace a live print.
+  function checkedCover(context, image) {
+    if (!image?.naturalWidth || !image.naturalHeight) return false;
+    const sample = () => context.getImageData(Math.floor(context.canvas.width / 2)-4,
+      Math.floor(context.canvas.height * .39)-4, 8, 8).data;
+    let paper;
+    try {
+      paper = sample();
+      drawCover(context, image);
+      return sample().some((value, i) => value !== paper[i]);
+    } catch (error) {
+      if (error.name === 'SecurityError') {
+        if (!paper) drawCover(context, image);
+        return true;
+      }
+      if (error.name === 'InvalidStateError') return false;
+      throw error;
+    }
+  }
+
+  async function render({ title, latin, category, categoryLabel, nameLines = [], illustration, alternateArtwork, level = 0, printScale = 1.5, strongPrint = false, requireArtwork = false, signal }) {
     const [grain, image, oswald] = await Promise.all([loadCardGrain(), loadImage(illustration, signal), loadHeadingFont()]);
     signal?.throwIfAborted();
-    if (requireArtwork && illustration && !image) throw new Error('Card artwork could not be loaded');
+    const alternate = alternateArtwork && alternateArtwork !== illustration;
+    if (requireArtwork && illustration && !image && !alternate) throw new Error('Card artwork could not be loaded');
     const style = typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
       : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())
       ?? { ...categories.resource, label: category || '' };
@@ -411,7 +433,13 @@
     context.imageSmoothingQuality = 'high';
     drawStock(context, grain.stock);
     drawRibbon(context, categoryLabel ? {...style, label:categoryLabel} : style, strongPrint);
-    drawCover(context, image);
+    if (alternate) {
+      if (!checkedCover(context, image)) {
+        const replacement = await loadImage(alternateArtwork, signal);
+        signal?.throwIfAborted();
+        if (!checkedCover(context, replacement)) throw new Error('Neither card illustration could be painted');
+      }
+    } else drawCover(context, image);
     drawIdentification(context, {title, latin, nameLines, upright:category === 'substance'},
       oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif');
     drawLevel(context, level, strongPrint);

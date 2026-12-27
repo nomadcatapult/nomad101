@@ -40,6 +40,57 @@
       <p>На сайте Cloudflare Web Analytics считает открытия страниц и измеряет скорость загрузки. Переходы внутри стола не считаются отдельными просмотрами. <a href="https://www.cloudflare.com/web-analytics/">Подробнее о сервисе</a>.</p>
       <p>На устройствах с доступом к журналу разработчика счётчик отключён. Для отправки отчётов об ошибках требуется отдельное согласие.</p>
     </section>
+    <section class="section" id="crash-reports">
+      <h2>Отчёты о сбоях Nomad101</h2>
+      <p>С вашего согласия команда Nomad Catapult получает технические отчёты для поиска причин сбоев и исправления ошибок. Выбор действует в этом браузере. Он не влияет на доступ к энциклопедии или на счётчик посещений.</p>
+      <p>Отправка добровольна и изначально выключена. Включая её, вы даёте согласие на обработку данных, описанную в этом разделе. Самостоятельно согласие дают только совершеннолетние пользователи. За ребёнка решение принимает законный представитель.</p>
+      <p>В отчёт входят версия Nomad101, категория устройства и браузера, режим графики, тип сбоя и до 20 технических событий, например открытие настроек и переключение режима 3D. В них могут быть интервалы между событиями, время кадра, показатели очереди и памяти текстур. Мы не включаем в отчёт содержимое доски, текст заметок, адреса страниц, снимки экрана или постоянный идентификатор устройства.</p>
+      <p>При включении браузер сохраняет выбор и может поставить до трёх отчётов в очередь на срок до семи дней. При следующем запуске возможна повторная отправка. Снимите отметку «Делиться отчётами о сбоях» в <a href="expedition/table/diagnostics.html">журнале запусков</a> или в настройках стола в разделе «Диагностика». Это остановит дальнейшую отправку и очистит очередь в этом браузере. Отзыв не удаляет уже полученные отчёты.</p>
+      <p>Обработку и хранение обеспечивает Cloudflare. При передаче провайдер видит IP-адрес и другие сетевые данные. Обработка возможна за пределами вашей страны. В активной базе отчёт, минута получения и контрольная сумма для поиска повторов хранятся до 14 дней. Для восстановления базы Cloudflare отдельно хранит <a href="https://developers.cloudflare.com/d1/reference/time-travel/" rel="noreferrer">историю изменений</a> за 7 дней на бесплатном тарифе или 30 дней на платном. <a href="https://www.cloudflare.com/privacypolicy/" rel="noreferrer">Политика Cloudflare</a>.</p>
+      <p>По вопросам доступа, исправления или удаления данных напишите на <a href="mailto:hello@nomadcatapult.com">hello@nomadcatapult.com</a> или через <a href="https://nomadcatapult.com/#contact" rel="noreferrer">форму Nomad Catapult</a>. Без постоянного идентификатора мы не всегда сможем найти конкретный отчёт. Не присылайте коды доступа. Передача подробного журнала разработчика подключается и отключается отдельно.</p>
+    </section>
+    <template id="notice-en">
+      <h2>Nomad101 crash reports</h2>
+      <p>With your consent, Nomad Catapult receives technical reports to investigate crashes and fix bugs. Your choice applies to this browser. It does not affect access to the encyclopedia or the separate visitor analytics service.</p>
+      <p>Sharing is voluntary and off by default. Enabling it means you agree to the processing described here. Only adults can give consent independently. A child’s legal representative must decide on their behalf.</p>
+      <p>Reports contain the Nomad101 version, device and browser category, graphics mode, error type and up to 20 technical events, such as opening settings or changing 3D mode. Events may include intervals, frame time, queue and texture memory metrics. We exclude board contents, notes, page addresses, screenshots and persistent device identifiers.</p>
+      <p>The browser saves your choice and can queue up to three reports for seven days. It may retry delivery on the next launch. To withdraw consent, uncheck “Share crash reports” in the <a href="expedition/table/diagnostics.html?lang=en">session log</a> or under Diagnostics in table settings. This stops future sharing and clears this browser’s queue. Reports already received remain subject to the retention period.</p>
+      <p>Cloudflare processes and stores reports. It sees your IP address and other network data during transmission. Processing may take place outside your country. We keep reports, the minute of receipt and a checksum for duplicate detection in the active database for up to 14 days. Cloudflare separately maintains <a href="https://developers.cloudflare.com/d1/reference/time-travel/" rel="noreferrer">recovery history</a> for seven days on the free plan or 30 days on the paid plan. <a href="https://www.cloudflare.com/privacypolicy/" rel="noreferrer">Cloudflare privacy policy</a>.</p>
+      <p>For access, correction or deletion requests, contact <a href="mailto:hello@nomadcatapult.com">hello@nomadcatapult.com</a> or use the <a href="https://nomadcatapult.com/#contact" rel="noreferrer">Nomad Catapult contact form</a>. Without a persistent identifier, we may be unable to locate a particular report. Please keep access codes private. Detailed developer logs have separate sharing controls.</p>
+    </template>
+    <template id="notice-es">
+      <h2>Informes de fallos de Nomad101</h2>
+      <p>Con tu consentimiento, Nomad Catapult recibe informes técnicos para investigar fallos y corregir errores. Tu elección se aplica a este navegador y no afecta al acceso a la enciclopedia ni al servicio de estadísticas de visitas.</p>
+      <p>El envío es voluntario y está desactivado por defecto. Al activarlo, aceptas el tratamiento descrito aquí. Solo los adultos pueden consentir por sí mismos. Para los menores, decide su representante legal.</p>
+      <p>El informe incluye la versión de Nomad101, la categoría de dispositivo y navegador, el modo gráfico, el tipo de fallo y hasta 20 eventos técnicos, como abrir ajustes o cambiar el modo 3D. Puede incluir intervalos, tiempo de fotograma, métricas de la cola y memoria de texturas. Se excluyen el contenido de la mesa, las notas, las direcciones de páginas, las capturas de pantalla y los identificadores persistentes del dispositivo.</p>
+      <p>El navegador guarda tu elección y puede mantener hasta tres informes en cola durante siete días. Puede volver a enviarlos al iniciar la aplicación. Para retirar el consentimiento, desmarca «Compartir informes de fallos» en el <a href="expedition/table/diagnostics.html?lang=es">registro de sesiones</a> o en Diagnóstico dentro de los ajustes de la mesa. Esto detiene el envío y vacía la cola del navegador. Los informes ya recibidos se conservan hasta que venza su plazo.</p>
+      <p>Cloudflare procesa y almacena los datos. Durante el envío ve tu IP y otros datos de red. El tratamiento puede realizarse fuera de tu país. La base activa conserva el informe, el minuto de recepción y una suma de comprobación para detectar duplicados hasta 14 días. Cloudflare mantiene por separado un <a href="https://developers.cloudflare.com/d1/reference/time-travel/" rel="noreferrer">historial de recuperación</a> de siete días en el plan gratuito o de 30 días en el de pago. <a href="https://www.cloudflare.com/privacypolicy/" rel="noreferrer">Política de privacidad de Cloudflare</a>.</p>
+      <p>Para solicitar acceso, rectificación o eliminación, escribe a <a href="mailto:hello@nomadcatapult.com">hello@nomadcatapult.com</a> o utiliza el <a href="https://nomadcatapult.com/#contact" rel="noreferrer">formulario de Nomad Catapult</a>. Sin un identificador persistente, puede ser imposible localizar un informe concreto. No envíes códigos de acceso. El registro detallado de desarrollo se comparte por separado.</p>
+    </template>
+    <template id="notice-id">
+      <h2>Laporan gangguan Nomad101</h2>
+      <p>Dengan persetujuan Anda, Nomad Catapult menerima laporan teknis untuk menyelidiki gangguan dan memperbaiki kesalahan. Pilihan ini berlaku di peramban ini dan tidak memengaruhi akses ke ensiklopedia atau layanan statistik kunjungan.</p>
+      <p>Pengiriman bersifat sukarela dan dinonaktifkan secara bawaan. Dengan mengaktifkannya, Anda menyetujui pemrosesan yang dijelaskan di sini. Hanya orang dewasa yang dapat memberikan persetujuan sendiri. Untuk anak, keputusan dibuat oleh wali sahnya.</p>
+      <p>Laporan mencakup versi Nomad101, kategori perangkat dan peramban, mode grafis, jenis gangguan dan hingga 20 peristiwa teknis, seperti membuka pengaturan atau mengganti mode 3D. Data dapat mencakup interval, waktu bingkai, metrik antrean dan memori tekstur. Isi papan, catatan, alamat halaman, tangkapan layar dan pengenal perangkat permanen tidak disertakan.</p>
+      <p>Peramban menyimpan pilihan Anda dan dapat menyimpan hingga tiga laporan dalam antrean selama tujuh hari. Pengiriman dapat dicoba lagi saat aplikasi dibuka kembali. Untuk menarik persetujuan, hapus centang “Bagikan laporan gangguan” di <a href="expedition/table/diagnostics.html?lang=id">riwayat sesi</a> atau pada bagian Diagnostik di pengaturan meja. Pengiriman berhenti dan antrean peramban ini dihapus. Laporan yang sudah diterima tetap disimpan hingga masa simpannya berakhir.</p>
+      <p>Cloudflare memproses dan menyimpan data. Saat pengiriman, Cloudflare melihat alamat IP dan data jaringan lainnya. Pemrosesan dapat dilakukan di luar negara Anda. Basis data aktif menyimpan laporan, menit penerimaan dan nilai pemeriksaan untuk mendeteksi duplikat hingga 14 hari. Untuk pemulihan, Cloudflare menyimpan <a href="https://developers.cloudflare.com/d1/reference/time-travel/" rel="noreferrer">riwayat perubahan</a> secara terpisah selama tujuh hari pada paket gratis atau 30 hari pada paket berbayar. <a href="https://www.cloudflare.com/privacypolicy/" rel="noreferrer">Kebijakan privasi Cloudflare</a>.</p>
+      <p>Untuk meminta akses, koreksi atau penghapusan, hubungi <a href="mailto:hello@nomadcatapult.com">hello@nomadcatapult.com</a> atau gunakan <a href="https://nomadcatapult.com/#contact" rel="noreferrer">formulir Nomad Catapult</a>. Tanpa pengenal permanen, kami mungkin tidak dapat menemukan laporan tertentu. Jangan kirim kode akses. Pengiriman log pengembang terperinci diatur secara terpisah.</p>
+    </template>
+    <script>
+      (() => {
+        const lang = new URLSearchParams(location.search).get('lang');
+        if (location.hash !== '#crash-reports' || !['ru','en','es','id'].includes(lang)) return;
+        const section = document.getElementById('crash-reports');
+        if (lang !== 'ru') section.replaceChildren(document.getElementById('notice-'+lang).content.cloneNode(true));
+        section.lang = document.documentElement.lang = lang;
+        document.title = section.querySelector('h2').textContent;
+        document.addEventListener('DOMContentLoaded', () => {
+          const body = section.parentElement;
+          body.replaceChildren(section);
+          body.parentElement.querySelector('header')?.remove();
+        });
+      })();
+    </script>
     <section class="section">
       <h2>Код</h2>
       <p>Код Nomad101 © 2026 Nomad Catapult. <a href="LICENSE">MIT License</a>.</p>

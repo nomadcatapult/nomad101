@@ -1,24 +1,30 @@
+import {createLeafHandles} from './scene-handles.js?v=134b';
+import {createSpaceRenderer} from './space-tools-render.js?v=136b';
+import {createToolPicker} from './scene-pick.js';
+import {makeBoard} from '../card-3d/card-geometry.js';
+import {loadStudioStock} from '../card-3d/card-face.js?v=2037';
+import {createSceneTools} from './scene-tools.js?v=140b';
 import { createCanopy } from './table-canopy.js?v=94';
 import { crownContact } from './plant-contact.js?v=94';
 import { createTextureBudget } from './texture-budget.js?v=2037';
 import {Vector3} from '../card-3d/vendor/three.core.js';
-import {createBackend} from './table-backend.js?v=108';
+import {createBackend} from './table-backend.js?v=127';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=104';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=93';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=139h';
 import { createNaclWorld } from './nacl-world.js';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
 import { createMapPaper } from './board-map-3d.js?v=119d';
-import { createStationProps } from './station-props.js?v=121b';
+import { createStationProps } from './station-props.js?v=134b';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
-import { boardHeight, createCardLayer } from './render-split-cards.js?v=66';
+import { boardHeight, createCardLayer } from './render-split-cards.js?v=139d';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
-import { createRenderLayout } from './table-render-layout.js?v=120b';
+import { createRenderLayout } from './table-render-layout.js?v=139f';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
 const floorSize = 131072;
@@ -102,7 +108,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  propSupports, canDragProp, toolPhysics,
+  space, propSupports, canDragProp, toolPhysics, toolSupports, syncInk, resumeToolTouch,
   storage, allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
@@ -145,7 +151,7 @@ export async function makeTableRenderer({
     [paper, boards, worldPaper] = await Promise.all([
       track('paper', makeStudioPaper(THREE, {...floorStock, persistent: true})),
       track('wood', createBoardMaterials(THREE, renderer, {compact: mobile})),
-      track('sheets', createWorldPaper(THREE, renderer)),
+      track('sheets', createWorldPaper(THREE, renderer, {scene,view,viewport,camera,invalidate})),
       viewport.dataset.view === 'map' ? track('map', map.print.decode()) : undefined,
     ]);
   } catch (error) {
@@ -230,9 +236,10 @@ export async function makeTableRenderer({
       return {x:s.x-width/2,y:s.y-height/2,width,height,angle:s.angle,elevation:s.elevation,bounce:.16};
     })]});
   scene.add(props.group);
-  let periodicCrystal;
+  let periodicCrystal, periodicExpanded;
 
-  function setPeriodicCrystal({point,z,turn,yaw,radius}) {
+  function setPeriodicCrystal({point,z,turn,yaw,radius,expanded}) {
+    periodicExpanded=expanded;
     if (!periodicCrystal) {
       periodicCrystal = makePeriodicCrystal(radius);
       periodicCrystal.name = 'Periodic crystal grip';
@@ -368,7 +375,8 @@ export async function makeTableRenderer({
 
   const cards = new Map();
   let tabFrame;
-  const {paperTabs, layoutTabs, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming} = createRenderLayout({
+  const {paperTabs, layoutTabs, clearGlint, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming} = createRenderLayout({
+    pullStock:worldPaper.pullStock,
     THREE, scene, view, camera, cards, boards, tabs, salt, cardSurfaceAngles,
     mapRect, mapPose, getMapPose,
     frame: {
@@ -593,7 +601,7 @@ export async function makeTableRenderer({
       }
       bookPending = true;
       window.NomadDiagnostics?.mark('book-import');
-      import('./collection-book-3d.js?v=104').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=127').then(({createCollectionBook3D}) => {
         if (!dead) window.NomadDiagnostics?.mark('book-create');
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone,
           gpu ? (root, camera, lighting) => compileOne(root, camera, lighting, false) : undefined);
@@ -628,10 +636,18 @@ export async function makeTableRenderer({
       shadowsDirty = true;
       onSceneGripFrame?.();
     }
-    if (show && !collectionBook.animating && !bookWarming && !bookPrepared) {
+    // Leaving the book view can keep the journal open on the desk. Only
+    // release hidden prints once the physical cover is fully folded.
+    const foldedPhone = phone && !wantsBook;
+    if (foldedPhone && (!bookWarming || bookPrepared)) bookLoaded.releaseFoldedPrints();
+    if (show && !foldedPhone && !collectionBook.animating && !bookWarming && !bookPrepared) {
       bookWarming = true;
       bookWarmTimer = setTimeout(async () => {
-        if (dead || collectionBook.animating) { bookWarming = false; return; }
+        if (dead || collectionBook.animating || (phone && !collectionBook.target && !collectionBook.open)) {
+          bookWarming = false;
+          if (!dead) invalidate();
+          return;
+        }
         window.NomadDiagnostics?.mark('book-warmup');
         try { await bookLoaded.prewarm?.(view, scene); }
         catch { /* The normal draw can still compile a context-specific program. */ }
@@ -708,6 +724,10 @@ export async function makeTableRenderer({
     shadowsDirty = true;
   }
 
+  const personal=window.NomadPersonal?.scene({createLeafHandles,THREE,scene,view,camera,viewport,invalidateInk:invalidate,
+    invalidate:()=>{shadowsDirty=true;invalidate();},createToolPicker,makeBoard,loadStudioStock});
+  const tools=createSceneTools({THREE,scene,view,camera,viewport,cards,toolSupports,
+    invalidate:()=>{shadowsDirty=true;invalidate();},nextFrame:invalidate,getPapers:()=>activePapers,syncInk,resumeToolTouch});
   let initialGPU = gpu ? 'cold' : 'ready';
   function render(now) {
     if (!dead && !lost) camera.flushWheel?.();
@@ -779,13 +799,16 @@ export async function makeTableRenderer({
     if (vegetation.animating) invalidate();
     if (nacl?.animate(now, reduceMotion.matches)) shadowsDirty = true;
     if (nacl?.animating) invalidate();
-    layoutTabs();
+    if (layoutTabs(now)) invalidate();
+    tools.update(now);
     trace?.stage('map');
     const bounds = mapFraming(width, height);
+    if(spaceRender?.update(bounds)) shadowsDirty=true;
+    if(personal?.update?.(bounds)) shadowsDirty=true;
     const {visible, coversView} = bounds;
     const mapState = foldingMap?.state;
     trace?.stage('objects');
-    if (props.update(bounds.world,mapState?.progress ?? (getMapPose().folded ? 0 : 1),now)) {
+    if (props.update(bounds.world,mapState?.progress ?? (getMapPose().folded ? 0 : 1),now,periodicExpanded)) {
       shadowsDirty = true;
     }
     trace?.stage('map');
@@ -1030,9 +1053,12 @@ export async function makeTableRenderer({
   function destroy() {
     if (dead) return;
     dead = true;
+    personal?.destroy();
     queueProbe?.stop();
+    tools.dispose();
     detachProbe?.();
     terrain?.dispose();
+    spaceRender?.dispose();
     camera.useSharedFrame(false);
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(recoveryTimer);
@@ -1058,6 +1084,7 @@ export async function makeTableRenderer({
     canvas.remove();
     for (const entry of cards.values()) removeCard(entry);
     cards.clear();
+    clearGlint();
     paperTabs?.clear();
     boards.dispose();
     paper.material.map.dispose();
@@ -1086,6 +1113,7 @@ export async function makeTableRenderer({
     canvas.width = canvas.height = 0;
   }
 
+  const spaceRender=space && createSpaceRenderer({THREE,scene,view,camera,space,invalidate});
   const detachProbe = queueProbe && window.NomadDiagnostics?.queueSample?.(queueProbe.snapshot);
   if (gpu) canvas.addEventListener('nomaddevicelost', suspend);
   canvas.addEventListener('webglcontextlost', contextLost);

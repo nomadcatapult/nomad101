@@ -29,16 +29,60 @@ export function launch(start,target,seconds) {
     vy:(target.y-start.y)/seconds,arc:{seconds,top:target.z}};
 }
 
-export function withdraw(start,inside,t,direction) {
-  const u=Math.min(1,Math.max(0,t));
-  const pull=u*u*(3-2*u);
-  const kick=2.8*u*(1-u)**4;
-  const dx=inside.x-start.x,dy=inside.y-start.y;
-  const k=kick/Math.max(1,Math.hypot(dx,dy));
-  return {x:start.x+dx*pull-(dx*190+direction*dy*330)*k,
-    y:start.y+dy*pull-(dy*190-direction*dx*330)*k,
-    z:start.z*(1-pull)+inside.z*pull+480*u*(1-u),
-    scale:1-u**3,spin:direction*(Math.PI*2*pull+kick)};
+// A transient transform above the owner's support. It never changes the
+// stored position or heading. A change of direction inherits the visible pose.
+export class PropPop {
+  constructor(direction=1) {
+    this.direction=direction;
+    this.lift=this.spin=0;
+  }
+  settle(show) {
+    this.show=show;
+    this.sim=null;
+    this.scale=show?1:0;
+    this.lift=this.spin=0;
+  }
+  update(show,now,reduced) {
+    if(this.show===undefined||reduced){
+      const changed=this.show!==show||!!this.sim;
+      this.settle(show);
+      return changed;
+    }
+    if(this.show!==show){
+      this.show=show;
+      this.fromScale=this.scale;
+      this.fromSpin=this.spin;
+      this.last=now;
+      // Local Z=0 is the support already resolved by placement. Use the
+      // same 240 Hz gravity and rebound as a thrown object, with no XY kick.
+      const contact=window.NomadTableContact;
+      const rest={x:0,y:0,z:contact.floor};
+      const shot=launch({...rest,z:rest.z+this.lift},rest,show?.44:.36);
+      this.sim=contact.create({...shot,halfX:1,halfY:1,depth:1,
+        restitution:show?.23:0,getSolids:()=>[]});
+      this.velocity=this.sim.body.vz;
+      this.elapsed=0;
+      this.apex=this.velocity/contact.tuning.gravity;
+      this.peak=this.lift+this.velocity**2/(2*contact.tuning.gravity);
+    }
+    if(!this.sim)return false;
+    // Match the hand-release time budget. A long frame must not erase the
+    // entire descent or advance the scale ahead of the physical height.
+    const dt=Math.max(0,Math.min(.075,(now-this.last)/1000));
+    this.elapsed+=dt;
+    this.sim.advance(dt);
+    this.last=now;
+    if(!this.sim.moving){this.settle(show);return true;}
+    const {bottom,vz}=this.sim.body;
+    this.lift=bottom-window.NomadTableContact.floor;
+    const rising=Math.max(0,vz/this.velocity);
+    const rise=this.elapsed>=this.apex?1:1-rising;
+    const remaining=this.elapsed>=this.apex?Math.min(1,this.lift/this.peak):1;
+    this.scale=show?1-(1-this.fromScale)*(1-rise)**3:
+      this.fromScale*remaining*remaining*(3-2*remaining);
+    this.spin=(this.fromSpin*(1-rise)+this.direction*.24*rise)*remaining;
+    return true;
+  }
 }
 
 export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalidate,canDragProp,supports,toolPhysics},tools) {
@@ -46,10 +90,9 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
   const abort=new AbortController();
   const center={x:rect.x+rect.width/2,y:rect.y+rect.height/2};
   const ray=new THREE.Raycaster();
-  let station,pose,dirty=true,surfaces=[],previous,drag,closing=false;
+  let station,pose,dirty=true,surfaces=[],previous,drag,showing=false;
   const world=p=>station.fromBase(p,pose);
   const local=p=>station.toBase(p,pose);
-  const direction=p=>p.anchor.name==='compass'?1:-1;
   const tether=()=>({...world(center),radius:1750});
   function body(p,point,scale=1) {
     const round=p.anchor.name==='compass';
@@ -107,7 +150,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
     p.fly=null;
     for(const finalize of flight.pushed)finalize();
     if(flight.pushed.size||flight.nudged)toolPhysics.save();
-    if(!flight.launch)save(p);
+    save(p);
     dirty=true;
   }
   function setPose(map,next){
@@ -144,28 +187,20 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
   }
   function solids(){
     if(previous!==1 || !pose)return [];
-    return tools.filter(p=>!p.fly&&p!==drag?.p&&p.scale).map(p=>{
+    return tools.filter(p=>!p.fly&&!p.pop.sim&&p!==drag?.p&&p.scale).map(p=>{
       const b=body(p,p.at);
       return {id:'map-'+p.anchor.name,kind:'block',material:'wood',x:b.x,y:b.y,angle:b.angle,
         halfX:b.width/2,halfY:b.height/2,bottom:p.z,top:p.z+p.height,tool:p.contact,
         mass:b.round?2.8:1.5,movable:true,onFloor:true};
     });
   }
-  function inside(p){
-    const compass=direction(p)>0;
-    return {...world({x:rect.x+rect.width*(compass?.70:.38),
-      y:rect.y+rect.height*(compass?.76:.24)}),z:rect.elevation+12};
-  }
   function contacts(p,now){
     return toolPhysics.solids(now,p.contact);
   }
   function start(p,now,velocity){
     const b=body(p,p.at);
-    const end=destination(p);
-    const seconds=b.round?110/240:.5;
-    const flight=p.fly={launch:!velocity,pushed:new Set(),age:0,seconds};
-    const shot=velocity ? {...p.at,bottom:p.z,vx:velocity.x*1000,vy:velocity.y*1000}
-      :launch(inside(p),{...end,z:ground(p,end)},seconds);
+    const flight=p.fly={pushed:new Set()};
+    const shot={...p.at,bottom:p.z,vx:velocity.x*1000,vy:velocity.y*1000};
     flight.solids=contacts(p,now);
     flight.sim=window.NomadTableContact.create({...shot,angle:b.angle,
       halfX:b.width/2,halfY:b.height/2,depth:p.height,mass:b.round?2.8:1.5,
@@ -179,9 +214,8 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
   }
   function update(progress,now){
     if(!pose)return false;
-    const opening=previous!==undefined&&progress>previous&&previous<.88&&progress>=.88;
     const folding=previous===1&&progress<1;
-    if(previous!==undefined&&progress!==previous)closing=progress<previous;
+    if(progress!==previous)showing=progress===1 || progress>=.88 && progress>previous;
     const changed=progress!==previous||dirty||Boolean(drag);
     previous=progress;
     if(drag&&(progress!==1||!canDragProp()))release();
@@ -190,36 +224,26 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
     if(drag?.moved)placeDrag();
     let animating=false;
     for(const p of tools){
-      let spin=0;
-      if(folding){
-        finish(p);
-        p.departure={...p.at,z:p.z};
-      }
-      if(opening&&!motion.matches)start(p,now);
+      if(folding)finish(p);
       if(p.fly){
         const f=p.fly;
         const dt=Math.max(0,Math.min(.075,(now-f.last)/1000));
         if(dt)f.solids=contacts(p,now);
         f.last=now;
-        f.age+=dt;
         f.sim.advance(dt);
         const b=f.sim.body;
         p.at={x:b.x,y:b.y};p.z=b.bottom;
-        p.scale=f.launch?1-.96*Math.max(0,1-f.age/.23)**4:1;
-        if(f.launch)spin=direction(p)*Math.PI*2*Math.max(0,1-f.age/f.seconds)**2;
         if(!f.sim.moving||motion.matches)finish(p);
         animating=true;
-      }else if(closing&&progress>0&&p.departure&&!motion.matches){
-        const state=withdraw(p.departure,inside(p),(1-progress)/.22,direction(p));
-        p.at={x:state.x,y:state.y};p.z=state.z;p.scale=state.scale;spin=state.spin;
       }else{
-        p.scale=progress===1?1:0;
-        if(!progress&&changed)p.at=destination(p);
-        if(p.scale&&changed)p.z=ground(p,p.at)+(drag?.p===p?20:0);
+        if(showing&&changed)p.z=ground(p,p.at)+(drag?.p===p?20:0);
       }
-      p.anchor.rotation.z=p.turn-pose.yaw*rad+spin;
-      p.anchor.position.set(p.at.x,-p.at.y,p.z);
+      if(p.pop.update(showing,now,motion.matches))animating=true;
+      p.scale=p.pop.scale;
+      p.anchor.rotation.z=p.turn-pose.yaw*rad+p.pop.spin;
+      p.anchor.position.set(p.at.x,-p.at.y,p.z+p.pop.lift);
       Object.assign(p.anchor.userData.worldBounds,bounds(p));
+      p.anchor.userData.worldBounds.elevation+=p.pop.lift;
     }
     if(animating)invalidate();
     return changed||animating;
@@ -262,7 +286,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
       e.target.closest('button:not(.board-card),input,a,.world-object-contour,[data-board-interactive]'))return;
     const point={x:e.clientX,y:e.clientY};
     ray.setFromCamera({x:2*point.x/viewport.clientWidth-1,y:1-2*point.y/viewport.clientHeight},view);
-    const picked=ray.intersectObjects(tools.filter(p=>!p.fly&&p.anchor.visible).map(p=>p.anchor),true)[0];
+    const picked=ray.intersectObjects(tools.filter(p=>!p.fly&&!p.pop.sim&&p.anchor.visible).map(p=>p.anchor),true)[0];
     if(!picked)return;
     const p=tools.find(t=>t.anchor===picked.object.parent);
     if(!p)return;

@@ -18,9 +18,12 @@
   const ownerKey='nomad101.journal-owner.v1',enabledKey='nomad101.local-journal.v1.enabled';
   const prefix='nomad101.local-journal.v1.run.';
   const recorder=document.currentScript.hasAttribute('data-recorder');
-  const alarms=new Set(['recovery','device-lost','graphics-interrupted','startup-timeout','book-timeout','gpu-error','gpu-lost']);
+  const alarms=new Set(['recovery','device-lost','graphics-interrupted','startup-timeout','book-timeout','gpu-error','gpu-lost',
+    'gpu-fallback','gpu-failed','gpu-init-failed','gpu-timeout','lost','map-check-failed','error','rejection']);
+  const incident=row=>alarms.has(row?.kind) && row.reason!=='requested';
   let enabled=false, owner, run, key, timer, pending;
   function allowedOwner(){
+    if(globalThis.location?.protocol==='http:')return;
     const id=localStorage.getItem(ownerKey);
     return typeof id==='string' && /^[a-f0-9]{32}$/.test(id)?id:undefined;
   }
@@ -103,10 +106,13 @@
       while(run.events.length>20 || (run.events.length>2&&JSON.stringify(run).length>15800))run.events.splice(1,1);
       localStorage.setItem(key,JSON.stringify(run));
       if(run.seq===1)for(const old of keys().slice(6))localStorage.removeItem(old);
-      if(alarms.has(row?.kind))ready();
+      if(incident(row))ready();
     }catch{stop();}
   }
   function mark(kind,metrics){
+    if(window.NomadBasicReports?.active) {
+      window.NomadBasicReports.record(kind,metrics);
+    }
     if(!run)return;
     const row=event(kind,Math.round(performance.now()),metrics);
     if(!row)return;
@@ -119,6 +125,9 @@
   }
   // Rendering supplies a sparse snapshot. Never access storage on this path.
   function frame(data){
+    if(window.NomadBasicReports?.active) {
+      window.NomadBasicReports.record('frame',data);
+    }
     if(!run)return;
     pending=event('frame',Math.round(performance.now()),data);
     if(timer===undefined)timer=setTimeout(()=>{
@@ -142,6 +151,7 @@
     mark('boot',{width:innerWidth,height:innerHeight,ratio:devicePixelRatio,reason,
       navigation:performance.getEntriesByType?.('navigation')?.[0]?.type});
     if(reason==='interrupted-3d')mark('recovery',{reason});
+    else if(reason==='bootstrap-timeout')mark('gpu-fallback',{reason,phase:'bootstrap'});
   }
   function sync(){
     try {
@@ -172,7 +182,9 @@
       return true;
     }catch{return false;}
   }
-  window.NomadLocalJournal={setEnabled,mark,frame,report,clear,get active(){return enabled;}};
+  window.NomadLocalJournal={setEnabled,mark,frame,report,clear,incident,event,
+    get ownerActive(){return enabled;},
+    get active(){return enabled || !!window.NomadBasicReports?.active;}};
   window.addEventListener?.('storage',e=>{
     if(e.key===null||e.key===enabledKey||e.key===ownerKey)sync();
     else if(e.key===key&&e.newValue===null)stop();
@@ -186,7 +198,7 @@
   document.addEventListener?.('visibilitychange',()=>mark(document.hidden?'hidden':'visible'));
   function beforeAction(e){
     if(e.type==='click'&&e.detail!==0)return;
-    if(!run)return;
+    if(!run&&!window.NomadBasicReports?.active)return;
     const button=e.target.closest?.('[data-flight],[data-terrain-action],[data-retry-webgl],[data-a08-edge],[data-growth-step],[data-book-prev],[data-book-next],[data-paper]');
     if(!button)return;
     if(button.dataset.flight)mark('flight',{view:button.dataset.flight});
@@ -204,6 +216,18 @@
   const $=id=>document.getElementById(id);
   if (!document.currentScript.hasAttribute('data-recorder')) {
     const report=$('report'), status=$('status');
+    const lang=window.NomadLocale?.current()?.primary||'ru';
+    const t=({
+      en:['Saved runs are damaged.','No runs yet. Enable FPS logging in this browser.','Runs','Last','Browser storage is blocked.','Copied.','Text selected. Choose Copy.','Delete FPS logs on this device? Layouts and notes will be kept.','Could not delete logs.','Refresh','Delete FPS logs','Manual export','Copy FPS logs','Up to six runs with FPS logging are kept in this browser. Crash reports do not require FPS.'],
+      es:['Los registros están dañados.','No hay registros. Activa el registro FPS en este navegador.','Sesiones','Última','El navegador bloquea el almacenamiento.','Copiado.','Texto seleccionado. Elige Copiar.','¿Eliminar registros FPS? Se conservarán las notas y la mesa.','No se pudieron eliminar los registros.','Actualizar','Eliminar registros FPS','Exportación manual','Copiar registros FPS','Este navegador guarda hasta seis sesiones con FPS. Los informes de fallos no requieren FPS.'],
+      id:['Catatan rusak.','Belum ada catatan. Aktifkan FPS di peramban ini.','Sesi','Terakhir','Penyimpanan diblokir.','Disalin.','Teks dipilih. Pilih Salin.','Hapus log FPS? Catatan dan tata letak disimpan.','Tidak dapat menghapus log.','Segarkan','Hapus log FPS','Ekspor manual','Salin log FPS','Peramban ini menyimpan hingga enam sesi dengan FPS. Laporan gangguan tidak memerlukan FPS.']
+    })[lang];
+    if(t){
+      $('refresh').textContent=t[9];$('clear').textContent=t[10];$('copy').textContent=t[12];
+      report.setAttribute('aria-label',t[11]+' FPS');
+      $('fps-archive').querySelector('details summary').textContent=t[11];
+      $('fps-archive').querySelector('small').textContent=t[13];
+    }
     function read() {
       report.value='';
       $('copy').disabled=$('clear').disabled=true;
@@ -220,23 +244,23 @@
           } catch {}
         }
         if (!sessions.length) {
-          status.textContent=ids.length?'Записи повреждены.':'Записей нет. Запусти стол с диагностикой FPS в этом браузере.';
+          status.textContent=t?(ids.length?t[0]:t[1]):ids.length?'Записи повреждены.':'Записей нет. Запусти стол с диагностикой FPS в этом браузере.';
           return;
         }
         report.value=JSON.stringify({schema:1,sessions},null,2);
         $('copy').disabled=false;
-        status.textContent='Запусков в журнале — '+sessions.length+'. Последний запуск — '+new Date(sessions[0].started).toLocaleString('ru-RU')+'.';
-      } catch { status.textContent='Браузер закрыл доступ к данным сайта.'; }
+        status.textContent=t?t[2]+' · '+sessions.length+'. '+t[3]+' · '+new Date(sessions[0].started).toLocaleString(lang):'Запусков в журнале — '+sessions.length+'. Последний запуск — '+new Date(sessions[0].started).toLocaleString('ru-RU')+'.';
+      } catch { status.textContent=t?.[4]??'Браузер закрыл доступ к данным сайта.'; }
     }
     $('refresh').onclick=read;
     $('copy').onclick=async()=>{
-      try { await navigator.clipboard.writeText(report.value); status.textContent='Отчёт скопирован.'; }
-      catch { report.focus(); report.select(); status.textContent='Текст выделен. Выбери «Скопировать».'; }
+      try { await navigator.clipboard.writeText(report.value); status.textContent=t?.[5]??'Отчёт скопирован.'; }
+      catch { report.focus(); report.select(); status.textContent=t?.[6]??'Текст выделен. Выбери «Скопировать».'; }
     };
     $('clear').onclick=()=>{
-      if (!confirm('Удалить журнал запусков на этом устройстве? Раскладки и заметки сохранятся.')) return;
+      if (!confirm(t?.[7]??'Удалить журнал запусков на этом устройстве? Раскладки и заметки сохранятся.')) return;
       try { for (const id of keys()) localStorage.removeItem(id); read(); }
-      catch { status.textContent='Не удалось удалить записи.'; }
+      catch { status.textContent=t?.[8]??'Не удалось удалить записи.'; }
     };
     window.addEventListener('pageshow',read);
     read();

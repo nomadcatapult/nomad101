@@ -16,6 +16,7 @@
     "navigation":["navigate","reload","back_forward","unknown"]
   }
 };
+  if (location.protocol==='http:' || window.top!==window) return;
   const panel = document.getElementById('device-journal');
   const journal = window.NomadLocalJournal;
   if (!panel || !journal) return;
@@ -67,13 +68,13 @@
   }
   function schedule(delay=800) {
     clearTimeout(timer);
-    if (journal.active && link() && navigator.onLine !== false) timer=setTimeout(flush,delay);
+    if (journal.ownerActive && link() && navigator.onLine !== false) timer=setTimeout(flush,delay);
   }
-  const incident = new Set(['recovery','device-lost','gpu-lost','graphics-interrupted','gpu-error','startup-timeout','book-timeout','gpu-failed','gpu-timeout','gpu-init-failed','lost','error','rejection']);
+  const incident = journal.incident;
   // Use the bounded on-device journal as a durable queue. Acknowledgements contain no event data.
   async function flush() {
     const client=link();
-    if (!client || sending || !journal.active || navigator.onLine===false) return;
+    if (!client || sending || !journal.ownerActive || navigator.onLine===false) return;
     const controller=new AbortController();
     sending=controller;
     const timeout=setTimeout(()=>controller.abort(),15000);
@@ -84,14 +85,15 @@
         if (s.started < Date.now()-14*86400000 || client.sent?.[s.id]>=s.seq) return false;
         // A missing pagehide can be a healthy tab or a process evicted by the OS.
         // Only an explicit manual request or a recorded error authorizes upload.
-        return (client.manual===s.id || s.events.some(e=>incident.has(e.kind))) && encode(s);
+        return (client.manual===s.id || s.events.some(incident)) && encode(s);
       });
       if (!pending) return;
       const response=await api('reports',client.token,encode(pending),controller.signal);
       const state=link();
-      if (controller.signal.aborted || state?.token!==client.token || !journal.active) return;
+      if (controller.signal.aborted || state?.token!==client.token || !journal.ownerActive) return;
       if ([401,403].includes(response.status)) {
         localStorage.removeItem(linkKey);
+        window.NomadBasicReports?.sync();
         render('Передача отключена. Подключи устройство заново.');
         return;
       }
@@ -114,7 +116,7 @@
   }
   function sendLast() {
     const client=link();
-    if (!standalone || !journal.active || !client) return;
+    if (!standalone || !journal.ownerActive || !client) return;
     const last=journal.report().sessions[0];
     if (!last || !encode(last)) return feedback('Нет записей для отправки.');
     if (last.started<Date.now()-14*86400000) return feedback('Запуск старше 14 дней. Скопируй журнал вручную.');
@@ -134,11 +136,12 @@
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code));
     if (hex(new Uint8Array(digest))!==ownerDigest) return feedback('Проверь личный код.');
     localStorage.setItem(ownerKey,hex(crypto.getRandomValues(new Uint8Array(16))));
+    window.NomadBasicReports?.sync();
     render('Устройство добавлено. Включи запись, когда будешь готов.');
   }
   async function connect(code) {
     const id=owner();
-    if (!allowed || !id || !journal.active || link() || pairing) return;
+    if (!allowed || !id || !journal.ownerActive || link() || pairing) return;
     if (!/^[A-HJ-NP-Z2-9]{16}$/.test(code)) return feedback('Проверь одноразовый код.');
     const controller=new AbortController();
     pairing=controller;
@@ -147,8 +150,9 @@
       const response=await api('pair',null,JSON.stringify({code}),controller.signal);
       if (response.status!==200) return feedback('Проверь одноразовый код и подключение.');
       const {token}=await response.json();
-      if (!tokenPattern.test(token) || controller.signal.aborted || id!==owner() || !journal.active || link()) return;
+      if (!tokenPattern.test(token) || controller.signal.aborted || id!==owner() || !journal.ownerActive || link()) return;
       localStorage.setItem(linkKey,JSON.stringify({owner:id,origin:service,token,sent:{}}));
+      window.NomadBasicReports?.sync();
       render('Передача подключена.');
       schedule();
     } finally { clearTimeout(timeout); pairing=null; }
@@ -162,6 +166,7 @@
       journal.clear();
       localStorage.removeItem(ownerKey);
     }
+    window.NomadBasicReports?.sync();
     render(forget?'Устройство отключено, локальный журнал удалён.':'Передача отключена.');
     if (!client) return;
     const controller=new AbortController();
@@ -206,12 +211,12 @@
     if (!known) {
       codeEntry('Личный код','Добавить это устройство',activate);
     } else {
-      const active=journal.active;
+      const active=journal.ownerActive;
       add('p',active?'Идёт запись последних шести запусков. Счётчик FPS не требуется.':'Запись выключена.');
       button(active?'Остановить запись':'Включить локальную запись',()=>{
         stop();
         journal.setEnabled(!active);
-        render(journal.active===active?'Проверь доступ к локальным данным.':'');
+        render(journal.ownerActive===active?'Проверь доступ к локальным данным.':'');
         schedule();
       });
       if (link()) {
@@ -219,9 +224,9 @@
         if (standalone && active) button('Отправить последний запуск',sendLast);
         button('Отключить передачу',()=>disconnect(false));
       } else if (allowed && active) {
-        add('p','При подключении сохранённые и новые отчёты с ошибками отправятся в Cloudflare. В них входят время, размер экрана, события и показатели графики. В активной базе они хранятся до 14 дней с запуска. Кнопка «Отключить передачу» прекратит отправку и запросит удаление записей устройства.');
+        add('p','Отдельное подключение расширенного журнала заменит базовые отчёты. Сохранённые и новые отчёты с ошибками отправятся в Cloudflare. В них входят время, размер экрана, события и показатели графики. В активной базе они хранятся до 14 дней с запуска. Кнопка «Отключить передачу» прекратит отправку и запросит удаление записей устройства.');
         codeEntry('Одноразовый код','Разрешить передачу',connect);
-      } else add('p','Данные остаются на устройстве.');
+      } else add('p','Расширенный журнал не передаётся.');
       if (standalone && active) {
         const summary=add('div','');
         const details=add('details','');
@@ -241,7 +246,7 @@
             const line=document.createElement('article');
             const title=document.createElement('b');
             const last=s.events.at(-1);
-            const issue=s.events.findLast(e=>incident.has(e.kind));
+            const issue=s.events.findLast(incident);
             const api=s.events.findLast(e=>e.api)?.api;
             const memory=s.events.findLast(e=>e.textureMiB!==undefined)?.textureMiB;
             title.textContent=new Date(s.started).toLocaleString('ru-RU')+' · '+s.version;
@@ -272,12 +277,12 @@
     const status=add('p',message);
     status.setAttribute('role','status');
   }
-  addEventListener('nomad-journal-ready',()=>schedule());
+  addEventListener('nomad-journal-ready',()=>schedule(0));
   addEventListener('online',()=>schedule());
   addEventListener('pageshow',()=>schedule());
   addEventListener('storage',e=>{
     if (e.key===ownerKey || e.key===linkKey || e.key==='nomad101.local-journal.v1.enabled' || e.key===null) {
-      if (!link() || !journal.active) stop();
+      if (!link() || !journal.ownerActive) stop();
       render();
       schedule();
     }

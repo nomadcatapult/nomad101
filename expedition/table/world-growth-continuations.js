@@ -1,15 +1,17 @@
-import {contentFor,moduleContent,makeMeasure} from './paper-measure.js';
+import { resizeSnap, habitatPage, habitatContent, attachHabitat } from './habitat-resize.js?v=139f';
+import {contentFor,moduleContent,makeMeasure} from './paper-measure.js?v=140b';
 export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
-export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=66';
-export { paperActions } from './paper-actions.js';
+export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=140b';
+export { paperActions } from './paper-actions.js?v=140b';
 export { overviewFormat } from './module-paper-content.js?v=91';
 import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=91';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
-import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=pull91';
+import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=140b';
 import {createSnapGuides} from './snap-guides.js?v=121b';
-import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=91';
-import { mountTopicPreview, createTopicGesture } from './growth-split-topics.js?v=120d';
+import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=134b';
+import { makeTopicPicker,tabPoint } from './growth-split-topics.js?v=140b';
+export {attachHabitat};
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -19,6 +21,69 @@ const labels = {
 };
 const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
 const stowTime = 125;
+
+// Reuse the editorial DOM (including links, pictures and references) at the
+// original type size. Only whole units of the existing text are folded away.
+function sectionLeaf(panel,layoutById){
+  const leaf=moduleContent(panel.blocks,panel.flow,layoutById);
+  const level=document.createElement('span');
+  level.className='habitat-level';
+  level.hidden=true;
+  leaf.append(level);
+  const blocks=[...leaf.querySelectorAll('.module-content-block')];
+  const items=[...leaf.querySelectorAll('.module-citations,figure,.module-prose p')].map(node=>{
+    const block=node.closest('.module-content-block');
+    const keep=node.matches('p') && (/warning|safety|danger|caution|risk/i.test(block.dataset.moduleSection) ||
+      /^(важно|внимание|осторожно|warning|safety|caution|perhatian|importante)/i.test(block.querySelector('h3')?.textContent));
+    const lines=node.matches('p') && !node.children.length ? node.textContent.split(/(?<=[.!?])\s+/u) : null;
+    return {node,lines,keep};
+  });
+  let last='',measuredWidth,minimum;
+  const protectedText=items.some(item=>item.keep);
+  function minHeight(width){
+    if(!protectedText)return 178;
+    if(width===measuredWidth)return minimum;
+    const old=leaf.style.width,flow=leaf.dataset.moduleFlow;
+    const prior=items.map(({node})=>node.hidden);
+    leaf.style.width=width+'px';
+    leaf.dataset.moduleFlow=width<438?'stack':panel.flow;
+    items.forEach(({node,keep})=>node.hidden=!keep);
+    minimum=Math.max(178,Math.min(900,leaf.offsetHeight+2));
+    measuredWidth=width;
+    items.forEach(({node},i)=>node.hidden=prior[i]);
+    leaf.dataset.moduleFlow=flow;
+    leaf.style.width=old;
+    return minimum;
+  }
+  function fit(width,height){
+    if(last===width+'/'+height || !leaf.offsetWidth)return;
+    last=width+'/'+height;
+    leaf.dataset.moduleFlow=width<438?'stack':panel.flow;
+    for(const {node,lines} of items){
+      node.hidden=false;
+      if(lines?.length>1)node.textContent=lines.join(' ');
+    }
+    for(const block of blocks)block.hidden=false;
+    const tooTall=()=>leaf.offsetHeight>height;
+    for(const {node,lines,keep} of [...items].reverse()){
+      if(!tooTall())break;
+      if(keep)continue;
+      if(lines?.length>1){
+        let count=lines.length;
+        while(count>1 && tooTall())node.textContent=lines.slice(0,--count).join(' ');
+      }
+      if(tooTall()){
+        node.hidden=true;
+        const section=node.closest('.module-content-block');
+        if(section!==blocks[0] && !section.querySelector('.module-prose p:not([hidden]),figure:not([hidden])'))section.hidden=true;
+      }
+    }
+    // A safety notice is never shortened or replaced by unrelated text.
+    leaf.parentElement.style.overflowY=tooTall()?'auto':'hidden';
+    level.textContent='L'+Math.min(10,items.reduce((n,{node,lines})=>n+(node.hidden?0:lines?node.textContent.split(/(?<=[.!?])\s+/u).length:1),0));
+  }
+  return {leaf,level,fit,minHeight,generic:true};
+}
 
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
@@ -62,11 +127,11 @@ export function createWorldGrowth({
   }
   const forward = makeMarker('next');
   const back = makeMarker('previous');
-  const {pullOutline, topicStrip} = mountTopicPreview(layer, locale, modules);
 
   const entries = new Map();
   let cursor = 0;
   let rootReady = true;
+  let familyProgress = 1;
   let controlsReady = true;
   let graphics = false;
   let frame = 0;
@@ -110,7 +175,7 @@ export function createWorldGrowth({
     const parents=moduleParents(rows);
     for(const row of rows.slice(1)) {
       const entry=entries.get(row.id);
-      const join=parents.get(row.id);
+      const join=!row.rect.rotation && parents.get(row.id);
       if(join) {
         entry.manual=false;
         entry.parent=join.parent;
@@ -171,7 +236,7 @@ export function createWorldGrowth({
     refresh();
   }
 
-  const {restoreLanding, proposeModule, slideProposal} = createModulePlacement({
+  const {restoreLanding, proposeModule, rootTopic} = createModulePlacement({
     layer, locale, model, stockUnit, layoutById, sections, articleId, root, card, a08,
     entries, activeRows, anchorFor, natural, worldBounds, readOccupied, canPlace, available, readPlan,
   });
@@ -192,38 +257,42 @@ export function createWorldGrowth({
     return panel ? {id:panel.id,rect:worldBounds(panel)} : rootAnchor;
   }
 
-  const topicGesture = createTopicGesture({
-    layer, locale, model, articleId, a08, pullOutline, topicStrip,
-    anchorFor, outline, proposeModule, slideProposal, available, readPlan,
-    parkGrip:(run,at)=>parkGrip(run,at),
-  });
 
-  function rail(element,read,which) {
-    const enabled=side=>!disposed && rootReady && controlsReady && !animating && hasNext() &&
-      !entries.get(which)?.dynamic && (modules ? freeSides(which).includes(side) : currentAnchor().id===which);
-    return model.rail(element,locale,{moduleGrid:modules,enabled,covered:a08.covered,axis:side=>a08.axis(read(),side),
-      choose:modules ? topicGesture(which) : undefined,
-      pull(side,keyboard,pullGesture){
-      onCancelOpen?.();
-      if(modules) {
-        // Keyboard activation has no drag vector. Try the other free sides if obstructed.
-        if(keyboard) {
-          const anchor=anchorFor(which);
-          for(const edge of [side,...freeSides(which).filter(s=>s!==side)]) {
-            const proposal=proposeModule(anchor,edge,plan.stages+1);
-            if(!proposal.blocked) return change(1,{focus:true,keyboard,which:proposal.placement.parent,side:proposal.placement.side,pullGesture:{proposal}});
-          }
-        }
-        change(1,{focus:keyboard || !pullGesture?.proposal?.manualCamera,keyboard,
-          which:pullGesture?.proposal?.placement.parent ?? which,side,pullGesture});
+  function openTopic(item,which,immediate=false,pull){
+    if(disposed || !rootReady || !controlsReady || animating)return false;
+    const range=available().find(r=>r.sourceId===item.sourceId && r.from===item.from && r.to===item.to);
+    if(!range)return false;
+    onCancelOpen?.();
+    const proposal=rootTopic(range,plan.stages+1,picker.depth+22);
+    if(!proposal)return false;
+    const subject=picker.subjects.find(s=>s.id===range.sourceId);
+    const mouth=tabPoint(root,subject.rect.x,0);
+    return change(1,{focus:!immediate,animate:!immediate,which:'root',side:'down',
+      pullGesture:{proposal,file:{pull,subject,w:subject.rect.w,x:mouth.x-root.x,tip:mouth.y-root.y-root.height+8}}});
+  }
+  const picker=modules ? makeTopicPicker({rootElement,root,locale,sections,available,a08,onBlocked,open:openTopic,
+    opened(id,focus,keyboard){
+      const page=plan.panels.findLast(page=>page.ranges?.some(range=>range.sourceId===id));
+      const entry=page && entries.get(page.id);
+      if(focus && entry && !animating){
+        if(keyboard)entry.heading?.focus({preventScroll:true});
+        onFocus?.(worldBounds(page),245,true);
       }
-      else {
+      return Boolean(entry);
+    },
+  }) : undefined;
+  function rail(element,read,which) {
+    if(modules)return {cancelPull(){},dispose(){},focus(){picker.subjects[0]?.button.focus({preventScroll:true});}};
+    const enabled=()=>!disposed && rootReady && controlsReady && !animating && hasNext() &&
+      !entries.get(which)?.dynamic && currentAnchor().id===which;
+    return model.rail(element,locale,{enabled,covered:a08.covered,axis:side=>a08.axis(read(),side),
+      pull(side,keyboard){
+        onCancelOpen?.();
         const placement=openingFrom(currentAnchor(),side,panelsFor(cursor+1));
         change(1,{focus:true,placement,keyboard,anchor:read()});
-      }
-    }});
+      },
+    });
   }
-
   function mount(panel,initial) {
     const element = document.createElement('section');
     element.className = 'table-paper world-growth-page';
@@ -238,7 +307,10 @@ export function createWorldGrowth({
     element.lang = locale;
     const surface = document.createElement('div');
     surface.className = 'table-paper-surface';
-    surface.append(modules ? moduleContent(panel.blocks,panel.flow,layoutById) : contentFor(panel.spec));
+    const habitat=modules ? (habitatPage(articleId,locale,panel) ? habitatContent(locale,panel.blocks[0].title)
+      : sectionLeaf(panel,layoutById)) : null;
+    element.toggleAttribute('data-habitat',!!habitat);
+    surface.append(habitat ? habitat.leaf : modules ? moduleContent(panel.blocks,panel.flow,layoutById) : contentFor(panel.spec));
     const headings=[...surface.querySelectorAll('h3')];
     const heading=headings[0];
     headings.forEach((title,index)=>{title.id=`growth-${articleId}-${panel.id}${index ? `-${index+1}` : ''}`;});
@@ -246,7 +318,7 @@ export function createWorldGrowth({
     heading.tabIndex = -1;
     element.append(surface);
     layer.insertBefore(element, forward.element);
-    const entry = { panel, element, heading, surface, progress: 0, manual:Boolean(initial?.manual) };
+    const entry = { panel, element, heading, surface, habitat, progress: 0, manual:Boolean(initial?.manual) };
     entry.sourceParent=initial?.sourceParent ?? initial?.branchParent ?? initial?.parent ?? 'root';
     element.classList.toggle('has-webgl-paper', graphics);
     if(initial) Object.assign(entry,{position:initial.rect,parent:initial.branchParent ?? initial.parent,side:initial.side,
@@ -261,7 +333,8 @@ export function createWorldGrowth({
       marker.element.hidden=true;
       element.append(marker.element);
       // An older, still open table may load this module after a deployment.
-      if(typeof window.NomadPaperCorner!=='function'){
+      if(habitat) marker.element.hidden=true;
+      else if(typeof window.NomadPaperCorner!=='function'){
         marker.element.addEventListener('nomad-paper-pull',()=>foldModules(panel.id));
         marker.element.addEventListener('click',event=>{
           if(!animating && entries.has(panel.id))foldModules(panel.id,{keyboard:!event.detail});
@@ -318,13 +391,120 @@ export function createWorldGrowth({
           return nodes;
         }});
     }
+    if(habitat)attachResize(entry);
     return entry;
   }
 
-  const { parkGrip, positionMarker, outerSide, frameForStage } = createGrowthLayout({
+  function attachResize(entry){
+    const {panel}=entry;
+    const sizeKey=entry.habitat.generic?'leafSize':'habitat';
+    let before;
+    function place(rect,curl,rotating=false){
+      entry.rotating=rotating;
+      entry.position=rect;
+      entry.curl=curl;
+      panel.width=rect.width;panel.height=rect.height;
+      refresh();
+    }
+    function restore(){
+      const old=before;
+      entry.beforeResize=undefined;
+      entry.position=old.rect;
+      entry.rotating=false;
+      entry.manual=old.manual;
+      entry.reserves=old.reserves;
+      entry.reserveOrigin=old.reserveOrigin;
+      panel[sizeKey]=old.habitat;
+      entry.curl=undefined;
+      panel.width=old.rect.width;
+      panel.height=old.rect.height;
+      reconnect();refresh();
+    }
+    const read=()=>worldBounds(panel);
+    entry.resize=attachHabitat({entry,locale,world:a08,read,
+      select(value){
+        if(Boolean(entry.selected)===value)return;
+        entry.selected=value;
+        entry.element.toggleAttribute('data-habitat-selected',value);
+        refresh();
+      },
+      clear(){snapGuides.clear(panel.id);},
+      snap(rect,corner,touch){
+        const anchors=activeRows().filter(row=>row.id!==panel.id && !entries.get(row.id)?.dynamic);
+        const scale=a08.axis(rect,'right').scale || 1;
+        const capture=Math.max(stockUnit*.35,Math.min(stockUnit*.85,(touch?9:6)/scale));
+        const alignment=resizeSnap(rect,corner,anchors,capture,stockUnit,
+          pose=>!(card && overlaps(pose,card)) && (!canPlace || canPlace([pose],'growth/'+articleId+'/'+panel.id,true)));
+        snapGuides.show(panel.id,anchors,alignment,scale);
+        return alignment?.pose ?? rect;
+      },
+      begin(){
+        if(animating||disposed||entry.dynamic||!rootReady||!controlsReady||entry.progress<.999)return false;
+        onCancelOpen?.();
+        picker?.close();
+        entry.loose.freeze();
+        before={rect:read(),manual:entry.manual,reserves:entry.reserves,reserveOrigin:entry.reserveOrigin,habitat:panel[sizeKey]};
+        entry.beforeResize=before.rect;
+        return true;
+      },
+      preview(rect,curl,rotating){
+        const rest=a08.rest(model.body(rect),'growth/'+articleId+'/'+panel.id,true);
+        place({...rect,...rest},curl,rotating);
+      },
+      cancel:restore,
+      commit(initial,rect){
+        if(sameRect(initial,rect) && Math.abs((initial.rotation||0)-(rect.rotation||0))<1e-5)return restore();
+        const old=before;
+        entry.beforeResize=undefined;
+        entry.manual=true;
+        entry.reserves=[];entry.reserveOrigin=undefined;
+        panel[sizeKey]={w:rect.width,h:rect.height,...(rect.rotation && {rotation:rect.rotation})};
+        const rest=a08.rest(model.body(rect),'growth/'+articleId+'/'+panel.id,true);
+        place({...rect,...rest});
+        reconnect();refresh();
+        a08.rememberSheet?.(entry,()=>{
+          if(disposed||!entries.has(panel.id))return;
+          before=old;restore();onCursor?.(cursorSource());
+        });
+        onCursor?.(cursorSource());
+      },
+      close(initial,curl){
+        const old=before;
+        const target=anchorFor(entry.sourceParent)?.rect??root;
+        const placement={rect:initial,manual:old.manual,reserves:old.reserves,reserveOrigin:old.reserveOrigin,
+          sourceParent:entry.sourceParent,parent:entry.parent,side:entry.side,docked:!!entry.loose.dock};
+        const restorePanel={...panel,width:initial.width,height:initial.height,[sizeKey]:old.habitat};
+        const start=performance.now();
+        animating=true;
+        function tick(now){
+          if(disposed || !entries.has(panel.id))return;
+          const t=motion.matches?1:Math.min(1,(now-start)/260);
+          if(t<1){
+            entry.curl={...curl,close:t,toX:target.x+target.width/2,toY:target.y+target.height/2};
+            refresh();
+            frame=requestAnimationFrame(tick);
+            return;
+          }
+          animating=false;frame=0;
+          foldModules(panel.id,{animate:false,single:true,complete(){
+            a08.rememberSheet?.(rootElement,()=>{
+              if(disposed || entries.has(panel.id))return;
+              const page={...restorePanel,stage:plan.stages+1};
+              openModule({animate:false,savedModule:{page,placement}});
+              reconnect();refresh();
+            });
+          }});
+        }
+        tick(start);
+      }
+    });
+  }
+
+  const { positionMarker:layoutMarker, outerSide, frameForStage } = createGrowthLayout({
     root, rootElement, card, model, modules, a08, frameOverview, entries, forward, back, nextLabel, previousLabel,
     panelsFor, worldBounds, currentAnchor, anchorFor, activeRows, hasNext, outline, readOccupied, readPlan,
     state: {
+      get picker() {return picker;},
       get cursor() { return cursor; },
       get hidden() { return !rootReady || !controlsReady || animating; },
       get rootRail() { return rootRail; },
@@ -332,18 +512,41 @@ export function createWorldGrowth({
     },
   });
 
+  function positionMarker(cameraOnly){
+    if(!cameraOnly)picker?.update(rootReady && controlsReady);
+    layoutMarker(cameraOnly);
+  }
   function paint(entry) {
-    const { panel, element, progress } = entry;
-    const { x, y, width, height, elevation:restElevation, slopeX=0, slopeY=0 } = worldBounds(panel);
-    const elevation=entry.loose?.displayElevation ?? restElevation;
-    element.style.transformOrigin=slopeX || slopeY ? '0 0' : '';
-    element.style.transform=slopeX || slopeY ?
-      `matrix3d(1,0,${slopeX},0,0,1,${slopeY},0,0,0,1,0,0,0,${elevation},1)` : '';
-    Object.assign(element.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height:`${height}px` });
-    element.style.setProperty('--paper-elevation', `${elevation}px`);
+    const { panel, element } = entry;
+    const progress = entry.progress*familyProgress;
+    const rect=worldBounds(panel);
+    const { x, y, width, height, elevation:restElevation } = rect;
+    const {slopeX=0,slopeY=0}=entry.fileSlide || rect;
+    const elevation=entry.fileSlide?.elevation ?? entry.loose?.displayElevation ?? restElevation;
+    const rotation=entry.position?.rotation || 0;
+    // The printed body caches the first layout by size. It must measure a
+    // real paper box, even when its first visible pose waits for the mesh.
+    Object.assign(element.style,{width:width+'px',height:height+'px'});
+    function placeInk(){
+      element.style.transformOrigin=rotation || slopeX || slopeY ? '0 0' : '';
+      element.style.transform=slopeX || slopeY ?
+        `matrix3d(1,0,${slopeX},0,0,1,${slopeY},0,0,0,1,0,0,0,${elevation},1)` : '';
+      if(rotation)element.style.transform=(element.style.transform||'translateZ('+elevation+'px)')+
+        ' translate('+width/2+'px,'+height/2+'px) rotate('+rotation+'rad) translate('+-width/2+'px,'+-height/2+'px)';
+      Object.assign(element.style, { left: `${x}px`, top: `${y}px` });
+      element.style.setProperty('--paper-elevation', `${elevation}px`);
+    }
+    const sliding=Boolean(entry.fileSlide || entry.landing);
+    if(!graphics || !sliding)placeInk();
+    entry.habitat?.fit(width,height);
     function publish() {
-      element.style.setProperty('--paper-progress', String(progress));
-      element.dataset.unfolding = String(moving || progress < 1);
+      // Publish the active sheet with its mesh, even if pointermove ran
+      // after this frame's world render. Keep the same captured progress.
+      if(sliding && graphics)placeInk();
+      if(!entry.fileSlide)entry.landing=false;
+      const value=progress;
+      element.style.setProperty('--paper-progress', String(value));
+      element.dataset.unfolding = String(moving || value < 1);
     }
     const moving = panel.stage === movingStage;
     const compact = entry.foldSide ? entry.foldSide==='top' || entry.foldSide==='down' : panel.direction==='down';
@@ -362,8 +565,8 @@ export function createWorldGrowth({
     entry.loose?.paint({x,y,width,height,elevation},rootReady && !closingModules && !moving && progress>=.999);
     const sheetBounds = { x, y, width, height, slopeX, slopeY };
     const feed=window.NomadLeafMotion.join(sheetBounds,anchorFor(entry.parent)?.rect ?? root,entry.side ?? panel.direction);
-    return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact, feed,
-      growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
+    return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact, feed, habitat:!!entry.habitat,curl:entry.curl,rotation,rotating:!!entry.rotating,selected:!!entry.selected,
+      fileSlide:entry.fileSlide,growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
       restElevation, beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint:publish};
   }
 
@@ -383,7 +586,7 @@ export function createWorldGrowth({
     const parent=anchorFor(which) || currentAnchor();
     const edge=side ?? freeSides(parent.id)[0];
     if(!savedModule && !edge) return false;
-    if(!savedModule && !freeSides(parent.id).includes(edge)) return false;
+    if(!savedModule && !pullGesture?.file && !freeSides(parent.id).includes(edge)) return false;
     const chosen=pullGesture?.proposal;
     const proposal=savedModule ?? chosen ?? proposeModule(parent,edge,plan.stages+1);
     if(proposal.blocked) {
@@ -405,7 +608,7 @@ export function createWorldGrowth({
         a08.blocked([sheet]);
         return false;
       }
-      Object.assign(placement,support,{docked:!placement.manual && support.docked});
+      Object.assign(placement,support,{docked:!pullGesture.file && !placement.manual && support.docked});
     }
     // Publish a new stage only after all its controllers have mounted.
     let entry;
@@ -422,6 +625,8 @@ export function createWorldGrowth({
       console.error('Could not initialise article sheet',error);
       return false;
     }
+    const file=pullGesture?.file;
+    const draft=file?.pull ? publicState.position : undefined;
     plan.panels.push(page);
     cursor=plan.stages=page.stage;
     entry.progress=0;
@@ -435,20 +640,92 @@ export function createWorldGrowth({
       animating=false;
       refresh();
       if(persist) onCursor?.(cursorSource());
-      if(focus && (!animate || motion.matches)) onFocus?.(frameForStage(page.stage));
+      if(focus && (!animate || motion.matches)) entry.habitat ? onFocus?.(worldBounds(page),260,true) : onFocus?.(frameForStage(page.stage));
       if(keyboard) {
         if(hasNext()) entry.rail.focus(freeSides(page.id)[0]);
         else entry.fold.element.focus({preventScroll:true});
       }
     }
-    if(!animate || motion.matches) finish();
+    if(file && animate && (file.pull || !motion.matches)){
+      openingEntry=entry;
+      entry.draft=draft;
+      movingStage=page.stage;
+      animating=true;
+      const final={...worldBounds(page)},duration=window.NomadLeafMotion.duration({length:final.height,span:final.width});
+      let drawn=0;
+      function reveal(p,land=0){
+        if(disposed || openingEntry!==entry)return;
+        drawn=p;
+        entry.progress=Math.min(.998,p);
+        entry.fileSlide=entry.offset=window.NomadLeafMotion.extract(root,file,final,p,land,motion.matches);
+        if(file.subject){
+          const at=entry.fileSlide;
+          const tuck=Math.min(1,Math.max(0,(land-.74)/.26));
+          // Match the very same tongue to the moving edge during extraction.
+          const {h,tip}=file.subject.rect;
+          const inset=h-tip+(tip+4)*tuck;
+          file.subject.flight={x:final.x+at.x+final.width/2,y:final.y+at.y+final.height+h/2-inset,
+            z:at.elevation+at.slopeY*(final.height-inset)-Math.abs(at.slopeX)*file.w/2-.45,
+            w:file.w,angle:(root.rotation||0)*(1-land)};
+        }
+        refresh();
+      }
+      function complete(commit){
+        if(disposed || openingEntry!==entry)return;
+        entry.fileSlide=entry.cancelFile=undefined;
+        if(file.subject)file.subject.flight=undefined;
+        if(commit){entry.landing=true;finish();return;}
+        frame=0;
+        entry.resize?.dispose();entry.cornerControl?.cancel();entry.loose?.dispose();entry.rail?.dispose();
+        entry.element.remove();entries.delete(page.id);
+        plan.panels.pop();
+        cursor=plan.stages=plan.panels.at(-1)?.stage ?? 0;
+        movingStage=openingEntry=undefined;
+        animating=false;
+        refresh();
+      }
+      function run(commit){
+        if(disposed || openingEntry!==entry)return;
+        const from=drawn;
+        const start=performance.now();
+        const ms=motion.matches?0:commit?duration*(1-.5*from):165;
+        let elapsed=0,last=start,follow=commit && focus;
+        if(commit)entry.draft=undefined;
+        function advance(now){
+          if(disposed || openingEntry!==entry)return;
+          elapsed+=Math.max(0,Math.min(64,now-last));
+          last=now;
+          const t=ms?Math.min(1,elapsed/ms):1;
+          if(t===1 || motion.matches){complete(commit);return;}
+          const u=commit?Math.min(1,t/.79):t;
+          const land=commit?Math.max(0,(t-.28)/.72):0;
+          reveal(from+(Number(commit)-from)*u*u*(3-2*u),land);
+          if(follow && t>=.28){
+            follow=false;
+            onFocus?.(final,ms*(1-t),true);
+          }
+          frame=requestAnimationFrame(advance);
+        }
+        advance(start);
+      }
+      entry.cancelFile=()=>complete(false);
+      if(file.pull){
+        reveal(0);
+        file.pull.move=distance=>reveal(Math.min(1,distance/final.height));
+        file.pull.finish=commit=>{
+          file.pull.move=file.pull.finish=undefined;
+          run(commit);
+        };
+      }else run(true);
+    }
+    else if(!animate || motion.matches) finish();
     else {
       openingEntry=entry;
       movingStage=page.stage;
       animating=true;
       const feed=window.NomadLeafMotion.join(worldBounds(page),parent.rect,placement.side);
       const duration=window.NomadLeafMotion.duration(feed);
-      if(focus) onFocus?.(frameForStage(page.stage),duration*.83);
+      if(focus) entry.habitat ? onFocus?.(worldBounds(page),260,true) : onFocus?.(frameForStage(page.stage),duration*.83);
       const start=performance.now();
       function slide(now) {
         const t=Math.max(0,Math.min(1,(now-start)/duration));
@@ -462,7 +739,7 @@ export function createWorldGrowth({
     return true;
   }
 
-  function foldModules(id,{keyboard=false,animate=true,persist=true,complete}={}) {
+  function foldModules(id,{keyboard=false,animate=true,persist=true,complete,single=false}={}) {
     const selected=entries.get(id);
     if(disposed || animating || (id && (!rootReady || !controlsReady || !selected || selected.dynamic))) return false;
     reconnect();
@@ -474,7 +751,7 @@ export function createWorldGrowth({
       const rect=worldBounds(entry.panel);
       const distance=Math.hypot(rect.x+rect.width/2-root.x-root.width/2,rect.y+rect.height/2-root.y-root.height/2);
       return {entry,ancestors,distance};
-    }).filter(({entry,ancestors})=>!id || entry===selected || ancestors.has(id))
+    }).filter(({entry,ancestors})=>!id || entry===selected || (!single && ancestors.has(id)))
       .sort((a,b)=>b.ancestors.size-a.ancestors.size || b.distance-a.distance || b.entry.panel.stage-a.entry.panel.stage);
     if(!branch.length) return false;
     const focusParent=selected?.parent;
@@ -488,7 +765,7 @@ export function createWorldGrowth({
     onCancelOpen?.();
     rootRail.cancelPull();
     for(const entry of entries.values()) entry.rail.cancelPull();
-    pullOutline.hidden=true;
+    picker?.close();
     for(const {entry} of branch) entry.loose.freeze();
     let elapsedEnd=0;
     for(const row of branch) {
@@ -501,6 +778,7 @@ export function createWorldGrowth({
     }
     function remove(entry) {
       a08?.forgetSheet?.(entry);
+      entry.resize?.dispose();
       entry.cornerControl?.cancel();
       entry.rail.dispose();
       entry.loose.dispose();
@@ -515,6 +793,7 @@ export function createWorldGrowth({
       closingModules=false;
       animating=false;
       plan.panels=plan.panels.filter(panel=>entries.has(panel.id));
+      if(single)reconnect();
       cursor=plan.stages=plan.panels.at(-1)?.stage ?? 0;
       refresh();
       if(persist) onCursor?.(cursorSource());
@@ -566,6 +845,10 @@ export function createWorldGrowth({
     if(closingModules) {afterBranch=complete;return true;}
     if(openingEntry) {
       cancelAnimationFrame(frame);
+      if(openingEntry.cancelFile){
+        openingEntry.cancelFile();
+        return entries.size ? foldModules(undefined,{persist:false,complete}) : false;
+      }
       openingEntry.offset=undefined;
       openingEntry=undefined;
       movingStage=undefined;
@@ -693,9 +976,44 @@ export function createWorldGrowth({
   }
   if(model) rootRail=rail(rootElement,()=>root,'root');
   positionMarker();
-  return {
+  const publicState={
     next,
     previous,
+    openHabitat(){
+      if(!modules || articleId!=='butterfly-pea')return false;
+      if(!entries.has('habitat-0')){
+        const first=available().find(r=>r.sourceId==='habitat' && !r.from);
+        if(!first || !openTopic(first,'root',true))return false;
+      }
+      const entry=entries.get('habitat-0');
+      if(!entry)return false;
+      // A link to the prototype needs room to pull in every direction.
+      // Use the same world body and owner; leave normal topic placement alone.
+      const original=worldBounds(entry.panel);
+      const obstacles=[root,card,...readOccupied(true)].filter(r=>r && r.growthOwner!=='growth/'+articleId+'/'+entry.panel.id);
+      let best, score=Infinity;
+      for(const margin of [260,130,54]){
+        for(let i=-9;i<=9;i++)for(let j=-9;j<=9;j++){
+          const x=original.x+110*i,y=original.y+110*j;
+          const cost=i*i+j*j;
+          if(cost>=score || obstacles.some(b=>x+original.width+margin>b.x && x-margin<b.x+b.width &&
+             y+original.height+margin>b.y && y-margin<b.y+b.height))continue;
+          const site={...original,x,y};
+          const pose=a08.rest(model.body(site),'growth/'+articleId+'/'+entry.panel.id,true);
+          if(pose.elevation>10 || pose.slopeX || pose.slopeY)continue;
+          best={...site,...pose};score=cost;
+        }
+        if(best)break;
+      }
+      entry.selected=true;
+      entry.element.toggleAttribute('data-habitat-selected',true);
+      if(best && score>0){
+        entry.position=best;entry.manual=true;
+        entry.reserves=[];entry.reserveOrigin=undefined;
+        reconnect();refresh();onCursor?.(cursorSource());
+      } else refresh();
+      return worldBounds(entry.panel);
+    },
     foldAll,
     focusCurrent() {
       const entry = [...entries.values()].at(-1);
@@ -703,7 +1021,23 @@ export function createWorldGrowth({
     },
     restore(position,offset) {
       if(modules) {
-        if(!(position?.layout===moduleLayout || moduleLayout==='fibonacci-2' && position?.layout==='fibonacci-1') || position.locale!==locale || !Array.isArray(position.pages)) return false;
+        if(!(position?.layout===moduleLayout || moduleLayout==='fibonacci-2' && position?.layout==='fibonacci-1') || !Array.isArray(position.pages)) return false;
+        if(position.locale!==locale){
+          // Full topic runs have stable IDs but character offsets depend on language.
+          if(articleId!=='butterfly-pea' || !position.pages.some(page=>habitatPage(articleId,locale,page)))return false;
+          const used=new Set(), pages=[];
+          for(const page of position.pages){
+            const ranges=[];
+            for(const span of page?.ranges || []){
+              const section=sections.find(s=>s.id===span.sourceId);
+              if(!section || span.from!==0 || used.has(span.sourceId))return false;
+              used.add(span.sourceId);
+              ranges.push({...span,to:section.paragraphs.join('\n').length});
+            }
+            pages.push({...page,ranges});
+          }
+          position={...position,locale,pages};
+        }
         const shifted=new Set(['root']);
         const drift=new Map(),verticalDrift=new Map();
         // Older saves store the join, but only the root height. Recover the
@@ -735,18 +1069,25 @@ export function createWorldGrowth({
           if(!page) return false;
           // Saved ranges are editorial boundaries. Keep the old width and
           // never shrink an existing leaf, even when a new caption is taller.
+          const sizeKey=habitatPage(articleId,locale,page)?'habitat':'leafSize';
+          const custom=info[sizeKey];
+          if(custom){
+            if(!Number.isFinite(custom.w)||!Number.isFinite(custom.h)||custom.w<230||custom.h<178||custom.w>1080||custom.h>900)return false;
+            if(custom.rotation!==undefined && (!Number.isFinite(custom.rotation)||Math.abs(custom.rotation)>Math.PI))return false;
+            page[sizeKey]={w:custom.w,h:custom.h,...(custom.rotation && {rotation:custom.rotation})}; page.width=custom.w;page.height=custom.h;
+          }
           const savedHeight=page.height;
           const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
           try {
             const ink=probe.measureModule(page.blocks,page.width,page.flow);
-            if(ink>page.height)page.height=ink+8;
+            if(!custom&&ink>page.height)page.height=ink+8;
           } finally { probe.remove(); }
           const row=position.sheets?.[page.id];
           if(!row || ![row.x,row.y,row.elevation].every(Number.isFinite) || !model.sides.includes(row.side)
               || Math.max(Math.abs(row.x-root.x),Math.abs(row.y-root.y))>20000 || row.elevation<0 || row.elevation>300) return false;
           const placement={parent:anchorFor(row.parent)?.id ?? (Object.hasOwn(position.sheets,row.parent) ? row.parent : 'root'),
             branchParent:row.branchParent ?? row.parent ?? 'root',side:row.side,docked:Boolean(row.docked),
-            rect:{...natural(page),x:row.x,y:row.y,elevation:row.elevation,beneath:row.beneath}};
+            rect:{...natural(page),...(custom?.rotation && {rotation:custom.rotation}),x:row.x,y:row.y,elevation:row.elevation,beneath:row.beneath}};
           let dx=drift.get(page.id) || 0;
           let dy=row.docked ? (verticalDrift.get(row.parent) || 0)+(row.side==='top'?savedHeight-page.height:0) : 0;
           if(row.docked && row.parent==='root' && row.side==='down' && Number.isFinite(position.rootHeight)
@@ -835,6 +1176,26 @@ export function createWorldGrowth({
     rootLinks:()=>sheetLinks('root'),
     rootAnchors:()=>activeRows().slice(1),
     snapGuides,
+    familyTranslation() {
+      const start={x:root.x,y:root.y};
+      const rows=[...entries.values()].map(entry=>({entry,position:entry.position,
+        rect:worldBounds(entry.panel),reserves:entry.reserves,reserveOrigin:entry.reserveOrigin && {sheet:{...entry.reserveOrigin.sheet},parent:{...entry.reserveOrigin.parent}}}));
+      return {
+        valid:()=>!disposed && rows.length===entries.size && rows.every(({entry})=>entries.get(entry.panel.id)===entry),
+        allowed:(dx,dy)=>rows.every(({rect})=>Math.max(Math.abs(rect.x+dx),Math.abs(rect.y+dy))<=100000),
+        paint(dx,dy) {
+          const shift=p=>({...p,x:p.x+dx,y:p.y+dy});
+          Object.assign(root,shift(start));
+          for(const {entry,position,reserves,reserveOrigin} of rows){
+            // Legacy sheets are relative to the root, move only absolute poses.
+            if(position) entry.position=shift(position);
+            if(reserves)entry.reserves=reserves.map(slot=>slot.rect?{...slot,rect:shift(slot.rect)}:shift(slot));
+            if(reserveOrigin)entry.reserveOrigin={sheet:shift(reserveOrigin.sheet),parent:shift(reserveOrigin.parent)};
+          }
+          refresh();
+        }
+      };
+    },
     moveRoot(rect,dynamic) {
       Object.assign(root,rect);
       if(!dynamic)reconnect();
@@ -843,21 +1204,23 @@ export function createWorldGrowth({
     followCamera(){ if(modules && rootReady && !animating)positionMarker(true); },
     refreshSupports(persist=true) {
       let changed=false;
-      if (model && rootReady && !animating) for(const entry of entries.values()) {
-        if(entry.loose.refreshSupport(false,persist)) changed=true;
+      if (model && rootReady && familyProgress===1 && !animating) for(const entry of entries.values()) {
+        if(!entry.beforeResize && entry.loose.refreshSupport(false,persist)) changed=true;
       }
       return changed;
     },
     snapshots: () => snapshots,
     footprints: () => snapshots.filter(sheet => !sheet.moving && !sheet.dynamic && sheet.progress >= .999)
-      .map(sheet => ({ ...sheet.sheetBounds, elevation:sheet.restElevation,growthOwner:model?sheet.id:undefined,
+      .map(sheet => ({ ...sheet.sheetBounds, ...(sheet.rotation && {angle:sheet.rotation*180/Math.PI}), elevation:sheet.restElevation,growthOwner:model?sheet.id:undefined,
         ...(model?{depth:model.depth,bottom:sheet.restElevation-model.depth,beneath:sheet.beneath,leafBody:sheet.leafBody}:{}) })),
+    get tabDepth(){return picker?.depth ?? 0;},
     get firstEdgeBounds() {
       return model ? {x:root.x-45,y:root.y-45,width:root.width+90,height:root.height+90} : markerBounds(forward.element);
     },
     get animating() { return animating; },
     get cursor() { return cursorSource(); },
     get position() {
+      if(openingEntry?.draft)return openingEntry.draft;
       const sourceId = this.cursor;
       const steps = [...new Set(plan.panels.filter(panel => panel.sourceId === sourceId).map(panel => panel.stage))];
       const result={sourceId,part:steps.indexOf(cursor),layout:layoutVersion};
@@ -866,11 +1229,11 @@ export function createWorldGrowth({
         result.rootHeight=root.height;
         result.rootWidth=root.width;
         result.pages=plan.panels.filter(panel=>panel.stage<=cursor)
-          .map(({ranges,flow,format,extraHeight})=>({ranges,flow,format,...(extraHeight&&{extraHeight})}));
+          .map(({ranges,flow,format,extraHeight,habitat,leafSize})=>({ranges,flow,format,...(extraHeight&&{extraHeight}),...(habitat&&{habitat}),...(leafSize&&{leafSize})}));
       }
       if (model) result.sheets=Object.fromEntries([...entries.values()].filter(entry=>!entry.dynamic && entry.panel.stage<=cursor)
         .map(entry=>{
-          const {x,y,elevation,beneath}={...natural(entry.panel),...entry.position};
+          const {x,y,elevation,beneath}=entry.beforeResize??{...natural(entry.panel),...entry.position};
           const dock=entry.loose.dock;
           return [entry.panel.id,{x,y,elevation,beneath,format:entry.panel.format,
             ...((entry.position?.slopeX || entry.position?.slopeY) && {inclined:true}),
@@ -884,6 +1247,17 @@ export function createWorldGrowth({
       if (controlsReady === Boolean(ready)) return;
       controlsReady = Boolean(ready);
       positionMarker();
+    },
+    setFamilyProgress(value) {
+      if(familyProgress===value)return;
+      const boundary=familyProgress===1 || value===1;
+      familyProgress=value;
+      if(!entries.size)return;
+      // Refresh layout and handle availability only at endpoints. The
+      // flight must not remeasure text, reattach docks or write positions.
+      if(boundary) snapshots=[...entries.values()].map(paint);
+      else snapshots=snapshots.map(sheet=>({...sheet,progress:value}));
+      if(!graphics)for(const sheet of snapshots)sheet.paint();
     },
     setWebGL(enabled) {
       graphics = Boolean(enabled);
@@ -903,13 +1277,15 @@ export function createWorldGrowth({
       snapGuides?.clear();
       for(const entry of entries.values())a08?.forgetSheet?.(entry);
       rootRail?.dispose();
-      if (pullOutline) pullOutline.remove();
-      if (topicStrip) topicStrip.remove();
+      a08?.forgetSheet?.(rootElement);
+      picker?.dispose();
       forward.element.remove();
       back.element.remove();
-      for (const entry of entries.values()) {entry.cornerControl?.cancel();entry.rail?.dispose();entry.loose?.dispose();entry.element.remove();}
+      for (const entry of entries.values()) {entry.resize?.dispose();entry.cornerControl?.cancel();entry.rail?.dispose();entry.loose?.dispose();entry.element.remove();}
       entries.clear();
       snapshots = [];
     },
   };
+  return publicState;
 }
+

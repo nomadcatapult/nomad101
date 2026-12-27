@@ -388,7 +388,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
 
   function dimensions(article, mode) {
     if (hasFoldout(article, mode)) return { width: foldoutWidth, height: foldoutDefaultHalf * 2 };
-    return { width: article.id === 'sodium-chloride' ? 404 : articleWidth, height: articleHeight };
+    return { width: articleWidth, height: articleHeight };
   }
 
   const { assembleFoldout, assembleArticle } = window.NomadPaperLayout({ ui, extra, escape, plantHeight });
@@ -423,7 +423,6 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     id:['Baca dan cetak','Lipat artikel. Tarik sudut ke dalam','Buka sumber eksternal ini?','Buka','Batal'],
   };
   const labels=()=>stationery[locale.current().primary] ?? stationery.en;
-  let pending;
   // One active article can own many independently movable sheets. Selection
   // is transient and must not overwrite the saved card or reading cursor.
   function selectArticle(element) {
@@ -439,81 +438,14 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     if(event.target.closest?.('.table-paper[data-paper-card]'))selectArticle(event.target);
   },true);
   window.addEventListener('pointerdown',event=>{
-    if(event.button===0 && !event.altKey && event.isPrimary && !event.target.closest?.('.topic-strip,.a08-leather'))
-      selectArticle(event.target);
+    if(event.button!==0 || event.altKey || !event.isPrimary || event.target.closest?.('.topic-strip,.a08-leather'))return;
+    const id=event.target.closest?.('.board-card[data-card]')?.dataset.card;
+    // Picking up a card also picks up its open journal. Keep the physical
+    // tab on the same sheet when this turns into a family drag.
+    const owner=id && Array.from(document.querySelectorAll('.table-paper--article[data-paper-card]'))
+      .find(paper=>!paper.hidden && paper.dataset.paperCard===id);
+    selectArticle(owner || event.target);
   },true);
-  function dismissSource(restore=false){
-    if(!pending)return;
-    const {note,link}=pending;
-    pending=undefined;
-    note.remove();
-    if(restore && link.isConnected)link.focus({preventScroll:true});
-  }
-  function confirmSource(link,paper,url){
-    dismissSource();
-    const [, ,question,open,cancel]=labels();
-    const note=document.createElement('aside');
-    note.className='paper-source-note';
-    note.lang=locale.current().primary;
-    note.dataset.boardInteractive='';
-    note.setAttribute('role','dialog');
-    note.setAttribute('aria-describedby','paper-external-address');
-    note.setAttribute('aria-label',question);
-    const item=(tag,text)=>{
-      const el=document.createElement(tag);
-      el.textContent=text;
-      note.append(el);
-      return el;
-    };
-    item('strong',url.host).dir='ltr';
-    item('p',question);
-    const actions=item('div','');
-    const leave=item('a',open);
-    leave.href=url.href;
-    leave.target='_blank';
-    leave.rel='noopener noreferrer';
-    const back=item('button',cancel);
-    back.type='button';
-    actions.append(leave,back);
-    const address=item('bdi',url.href);
-    address.id='paper-external-address';
-    address.dir='ltr';
-    pending={link,note,leave};
-    back.onclick=()=>dismissSource(true);
-    leave.onclick=()=>setTimeout(()=>{if(pending?.note===note)dismissSource(true);},0);
-    paper.append(note);
-    const at=localBox(link,paper);
-    const clamp=(v,max)=>Math.max(4,Math.min(v,max-4));
-    note.style.left=clamp(at.x+at.width/2-note.offsetWidth/2,paper.offsetWidth-note.offsetWidth)+'px';
-    const y=at.y>=note.offsetHeight+12?at.y-note.offsetHeight-7:at.y+at.height+7;
-    note.style.top=clamp(y,paper.offsetHeight-note.offsetHeight)+'px';
-    back.focus({preventScroll:true});
-  }
-
-  // Capture before the table routes keys, pointer gestures and link clicks.
-  window.addEventListener('keydown',event=>{
-    if(event.key!=='Escape'||!pending)return;
-    const active=pending.note.isConnected;
-    dismissSource(active);
-    if(active){event.preventDefault();event.stopImmediatePropagation();}
-  },true);
-  window.addEventListener('pointerdown',event=>{
-    if(pending && !pending.note.contains(event.target))dismissSource();
-  },true);
-  function follow(event){
-    const link=event.target.closest?.('.table-paper[data-paper-card] a[href]');
-    if(!link || link===pending?.leave || event.type==='auxclick' && event.button!==1)return;
-    let url;
-    try {url=new URL(link.getAttribute('href'),document.baseURI);} catch {}
-    const safe=url && ['http:','https:'].includes(url.protocol) && !url.username && !url.password;
-    if(safe && url.origin===location.origin){dismissSource();return;}
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if(safe)confirmSource(link,link.closest('.table-paper'),url);
-  }
-  window.addEventListener('click',follow,true);
-  window.addEventListener('auxclick',follow,true);
-
   function stationeryFor(paper){
     const [read,fold]=labels();
     const close=paper.querySelector('[data-paper-close]');
@@ -554,7 +486,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
 
   function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, elevation:savedElevation, elevationAt,
     articles = window.NOMAD_CONTENT?.articles ?? [],
-    level=4, layoutById={}, tools={}, growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,
+    level=4, layoutById={}, tools={}, growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,rootSize,
     onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus, onRootMove }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
@@ -566,26 +498,27 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     article = typed ? {...article,title:article.titles[primary]||article.titles[article.defaultLocale]} : localized(article);
     const coconut = !typed && !branch && article.id === 'coconut' && coconutText('overview', primary);
     const fallback = !typed && !branch && contentLanguage(article) !== primary;
-    const sodiumChloride = !typed && !branch && article.id === 'sodium-chloride';
     const stackBranch = branch && compact;
 
-    const maize = !typed && !branch && article.id === 'maize' && growthModule ? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle)) : null;
+    let sourceReader;
     let sectionSet;
     if(typed) sectionSet={locale:primary,sections:[{id:'overview',title:article.title,paragraphs:[]}]};
     else if (!branch && growthModule) {
       try {
         sectionSet = growthModule.articleGrowthSections(original, primary, {
           languageData:window.NOMAD_ARTICLE_LANGUAGES,
-          maizeForLocale:language => maize && language === contentLanguage(article) ? growthModule.maizeFromReader(maize) : null,
+          maizeForLocale:language => language === contentLanguage(article)
+            ? growthModule.maizeFromReader(sourceReader ??= read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle))) : null,
         });
       } catch (error) { console.warn('Article continuation unavailable', original.id, error); }
     }
     const foldout = !typed && !sectionSet && hasFoldout(article, mode);
-    // Specialist roots keep their interactive controls and tables.
-    const growthRoot = typed || (sectionSet && !foldout && !sodiumChloride && !maize);
+    const resizable=!branch && !foldout && !measureOnly && !!a08 && !!growthModule?.attachHabitat;
+    // Every catalog entry owns the same piece of paper. Content adapters
+    // supply sections and optional tools, never dimensions or support poses.
+    const growthRoot = typed || Boolean(sectionSet && !foldout);
     const modular=typed || Boolean(sectionSet && a08?.moduleGrid);
     const moduleOverview = modular && growthRoot;
-    const specialist=modular && !growthRoot;
     const hinged = Boolean(growthRoot);
     const size = stockUnit === 38 && foldout ? {width:570,height:608} : dimensions(article, mode);
     let foldoutHalf = stockUnit === 38 ? 304 : foldoutDefaultHalf;
@@ -596,14 +529,9 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       : stockElevation + (elevationAt?.({x:left,y:top,width,height:branch ? 515 : size.height}) ?? 0);
     let anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
     const paper = document.createElement('section');
-    paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${sodiumChloride ? ' table-paper--nacl' : ''}${foldout ? ' table-paper--foldout' : ''}`;
+    paper.className = `table-paper table-paper--${mode}${stackBranch ? ' table-paper--compact' : ''}${foldout ? ' table-paper--foldout' : ''}`;
     paper.classList.toggle('table-paper--growth-root',Boolean(growthRoot));
     paper.classList.toggle('table-paper--module-overview',moduleOverview);
-    if (specialist) {
-      paper.dataset.moduleGrid='';
-      paper.dataset.moduleSpecial='';
-      if (!foldout) width=stockUnit === 38 ? (sodiumChloride ? 794 : 680) : compactSize(sodiumChloride ? 794 : 680);
-    }
     const domPads = !branch && !foldout && needsDomPads();
     paper.toggleAttribute('data-dom-pads', domPads);
     paper.dataset.paperCard = article.id;
@@ -617,7 +545,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       <div class="table-paper-toolbar">
         <button type="button" data-paper-control="close" data-paper-close aria-label="${t('reader.close')}"><span aria-hidden="true">←</span> ${t('reader.fold')}</button>
         ${foldout ? `<button type="button" class="foldout-toggle" data-foldout-lower-toggle aria-expanded="true" aria-controls="foldout-lower-${article.id}">${ui('lowerLeaf')} <span aria-hidden="true">↑</span></button>` : ''}
-        ${branch || article.id === 'nomad101' ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(sodiumChloride || article.atomicNumber || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
+        ${branch || article.id === 'nomad101' ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(article.type === 'substance' || article.atomicNumber || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
       </div>
       <div class="table-paper-content" lang="${branch ? primary : contentLanguage(article)}"></div>
     </div>`;
@@ -658,7 +586,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     } else if (growthRoot) {
       const overview = sectionSet.sections[0];
       const image = article.images?.[0];
-      const range = minimap(article.id,Boolean(onShowMap));
+      const range = overview.tool ? '' : minimap(article.id,Boolean(onShowMap));
       const summary = overview.paragraphs.map(line => `<p class="reader-summary">${escape(line)}</p>`).join('');
       const illustration = image && !article.atomicNumber ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : '';
       const elementCaption = article.atomicNumber && image ? `<p data-article-block="overview.caption"><a href="${escape(new URL(image,new URL('../../',location.href)).href)}" target="_blank" rel="noopener noreferrer">${escape(article.imageAlt || overview.title)} ↗</a></p>` : '';
@@ -690,6 +618,17 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
           <span><strong>${labels[2]}</strong><small>${labels[3]}</small></span></button>`;
         content.querySelector('.growth-root-intro').after(pair);
       }
+      if (overview.tool === 'ionic-lattice') {
+        nacl = window.NomadNaclSheet.create({article, onPeriodic:onShowPeriodic,
+          onLift(active) {
+            if ((!latticeAvailable && active) || lifted === active) return;
+            lifted = active;
+            refreshLattice();
+          }});
+        content.querySelector('.growth-root-intro').after(nacl.element);
+        const technology=content.querySelector('.table-paper-relatives [data-paper-article="sea-salt"]');
+        if(technology)technology.dataset.naclAction='sea-salt';
+      }
       if(moduleOverview) growthModule.arrangeReader(content,sectionSet.locale,layoutById);
     } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
@@ -697,21 +636,11 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     } else if (branch) content.innerHTML = plantBranch(article, articles, Boolean(onOpenArticle));
     else {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
-      if (sodiumChloride) {
-        nacl = window.NomadNaclSheet.create({article, onTechnology: () => onOpenArticle?.('sea-salt'), onPeriodic:onShowPeriodic,
-          onLift(active) {
-            if ((!latticeAvailable && active) || lifted === active) return;
-            lifted = active;
-            nacl.setLifted(active);
-            refreshLattice();
-          }});
-        nacl.element.querySelector('h2').id = `table-paper-heading-${article.id}`;
-        content.append(nacl.element);
-      } else if (article.id === 'nomad101') {
+      if (article.id === 'nomad101') {
         content.innerHTML = `<h2 id="table-paper-heading-nomad101" data-paper-heading>${escape(article.title)}</h2>
           <p>${escape(article.summary)}</p>${article.topics.map(row => `<h3>${escape(row.label)}</h3><p>${escape(row.body)}</p>`).join('')}`;
       } else {
-        const reader = maize ?? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
+        const reader = sourceReader ?? read(article, Boolean(onShowMap), articles, Boolean(onOpenArticle));
         if (coconut) {
         const intro = reader.querySelector('.reader-summary');
         intro.textContent = coconut.summary;
@@ -730,7 +659,11 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       onShowPonds();
     });
     const fold=()=>onClose ? onClose() : dispose();
-    const cornerControl=branch || measureOnly ? null : window.NomadPaperCorner(close,paper,()=>{snapshot=undefined;onLayout?.();},fold);
+    const cornerControl=branch || measureOnly || resizable ? null : window.NomadPaperCorner(close,paper,()=>{snapshot=undefined;onLayout?.();},fold);
+    if(resizable){
+      close.hidden=true;
+      close.addEventListener('click',fold);
+    }
     if(branch)close.addEventListener('click',fold);
     paper.querySelector('[data-paper-map]')?.addEventListener('click', () => onShowMap?.(article.id));
     for (const button of paper.querySelectorAll('[data-paper-article]')) {
@@ -747,7 +680,6 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       const block=paper.querySelector(selector);
       if(block) block.dataset.articleBlock=id;
     }
-    for(const level of paper.querySelectorAll('[data-nacl-level]')) level.dataset.articleBlock='nacl.'+level.dataset.naclLevel;
     if (measureOnly) paper.classList.add("grid-paper-measure");
     layer.append(paper);
     if (foldout && stockUnit !== 38) {
@@ -766,14 +698,12 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       paper.style.height=`${moduleFormat.height}px`;
     }
     paper.style.width=`${width}px`;
-    const growsDown=Boolean(maize);
-    const measured = {width,height:foldout ? foldoutHalf*2 : paper.offsetHeight,growsDown};
+    const measured = {width,height:foldout ? foldoutHalf*2 : paper.offsetHeight};
     if (measureOnly) {
       paper.remove();
       return measured;
     }
-    if (gridPosition || (moduleFormat || growsDown || grid?.enabled && modular) && onGrowthPlace &&
-      (growsDown || !Number.isFinite(savedElevation))) {
+    if (gridPosition || (moduleFormat || grid?.enabled && modular) && onGrowthPlace && !Number.isFinite(savedElevation)) {
       const height=measured.height;
       const position=gridPosition ?? onGrowthPlace({...measured,
         savedPosition:Number.isFinite(savedElevation) ? {x:left,y:top} : undefined});
@@ -795,6 +725,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     }
 
     let height = 0;
+    let resizing,selected=false,rotation=0,curl,rotating=false;
     let controls = [];
     let progress = 1;
     let snapshot;
@@ -804,7 +735,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       .filter(node => !domPads || !node.closest('.table-paper-toolbar'));
     const currentHeight = () => foldout && !lowerOpen ? foldoutHalf : height;
     const rootId='growth/'+article.id+'/root';
-    const sheetBounds = () => ({ x: left, y: top, width, height: currentHeight(),
+    const sheetBounds = () => ({ x: left, y: top, width, height: currentHeight(),...(rotation ? {rotation}:{}),
       ...(a08 && !foldout ? {growthOwner:rootId} : {}) });
     const entryBounds = () => ({ x: left, y: top, width, height: branch ? Math.min(height, stackBranch ? 470 : 515) : currentHeight() });
     function mountGrowth() {
@@ -814,7 +745,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       try {
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,layoutById,
           frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
-          stockUnit,a08:growthRoot || specialist ? a08 : undefined,rootElement:paper,moduleFormat:moduleFormat || specialist,
+          stockUnit,a08:growthRoot ? a08 : undefined,rootElement:paper,moduleFormat,
           card:{get x(){return (sourceCard?.x??x)-cardHalfWidth;},
             get y(){return (sourceCard?.y??y)-cardHalfHeight;},width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], readOccupied:growthOccupied, canPlace:growthCanPlace,
@@ -842,7 +773,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     function layout() {
       // Reuse the cached mesh until the source crosses a centre line.
       // On the salt spread the lower edge of the upper page is a hinge.
-      if(!branch){
+      if(!branch && !resizable){
         const right=(sourceCard?.x??x)<left+width/2;
         const bottom=!foldout && (sourceCard?.y??y)<top+height/2;
         const corner=(right?'r':'l')+(bottom?'b':'t');
@@ -868,6 +799,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
           x:(sourceCard?.x??x)-cardHalfWidth,y:(sourceCard?.y??y)-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2
         }) : undefined,
         anchor, progress, controls, elevation, lattice, paint, hinged, ink:paper.querySelector('.table-paper-surface'),
+        habitat:resizable,selected,rotation,curl,rotating,
         foldout: foldout ? {height:foldoutHalf,
           upperFeed:window.NomadLeafMotion.join(upperBounds,{x:(sourceCard?.x??x)-cardHalfWidth,
             y:(sourceCard?.y??y)-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2}),
@@ -884,14 +816,14 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
 
     function measure() {
       height = foldout ? foldoutHalf*2 : paper.offsetHeight;
-      if(specialist && !foldout && elevationAt) {
-        elevation=stockElevation+elevationAt(sheetBounds());
-        paper.style.setProperty('--paper-elevation',elevation+'px');
-      }
-      controls = controlNodes.map(node => ({ key: node.dataset.paperControl, ...localBox(node, paper) }))
-        .filter(rect => rect.width && rect.height);
+      measureControls();
       snapshot = undefined;
       return layout();
+    }
+
+    function measureControls() {
+      controls = controlNodes.map(node => ({ key: node.dataset.paperControl, ...localBox(node, paper) }))
+        .filter(rect => rect.width && rect.height);
     }
 
     function paintFoldout() {
@@ -944,8 +876,8 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       progress = Math.max(0, Math.min(1, value));
       body?.paint(null,progress>=.999);
       snapshot = undefined;
+      growth?.setFamilyProgress(progress);
       if (progress < 1) {
-        if(pending && pending.note.parentElement?.dataset.paperCard===article.id)dismissSource();
         growth?.setControlsReady(false);
       }
       else {
@@ -976,6 +908,9 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       if (!enabled) lifted = false;
       nacl.setWebGL(enabled);
       if (!enabled) nacl.setLifted(false);
+      // Switching between the printed caption and active controls reflows
+      // later links without necessarily changing the outer sheet size.
+      measureControls();
       snapshot = undefined;
     }
 
@@ -983,13 +918,14 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       if (!paper.isConnected) { observer.disconnect(); return; }
       const previousHeight = height;
       onLayout?.(measure());
-      if(specialist) growth?.resizeRoot?.(currentHeight(),elevation);
-      else if (!typed && growth && previousHeight !== height && !growth.snapshots().length && progress >= .999) mountGrowth();
+      if(resizable && paper.hasAttribute('data-root-sized'))return;
+      if (!typed && growth && previousHeight !== height && !growth.snapshots().length && progress >= .999) mountGrowth();
     });
     observer?.observe?.(paper);
+    if(controlNodes.length)observer?.observe?.(content);
     if (onFocus) paper.addEventListener('focusin', event => {
       const target = event.target.closest('a, button');
-      if (!target?.matches(':focus-visible') || target.closest('.paper-source-note')) return;
+      if (!target?.matches(':focus-visible')) return;
       const rect = localBox(target, paper);
       onFocus({ ...rect, x: left + rect.x, y: top + rect.y, elevation });
     });
@@ -1030,13 +966,136 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         canGrab:()=>progress>=.999 && !growth?.animating,
         onGrip:()=>onGrowthCancel?.(),onMoveStart:()=>{beforeMove=read();}});
     }
+    if(resizable && body){
+      const surface=paper.querySelector('.table-paper-surface');
+      const levelMark=document.createElement('span');
+      levelMark.className='habitat-level';
+      levelMark.hidden=true;
+      surface.append(levelMark);
+      paper.dataset.habitat='';
+      const read=()=>({...sheetBounds(),elevation,rotation});
+      const baseline={width,height};
+      const paragraphs=[];
+      // Keep local examples on their own explicit tab. Material here comes
+      // from the current translation, without rebuilding links or controls.
+      if(moduleOverview && !typed)for(const section of sectionSet.sections.slice(1)){
+        if(section.id==='regional-example'||section.kind==='applications'||section.kind==='procedure')continue;
+        const lines=section.overviewParagraphs ?? (section.id==='habitat'?section.paragraphs.slice(0,1):section.paragraphs);
+        // The extracted sheet keeps its complete text and source offsets.
+        const lead=sectionSet.sections[0].paragraphs[0]?.trim();
+        const additional=lines.map((text,i)=>!i && lead && text.startsWith(lead)
+          ? text.slice(lead.length).trimStart() : text).filter(Boolean);
+        for(const [i,text] of additional.entries()){
+          const p=document.createElement('p');
+          p.className='root-detail';
+          if(!i){
+            const strong=document.createElement('strong');
+            strong.textContent=section.title;
+            p.append(strong);
+          }
+          p.append(document.createTextNode(text));
+          p.hidden=true;
+          paragraphs.push(p);
+          content.append(p);
+        }
+      }
+      const baseRows=moduleOverview && !typed ? [...content.children].filter(row=>
+        !row.matches('.root-detail,.reader-heading') && !row.querySelector('.reader-heading')) : [];
+      const summary=content.querySelector('.growth-root-intro .reader-summary');
+      const sentences=summary?.textContent.split(/(?<=[.!?])\s+/u)??[];
+      function fit(){
+        let count=0;
+        for(const row of [...baseRows,...paragraphs])row.hidden=true;
+        if(sentences.length>1)summary.textContent=sentences.join(' ');
+        const fits=()=>content.offsetTop+content.scrollHeight<=height-4 && content.scrollWidth<=content.clientWidth+1;
+        paper.removeAttribute('data-root-compact');
+        if(!fits()){
+          paper.dataset.rootCompact='';
+          const title=content.querySelector('.reader-heading h2');
+          if(title){
+            const line=parseFloat(getComputedStyle(title).lineHeight);
+            const lines=Math.max(1,Math.floor((height-content.offsetTop-48)/line));
+            title.style.setProperty('--root-lines',lines);
+          }
+        }
+        for(const row of baseRows){
+          row.hidden=false;
+          if(summary && row.contains(summary)){
+            for(let n=sentences.length-1;n>0 && !fits();n--)summary.textContent=sentences.slice(0,n).join(' ');
+          }
+          if(!fits() && !row.matches('[data-warning],.warning') && !row.querySelector('[data-warning],.warning')){
+            row.hidden=true;
+          }else if(!row.matches('.module-citations,.table-paper-relatives,[data-paper-map]'))count++;
+        }
+        if(width*height>baseline.width*baseline.height){
+          for(const p of paragraphs){
+            p.hidden=false;
+            if(!fits()){p.hidden=true;break;}
+            count++;
+          }
+        }
+        levelMark.textContent='L'+Math.min(10,count);
+        if(!baseRows.length && !paragraphs.length)levelMark.textContent='';
+      }
+      function apply(rect,nextCurl,turn=false,dynamic=true){
+        const changed=width!==rect.width || height!==rect.height;
+        width=rect.width;height=rect.height;
+        left=rect.x;top=rect.y;elevation=rect.elevation;
+        rotation=rect.rotation||0;curl=nextCurl;rotating=turn;
+        anchor={x:left,y:top+cardHalfHeight};
+        if(changed)paper.dataset.rootSized='';
+        Object.assign(paper.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px',
+          transformOrigin:'center',transform:'translateZ(var(--paper-elevation)) rotate('+rotation+'rad)'});
+        paper.style.setProperty('--paper-elevation',elevation+'px');
+        if(changed){
+          fit();
+          // Publish the reflowed links and their raised 3D pads in the same pose.
+          measureControls();
+        }
+        snapshot=undefined;
+        if(growth)growth.moveRoot(read(),dynamic);
+        else onLayout?.();
+      }
+      function save(rect){
+        apply(rect,undefined,false,false);
+        onRootMove?.(left,top,elevation,{w:width,h:height,...(rotation?{rotation}:{})});
+      }
+      resizing=growthModule.attachHabitat({entry:{element:paper,surface,minWidth:275,habitat:{level:levelMark}},
+        locale:primary,world:a08,read,
+        begin(){
+          if(progress<.999 || growth?.animating || paper.hidden)return false;
+          body.freeze();onGrowthCancel?.();
+          return true;
+        },
+        select(value){
+          if(selected===value)return;
+          selected=value;paper.toggleAttribute('data-habitat-selected',value);
+          snapshot=undefined;onLayout?.();
+        },
+        clear:()=>growth?.snapGuides?.clear('root'),
+        snap:rect=>rect,
+        preview:apply,
+        cancel:initial=>apply(initial,undefined,false,false),
+        commit(initial,rect){
+          save(rect);
+          a08.rememberSheet?.(body,()=>save(initial));
+        },
+        close(initial){
+          apply(initial,undefined,false,false);
+          fold();
+        }
+      });
+      if(rootSize && rootSize.w>=230 && rootSize.h>=178 && rootSize.w<=1080 && rootSize.h<=900){
+        apply({...read(),width:Math.max(275,rootSize.w),height:rootSize.h,rotation:rootSize.rotation||0},undefined,false,false);
+      }
+    }
     if(cornerControl)requestAnimationFrame(()=>{if(progress===1)cornerControl.settle();});
 
     function dispose() {
+      resizing?.dispose();
       if(body){a08.forgetSheet?.(body);body.dispose();}
       cornerControl?.cancel();
       if (lowerFrame) cancelAnimationFrame(lowerFrame);
-      if(pending && pending.note.parentElement?.dataset.paperCard===article.id)dismissSource();
       observer?.disconnect?.();
       growth?.dispose();
       paper.remove();
@@ -1051,6 +1110,28 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         const y0 = Math.min(top, cy - cardHalfHeight);
         return { x: x0, y: y0, width: Math.max(left + width, cx + cardHalfWidth) - x0,
           height: Math.max(top + currentHeight(), cy + cardHalfHeight) - y0 };
+      },
+      familyTranslation() {
+        const x0=left,y0=top,z0=elevation,initial=growth;
+        const children=growth?.familyTranslation();
+        const panel=this;
+        const origin={...panel.origin};
+        return {
+          valid:()=>initial===growth && (!children || children.valid()),
+          allowed:(x,y)=>Math.max(Math.abs(x0+x),Math.abs(y0+y))<=100000 && (!children || children.allowed(x,y)),
+          paint(dx,dy,commit) {
+            left=x0+dx;top=y0+dy;elevation=z0;
+            anchor={x:left,y:top+cardHalfHeight};
+            snapshot=undefined;
+            Object.assign(paper.style,{left:left+'px',top:top+'px'});
+            if(commit){
+              Object.assign(panel.origin,origin,{x:sourceCard.x,y:sourceCard.y,sheetPosition:{x:left,y:top}});
+              if(origin.gridReserve)panel.origin.gridReserve={...origin.gridReserve,x:origin.gridReserve.x+dx,y:origin.gridReserve.y+dy};
+            }
+            if(children)children.paint(dx,dy);
+            else onLayout?.();
+          }
+        };
       },
       get sheetBounds() { return sheetBounds(); },
       get entryBounds() { return entryBounds(); },

@@ -19,12 +19,6 @@
     return result;
   }
 
-  function readingPanel(content) {
-    const clip = node('div', 'sheet-reading-clip');
-    clip.append(content);
-    return clip;
-  }
-
   function flatDiagram() {
     const plate = node('div', 'nacl-diagram');
     plate.dataset.naclDiagram = '';
@@ -48,53 +42,10 @@
     return plate;
   }
 
-  function create({ article, onLift, onTechnology, onPeriodic, webgl = false }) {
-    const paper = node('article', 'nacl-sheet');
+  function create({ article, onLift, onPeriodic, webgl = false }) {
+    const paper = node('div', 'nacl-sheet');
     paper.dataset.naclSheet = '';
-    const heading = node('header', 'nacl-heading');
-    const titleBlock = node('div', 'nacl-title');
-    const title = node('h2', '', label('title','Соль'));
-    title.id = `table-paper-heading-${article.id}`;
-    title.dataset.paperHeading = '';
-    paper.setAttribute('aria-labelledby', title.id);
-    titleBlock.append(title, node('p', 'nacl-formula', article.formula));
-
-    const depth = node('select', 'nacl-depth');
-    depth.dataset.naclDepth = '';
-    depth.dataset.boardInteractive = '';
-    depth.setAttribute('aria-label', label('depthLabel','Уровень глубины от 0 до 4'));
-    for (const group of article.levels) depth.add(new Option(label('level','Уровень {level}',{level:group.level}), group.level));
-    heading.append(titleBlock, depth);
-
-    const spread = node('div', 'nacl-spread');
-    const reading = node('div', 'nacl-reading sheet-reading');
-    reading.tabIndex = 0;
-    reading.setAttribute('aria-label', label('readingLabel','Что известно о хлориде натрия'));
-    const blocks = article.levels.flatMap(group => group.sections.map(section => {
-      const block = node('section', 'nacl-level');
-      block.dataset.naclLevel = String(group.level);
-      const sectionTitle = node('h3', '', section.title);
-      if (group.level) sectionTitle.append(node('span', 'nacl-level-label', label('levelTag','Ур. {level}',{level:group.level})));
-      block.append(sectionTitle);
-      for (const paragraph of section.paragraphs) block.append(node('p', '', paragraph));
-      reading.append(block);
-      return block;
-    }));
-    const sources = node('details', 'nacl-sources');
-    const sourcesTitle = node('summary', '', ui('sources'));
-    sourcesTitle.dataset.boardInteractive = '';
-    sources.append(sourcesTitle);
-    const sourceList = node('ul');
-    for (const { label, url } of article.sources) {
-      const link = node('a', '', label);
-      link.href = url;
-      const item = node('li');
-      item.append(link);
-      sourceList.append(item);
-    }
-    sources.append(sourceList);
-    reading.append(sources);
-
+    paper.dataset.articleBlock = 'overview.ionic-lattice';
     const diagram = flatDiagram();
     const figure = node('figure', 'nacl-figure');
     const controls = node('figcaption', 'nacl-model-actions');
@@ -108,7 +59,7 @@
     modelStatus.setAttribute('role', 'status');
     controls.append(modelStatus, lift);
     figure.append(diagram, controls);
-    spread.append(readingPanel(reading), figure);
+
 
     let lifted = false;
 
@@ -136,17 +87,9 @@
       }
       onPeriodic?.(article.elements);
     });
-    const technology = button(label('technology','Получение морской соли'), 'sea-salt', () => onTechnology?.());
-    footer.append(tableButton, technology);
-    paper.append(heading, spread, footer);
-
-    depth.addEventListener('change', updateDepth);
-    function updateDepth() {
-      const level = Number(depth.value);
-      for (const block of blocks) block.hidden = Number(block.dataset.naclLevel) > level;
-      modelStatus.title = level < 2 ? label('alternating','Na⁺ и Cl⁻ чередуются в слое.') : label('layerVolume','Четыре соседа в слое, шесть в объёме.');
-    }
-    updateDepth();
+    footer.append(tableButton);
+    paper.append(figure, footer);
+    modelStatus.title = label('layerVolume','Четыре соседа в слое, шесть в объёме.');
     setLifted(false);
     setWebGL(webgl);
     return { element: paper, diagram, setWebGL, setLifted };

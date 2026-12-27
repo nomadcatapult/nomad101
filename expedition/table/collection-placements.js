@@ -120,7 +120,7 @@
       changed?.(history.length);
     }
     function undo() {
-      if(history.at(-1)?.restore){
+      if(history.at(-1)?.restore && !history.at(-1).before){
         const move=history.pop();
         move.restore();
         changed(history.length);
@@ -136,6 +136,7 @@
         if (place.kind === 'desk') sceneDesk.set(id,[...place.point]);
       }
       history.pop();
+      entry.restore?.();
       changed(history.length);
       return true;
     }
@@ -196,10 +197,10 @@
       return placement.kind === 'pocket' ? pocket(placement.slot, placement.lastPoint, placement.userStored) : desk(placement.point);
     }
 
-    function syncDesk(entries) {
+    function syncDesk(entries,restoreFor) {
       const current = readLatest();
       const next = new Map(current.placements);
-      let changed = false;
+      let changed = false, inverse;
       for (const [id, point] of Object.entries(entries)) {
         if (!validIds.has(id) || !isPoint(point)) continue;
         const previous = current.placements.get(id);
@@ -208,12 +209,21 @@
         // A later interaction in an old tab must not write a stale desk pose
         // over an independently committed map move.
         if (previous && !samePoint(previous.point,sceneDesk.get(id))) continue;
+        inverse=!changed && previous ? restoreFor?.(id,previous.point,point) : undefined;
         next.set(id, desk(point));
         sceneDesk.set(id,[...point]);
         changed = true;
       }
-      if (changed) write({...current, placements:next});
+      if (changed) {
+        write({...current, placements:next});
+        if(inverse && history.length)history.at(-1).restore=inverse;
+      }
       return changed;
+    }
+
+    // Reuse the single versioned card write and its stale-tab protection.
+    function moveFamily(id,point,restore) {
+      return syncDesk({[id]:point},()=>restore);
     }
 
     function completeCatalog() {
@@ -416,7 +426,7 @@
       return {ok:true};
     }
 
-    return {trackHistory, rememberSheet,forgetSheet,get sheetLast(){return !!history.at(-1)?.restore;},undo, snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
+    return {trackHistory, moveFamily, rememberSheet,forgetSheet,get sheetLast(){return !!history.at(-1)?.restore;},undo, snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
       batchSnapshot, prepareBatch, commitBatch};
   }
 

@@ -5,7 +5,7 @@ const tabDepth = 2.41;
 // current viewport and late-loaded scene objects live across resize and restore.
 export function createRenderLayout({
   THREE, scene, view, camera, cards, boards, tabs, salt, cardSurfaceAngles,
-  mapRect, mapPose, getMapPose, frame, markShadowsDirty,
+  mapRect, mapPose, getMapPose, frame, markShadowsDirty, pullStock,
 }) {
   const paperTabs = tabs ? new THREE.Group() : null;
   if (paperTabs) {
@@ -31,11 +31,52 @@ export function createRenderLayout({
     tabs.classList.toggle('has-webgl-tabs', visible);
   }
 
-  function layoutTabs() {
+  // The print and edge materials are cached across cards. Only replace the
+  // front material of this instance, so the sweep obeys the leather outline,
+  // perspective and depth, without creating a second mesh or hit target.
+  let glint;
+  function clearGlint() {
+    if (!glint) return;
+    glint.mesh.material = glint.stock;
+    glint.face.emissiveMap.dispose();
+    glint.face.dispose();
+    glint = undefined;
+  }
+  function sweep(mesh, now) {
+    if (glint?.mesh !== mesh) clearGlint();
+    if (!mesh) return false;
+    if (!glint) {
+      const stock = mesh.material;
+      const face = stock[0].clone();
+      const pixels = new Uint8Array(128 * 4);
+      for (let i=0; i<128; i++) {
+        const light = Math.round(255 * Math.max(0, 1 - Math.abs(i-63.5)/14) ** 2);
+        pixels.set([light, light, light, 255], i*4);
+      }
+      const band = new THREE.DataTexture(pixels,128,1);
+      band.magFilter = band.minFilter = THREE.LinearFilter;
+      band.rotation = -.32;
+      band.repeat.x = .36;
+      band.needsUpdate = true;
+      face.emissiveMap = band;
+      face.emissive.setHex(0xffedaa);
+      face.emissiveIntensity = .84;
+      mesh.material = [face, ...stock.slice(1)];
+      glint = {mesh, stock, face, start:now};
+    }
+    const phase = ((now-glint.start) % 950) / 950;
+    glint.face.emissiveMap.offset.x = .385 + .37 * Math.cos(Math.PI * phase);
+    return true;
+  }
+  function layoutTabs(now) {
     if (!paperTabs) return;
     const state = frame.tabFrame;
     const entry = state && cards.get(state.id);
-    if (!entry?.pivot?.visible || !state.amount) {
+    const travel=state?.articleEdge;
+    const moving=travel&&state.amount&&state.slots.some(slot=>slot.action==='article');
+    pullStock?.(moving?travel:null);
+    if ((!entry?.pivot?.visible&&!moving) || !entry || !state.amount) {
+      clearGlint();
       showTabs(false);
       return;
     }
@@ -44,6 +85,7 @@ export function createRenderLayout({
     const kind = entry.snapshot.category;
     const shape = `${kind}/${slots.map(({action, disabled}) => `${action}:${disabled}`).join('|')}`;
     if (shape !== tabStock) {
+      clearGlint();
       tabStock = '';
       paperTabs.clear();
       try {
@@ -62,23 +104,41 @@ export function createRenderLayout({
       || paperTabs.rotation.z !== -yaw || paperTabs.rotation.x !== -tiltX || paperTabs.rotation.y !== tiltY) markShadowsDirty();
     paperTabs.position.set(state.x, -state.y, state.elevation);
     paperTabs.rotation.set(-tiltX, tiltY, -yaw, 'ZXY');
-    slots.forEach(({x, y, width, height, side}, index) => {
+    slots.forEach(({action, x, y, width, height, side}, index) => {
       const tab = paperTabs.children[index];
-      const slide = (width - 6) * (1 - state.amount);
+      const amount = state.amount * (action==='article' ? state.articleAmount??1 : 1);
+      if(tab.visible!==(amount>0))markShadowsDirty();
+      tab.visible=amount>0;
+      const slide = (width - 6) * (1 - amount);
       const localX = x + width * .5 + (side === 'left' ? slide : -slide);
       const localY = -y - height * .5;
       if (tab.position.x !== localX || tab.position.y !== localY) markShadowsDirty();
       tab.position.set(localX, localY, tabTop - tabDepth * .5);
       tab.scale.z = tabDepth;
+      if(action==='article'){
+        if(moving){
+          // Keep the same leather mesh and release the card's local tilt
+          // while the hand is carrying the leading edge of the paper.
+          tab.position.set(travel.x,-travel.y,travel.z-tabDepth*.5);
+          paperTabs.worldToLocal(tab.position);
+          tab.rotation.set(0,0,-(travel.angle||0));
+          tab.quaternion.premultiply(paperTabs.quaternion.clone().invert());
+        }else tab.quaternion.identity();
+      }else if(!entry.pivot?.visible)tab.visible=false;
     });
     showTabs(true);
+    const lit = state.id === 'nomad101' && state.expanded && !state.articleBusy &&
+      tabs.querySelector('[data-tab="article"].intro-glint');
+    return sweep(lit ? paperTabs.children.find(mesh=>mesh.userData.action==='article') : undefined, now);
   }
 
   function pickTab(point) {
     const {renderWidth, renderHeight, tabFrame} = frame;
     if (!renderWidth || !renderHeight || !paperTabs?.visible || !tabFrame?.expanded || tabs.inert) return undefined;
     castAt(point, renderWidth, renderHeight);
-    const hit = tabRay.intersectObjects(paperTabs.children, false).find(candidate => candidate.face?.materialIndex === 0);
+    const hit = tabRay.intersectObjects(paperTabs.children, false).find(candidate =>
+      candidate.object.visible && candidate.face?.materialIndex === 0 &&
+      !(tabFrame.articleBusy && candidate.object.userData.action==='article'));
     let distance = hit?.distance;
     let action = hit?.object.userData.action;
     const align = tabFrame.slots.find(slot => slot.action === 'align');
@@ -152,5 +212,5 @@ export function createRenderLayout({
     return {x,y,width:Math.max(...points.map(point=>point.x))-x,height:Math.max(...points.map(point=>point.y))-y};
   }
 
-  return {paperTabs, layoutTabs, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming};
+  return {paperTabs, layoutTabs, clearGlint, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming};
 }

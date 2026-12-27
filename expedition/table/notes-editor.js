@@ -435,7 +435,11 @@ window.NomadNotes = {
     button.setAttribute('aria-label',add);
     button.innerHTML = '<span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 3h18v12l-6 6H3zM15 21v-6h6M7 10h8m-4-4v8"/></svg></span><span class="tool-caption"></span>';
     button.lastChild.textContent = sticky;
-    document.querySelector('.dock-d03-rail [data-flight="desk"]').after(button);
+    const creations=document.getElementById('dock-creations');
+    if(creations){
+      creations.append(button);
+      button.addEventListener('click',()=>window.NomadDockMenu.close());
+    }else document.querySelector('.dock-d03-rail [data-flight="desk"]').after(button);
 
     let raw, notes = [], blocked = false;
     let selected, topOrder = 0;

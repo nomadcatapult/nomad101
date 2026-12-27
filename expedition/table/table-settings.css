@@ -124,7 +124,22 @@
 @media (max-width: 660px) {
   #scene-fps { grid-template-columns: 10ch 11ch 14ch; }
 }
-#fps-settings { margin-top: 8px; border-top: 1px solid #ad976e70; }
+#table-diagnostics { margin-top: 10px; padding: 0 12px; background: #eaddbf; border-radius: 12px; overflow-wrap: anywhere; }
+#table-diagnostics > summary { cursor: pointer; padding-block: 14px; font: 700 .92rem/1.35 system-ui,sans-serif; color: #304638; }
+#diagnostics-mode { display: block; margin: 3px 0 0 16px; font: 400 .8rem/1.4 system-ui,sans-serif; }
+#diagnostics-mode:empty, #table-diagnostics[open] #diagnostics-mode { display: none; }
+#basic-consent { border-top: 1px solid #ad976e70; font: 400 .85rem/1.45 system-ui,sans-serif; }
+#basic-consent p { margin: 8px 0; }
+#basic-consent a, #fps-history { color: #294b3b; text-underline-offset: 3px; }
+#basic-consent label { display: flex; gap: 10px; align-items: center; min-height: 48px; cursor: pointer; font-weight: 650; }
+#basic-toggle { flex: none; accent-color: #345545; margin: 0; width: 20px; height: 20px; }
+#basic-status { font-size: .8rem; color: #51432f; }
+#fps-history { display: flex; min-height: 46px; align-items: center; justify-content: space-between; font: 600 .88rem/1.35 system-ui,sans-serif; }
+#fps-history::after { content: "↗"; font-size: 1rem; }
+#device-journal:not([hidden]) + #fps-history { display: none; }
+#fps-settings { border-top: 1px solid #ad976e70; padding-block: 3px; overflow-wrap: anywhere; }
+#fps-settings .table-contact-toggle { margin: 0; gap: 10px; cursor: pointer; }
+#fps-toggle { width: 20px; height: 20px; accent-color: #345545; }
 #fps-settings p, #fps-feedback { margin: 0 0 8px; font-size: .8rem; line-height: 1.45; }
 #fps-details { white-space: pre-line; font-variant-numeric: tabular-nums; }
 #fps-settings button {
@@ -209,3 +224,26 @@
 #device-journal button:first-of-type {background:#37533c;color:white}
 #device-journal input {font:16px system-ui;border:1px solid #937c56;border-radius:8px;padding:10px;width:100%}
 #device-journal p:empty{display:none}
+#basic-consent [hidden]{display:none!important}
+#basic-local summary{cursor:pointer;padding-block:14px;font-weight:600}
+#basic-local textarea{box-sizing:border-box;width:100%;height:9rem;font:16px/1.4 monospace;border:1px solid #927855;border-radius:8px;padding:8px;background:#fffaf1;color:#382a1e}
+#basic-local button{min-height:44px;margin:6px 4px 6px 0;border:1px solid #927855;border-radius:8px;color:#304638;background:#fffaf1;font:inherit;padding:6px 10px;cursor:pointer}
+#desk-trigger {position:relative}
+#desk-trigger:is([data-desk-alert],[data-desk-pending])::after {
+  content:"";position:absolute;top:4px;right:4px;border:1px solid ivory;background:#c68b33;width:8px;height:8px;border-radius:50%
+}
+#desk-trigger[data-desk-alert]::after {background:#ae3921}
+#desk-files .desk-mode {font-weight:700;color:#295337;overflow-wrap:anywhere;margin:8px 6px 3px}
+#desk-files .desk-hint,#desk-files .desk-folder small {font:400 12px/1.36 system-ui;color:#555343;margin:0 6px 8px;display:block}
+#desk-files .desk-folder {display:flex;gap:5px;flex-wrap:wrap;border-top:1px solid #55482230;padding-top:9px}
+#desk-files .desk-folder button {background:#42634a;color:#fffae9;flex:1;padding:5px}
+#desk-files .desk-folder button:nth-child(even) {background:#47694d22;color:#284a2f}
+#desk-files .desk-folder small {flex-basis:100%;margin:1px 6px}
+#desk-files .desk-backup {width:100%;color:#294c32}
+#desk-files .desk-folder button:hover,#desk-files .desk-backup:hover {box-shadow:inset 0 0 0 1px #375535}
+#desk-files [hidden] {display:none!important}
+#desk-files .desk-space summary {font-weight:650}
+#desk-files .desk-space {padding-bottom:5px}
+#desk-files .desk-space button {white-space:normal}
+#desk-files>label {font-size:12px}
+#desk-files>label input {flex-shrink:0}

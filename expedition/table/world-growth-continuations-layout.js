@@ -1,5 +1,5 @@
-import {visibleGrip} from './visible-grip.js?v=62';
-import { sameRect, overlaps } from './growth-split-placement.js?v=pull91';
+
+import { sameRect, overlaps } from './growth-split-placement.js?v=134b';
 
 const arrow = {left:'←', right:'→', down:'↓', top:'↑'};
 const opposite = {left:'right', right:'left', down:'top'};
@@ -14,11 +14,8 @@ export function createGrowthLayout({
   root, rootElement, card, model, modules, a08, frameOverview, entries, forward, back, nextLabel, previousLabel,
   panelsFor, worldBounds, currentAnchor, anchorFor, activeRows, hasNext, outline, readOccupied, readPlan, state,
 }) {
-  let previous;
-  function parkGrip(run,at) {
-    previous={run,at,owner:previous?.owner,offset:at-run.row.rect[run.a]};
-    positionMarker(true);
-  }
+
+
   function positionMarker(cameraOnly=false) {
     const next = panelsFor(state.cursor + 1)[0];
     const current = state.cursor && panelsFor(state.cursor).at(-1);
@@ -27,34 +24,17 @@ export function createGrowthLayout({
     back.element.hidden = hidden || !current;
     if(modules){
       back.element.hidden=true;
-      if(state.stowingModules || state.rootRail?.pulling || [...entries.values()].some(e=>e.rail?.pulling)) return;
-      const rows=activeRows();
-      const show=!hidden && hasNext();
-      const nearby=readOccupied?.() || [];
-      const runs=show?outline(rows,nearby):[];
-      const owner=rows.slice().reverse().sort((a,b)=>
-        Number(entries.get(b.id)?.manual===true)-Number(entries.get(a.id)?.manual===true)
-        || (Math.abs(b.rect.elevation-a.rect.elevation)>1 ? b.rect.elevation-a.rect.elevation : 0)).find(row=>runs.some(r=>r.row===row));
-      const preferred=runs.filter(r=>r.row===owner).sort((a,b)=>
-        ['right','down','left','top'].indexOf(a.side)-['right','down','left','top'].indexOf(b.side)
-        || (b.hi-b.lo)-(a.hi-a.lo))[0];
-      const grip=preferred && visibleGrip(runs,preferred,a08?.toScreen,a08?.gripFrame?.(),a08?.gripObstacles?.(),previous);
-      // Keep the attachment through temporarily invisible frames.
-      if(grip)previous=grip;
-      const run=grip?.run;
-      function handle(id,rail,element) {
-        const active=run && id===run.row.id;
-        rail?.showSides(active?[run.side]:[]);
-        if(!active)return;
-        const tab=element.querySelector(':scope > [data-a08-edge]:not([hidden])');
-        tab.style.left=((run.a==='x'?grip.at:run.fixed)-run.row.rect.x)+'px';
-        tab.style.top=((run.a==='y'?grip.at:run.fixed)-run.row.rect.y)+'px';
-      }
-      handle('root',state.rootRail,rootElement);
+      if(cameraOnly || state.stowingModules)return;
+      const rows=activeRows(),nearby=readOccupied?.() || [];
       for(const entry of entries.values()) {
         const settled=!hidden && !entry.dynamic && entry.progress>=.999;
-        handle(entry.panel.id,entry.rail,entry.element);
-        if(cameraOnly)continue;
+
+
+        if(entry.resize){
+          entry.fold.element.hidden=true;
+          for(const button of entry.resize.buttons)button.hidden=!settled;
+          continue;
+        }
         entry.fold.element.hidden=!settled;
         if(settled){placeModuleFold(entry,rows,nearby);entry.cornerControl?.settle();}
       }
@@ -166,5 +146,6 @@ export function createGrowthLayout({
       height:Math.max(...bounds.map(rect=>rect.y+rect.height))-y};
   }
 
-  return { parkGrip, positionMarker, outerSide, frameForStage };
+  return { positionMarker, outerSide, frameForStage };
 }
+

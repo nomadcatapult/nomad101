@@ -1,4 +1,6 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
+import { createHabitatCurl } from './scene-curl.js?v=139h';
+import { createLeafHandles } from './scene-handles.js?v=134b';
 import { loadStudioStock } from '../card-3d/card-face.js?v=2037';
 
 const stockDepth = 1.7;
@@ -7,7 +9,7 @@ const leadingWidth = 10;
 export const paperContactHeight = 2.4;
 
 /** Paper stock and live DOM print share the same coordinates on the table. */
-export async function createWorldPaper(THREE, renderer) {
+export async function createWorldPaper(THREE, renderer, context) {
   const stock = await loadStudioStock();
   let grain;
   if (stock) {
@@ -57,6 +59,27 @@ export async function createWorldPaper(THREE, renderer) {
     mesh.position.set(width / 2, -height / 2, -stockDepth / 2);
     mesh.scale.z = stockDepth;
     return mesh;
+  }
+
+  // Expose only the stock already pulled past the cover. It uses the same
+  // bevel, grain, thickness and lighting as the printed sheet it feeds.
+  let travelLeaf;
+  function pullStock(edgePose){
+    if(!edgePose||edgePose.width<1||edgePose.tuck>0){
+      if(travelLeaf)travelLeaf.visible=false;
+      return;
+    }
+    if(!travelLeaf){
+      travelLeaf=makeLeaf(360,280,'article-feed');
+      travelLeaf.name='article-feed';
+      group.add(travelLeaf);
+    }
+    travelLeaf.visible=true;
+    const {x,y,z,width,height,inset,angle=0}=edgePose;
+    const u=-14-width/2,v=height/2-inset,c=Math.cos(angle),s=Math.sin(angle);
+    travelLeaf.position.set(x+u*c-v*s,-y-u*s-v*c,z+.24-stockDepth/2);
+    travelLeaf.rotation.z=-angle;
+    travelLeaf.scale.set(width/360,height/280,stockDepth);
   }
 
   function makePaper(snapshot, width, height) {
@@ -117,6 +140,8 @@ export async function createWorldPaper(THREE, renderer) {
     material.stencilZPass = THREE.ReplaceStencilOp;
     material.stencilZFail = THREE.ReplaceStencilOp;
   }
+  const curls = createHabitatCurl(THREE, {grain, face, edge, stockDepth});
+  let handles;
   const turnShadow=new THREE.MeshBasicMaterial({
     vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,
   });
@@ -200,7 +225,7 @@ export async function createWorldPaper(THREE, renderer) {
 
   function updatePaper(entry, snapshot) {
     if(snapshot.progress===1) window.NomadLeafMotion.reset(entry);
-    if((snapshot.mode==='article-growth' || snapshot.mode==='article') && !entry.stroke) foldCorner(entry,snapshot);
+    if(!snapshot.habitat && (snapshot.mode==='article-growth' || snapshot.mode==='article') && !entry.stroke) foldCorner(entry,snapshot);
     const {sheetBounds:{x, y, width, height}, compact, controls, elevation, progress, foldout} = snapshot;
     const {root, spread, hinge, edgeFold} = entry;
     root.position.set(x, -y, elevation ?? paperContactHeight);
@@ -212,6 +237,15 @@ export async function createWorldPaper(THREE, renderer) {
       root.matrixWorldNeedsUpdate=true;
     }
     root.visible = progress > .001;
+    if (snapshot.habitat) {
+      const angle=snapshot.rotation || 0;
+      const c=Math.cos(angle), s=Math.sin(angle);
+      spread.rotation.z=-angle;
+      spread.position.set(((1-c)*width+s*height)/2, (s*width-(1-c)*height)/2, 0);
+      if (context && snapshot.selected) handles ??= createLeafHandles(THREE, context);
+      handles?.update(entry,snapshot);
+      if (curls.update(entry, snapshot)) return;
+    }
     if (foldout) {
       hinge.visible = foldout.lower > .001;
       window.NomadLeafMotion.apply(THREE,entry,{
@@ -241,6 +275,8 @@ export async function createWorldPaper(THREE, renderer) {
   }
 
   function removePaper(key, entry) {
+    handles?.drop(entry);
+    curls.drop(entry);
     window.NomadLeafMotion.reset(entry);
     if(entry.lowerLeaf) window.NomadLeafMotion.reset(entry.lowerLeaf);
     entry.root.traverse(object => object.geometry?.dispose());
@@ -259,12 +295,14 @@ export async function createWorldPaper(THREE, renderer) {
       const key = `${id}/${mode}`;
       live.add(key);
       let entry = papers.get(key);
-      if (entry && (entry.width !== width || entry.height !== height)) {
+      if (entry && (entry.width !== width || entry.height !== height || !!entry.snapshot.habitat !== !!snapshot.habitat)) {
         removePaper(key, entry);
         entry = undefined;
       }
       if (!entry) papers.set(key, entry = makePaper(snapshot, width, height));
-      if (entry.snapshot === snapshot) continue;
+      const curlKey = snapshot.habitat ? JSON.stringify([snapshot.selected,snapshot.rotating,snapshot.rotation,snapshot.curl]) : '';
+      if (entry.snapshot === snapshot && entry.curlKey === curlKey) continue;
+      entry.curlKey = curlKey;
       entry.snapshot = snapshot;
       updatePaper(entry, snapshot);
       changed = true;
@@ -273,17 +311,20 @@ export async function createWorldPaper(THREE, renderer) {
       removePaper(key, entry);
       changed = true;
     }
+    handles?.refresh();
     return changed;
   }
 
   function dispose() {
+    clearMesh(travelLeaf);
     group.removeFromParent();
     for (const [key, entry] of papers) removePaper(key, entry);
+    handles?.dispose();
     for (const material of [face, edge, padFace, padEdge, foldFace, cornerFace, turnShadow]) material.dispose();
     grain?.dispose();
     relief?.dispose();
     stampGrain?.dispose();
   }
 
-  return { group, layout, dispose };
+  return { group, layout, dispose, pullStock };
 }

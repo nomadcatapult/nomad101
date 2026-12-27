@@ -1,7 +1,8 @@
 // All dimensions are in table units. The props use the same Z-up world as the paper.
-import {createMapTools} from './station-flight.js?v=121b';
+import {createMapTools,PropPop} from './station-flight.js?v=134b';
 export function createStationProps(THREE, options) {
   const {mapRect,periodicRect}=options;
+  const motion=matchMedia('(prefers-reduced-motion: reduce)');
   const group = new THREE.Group();
   group.name = 'Table station props';
   const props = [];
@@ -214,7 +215,7 @@ export function createStationProps(THREE, options) {
     const box = new THREE.Box3().setFromObject(anchor);
     const world = {x:box.min.x,y:-box.max.y,width:box.max.x-box.min.x,height:box.max.y-box.min.y,elevation:box.max.z};
     anchor.userData.worldBounds = {...world};
-    props.push({anchor,world,x,y,turn,periodic});
+    props.push({anchor,world,x,y,turn,periodic,heading:turn,pop:new PropPop(props.length%2?-1:1)});
     anchor.visible = false;
   }
 
@@ -239,7 +240,7 @@ export function createStationProps(THREE, options) {
       const point = transform({x,y},pose);
       const scale = anchor.scale.x;
       anchor.position.set(point.x,-point.y,0);
-      anchor.rotation.z = turn - pose.yaw * Math.PI / 180;
+      prop.heading = anchor.rotation.z = turn - pose.yaw * Math.PI / 180;
       anchor.scale.setScalar(1);
       box.setFromObject(anchor);
       Object.assign(world,{x:box.min.x,y:-box.max.y,width:box.max.x-box.min.x,
@@ -248,17 +249,22 @@ export function createStationProps(THREE, options) {
     }
   }
 
-  function update(rect, mapProgress, now) {
+  function update(rect, mapProgress, now, periodicExpanded=true) {
     let changed = tools?.update(mapProgress,now) ?? false;
     let visible = false;
-    const mapScale = mapProgress * mapProgress * (3 - 2 * mapProgress);
     for (const prop of props) {
-      const {anchor,world,periodic} = prop;
-      const scale = periodic ? 1 : prop.scale ?? mapScale;
+      const {anchor,world,periodic,pop} = prop;
+      if(periodic||!tools){
+        if(pop.update(periodic?periodicExpanded:mapProgress===1,now,motion.matches))changed=true;
+        if(pop.sim)options.invalidate();
+        anchor.position.z=pop.lift;
+        anchor.rotation.z=prop.heading+pop.spin;
+      }
+      const scale = pop.scale;
       const bounds = anchor.userData.worldBounds;
       if(periodic || !tools)Object.assign(bounds,{x:anchor.position.x+(world.x-anchor.position.x)*scale,
         y:-anchor.position.y+(world.y+anchor.position.y)*scale,
-        width:world.width*scale,height:world.height*scale,elevation:world.elevation*scale});
+        width:world.width*scale,height:world.height*scale,elevation:world.elevation*scale+pop.lift});
       const show = Boolean(scale > .001 && rect && rect.x < bounds.x + bounds.width && rect.x + rect.width > bounds.x
         && rect.y < bounds.y + bounds.height && rect.y + rect.height > bounds.y);
       if (anchor.visible !== show || show && anchor.scale.x !== scale) changed = true;

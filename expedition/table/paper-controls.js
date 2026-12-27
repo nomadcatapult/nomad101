@@ -15,7 +15,7 @@
   const gridStep=20;
   const fitGrid=(value,origin,grid)=>grid ? origin+Math.round((value-origin)/grid)*grid : value;
   const depth=1.7;
-  const body=({x,y,width,height})=>({x:x+width/2,y:y+height/2,halfX:width/2,halfY:height/2,angle:0,depth});
+  const body=({x,y,width,height,rotation=0})=>({x:x+width/2,y:y+height/2,halfX:width/2,halfY:height/2,angle:rotation*180/Math.PI,depth});
 
   function nextTo(anchor,sheet,side,overshoot=0,grid) {
     const {dx,dy}=edges[side];
@@ -42,7 +42,7 @@
     return best;
   }
 
-  function rail(leaf,locale,{pull,axis,enabled,covered,preview,choose,moduleGrid=false}) {
+  function rail(leaf,locale,{pull,axis,enabled,covered,preview,choose,moduleGrid=false,topics}) {
     const labels=strings[locale]??strings.ru;
     const controls=sides.map((side,index)=>{
       const tab=document.createElement('button');
@@ -50,7 +50,10 @@
       tab.dataset.a08Edge=side;
       tab.dataset.boardInteractive='';
       tab.classList.toggle('a08-leather',moduleGrid);
-      tab.setAttribute('aria-label',`${labels[1]} ${labels[index+2]}`);
+      const action=topics ? ({ru:'Выбрать тему листа',en:'Choose a sheet topic',
+        id:'Pilih topik lembar',es:'Elegir un tema de la hoja'}[locale] ?? 'Choose a topic') : labels[1];
+      tab.setAttribute('aria-label',`${action} ${labels[index+2]}`);
+
       const paper=document.createElement('span');
       paper.setAttribute('aria-hidden','true');
       // Only the exposed tongue has a spine. The five faces share the same hide
@@ -64,8 +67,18 @@
       }
       tab.append(paper);
       leaf.append(tab);
+      if(topics) {
+        tab.setAttribute('aria-expanded','false');
+        tab.addEventListener('click',event=>{
+          if(tab.hidden || !enabled(side))return;
+          event.stopPropagation();
+          topics(tab);
+        });
+        return {tab,cancel(){}};
+      }
       const threshold=moduleGrid ? 27 : 9;
       let start;
+      let ignoreClick=false;
       function reset(event) {
         if (event && event.pointerId!==start?.id) return;
         const active=Boolean(start);
@@ -134,7 +147,9 @@
         window.addEventListener('mousedown',e=>{if(e.button===2)turn(e);else if(e.button===0)e.preventDefault();},opts);
         window.addEventListener('mouseup',e=>{if(e.button===2)right=false;},opts);
         window.addEventListener('contextmenu',consume,opts);
-        window.addEventListener('blur',cancel,opts);
+        // Moving focus from the heading to the tab also fires blur on the
+        // heading. Only a blur of the window itself cancels the gesture.
+        window.addEventListener('blur',cancel,{signal:auxiliary.signal});
       }
       function reach(event) {
         const dx=event.clientX-start.x,dy=event.clientY-start.y;
@@ -150,6 +165,7 @@
         return [dx*start.axis.x+dy*start.axis.y,Math.abs(dx*start.axis.y-dy*start.axis.x)];
       }
       tab.addEventListener('pointerdown',event=>{
+        if(event.button===0)ignoreClick=false;
         if(event.button!==0 || start || !enabled(side) || covered?.(event)
           || (moduleGrid && event.pointerType==='touch' && !event.isPrimary)) return;
         if (event.pointerType !== 'touch') event.stopPropagation();
@@ -171,6 +187,7 @@
       });
       tab.addEventListener('pointermove',event=>{
         if(event.pointerId!==start?.id) return;
+        if(Math.hypot(event.clientX-start.x,event.clientY-start.y)>(start.touch?9:5))start.moved=true;
         const [forward,cross]=reach(event);
         const distance=moduleGrid ? Math.min(72,forward/Math.max(.25,start.axis.scale || 1)) : Math.min(9,forward*.45);
         tab.style.setProperty('--tab-pull',`${Math.max(0,distance)}px`);
@@ -179,6 +196,16 @@
       });
       tab.addEventListener('pointerup',event=>{
         if(event.pointerId!==start?.id) return;
+        if(topics && !start.moved &&
+          Math.hypot(event.clientX-start.x,event.clientY-start.y)<=(start.touch?9:5)){
+          const touch=start.touch;
+          reset();
+          // WebKit can suppress click after the captured touch begins.
+          // A following compatibility click must not toggle the tray twice.
+          if(touch){ignoreClick=true;topics(tab);}
+          return;
+        }
+        ignoreClick=true;
         const [forward,cross]=reach(event);
         const worldTravel=forward/Math.max(.25,start.axis.scale || 1);
         const proposal=choose && enabled(side) ? choose.finish(side,forward,cross,event) : undefined;
@@ -196,7 +223,10 @@
         cancel();
       });
       tab.addEventListener('click',event=>{
-        if(event.detail===0 && !tab.hidden && enabled(side)) pull(side,true);
+        if(tab.hidden)return;
+        if(topics){
+          if(!event.detail || !ignoreClick)topics(tab);
+        }else if(event.detail===0 && enabled(side))pull(side,true);
       });
       return {tab,cancel};
     });

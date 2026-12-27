@@ -12,7 +12,9 @@
     if (!pending.has(id)) {
       const path = catalog.articleFiles[id];
       if (path !== `articles/${id}.json`) return Promise.reject(new Error('Invalid article path'));
-      pending.set(id, fetch(new URL(path, root)).then(response => {
+      const url = new URL(path, root);
+      if (catalog.version) url.searchParams.set('v', catalog.version);
+      pending.set(id, fetch(url).then(response => {
         if (!response.ok) throw new Error(`Article request failed: ${response.status}`);
         return response.json();
       }).then(article => {

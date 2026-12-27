@@ -205,6 +205,7 @@
     'reader.level': ['Уровень {number}', 'Level {number}', 'Tingkat {number}', 'Nivel {number}'],
     'reader.print': ['Печать', 'Print', 'Cetak', 'Imprimir'],
     'reader.lesson': ['Урок', 'Lesson', 'Pelajaran', 'Lección'],
+    'reader.unavailable': ['Статья пока недоступна. Попробуй открыть её ещё раз.', 'Article unavailable. Try opening it again.', 'Artikel belum tersedia. Coba buka lagi.', 'El artículo no está disponible. Intenta abrirlo de nuevo.'],
     'reader.fallback': ['На выбранном языке пока нет этого материала. Открыта русская версия.', 'This material is not yet available in your selected language. The Russian version is open.', 'Materi ini belum tersedia dalam bahasa yang dipilih. Versi bahasa Rusia ditampilkan.', 'Este contenido aún no está disponible en el idioma seleccionado. Se muestra la versión en ruso.'],
     'gesture.wheel': ["Колесо или щипок","Wheel or pinch","Roda gulir atau cubit","Rueda o pellizco"],
     'gesture.wheelAction': ["Приблизить точку под курсором","Zoom around the pointer","Perbesar di sekitar penunjuk","Acercar en el punto del cursor"],

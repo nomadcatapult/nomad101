@@ -1,0 +1,26 @@
+#table-toolbox #dock-menu:not([hidden]) {
+  display:block; overflow:auto; max-height:min(50dvh,400px); padding:2px 0;
+  overscroll-behavior:contain; touch-action:pan-y; border-bottom:1px solid var(--glass-line);
+  font:600 13px/1.2 system-ui,sans-serif; color:var(--glass-ink);
+}
+#table-toolbox #dock-menu .dock-choices {
+  display:flex; align-items:center; justify-content:center; min-width:0; gap:2px;
+}
+#table-toolbox #dock-menu button:not([hidden]) {
+  display:inline-flex; justify-content:center; align-items:center;
+  min-height:44px; flex:0 1 46px; min-width:0; padding:0; border-radius:8px;
+  color:inherit; font:inherit; background:transparent; border:0;
+}
+#table-toolbox #dock-menu .tool-caption,
+#table-toolbox #dock-menu summary[hidden],
+#table-toolbox #dock-menu #dock-tools-body button:not([data-space-mode]):disabled {display:none}
+#table-toolbox #dock-menu :is(svg,.tool-icon){width:21px;height:21px;flex:0 0 21px}
+#table-toolbox #dock-menu button::before{display:none}
+#table-toolbox #dock-menu button:is(:hover,:focus-visible){background:#fff9eb}
+#table-toolbox #dock-menu button:disabled{opacity:.45}
+#table-toolbox #dock-menu .desk-list > div{display:flex;gap:4px;margin:4px 6px}
+#table-toolbox #dock-menu .desk-list > div > button:last-child {flex:0 0 44px;font-size:19px}
+#table-toolbox #dock-menu .desk-list .desk-name {flex:1;justify-content:flex-start;text-align:start;padding-inline:8px;overflow-wrap:anywhere}
+#table-toolbox #dock-menu .desk-title{flex:1;min-width:0;border:1px solid var(--glass-line);border-radius:9px;padding:8px;background:#fffbf1;font:16px system-ui;color:inherit}
+#table-toolbox #dock-navigation :is(#dock-create,#dock-places)[aria-expanded=true],
+#table-toolbox #dock-menu button[aria-expanded=true] {background:#375744;color:#fff9e9}

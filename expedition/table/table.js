@@ -291,7 +291,7 @@ window.createTableStorage = function(onUnavailable,prefix='') {
   const keys = Object.freeze([...['positions.v1.placements.v4','positions.v1.book-binding.v1',
     'station-pose.v1.book','station-pose.v1.wood','station-pose.v1.periodic','world-map.pose.v1',
     'plantings.v1','periodic-sheet.v1','salt-site.v1'].map(key => prefix + key),'nomad101.notes.v1',
-    'nomad101.terrain.v1','nomad101.saltern.v1','nomad101.landscape.v1']);
+    'nomad101.terrain.v1','nomad101.saltern.v1','nomad101.landscape.v1','nomad101.personal.v1','nomad101.space.v1']);
   const format = 'nomad101.desk';
   const check = ok => { if (!ok) throw new TypeError('Invalid Nomad101 desk'); };
   const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -398,8 +398,10 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     const beneath = optional(dict(id,tuple(3),512));
     const rect = shape({...xy,width:dimension,height:dimension,elevation:optional(coord),beneath});
     const range = shape({sourceId:token,from:Number.isSafeInteger,to:Number.isSafeInteger});
+    const leafSize=optional(shape({w:number(230,1080),h:number(178,900),rotation:optional(number(-Math.PI,Math.PI))}));
     const page = shape({ranges:list(r => range(r) && r.from >= 0 && r.from < r.to && r.to <= 1000000,64),
-      flow:one('one','pair','stack'),format:token,extraHeight:optional(number(-2000,2000))});
+      flow:one('one','pair','stack'),format:token,extraHeight:optional(number(-2000,2000)),
+      habitat:leafSize,leafSize});
     const sheet = shape({...xy,elevation:optional(coord),beneath,format:optional(token),
       parent:optional(token),side:optional(one('top','down','left','right','bottom','up')),docked:bool,
       branchParent:optional(token),sourceParent:optional(token),manual:optional(bool),reserves:optional(list(rect,8)),
@@ -424,16 +426,17 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       return true;
     }
     const origin = shape({...xy,below:optional(bool),sheetPosition:optional(shape(xy)),stockUnit:optional(one(34,38)),
-      gridReserve:optional(rect),elevation:optional(coord)});
+      gridReserve:optional(rect),elevation:optional(coord),rootSize:leafSize});
     const journal = shape({id,origin,backToSalt:optional(bool),insertOpen:optional(bool),
-      lowerOpen:optional(bool),growth:optional(growth)});
+      lowerOpen:optional(bool),growth:optional(growth),folded:optional(bool)});
     const pose = shape({...xy,zoom:number(.1,2.8),zoomTilt:number(0,1),
       manualPitch:number(-67,67),side:number(-Math.PI/6,Math.PI/6),roll:number(-180,180),
       azimuth:optional(number(-Math.PI,Math.PI))});
     return shape({pose,view:one('desk','free','map','salt','paper','periodic','book'),flatView:bool,
       hideZoomForMap:bool,mappedArticle:optional(id),selected:optional(id),active:optional(id),
       bookActive:bool,bookSelection:optional(nullable(index)),journals:list(journal,64)})(scene)
-      && unique(scene.journals.map(item => item.id));
+      && unique(scene.journals.map(item => item.id))
+      && scene.journals.every(j=>!j.folded || (j.id!==scene.active && j.origin.sheetPosition && Array.isArray(j.growth?.pages)));
   }
 
   function decode(text,ids) {
@@ -448,6 +451,9 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     let sheets=0, ranges=0;
     for(const journal of scene.journals){
       const pages=journal.growth?.pages ?? [];
+      const sized=pages.filter(page=>page.habitat);
+      if(sized.length)check(journal.id==='butterfly-pea' && sized.length===1 &&
+        sized[0].ranges.length===1 && sized[0].ranges[0].sourceId==='habitat');
       sheets+=1+Math.max(pages.length,Object.keys(journal.growth?.sheets ?? {}).length);
       for(const page of pages)ranges+=page.ranges.length;
     }
@@ -480,6 +486,16 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       v=>terrain(v) && v.tiles.length===61 && (v.rock===null || v.tiles[v.rock]>=-2),
       v=>saltern(v) && v.bank.length===2 && (!v.gate || Boolean(v.mask&2)) && !(v.wet && v.crust),
       validLandscape,
+      v=>list(shape({id:token,kind:one('card','article','recipe'),title:s=>typeof s==='string'&&s.length<=90,
+        body:s=>typeof s==='string'&&s.length<=4000,...xy,angle:coord,width:number(190,1200),
+        card:optional(one(true)),pattern:optional(one('leaf','sun','wave')),
+        color:optional(s=>typeof s==='string'&&/^#[a-f0-9]{6}$/i.test(s)),
+        image:optional(s=>typeof s==='string'&&s.length<=64000&&/^data:image\/jpeg;base64,\/9j\/[a-z0-9+/]+={0,2}$/i.test(s)),
+        height:number(160,1200),cardOrder:optional(coord)}),64)(v) && unique(v.map(item=>item.id)) &&
+        v.every(item=>item.card?!!item.pattern && !!item.color:
+          item.width>=220 && !item.pattern && !item.color && !item.image) &&
+        v.reduce((sum,item)=>sum+(item.image?.length||0),0)<=450000,
+      v=>window.NomadSpace?.valid(v)===true,
     ];
     for (const [key,raw] of Object.entries(entries)) {
       const validate = validators[keys.indexOf(key)];
@@ -491,10 +507,24 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     return {scene,entries};
   }
 
+  // Older file readers reject unknown keys. Keep the layout, reopen it on import.
+  function portableScene(scene) {
+    return {...scene,journals:scene.journals.map(({folded,...journal})=>{
+      if(journal.origin?.rootSize){
+        const {rootSize,...origin}=journal.origin;
+        journal.origin=origin;
+      }
+      if(journal.growth?.pages?.some(page=>page.habitat||page.leafSize)){
+        journal.growth={...journal.growth,pages:journal.growth.pages.map(({habitat,leafSize,...page})=>page)};
+      }
+      return journal;
+    })};
+  }
+
   function encode(scene,storage,ids,includeNotes=true) {
     const entries = {};
     for (const key of keys) {
-      if(!includeNotes && key==='nomad101.notes.v1')continue;
+      if(!includeNotes && ['nomad101.notes.v1','nomad101.personal.v1','nomad101.space.v1'].includes(key))continue;
       const value = storage.getItem(key);
       if (value != null) entries[key] = value;
     }
@@ -515,7 +545,1824 @@ window.createTableStorage = function(onUnavailable,prefix='') {
     return {latest:pair[0],previous:pair[1]};
   }
   const resumeKey=prefix+'resume.v1';
-  window.NomadDeskFile = Object.freeze({encode,decode,keys,maxBytes,historyPair,resumeKey});
+  window.NomadDeskFile = Object.freeze({encode,decode,keys,maxBytes,historyPair,resumeKey,portableScene});
+})();
+
+;
+'use strict';
+
+window.NomadFolderStore=(()=>{
+  const main='Nomad101.json', format='nomad101.folder';
+  const supported=()=>typeof window.showDirectoryPicker==='function' && window.isSecureContext===true;
+  const problem=code=>Object.assign(new Error(code),{code});
+  function normalize(error){
+    if(error?.name==='AbortError'||typeof error?.code==='string')return error;
+    if(['NotAllowedError','SecurityError'].includes(error?.name))return problem('permission');
+    if(['NoModificationAllowedError','NotFoundError','TypeMismatchError'].includes(error?.name))return problem('conflict');
+    return problem('write');
+  }
+  // Handles are structured-cloneable, but access is checked again on each reload.
+  async function binding(id,value){
+    let db;
+    try{
+      db=await new Promise((resolve,reject)=>{
+        const request=window.indexedDB.open('nomad101.folders',1);
+        request.onupgradeneeded=()=>request.result.createObjectStore('bindings');
+        request.onsuccess=()=>resolve(request.result);
+        request.onerror=()=>reject(request.error);
+      });
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('bindings',value===undefined?'readonly':'readwrite');
+        const store=tx.objectStore('bindings');
+        const req=value===undefined?store.get(id):value===null?store.delete(id):store.put(value,id);
+        tx.oncomplete=()=>resolve(req.result);
+        tx.onabort=()=>reject(tx.error);
+      });
+    }catch{throw problem('storage');}
+    finally{db?.close();}
+  }
+  function copies(desk){
+    const notes=JSON.parse(desk.entries['nomad101.notes.v1']||'[]');
+    const cards=JSON.parse(desk.entries['nomad101.personal.v1']||'[]');
+    const render=list=>list.map(item=>[item.title,item.body].join('\n')).join('\n\n────────────\n\n')+'\n';
+    const result={
+      'Cards.txt':render(notes.filter(item=>item.card)),
+      'Notes.txt':render(notes.filter(item=>!item.card))
+    };
+    for(const {id,title,body,card,image,color,pattern} of cards){
+      // Avoid separators, reserved device names and case collisions on Windows.
+      const key=/^[a-z0-9-]+$/.test(id)?id:'_'+Array.from(id,c=>c.charCodeAt(0).toString(16)).join('');
+      const escape=text=>text.replace(/([\\<>\[\]])/g,'\\$1');
+      const stem='Card-'+key;
+      let cover='';
+      if(card===true){
+        if(image){
+          if(!/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]*={0,2}$/.test(image))throw problem('invalid');
+          result[stem+'.jpg']=image;
+          cover='![]('+stem+'.jpg)\n\n';
+        }else if(pattern&&color){
+          cover='<!-- Nomad101 '+pattern+' '+color+' -->\n\n';
+        }
+      }
+      result[stem+'.md']='# '+escape(title)+'\n\n'+cover+escape(body)+'\n';
+    }
+    return result;
+  }
+  async function read(handle,binary=false){
+    const file=await handle.getFile();
+    if(file.size>2*window.NomadDeskFile.maxBytes+1024)throw problem('invalid');
+    if(!binary||!file.size)return file.text();
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let data='';
+    for(let i=0;i<bytes.length;i+=8192)data+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return 'data:image/jpeg;base64,'+btoa(data);
+  }
+  // A browser without exclusive writers still gets an origin-wide lock plus
+  // optimistic checks immediately before writing and after closing the stream.
+  async function replace(handle,expected,next,binary=false){
+    const stream=await handle.createWritable({mode:'exclusive'});
+    try{
+      if(await read(handle,binary)!==expected)throw problem('conflict');
+      await stream.write(binary?Uint8Array.from(atob(next.slice('data:image/jpeg;base64,'.length)),c=>c.charCodeAt(0)):next);
+      await stream.close();
+    }catch(error){
+      try{await stream.abort();}catch{}
+      throw error;
+    }
+    if(await read(handle,binary)!==next)throw problem('conflict');
+  }
+  function create({ids,capture,onState=()=>{}}){
+    let directory,raw,record,deskId,timer,queued,allowed=false,restoring=false,dirtyBinding=false;
+    let chain=Promise.resolve();
+    const unfinished=new Map();
+    const notify=(status,error)=>onState({status,error,name:directory?.name||'',revision:record?.revision||0});
+    function validate(text){
+      try{window.NomadDeskFile.decode(text,ids);return JSON.parse(text);}
+      catch{throw problem('invalid');}
+    }
+    function parse(text){
+      let data;
+      try{data=JSON.parse(text);}catch{throw problem('invalid');}
+      if(data?.format!==format||data.version!==1||!Number.isSafeInteger(data.revision)||data.revision<1||
+        Object.keys(data).some(key=>!['format','version','revision','desk','previous'].includes(key)))throw problem('invalid');
+      validate(JSON.stringify(data.desk));
+      if(data.previous!==null)validate(JSON.stringify(data.previous));
+      return data;
+    }
+    async function run(action){
+      try{return await action();}
+      catch(e){
+        const error=normalize(e);
+        if(error.name!=='AbortError'){
+          if(error.code==='permission')allowed=false;
+          notify(error.code==='permission'?'permission':'error',error);
+        }
+        throw error;
+      }
+    }
+    function serial(action){
+      const result=chain.then(()=>run(action));
+      chain=result.catch(()=>{});
+      return result;
+    }
+    async function bind(id){
+      if(!directory||!raw)throw problem('invalid');
+      deskId=id;
+      dirtyBinding=true;
+      await binding(id,{directory,raw});
+      dirtyBinding=false;
+    }
+    async function commit(text,initial=false){
+      const desk=validate(text);
+      const changed=JSON.stringify(record?.desk)!==JSON.stringify(desk);
+      const next=changed?{format,version:1,revision:(record?.revision||0)+1,desk,previous:record?.desk||null}:record;
+      const packed=changed?JSON.stringify(next):raw;
+      const mirrors=copies(desk),baseline=record?copies(record.desk):{};
+      if(initial){
+        for await(const entry of directory.keys())throw problem('nonempty');
+      }
+      const handle=await directory.getFileHandle(main,{create:initial});
+      if(await read(handle)!==(raw??''))throw problem('conflict');
+      const writes=[];
+      for(const [name,content] of Object.entries(mirrors)){
+        if(content===baseline[name]&&!unfinished.has(name))continue;
+        const added=!Object.hasOwn(baseline,name);
+        const file=await directory.getFileHandle(name,{create:added});
+        const old=await read(file,name.endsWith('.jpg'));
+        if(old===content){unfinished.delete(name);continue;}
+        if(old!==(unfinished.get(name)??baseline[name]??''))throw problem('conflict');
+        writes.push({name,file,old,content});
+      }
+      // The single authoritative file is replaced first. It carries its own
+      // recovery revision; text views are derived, never used to import data.
+      if(changed){
+        await replace(handle,raw??'',packed);
+        raw=packed;
+        record=next;
+      }
+      for(const {name,old} of writes)unfinished.set(name,old);
+      if(deskId!==undefined && (changed||dirtyBinding))await bind(deskId);
+      for(const {name,file,old,content} of writes){
+        await replace(file,old,content,name.endsWith('.jpg'));
+        unfinished.delete(name);
+      }
+      if(await read(handle)!==packed)throw problem('conflict');
+      notify(queued!==undefined?'pending':'saved');
+    }
+    function save(text,initial){
+      const action=()=>commit(text,initial);
+      return window.navigator?.locks?.request('nomad101.folder.write',action)??action();
+    }
+    async function choose(initial){
+      if(!supported())throw problem('unsupported');
+      if(directory||restoring)throw problem('conflict');
+      const selected=await window.showDirectoryPicker({mode:'readwrite',id:'nomad101-table'});
+      if(initial){
+        const text=capture();
+        validate(text);
+        directory=selected;
+        notify('saving');
+        try{await save(text,true);}
+        catch(error){if(!record)directory=undefined;throw error;}
+      }else{
+        let text;
+        try{text=await read(await selected.getFileHandle(main));}
+        catch(error){throw error.name==='NotFoundError'?problem('invalid'):error;}
+        const data=parse(text);
+        directory=selected;
+        raw=text;
+        record=data;
+        notify('saved');
+      }
+      allowed=true;
+      return JSON.stringify(record.desk);
+    }
+    function flush(){
+      clearTimeout(timer);
+      return serial(async()=>{
+        if(!directory)return;
+        if(!allowed)throw problem('permission');
+        const text=queued;
+        queued=undefined;
+        notify('saving');
+        await save(text??capture());
+      });
+    }
+    function schedule(text){
+      if(!directory&&!restoring)return;
+      queued=typeof text==='string'?text:null;
+      if(!allowed)return;
+      notify('pending');
+      clearTimeout(timer);
+      timer=setTimeout(()=>flush().catch(()=>{}),350);
+    }
+    async function verify(){
+      if(await read(await directory.getFileHandle(main))!==raw)throw problem('conflict');
+      allowed=true;
+      if(queued!==undefined)schedule(queued);
+      else notify('saved');
+      return true;
+    }
+    async function restore(id){
+      if(directory||restoring)throw problem('conflict');
+      restoring=true;
+      try{
+        const saved=await binding(id);
+        if(!saved){queued=undefined;return false;}
+        directory=saved.directory;
+        deskId=id;
+        raw=saved.raw;
+        record=parse(raw);
+        if(await directory.queryPermission({mode:'readwrite'})!=='granted'){
+          notify('permission',problem('permission'));
+          return true;
+        }
+        return await verify();
+      }finally{restoring=false;}
+    }
+    async function resume(){
+      if(!directory||!record)throw problem('invalid');
+      if(await directory.requestPermission({mode:'readwrite'})!=='granted')throw problem('permission');
+      return verify();
+    }
+    function disconnect(){
+      clearTimeout(timer);
+      allowed=false;
+      return serial(async()=>{
+        if(deskId!==undefined)await binding(deskId,null);
+        directory=record=raw=deskId=queued=undefined;
+        dirtyBinding=false;
+        unfinished.clear();
+        notify('idle');
+      });
+    }
+    return {
+      get active(){return !!directory||restoring;},
+      connect:()=>run(()=>choose(true)),open:()=>run(()=>choose(false)),
+      bind:id=>run(()=>bind(id)),restore:id=>run(()=>restore(id)),resume:()=>run(resume),
+      schedule,flush,disconnect
+    };
+  }
+  return Object.freeze({supported,create});
+})();
+
+;
+'use strict';
+
+// Keep the disk binding separate from downloading a one-off JSON snapshot.
+window.NomadStorageUI = {
+  mount({title,labels,save,load,include,backup,mode,hint,group,connect,open,write,detach,explanation,trigger}){
+    const section=(label,...children)=>{
+      const details=document.createElement('details');
+      const summary=document.createElement('summary');
+      summary.textContent=label;
+      details.append(summary,...children);
+      return details;
+    };
+    function rename(button,label){
+      button.textContent=button.title=label;
+      button.setAttribute('aria-label',label);
+      button.style.width='100%';
+    }
+    rename(backup,title('Скачать полную копию (.json)','Download full backup (.json)'));
+    rename(load,title('Открыть копию (.json)','Open backup (.json)'));
+    rename(save,title('Экспорт для передачи (.json)','Export for sharing (.json)'));
+    connect.textContent=title('Выбрать папку','Choose folder');
+    open.textContent=title('Открыть стол из папки','Open table from folder');
+    const exchange=section(title('Копия в файле JSON','JSON file backup'),backup,load,
+      section(title('Экспорт для передачи','Export for sharing'),include,save));
+    exchange.className='desk-exchange';
+    const info=document.createElement('small');
+    info.textContent=title(
+      'Можно выбрать папку iCloud Drive или Google Диска на компьютере. Дождись синхронизации файлов перед открытием на другом устройстве. Используй один браузер за раз. Доступ к папке даёт доступ к личным записям.',
+      'You can use a local iCloud Drive or Google Drive folder. Let the files sync before opening on another device. Edit in one browser at a time. Anyone with access to that folder can read your notes.');
+    const cloud=section(title('Как открыть на другом устройстве','Using another device'),info);
+    hint.after(group,cloud,exchange);
+    return {render({bound,supported,unavailable,protectedDesk,status,folderName,problem,busy}){
+      const available=supported&&!unavailable&&!protectedDesk;
+      connect.hidden=open.hidden=bound;
+      write.hidden=detach.hidden=!bound;
+      connect.disabled=open.disabled=busy||!available;
+      write.disabled=busy||!available||status==='saving';
+      detach.disabled=busy||status==='saving';
+      write.textContent=status==='permission'?title('Дать доступ','Grant access'):title('Сохранить сейчас','Save now');
+      const states={
+        pending:title('Есть изменения','Unsaved changes'),saving:title('Сохраняем…','Saving…'),
+        saved:title('Сохранено','Saved'),permission:title('Подтверди доступ','Grant access'),
+        error:title('Запись остановлена','Save paused')
+      };
+      const errors={
+        conflict:title('Файлы изменились. Сохрани копию перед повторным открытием папки.','Files changed. Back up before reopening the folder.'),
+        storage:title('Браузер не смог запомнить папку. При следующем запуске выбери её снова.','This browser could not remember the folder. Select it again next time.'),
+        nonempty:title('Для нового стола выбери пустую папку. Для существующего нажми «Открыть стол из папки».','Choose an empty folder or use Open table from folder.'),
+        invalid:title('Проверь файл Nomad101.json и состав каталога.','Check Nomad101.json and the catalogue.'),
+        permission:title('Разреши чтение и запись в выбранной папке.','Allow read and write access to the selected folder.')
+      };
+      const failure=problem&&(errors[problem]||title('Запись в папку не удалась. Проверь доступ и свободное место.','Could not write to the folder. Check permissions and free space.'));
+      const local=title('В этом браузере','In this browser');
+      mode.textContent=bound?folderName+' · '+(states[status]||local):
+        unavailable?title('В этой вкладке','In this tab'):local;
+      hint.textContent=unavailable?title('Изменения хранятся до закрытия вкладки.','Changes last until you close this tab.'):
+        bound?title('Браузер запоминает папку. В другом браузере выбери её заново.','This browser remembers the folder. Select it again in another browser.'):
+        title('Автосохранение только здесь. Стол не появится автоматически на телефоне или в другом браузере.','Autosave is local. Your table will not sync automatically to another browser or phone.');
+      explanation.textContent=failure||(!supported?
+        title('Для выбора папки открой стол на компьютере в совместимом браузере по HTTPS или через localhost.','Use a compatible desktop browser over HTTPS or localhost to select a folder.'):
+        protectedDesk?title('Для работы с папкой вернись к своему столу.','Return to your own table to use a folder.'):
+        unavailable?title('Для работы с папкой нужен доступ к хранилищу браузера.','Folder access requires browser storage.'):
+        bound?title('В папке остаются две версии стола. При удалении материала его файлы остаются на диске.','The folder keeps two versions of the table. Deleted materials leave their files on disk.'):
+        title('Выбери пустую папку для стола, записей и изображений. Существующий стол откроется отдельно.','Choose an empty folder for the table, notes and images. An existing table opens separately.'));
+      trigger?.toggleAttribute('data-desk-alert',!!failure);
+      trigger?.toggleAttribute('data-desk-pending',status==='pending'||status==='saving');
+      trigger?.setAttribute('aria-label',labels[0]+' · '+mode.textContent);
+    }};
+  }
+};
+
+;
+'use strict';
+
+// Local artwork, printed with the official catalogue's paper, type and ribbon.
+(() => {
+  const patterns=['leaf','sun','wave'];
+  const words={
+    ru:['Моя коллекция','Новая карточка','Листья','Солнце','Волны','Цвет','Фото','Скопировать промпт','Промпт скопирован','Сначала дайте карточке название','Выберите JPEG, PNG или WebP до 12 МБ','Недостаточно места для картинки','Узор','Вернуть узор','Не удалось прочитать изображение','Скопируйте текст вручную'],
+    en:['My collection','New card','Leaves','Sun','Waves','Color','Photo','Copy prompt','Prompt copied','Name the card first','Choose JPEG, PNG or WebP up to 12 MB','Not enough space for this image','Pattern','Use pattern','Unable to read the image','Copy this text manually'],
+    es:['Mi colección','Nueva ficha','Hojas','Sol','Olas','Color','Foto','Copiar prompt','Texto copiado','Escribe un título','JPEG, PNG o WebP hasta 12 MB','No hay espacio para la imagen','Patrón','Usar patrón','No se pudo leer la imagen','Copia el texto a mano'],
+    id:['Koleksi saya','Kartu baru','Daun','Matahari','Ombak','Warna','Foto','Salin prompt','Tersalin','Isi judul dulu','JPEG, PNG atau WebP hingga 12 MB','Ruang tidak cukup','Pola','Pakai pola','Gambar tidak terbaca','Salin teks secara manual']
+  };
+  const labels=lang=>words[lang]||words.en;
+  function init(row){
+    Object.assign(row,{card:true,width:190,height:304});
+    row.color??='#35705b';row.pattern??='leaf';
+  }
+  function valid(r){
+    if(r.card===undefined)return r.color===undefined&&r.pattern===undefined&&r.image===undefined;
+    return r.card===true&&typeof r.color==='string'&&/^#[a-f0-9]{6}$/i.test(r.color)&&patterns.includes(r.pattern)&&
+      (r.image===undefined||(typeof r.image==='string'&&r.image.length<=64000&&
+      /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(r.image)));
+  }
+  function prompt(row,language){
+    const title=row.title.trim();
+    if(language==='ru')return 'Нарисуй иллюстрацию для энциклопедии Nomad101. Главный предмет — «'+title+'». Оригинальное приключенческое аниме, точная форма предмета, живой контур тушью, два-три тона теней и мягкий дневной свет. Один выразительный силуэт, естественная среда на втором плане, приглушённый фон. Вертикальная композиция 9:10. Покажи предмет целиком в центре, оставь поля 10% со всех сторон. Только изображение, без рамки, текста, подписей и логотипов.';
+    return 'Illustrate “'+title+'” for the Nomad101 encyclopedia. Original adventure anime, accurate recognizable forms, expressive ink outlines, cel shading and soft daylight. One clear silhouette against a subdued natural setting. Portrait 9:10 composition, centered full subject with 10% margins. Illustration only, no frame, lettering, captions or logos.';
+  }
+  function surface(w,h){
+    const canvas=document.createElement('canvas');
+    canvas.width=w;canvas.height=h;return canvas;
+  }
+  function shade(color,f){
+    const base=parseInt(color.slice(1),16);
+    const channels=[16,8,0].map((s,i)=>Math.round(((base>>s)&255)*(1-f)+[28,40,39][i]*f));
+    return 'rgb('+channels.join(',')+')';
+  }
+  function patternArt(row){
+    // Tile at print resolution. The three designs remain legible when zoomed out.
+    const canvas=surface(600,664),c=canvas.getContext('2d'),tau=Math.PI*2;
+    const gradient=c.createLinearGradient(0,0,215,664);
+    gradient.addColorStop(0,row.color);gradient.addColorStop(1,shade(row.color,.62));
+    c.fillStyle=gradient;c.fillRect(0,0,600,664);
+    c.lineCap='round';c.lineJoin='round';
+    const bone='#fff4ce',gold='#eab967',ink=shade(row.color,.85);
+    function arc(x,y,r,a,b){c.beginPath();c.arc(x,y,r,a,b);c.stroke();}
+    if(row.pattern==='wave'){
+      for(let j=0;j<12;j++)for(let i=-1;i<5;i++){
+        const x=i*168+(j%2)*84,y=j*65+20;
+        c.fillStyle=gradient;c.beginPath();c.arc(x,y,118,Math.PI,tau);c.fill();
+        c.strokeStyle=(j+i)%4===0?gold:bone;c.lineWidth=4;
+        for(let r=116;r>4;r-=17)arc(x,y,r,Math.PI,tau);
+      }
+    }else if(row.pattern==='sun'){
+      c.translate(300,332);
+      for(let i=0;i<48;i++){
+        c.rotate(tau/48);c.fillStyle=i%2?bone:gold;
+        c.beginPath();c.moveTo(-5,157);c.lineTo(0,i%2?274:427);c.lineTo(5,157);c.fill();
+        c.beginPath();c.arc(0,136,3,0,tau);c.fill();
+      }
+      c.strokeStyle=gold;c.lineWidth=3;arc(0,0,122,0,tau);
+      c.fillStyle=bone;c.beginPath();c.arc(0,0,107,0,tau);c.fill();
+      c.strokeStyle=ink;c.lineWidth=3;arc(0,0,93,0,tau);
+    }else{
+      for(let j=-1;j<6;j++)for(let i=-1;i<5;i++){
+        c.save();c.translate(i*157+65+(j%2)*78,j*156+85);
+        c.rotate((j+i)%2?.62:-.62);
+        c.fillStyle=(j*2+i)%5===0?gold:(j+i)%2?bone:'#fff4ce83';
+        c.beginPath();c.moveTo(0,-83);
+        c.bezierCurveTo(64,-30,62,21,0,64);c.bezierCurveTo(-62,21,-64,-30,0,-83);c.fill();
+        c.strokeStyle=ink;c.lineWidth=3;
+        c.beginPath();c.moveTo(0,69);c.lineTo(0,-62);
+        for(let y=-30;y<50;y+=20)for(const side of [-1,1]){
+          c.moveTo(0,y);c.quadraticCurveTo(side*14,y-6,side*(32-Math.abs(y)*.3),y-21);
+        }
+        c.stroke();c.restore();
+      }
+    }
+    return canvas.toDataURL('image/png');
+  }
+  const tasks=new WeakMap();
+  function dispose(ctx){tasks.get(ctx)?.abort();tasks.delete(ctx);}
+  function paint({ctx,row,language,invalidate}){
+    dispose(ctx);
+    const job=new AbortController(),t=labels(language);
+    tasks.set(ctx,job);
+    const data={title:row.title.trim()||t[1],latin:row.body.trim().split('\n')[0].replace(/^#{1,3}\s+/,''),category:{label:t[0],color:shade(row.color,.4)},
+      printScale:Math.min(1,ctx.canvas.width/950),strongPrint:true,signal:job.signal,requireArtwork:true};
+    const print=illustration=>globalThis.NomadCardPrint.render({...data,illustration});
+    const width=row.width,height=row.height;
+    const picture=row.image;
+    print(picture||patternArt(row)).catch(error=>{
+      if(job.signal.aborted||!picture)throw error;
+      return print(patternArt(row));
+    }).then(canvas=>{
+      if(job.signal.aborted)return;
+      ctx.drawImage(canvas,0,0,width,height);
+      invalidate();
+    }).catch(error=>{if(!job.signal.aborted)console.warn('Personal card print',error);});
+  }
+  async function photo(file){
+    const url=URL.createObjectURL(file);
+    try{
+      const img=new Image();img.src=url;await img.decode();
+      const w=img.naturalWidth,h=img.naturalHeight;
+      if(!w||!h||w*h>48000000)throw Error('Image size');
+      for(const width of [600,480,360,264]){
+        const height=Math.round(width*953/862),canvas=surface(width,height);
+        const c=canvas.getContext('2d'),s=Math.max(width/w,height/h);
+        c.fillStyle='#f6eedf';c.fillRect(0,0,width,height);c.imageSmoothingQuality='high';
+        c.drawImage(img,(width-w*s)/2,(height-h*s)/2,w*s,h*s);
+        const jpeg=canvas.toDataURL('image/jpeg',width>=480?.84:.74);
+        if(jpeg.length<=64000&&jpeg.startsWith('data:image/jpeg;base64,'))return jpeg;
+      }
+      throw Error('Image budget');
+    }finally{URL.revokeObjectURL(url);}
+  }
+  function mount({bar,language,getRow,getRows,change}){
+    const t=labels(language);
+    const strip=document.createElement('section');
+    strip.className='personal-card-tools';strip.hidden=true;
+    bar.querySelector('textarea').after(strip);
+    const add=tag=>strip.appendChild(document.createElement(tag));
+    const label=(node,text)=>{node.title=text;node.setAttribute('aria-label',text);};
+    const btn=(text,run)=>{
+      const node=add('button');node.type='button';node.textContent=text;node.onclick=run;return node;
+    };
+    const pick=add('select');label(pick,t[12]);
+    patterns.forEach((p,i)=>pick.add(new Option(t[i+2],p)));
+    const color=add('input');color.type='color';label(color,t[5]);
+    const file=add('input');file.type='file';file.hidden=true;file.accept='image/jpeg,image/png,image/webp';
+    const choose=btn(t[6],()=>file.click());
+    const clear=btn('×',()=>{delete getRow().image;update(getRow());change();});label(clear,t[13]);
+    btn(t[7],async()=>{
+      const r=getRow();
+      if(!r?.title.trim()){status.textContent=t[9];return;}
+      const text=prompt(r,language);
+      try{await navigator.clipboard.writeText(text);if(r===getRow())status.textContent=t[8];}
+      catch{
+        if(r!==getRow())return;
+        manual.hidden=false;manual.value=text;manual.focus();manual.select();
+        let copied=false;try{copied=document.execCommand('copy');}catch{}
+        manual.hidden=copied;status.textContent=copied?t[8]:t[15];
+      }
+    });
+    const status=add('output');status.setAttribute('aria-live','polite');
+    const manual=add('textarea');manual.readOnly=true;manual.hidden=true;label(manual,t[15]);
+    // A late decode must not assign an image to another card or undo removal.
+    let revision=0;
+    function update(r){
+      revision++;strip.hidden=r?.kind!=='card';status.textContent='';manual.hidden=true;manual.value='';
+      if(strip.hidden)return;
+      color.value=r.color;pick.value=r.pattern;pick.hidden=Boolean(r.image);clear.hidden=!r.image;
+      choose.disabled=false;
+    }
+    const style=()=>{const row=getRow();row.pattern=pick.value;row.color=color.value;change();};
+    pick.onchange=color.onchange=style;
+    async function attach(blob){
+      const r=getRow(),n=++revision;
+      if(!r||r.kind!=='card'||!blob)return;
+      if(blob.size>12*1024*1024||!/^image\/(jpeg|png|webp)$/.test(blob.type)){status.textContent=t[10];return;}
+      choose.disabled=true;
+      try{
+        const image=await photo(blob);
+        if(n!==revision||getRow()!==r)return;
+        const total=getRows().reduce((sum,x)=>sum+(x!==r&&x.image?x.image.length:0),image.length);
+        if(total>450000){status.textContent=t[11];return;}
+        const prior=r.image;
+        r.image=image;
+        try{change();update(r);}catch{if(prior)r.image=prior;else delete r.image;status.textContent=t[11];}
+      }catch{if(n===revision)status.textContent=t[14];}
+      finally{if(n===revision)choose.disabled=false;}
+    }
+    file.onchange=()=>{const blob=file.files[0];file.value='';if(blob)attach(blob);};
+    bar.addEventListener('paste',e=>{
+      const blob=e.clipboardData?.files?.[0];
+      if(!strip.hidden&&blob){e.preventDefault();attach(blob);}
+    });
+    return update;
+  }
+  globalThis.NomadPersonalCard={init,valid,paint,dispose,mount,prompt};
+})();
+
+;
+'use strict';
+
+// Both tabs live in the app toolbar. Objects and editing handles stay in the scene.
+window.NomadDockMenu=(()=>{
+  let close=()=>{};
+  function mount({space,language}){
+    const dock=document.getElementById('table-toolbox');
+    const nav=document.getElementById('dock-navigation');
+    const rail=nav.querySelector('.dock-d03-rail');
+    const words=(ru,en)=>language==='ru'?ru:en;
+    const element=(parent,tag,cls,label)=>{
+      const node=document.createElement(tag);
+      if(cls)node.className=cls;
+      if(label)node.textContent=label;
+      if(tag==='button')node.type='button';
+      parent.append(node);
+      return node;
+    };
+    const pane=element(dock,'section');
+    pane.id='dock-menu';
+    pane.hidden=true;
+    nav.before(pane);
+    const create=element(pane,'div'), places=element(pane,'div');
+    const grid=element(create,'div','dock-choices');
+    grid.id='dock-creations';
+    const locations=element(places,'div','dock-choices');
+    const source=document.createElement('div');
+    space.mount(source,()=>close());
+    const [marks,tools]=source.querySelectorAll('details');
+    places.append(marks);
+    create.append(tools,...source.children);
+    const icons={
+      create:'M12 5v14M5 12h14M3 3h18v18H3z',
+      places:'M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 0 1 14 0M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+      card:'M5 2h14v20H5zM8 15h8M8 18h5M5 12l5-6 4 4 2-2 3 4',
+      article:'M5 2h10l4 4v16H5zM15 2v5h4M8 11h8M8 15h8M8 19h4',
+      home:'M3 11 12 3l9 8M5 10v11h5v-7h4v7h5V10',
+      bookmarks:'M6 3h12v18l-6-4-6 4z',
+      tools:'M2 18 9 5l5 9 3-5 5 9H2zm4 3h12M6 11l3 1 2-2',
+      panel:'M2 7l14-4 6 6-14 5zM2 7v5l6 6 14-5V9M8 14v4M6 8l11-3',
+      raise:'M2 20l6-10 6 10H2zM17 15V3m-4 4 4-4 4 4',
+      lower:'M2 20l6-10 6 10H2zM17 3v12m-4-4 4 4 4-4',
+      flat:'M3 18h18M5 14V9h14v5M9 5h6',
+      fill:'M3 16q2-2 4 0t4 0 4 0 5 0M3 20q2-2 4 0t4 0 4 0 5 0M12 11V2M8 6l4-4 4 4',
+      drain:'M3 16q2-2 4 0t4 0 4 0 5 0M3 20q2-2 4 0t4 0 4 0 5 0M12 2v9M8 7l4 4 4-4',
+      undo:'M9 5 3 11l6 6M3 11h11q7 0 7 8'
+    };
+    const icon=id=>'<svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[id]+'"/></svg>';
+    // Reuse the dock's one hover, focus and press hint line.
+    function hint(button,name){
+      button.dataset.dockHint=name;
+      button.setAttribute('aria-label',name);
+      button.removeAttribute('title');
+    }
+    function disclose(row,id,details){
+      const b=element(row,'button');
+      b.id='dock-'+id;
+      b.innerHTML=icon(id);
+      const summary=details.querySelector('summary');
+      summary.hidden=true;
+      hint(b,summary.textContent.split(' · ')[0]);
+      details.id=b.id+'-body';
+      b.setAttribute('aria-controls',details.id);
+      b.setAttribute('aria-expanded','false');
+      b.onclick=()=>{
+        details.open=!details.open;
+        b.setAttribute('aria-expanded',String(details.open));
+      };
+    }
+    let active;
+    close=()=>{
+      if(!active)return;
+      active.setAttribute('aria-expanded','false');
+      active=undefined;pane.hidden=true;
+    };
+    const anchor=rail.querySelector('[data-flight="desk"]');
+    function tab(id,name,body){
+      const button=element(rail,'button');
+      anchor.before(button);
+      button.id='dock-'+id;
+      button.setAttribute('aria-controls',pane.id);
+      button.setAttribute('aria-expanded','false');
+      hint(button,name);
+      button.innerHTML=icon(id);
+      element(button,'span','tool-caption',name);
+      button.onclick=()=>{
+        const again=active===button;
+        close();
+        if(again)return;
+        active=button;
+        active.setAttribute('aria-expanded','true');
+        pane.setAttribute('aria-label',name);
+        create.hidden=body!==create;
+        places.hidden=body!==places;
+        pane.hidden=false;
+        pane.scrollTop=0;
+      };
+      button.onkeydown=e=>{
+        if(e.key==='ArrowUp'||(e.key==='Tab'&&active===button&&!e.shiftKey)){
+          e.preventDefault();
+          if(active!==button)button.click();
+          body.querySelector('button')?.focus();
+        }
+      };
+    }
+    tab('create',words('Создать','Create'),create);
+    tab('places',words('Места','Places'),places);
+    for(const [kind,label] of [['card',words('Карточка','Card')],['article',words('Статья','Article')]]){
+      const b=element(grid,'button');
+      b.dataset.create=kind;
+      b.innerHTML=icon(kind);
+      hint(b,label);
+      b.onclick=()=>{close();window.NomadPersonal.create(kind);};
+    }
+    disclose(grid,'tools',tools);
+    const terrain=tools.querySelector('div');
+    terrain.removeAttribute('style');
+    terrain.className='dock-choices';
+    terrain.append(tools.querySelector(':scope > button'));
+    for(const b of terrain.querySelectorAll('button')){
+      hint(b,b.textContent);
+      b.style.removeProperty('background-color');
+      b.innerHTML=icon(b.dataset.spaceMode||'undo');
+    }
+    // Notes are mounted separately after the workspace.
+    const bindNote=()=>{
+      const b=grid.querySelector('#notes-add');
+      if(!b)return false;
+      hint(b,b.querySelector('.tool-caption').textContent);
+      grid.querySelector('#dock-tools').before(b);
+      return true;
+    };
+    if(!bindNote()){
+      const observer=new MutationObserver(()=>{if(bindNote())observer.disconnect();});
+      observer.observe(grid,{childList:true});
+    }
+    for(const target of ['desk','map','periodic']){
+      const node=rail.querySelector('[data-flight="'+target+'"]');
+      hint(node,node.querySelector('.tool-caption').textContent.trim());
+      node.addEventListener('click',()=>close());
+      locations.append(node);
+    }
+    const home=marks.querySelector('[data-space-home]');
+    if(home){
+      hint(home,home.textContent);
+      home.innerHTML=icon('home');
+      locations.prepend(home);
+    }
+    disclose(locations,'bookmarks',marks);
+    const add=marks.querySelector('button');
+    hint(add,add.getAttribute('aria-label'));
+    document.addEventListener('pointerdown',e=>{
+      if(active&&!pane.contains(e.target)&&!e.target.closest('#dock-create,#dock-places'))close();
+    },true);
+    document.addEventListener('keydown',e=>{
+      if(active&&e.key==='Escape'){
+        e.preventDefault();e.stopPropagation();active.focus();close();
+      }
+    },true);
+    dock.addEventListener('focusout',e=>{
+      if(active&&e.relatedTarget&&!dock.contains(e.relatedTarget))close();
+    });
+  }
+  return {mount,close:()=>close()};
+})();
+
+;
+'use strict';
+
+// Paper units are independent of the canvas resolution and the camera.
+// Offsets, like selectionStart/End, are UTF-16 indices in the unmodified source.
+(() => {
+  const left=19, first=99, step=24;
+  const fonts=['18px Georgia,serif','bold 25px Georgia,serif','bold 17px system-ui','bold italic 16px Georgia,serif'];
+  const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+  const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
+  const cache=new WeakMap();
+
+  function boundaries(text,start){
+    const out=[start];
+    if(segmenter){
+      for(const {index,segment} of segmenter.segment(text))out.push(start+index+segment.length);
+    }else for(const ch of text)out.push(out[out.length-1]+ch.length);
+    return out;
+  }
+
+  // Find a fitting prefix without shaping an entire 4000-character paragraph
+  // for every line. Long unbroken words split only at grapheme boundaries.
+  function fit(begin,end,fits){
+    let lo=begin,hi=Math.min(begin+12,end);
+    while(fits(hi)){
+      if(hi===end)return end;
+      lo=hi;hi=Math.min(end,begin+2*(hi-begin));
+    }
+    while(hi-lo>1){
+      const mid=(lo+hi)>>1;
+      if(fits(mid))lo=mid;else hi=mid;
+    }
+    return lo;
+  }
+
+  function compose(ctx,body,width){
+    const rows=[];
+    let start=0;
+    for(const raw of body.split('\n')){
+      const line=raw.replace(/\r$/,'');
+      const heading=line.match(/^(#{2,3})[ \t]+(?=\S)/);
+      const depth=heading?.[1].length??0;
+      const hidden=heading?.[0].length??0;
+      const points=boundaries(line.slice(hidden),start+hidden);
+      ctx.font=fonts[depth];
+      let i=0;
+      do{
+        const limit=points.length-1;
+        let j=fit(i,limit,k=>ctx.measureText(body.slice(points[i],points[k])).width<=width);
+        if(j<limit){
+          j=Math.max(i+1,j);
+          let cut=j;
+          while(cut>i&&!/\s/.test(body[points[cut]-1]))cut--;
+          if(cut>i)j=cut;
+        }
+        rows.push({depth,start:i?points[i]:start,points:points.slice(i,j+1),end:points[j],
+          text:body.slice(points[i],points[j])});
+        i=j;
+      }while(i<points.length-1);
+      start+=raw.length+1;
+    }
+    return rows;
+  }
+
+  function render({ctx,row,page=0,ink,titlePlaceholder='',bodyPlaceholder='',selection=null}){
+    const {title,body,width:w,height:h}=row,width=w-40;
+    let layout=cache.get(ctx);
+    if(!layout||layout.body!==body||layout.title!==title||layout.w!==w||layout.h!==h){
+      const rows=compose(ctx,body,width);
+      const titleRow={depth:1,start:0,points:boundaries(title,0),text:title,end:title.length};
+      layout={title,body,w,h,rows,titleRow};
+      cache.set(ctx,layout);
+    }
+    const {rows,titleRow}=layout;
+    const count=Math.max(1,Math.floor((h-108)/step));
+    const pages=Math.ceil(rows.length/count);
+    const field=selection?.field;
+    const focus=selection?.focus??(selection?.direction==='backward'?selection.start:selection?.end)??0;
+    const a=selection?.start??Math.min(selection?.anchor??focus,focus);
+    const b=selection?.end??Math.max(selection?.anchor??focus,focus);
+
+    // At a soft wrap two visual positions share one logical offset. Keep the
+    // previous line for clicks at its end, otherwise favour the next line.
+    function indexAt(pos){
+      if(layout.affinity?.offset===pos)return layout.affinity.index;
+      let low=0,high=rows.length;
+      while(high-low>1){
+        const mid=(low+high)>>1;
+        if(rows[mid].start<=pos)low=mid;else high=mid;
+      }
+      return low;
+    }
+    if(layout.affinity?.offset!==focus)layout.affinity=null;
+    const current=indexAt(focus);
+    page=field==='body'?Math.floor(current/count):clamp(page,0,pages-1);
+
+    // Lazy prefix advances preserve kerning, even after a resize. The same
+    // advances drive painting, hit-testing and keyboard navigation.
+    function xAt(line,pos){
+      const offset=clamp(pos-line.points[0],0,line.text.length);
+      if(!offset)return 0;
+      const advances=line.advances??=new Map();
+      if(!advances.has(offset)){
+        ctx.font=fonts[line.depth];
+        advances.set(offset,ctx.measureText(line.text.slice(0,offset)).width);
+      }
+      return advances.get(offset);
+    }
+    function nearest(line,x){
+      const p=line.points;
+      let lo=0,hi=p.length-1;
+      while(lo<hi){
+        const mid=(lo+hi)>>1;
+        if(x*2<xAt(line,p[mid])+xAt(line,p[mid+1]))hi=mid;
+        else lo=mid+1;
+      }
+      return p[lo];
+    }
+    function choose(index,pos){
+      layout.affinity=rows[index+1]?.start===pos?{index,offset:pos}:null;
+      return pos;
+    }
+    function move(pos,key){
+      const i=indexAt(pos),line=rows[i];
+      if(key==='Home')return choose(i,line.points[0]);
+      if(key==='End')return choose(i,line.end);
+      if(key!=='ArrowUp'&&key!=='ArrowDown')return pos;
+      const j=i+(key==='ArrowUp'?-1:1);
+      if(j<0)return choose(0,rows[0].points[0]);
+      if(j>=rows.length)return choose(rows.length-1,body.length);
+      return choose(j,nearest(rows[j],xAt(line,pos)));
+    }
+
+    let caret=null;
+    function paint(line,i,y,placeholder,scroll=0){
+      const isTitle=line===titleRow;
+      const active=field===(isTitle?'title':'body');
+      const height=isTitle?29:21,top=y-height+5;
+      const at=pos=>left+clamp(xAt(line,pos)-scroll,0,width);
+      const color=isTitle?'#2d291f':line.depth?ink:'#312b22';
+      ctx.font=fonts[line.depth];
+      if(active&&a<b&&b>line.start&&a<=line.end){
+        const x=at(a),right=at(b);
+        const newline=!isTitle&&b>line.end&&body[line.end]==='\n';
+        const span=Math.min(left+width-x,Math.max(1,right-x+(newline?6:0)));
+        ctx.fillStyle='rgba(42,111,135,.24)';
+        ctx.fillRect(x,top,span,height);
+        if(selection.composing){ctx.fillStyle=ink;ctx.fillRect(x,top+height-1,span,1);}
+      }
+      ctx.fillStyle=color;
+      if(!line.text&&placeholder){
+        ctx.fillStyle='rgba(49,43,34,.44)';
+        ctx.fillText(placeholder,left,y,width);
+      }else if(isTitle&&!active&&xAt(line,line.end)>width){
+        const room=width-ctx.measureText('…').width;
+        const n=fit(0,line.points.length-1,k=>xAt(line,line.points[k])<=room);
+        ctx.fillText(title.slice(0,line.points[n])+'…',left,y);
+      }else if(isTitle&&active&&xAt(line,line.end)>width){
+        ctx.save();ctx.beginPath();ctx.rect(left,33,width,39);ctx.clip();
+        ctx.fillText(title,left-scroll,y);ctx.restore();
+      }else ctx.fillText(line.text,left,y);
+      if(active&&(isTitle||current===i)){
+        caret={x:at(focus),y:top,height};
+        if(a===b&&selection.visible!==false){
+          ctx.fillStyle=ink;ctx.fillRect(caret.x-.7,top,1.8,height);
+        }
+      }
+    }
+
+    const scroll=field==='title'?Math.max(0,xAt(titleRow,focus)-width+3):0;
+    paint(titleRow,-1,61,titlePlaceholder,scroll);
+    ctx.fillStyle=ink;ctx.fillRect(left,73,w-38,1);
+    const firstLine=page*count,lastLine=Math.min(firstLine+count,rows.length)-1;
+    for(let i=firstLine;i<=lastLine;i++)paint(rows[i],i,first+(i-firstLine)*step,!body?bodyPlaceholder:'');
+    if(pages>1){
+      ctx.fillStyle=ink;ctx.font='600 13px system-ui';ctx.textAlign='right';
+      ctx.fillText((page+1)+' / '+pages,w-18,h-12);ctx.textAlign='left';
+    }
+    function hit(x,y){
+      if(y<75)return {field:'title',offset:nearest(titleRow,x-left+scroll)};
+      const i=clamp(firstLine+Math.floor((y-79)/step),firstLine,lastLine);
+      const offset=y>first+(lastLine-firstLine)*step+9?rows[i].end:nearest(rows[i],x-left);
+      return {field:'body',offset:choose(i,offset)};
+    }
+    // Dragging on ink selects characters. Blank paper stays a move handle.
+    function overText(x,y){
+      if(x<left||x>left+width||y<33)return false;
+      if(y<75)return x<=left+xAt(titleRow,title.length)-scroll;
+      const i=firstLine+Math.floor((y-79)/step);
+      return i>=firstLine&&i<=lastLine&&x<=left+xAt(rows[i],rows[i].end);
+    }
+    return {page,pages,hit,move,caret,overText};
+  }
+  globalThis.NomadPaperLayout={render};
+})();
+
+;
+'use strict';
+
+// The browser owns IME, clipboard, text selection and the undo stack.
+// Only the paper texture displays the text and insertion point.
+(() => {
+  const labels={
+    ru:['Заголовок на листе','Текст на листе'],
+    en:['Page title','Page text'],
+    es:['Título en la hoja','Texto en la hoja'],
+    id:['Judul halaman','Teks halaman']
+  };
+  function mount({bar,language,onChange,onSelection,onDone,onMove}){
+    const doc=bar.ownerDocument;
+    const names=labels[language]||labels.en;
+    let fields={},active=null,current=null,composing=false,timer,last;
+    function stopBlink(){
+      clearTimeout(timer);
+      last=null;
+    }
+    function selection(){
+      return {field:active.dataset.field,start:active.selectionStart,end:active.selectionEnd,
+        direction:active.selectionDirection||'none',visible:true};
+    }
+    function blink(){
+      if(!active||!last)return;
+      last={...last,visible:!last.visible};
+      onSelection(last);
+      if(last)timer=setTimeout(blink,560);
+    }
+    function refresh(changed=false,force=false){
+      if(!active)return;
+      const s=selection();
+      if(!force&&!changed&&last&&s.start===last.start&&s.end===last.end&&s.direction===last.direction)return;
+      stopBlink();
+      last=s;
+      if(changed)onChange(s.field,active.value,s);
+      else onSelection(s);
+      if(last&&s.start===s.end&&!composing&&!doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+        timer=setTimeout(blink,560);
+    }
+    function select(start,end=start){
+      if(!active)return;
+      const limit=i=>Math.max(0,Math.min(active.value.length,i));
+      active.setSelectionRange(limit(Math.min(start,end)),limit(Math.max(start,end)),
+        start===end?'none':start>end?'backward':'forward');
+      refresh(false,true);
+    }
+    function keydown(e){
+      e.stopPropagation();
+      if(composing||e.isComposing||e.keyCode===229||!active)return;
+      const {key,shiftKey,ctrlKey,metaKey,altKey}=e;
+      if(key==='Escape'||key==='Enter'&&(ctrlKey||metaKey)){
+        e.preventDefault();
+        blur();
+        onDone();
+        return;
+      }
+      if(active===fields.title&&(key==='Enter'||key==='Tab'&&!shiftKey)){
+        e.preventDefault();
+        focus(current,'body',0);
+        return;
+      }
+      if(active!==fields.body||ctrlKey||metaKey||altKey)return;
+      if(key==='Tab'&&shiftKey){
+        e.preventDefault();
+        focus(current,'title',current.title.length);
+        return;
+      }
+      // The textarea's wrapping is unrelated to the shape of the printed page.
+      if(!['ArrowUp','ArrowDown','Home','End'].includes(key))return;
+      const {start,end,direction}=selection(),back=direction==='backward';
+      const to=onMove?.(back?start:end,key);
+      if(!Number.isInteger(to))return;
+      e.preventDefault();
+      select(shiftKey?(back?end:start):to,to);
+    }
+    function make(field){
+      const title=field==='title';
+      const el=doc.createElement(title?'input':'textarea');
+      el.className='personal-paper-input';
+      el.dataset.field=field;
+      el.tabIndex=-1;
+      el.autocomplete='off';
+      el.maxLength=title?90:4000;
+      el.enterKeyHint=title?'next':'enter';
+      el.setAttribute('aria-label',names[title?0:1]);
+      el.style.cssText='display:block!important;position:fixed!important;top:0;left:0;opacity:0!important;pointer-events:none!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;font-size:16px!important;resize:none;overflow:hidden';
+      el.onkeydown=keydown;
+      el.onkeyup=e=>{e.stopPropagation();refresh();};
+      el.onkeypress=e=>e.stopPropagation();
+      el.oncompositionstart=()=>{composing=true;refresh(false,true);};
+      el.oncompositionend=()=>{
+        composing=false;
+        if(el.value.length>el.maxLength)el.oninput();
+        else refresh(false,true);
+      };
+      el.oninput=()=>{
+        if(active!==el)return;
+        // A composition can temporarily exceed maxlength on some engines.
+        if(el.value.length>el.maxLength){
+          if(composing)return;
+          el.value=el.value.slice(0,el.maxLength).replace(/[\uD800-\uDBFF]$/,'');
+        }
+        refresh(true);
+      };
+      el.onselect=()=>{if(active===el)refresh();};
+      el.onblur=()=>{
+        if(active!==el)return;
+        stopBlink();
+        active=null;
+        composing=false;
+        onSelection(null);
+      };
+      bar.append(el);
+      return el;
+    }
+    function blur(){
+      active?.blur();
+    }
+    function reset(){
+      blur();
+      for(const el of Object.values(fields))el.remove();
+      fields={};current=null;
+    }
+    function focus(row,field,offset,end=offset){
+      // Never let native undo restore another sheet's text.
+      if(row.id!==current?.id)reset();
+      current=row;
+      const el=fields[field]??=make(field);
+      if(active!==el)blur();
+      if(el.value!==row[field])el.value=row[field];
+      active=el;
+      el.focus({preventScroll:true});
+      select(offset,end);
+    }
+    const update=()=>refresh();
+    doc.addEventListener('selectionchange',update);
+    return {focus,select,blur,destroy(){
+      reset();
+      doc.removeEventListener('selectionchange',update);
+    }};
+  }
+  globalThis.NomadPaperInput={mount};
+})();
+
+;
+'use strict';
+
+// Personal sheets use the same board stock, support solver, picking ray and
+// workspace as the atlas. Text, selection and cursor share the face texture.
+(() => {
+  const key='nomad101.personal.v1';
+  const kinds=['card','article','recipe'];
+  const words={
+    ru:['Карточка','Статья','Рецепт','Мои материалы','Название','Текст · ## перед заголовком раздела','Готово','Удалить','Удалить?','Ингредиенты','Приготовление','Повернуть','Предыдущая страница','Следующая страница','Новая карточка','На столе уже 64 материала','Не удалось прочитать материалы. Исходные данные сохранены.','Приблизить · переместить стрелками'],
+    en:['Card','Article','Recipe','My pages','Title','Text · ## before a heading','Done','Delete','Delete?','Ingredients','Method','Rotate','Previous page','Next page','New card','64 pages on the table','Unable to read personal pages. Original data preserved.','Focus · move with arrow keys'],
+    es:['Ficha','Artículo','Receta','Mis páginas','Título','Texto · ## antes del título','Listo','Eliminar','¿Eliminar?','Ingredientes','Preparación','Girar','Página anterior','Página siguiente','Nueva ficha','Ya hay 64 páginas','No se pudieron leer las páginas. Se conservan los datos.','Mover con flechas'],
+    id:['Kartu','Artikel','Resep','Halaman saya','Judul','Teks · ## sebelum judul','Selesai','Hapus','Hapus?','Bahan','Cara membuat','Putar','Sebelumnya','Berikutnya','Kartu baru','Sudah ada 64 halaman','Halaman tidak terbaca. Data asli disimpan.','Pindahkan dengan panah']
+  };
+  const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+  const coord=x=>Number.isFinite(x)&&Math.abs(x)<=100000;
+  function decode(raw){
+    const rows=JSON.parse(raw??'[]');
+    if(!Array.isArray(rows)||rows.length>64||!rows.every(r=>r&&typeof r.id==='string'&&
+      /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(r.id)&&kinds.includes(r.kind)&&
+      typeof r.title==='string'&&r.title.length<=90&&typeof r.body==='string'&&r.body.length<=4000&&
+      coord(r.x)&&coord(r.y)&&coord(r.angle)&&(r.cardOrder===undefined||coord(r.cardOrder))&&
+      (globalThis.NomadPersonalCard?.valid(r)??!r.card)&&
+      (r.kind==='card'&&r.card===true?r.width===190&&r.height===304:
+      coord(r.width)&&r.width>=220&&r.width<=1200&&coord(r.height)&&r.height>=160&&r.height<=1200))||
+      new Set(rows.map(r=>r.id)).size!==rows.length)throw TypeError('Invalid personal sheets');
+    // In v1 text-only "cards" were short rectangular articles.
+    for(const r of rows)if(r.kind==='card'&&r.card!==true)r.kind='article';
+    return rows;
+  }
+  const template=(kind,t)=>kind==='recipe'?'## '+t[9]+'\n\n## '+t[10]+'\n':'';
+  function linesFor(text,width,measure){
+    const rows=[];
+    for(const line of text.split('\n')){
+      const heading=line.match(/^(#{2,3})[ \t]+\S/)?.[1].length??0;
+      let row='';
+      for(const word of line.replace(/^#{2,3}[ \t]+(?=\S)/,'').split(/\s+/)){
+        if(row&&measure(row+' '+word,heading)>width){rows.push({row,heading});row='';}
+        if(row)row+=' ';
+        if(measure(word,heading)<=width)row+=word;
+        else for(const letter of word){
+          if(row&&measure(row+letter,heading)>width){rows.push({row,heading});row='';}
+          row+=letter;
+        }
+      }
+      rows.push({row,heading});
+    }
+    return rows;
+  }
+
+  function boundsOf(r){
+    const a=r.angle*Math.PI/180,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));
+    const width=r.width*c+r.height*s,height=r.height*c+r.width*s;
+    return {x:r.x-width/2,y:r.y-height/2,width,height};
+  }
+  // Personal pages store the centre in world coordinates. Rotate the pointer
+  // delta into paper coordinates, then translate by half the actual change.
+  function resize(r,corner,dx,dy){
+    const a=r.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    const i=corner.endsWith('w')?-1:1,j=corner.startsWith('n')?-1:1;
+    const width=clamp(r.width+i*(c*dx+s*dy),220,1200);
+    const height=clamp(r.height+j*(c*dy-s*dx),160,1200);
+    const x=i*(width-r.width)/2,y=j*(height-r.height)/2;
+    return {...r,width,height,x:r.x+c*x-s*y,y:r.y+s*x+c*y};
+  }
+  function rotate(r,start,p){
+    const a=Math.atan2(p.y-r.y,p.x-r.x)-Math.atan2(start.y-r.y,start.x-r.x)+r.angle*Math.PI/180;
+    const angle=Math.atan2(Math.sin(a),Math.cos(a))*180/Math.PI;
+    return {...r,angle:Math.abs(angle)<2.5?0:angle};
+  }
+  function near(a,b,pad){
+    return a.x<b.x+b.width+pad&&a.x+a.width>b.x-pad&&a.y<b.y+b.height+pad&&a.y+a.height>b.y-pad;
+  }
+  // Article ink is still painted in a separate layer. Until it shares
+  // depth, keep a moving sheet off the printed area and exposed tabs.
+  function collides(r,papers){
+    const box=boundsOf(r);
+    return papers.some(p=>near(box,{...p,height:p.height+108},5));
+  }
+  // Place new stock beside the closest open page. Include clearance for
+  // protruding tabs, and use the rotated extents of other private sheets.
+  function freeSpot(at,width,height,obstacles,rows){
+    const occupied=obstacles.concat(rows.map(boundsOf)).filter(b=>Number.isFinite(b.x+b.y+b.width+b.height));
+    const candidates=[at];
+    for(const b of occupied){
+      const left=b.x-width/2-36,right=b.x+b.width+width/2+36;
+      const top=b.y-height/2-44,bottom=b.y+b.height+height/2+118;
+      candidates.push({x:left,y:at.y},{x:right,y:at.y},{x:at.x,y:top},{x:at.x,y:bottom},
+        {x:left,y:top},{x:right,y:top},{x:left,y:bottom},{x:right,y:bottom});
+    }
+    const distance=p=>Math.hypot(at.x-p.x,at.y-p.y);
+    return candidates.sort((a,b)=>distance(a)-distance(b)).find(p=>coord(p.x)&&coord(p.y)&&
+      occupied.every(b=>p.x+width/2<=b.x-34||p.x-width/2>=b.x+b.width+34||
+        p.y+height/2<=b.y-42||p.y-height/2>=b.y+b.height+116))??at;
+  }
+  let editor,renderer,panel,highest=0;
+  function menu(container,close,language){
+    panel={container,close,language};
+    editor?.menu();
+  }
+  function scene({THREE,scene,view,camera,viewport,invalidate,invalidateInk=invalidate,createToolPicker,makeBoard,loadStudioStock,createLeafHandles}){
+    const root=new THREE.Group(),items=new Map();
+    root.name='Personal sheets';
+    scene.add(root);
+    const pick=createToolPicker({THREE,root,view,scene,viewport});
+    const handles=createLeafHandles?.(THREE,{camera,scene,view,viewport,invalidate});
+    const spread=new THREE.Group(),ink={},entry={spread};
+    spread.name='Personal page controls';
+    function frame(r,z,drag){
+      if(!handles)return;
+      if(!r||r.kind==='card'||!items.has(r.id)){
+        handles.drop(entry);spread.removeFromParent();return;
+      }
+      if(!spread.parent)scene.add(spread);
+      const a=r.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+      spread.rotation.z=-a;
+      spread.position.set(r.x-(r.width*c-r.height*s)/2,-r.y+(r.width*s+r.height*c)/2,z);
+      const turn=drag?.action==='rotate',active=turn||drag?.action==='resize';
+      entry.width=r.width;entry.height=r.height;
+      entry.snapshot={selected:true,progress:1,ink,rotating:turn,curl:active?{corner:drag.corner}:null};
+      handles.update(entry,entry.snapshot);
+      spread.updateMatrixWorld(true);
+    }
+    const edge=new THREE.MeshStandardMaterial({color:0xd4bfa0,roughness:.97});
+    let paper,dead=false,loading=false,region,snapshot;
+    function build(r){
+      if(!loading){
+        loading=true;
+        loadStudioStock().then(stock=>{
+          if(dead||!stock)return;
+          paper=stock;
+          for(const item of items.values())item.stale=true;
+          editor?.paint();
+        }).catch(()=>{});
+      }
+      const canvas=document.createElement('canvas');
+      const scale=r.kind==='card'?3.5:Math.min(1.6,850/Math.max(r.width,r.height));
+      canvas.width=Math.ceil(r.width*scale);
+      canvas.height=Math.ceil(r.height*scale);
+      const ctx=canvas.getContext('2d');
+      ctx.scale(scale,scale);
+      const map=new THREE.CanvasTexture(canvas);
+      map.colorSpace=THREE.SRGBColorSpace;
+      map.anisotropy=4;
+      const face=new THREE.MeshStandardMaterial({map,roughness:.99});
+      const contour=r.kind==='card'?{radius:7.7*r.width/190,irregularity:.52*r.width/190,fineEdge:true}:{radius:7,irregularity:.54};
+      const geometry=makeBoard(THREE,{width:r.width,height:r.height,seed:r.id,...contour});
+      const mesh=new THREE.Mesh(geometry,[face,edge]);
+      mesh.name='personal/'+r.id;
+      mesh.userData.action=r.id;
+      mesh.scale.z=.45;
+      mesh.castShadow=mesh.receiveShadow=true;
+      root.add(mesh);
+      return {mesh,ctx,map,w:r.width,h:r.height,stale:true,dispose(){
+        globalThis.NomadPersonalCard?.dispose(ctx);
+        mesh.removeFromParent();geometry.dispose();face.dispose();map.dispose();
+      }};
+    }
+    function print(item,r,t,page,selection=null){
+      if(!item.stale&&item.title===r.title&&item.body===r.body&&item.page===page&&item.kind===r.kind&&
+        item.image===r.image&&item.color===r.color&&item.pattern===r.pattern&&item.selection===selection)return;
+      item.selection=selection;
+      const {ctx,map}=item,{width:w,height:h}=r;
+      if(r.kind==='card'){
+        globalThis.NomadPersonalCard.paint({ctx,row:r,paper,language:editor.language,invalidate:()=>{map.needsUpdate=true;invalidate();}});
+        Object.assign(item,{title:r.title,body:r.body,kind:r.kind,image:r.image,pattern:r.pattern,color:r.color,page:0,pages:1,stale:false});
+        map.needsUpdate=true;
+        return;
+      }
+      const kind=kinds.indexOf(r.kind),ink=['#2e6458','#345575','#994a2f'][kind];
+      ctx.fillStyle='#fff9e9';ctx.fillRect(0,0,w,h);
+      if(paper){ctx.globalAlpha=.43;ctx.drawImage(paper,0,0,w,h);ctx.globalAlpha=1;}
+      ctx.fillStyle=ink;ctx.fillRect(19,18,6,13);
+      ctx.font='bold 12px system-ui';ctx.fillText(t[kind].toUpperCase(),33,29,w-80);
+      item.layout=globalThis.NomadPaperLayout.render({ctx,row:r,page,ink,titlePlaceholder:t[4],selection,
+        bodyPlaceholder:({ru:'Нажмите, чтобы писать…',es:'Toca para escribir…',id:'Ketuk untuk menulis…'}[editor?.language]||'Tap to write…')});
+      map.needsUpdate=true;
+      Object.assign(item,{title:r.title,body:r.body,kind:r.kind,page:item.layout.page,pages:item.layout.pages,stale:false});
+    }
+    function sync(rows,levels,t,pages,selected,drag){
+        for(const [id,item] of items)if(!levels.has(id)){item.dispose();items.delete(id);}
+        for(const r of rows){
+          // Keep model data and page indices, retire only GPU resources.
+          if(region&&!near(region,boundsOf(r),items.has(r.id)?1400:560)){
+            items.get(r.id)?.dispose();
+            items.delete(r.id);
+            continue;
+          }
+          const old=items.get(r.id);
+          if(!old||old.w!==r.width||old.h!==r.height||(old.kind==='card')!==(r.kind==='card')){
+            old?.dispose();items.set(r.id,build(r));
+          }
+          const item=items.get(r.id);
+          print(item,r,t,pages.get(r.id)??0,r===selected?editor?.selection:null);
+          pages.set(r.id,item.page);
+          const {mesh}=item;
+          mesh.position.set(r.x,-r.y,levels.get(r.id)-.225);
+          mesh.rotation.z=-r.angle*Math.PI/180;
+          mesh.updateMatrixWorld();
+        }
+        frame(selected,levels.get(selected?.id),drag);
+    }
+    renderer={
+      pick:(x,y)=>items.size?pick(x,y)?.action:undefined,
+      // Read UVs only after scene-wide occlusion testing. The face uses the
+      // same normalized axes as the text, with the canvas y axis inverted.
+      target(x,y){
+        const result=items.size&&pick(x,y);
+        if(!result)return;
+        const {hit,action:id}=result,item=items.get(id);
+        if(!item?.layout||hit.face?.materialIndex!==0||!hit.uv)return {id};
+        const u=hit.uv.x*item.w,v=(1-hit.uv.y)*item.h;
+        const inside=u>=10&&u<=item.w-10&&v>=33&&v<=item.h-14;
+        return {id,position:inside?item.layout.hit(u,v):null,overText:inside&&item.layout.overText(u,v)};
+      },
+      repaint(row,t,pages,selection){
+        const item=items.get(row.id);
+        if(!item)return;
+        print(item,row,t,pages.get(row.id)??0,selection);
+        pages.set(row.id,item.page);
+        invalidateInk();
+      },
+      handle:(x,y,type)=>ink.pickHabitatHandle?.(x,y,type),
+      paint(rows,levels,t,pages,selected,drag){
+        snapshot=[rows,levels,t,pages,selected,drag];
+        if(region)sync(...snapshot);
+        invalidate();
+      },
+      update({world}){
+        region=world;
+        handles?.refresh();
+        if(!snapshot||!snapshot[0].some(r=>{
+          const live=items.has(r.id);
+          return live!==near(region,boundsOf(r),live?1400:560);
+        }))return false;
+        sync(...snapshot);
+        editor?.controls();
+        return true;
+      },
+      info:id=>items.get(id),
+      destroy(){
+        dead=true;
+        if(renderer===this)renderer=undefined;
+        root.removeFromParent();
+        handles?.dispose();spread.removeFromParent();
+        for(const item of items.values())item.dispose();
+        edge.dispose();items.clear();
+      }
+    };
+    editor?.paint();
+    return renderer;
+  }
+
+  function mount({camera,viewport,storage,language,noteElevation,motion,articleFrame,onChange,onLoadsChanged,editingPage,obstacles=()=>[],paperObstacles=()=>[]}){
+    const t=words[language]||words.en;
+    let rows=[],broken=false;
+    try{rows=decode(storage.getItem(key));}catch{broken=true;}
+    const dock=document.getElementById('table-toolbox');
+    const bar=document.createElement('section');
+    bar.id='personal-editor';bar.hidden=true;
+    bar.setAttribute('aria-label',t[3]);
+    bar.innerHTML='<div><select></select><input type="text" maxlength="90" autocomplete="off"></div><textarea maxlength="4000" rows="3"></textarea><div class="personal-tools"></div>';
+    dock.append(bar);
+    const kind=bar.querySelector('select'),title=bar.querySelector('input'),body=bar.querySelector('textarea');
+    const tools=bar.lastChild;
+    kind.setAttribute('aria-label',t[3]);
+    // Earlier desks stored recipes as a distinct kind. Keep their IDs and
+    // contents intact, but expose only cards and articles in the editor.
+    const editorKind=k=>k==='recipe'?'article':k;
+    kinds.slice(0,2).forEach((k,i)=>kind.add(new Option(t[i],k)));
+    const templates=document.createElement('optgroup');
+    templates.label=({ru:'Шаблоны статьи',es:'Plantillas de artículo',id:'Templat artikel'}[language]||'Article templates');
+    templates.append(new Option(t[2],'recipe'));
+    function showTemplates(){
+      const available=kind.value==='article'&&!body.value;
+      if(available&&!templates.parentNode)kind.append(templates);
+      if(!available)templates.remove();
+    }
+    title.placeholder=t[4];body.placeholder=t[5].replace('##','## / ###');
+    title.setAttribute('aria-label',t[4]);body.setAttribute('aria-label',body.placeholder);
+    function button(parent,label,run,short=label){
+      const el=document.createElement('button');
+      el.type='button';el.textContent=short;el.title=label;el.setAttribute('aria-label',label);
+      el.onclick=run;parent.append(el);return el;
+    }
+    let current,hold,timer,loads=[],read,armed=false,suppress,selection,bookmark;
+    const input=globalThis.NomadPaperInput.mount({bar,language,onDone:finish,
+      onChange(field,value,s){
+        if(!current||!inline())return;
+        disarm();
+        current[field]=value;
+        (field==='title'?title:body).value=value;
+        selection=bookmark=s;
+        showTemplates();persist();redrawMenu();revealCaret();
+      },
+      onSelection(s){
+        if(!current||!inline())return;
+        const blink=s&&selection&&s.visible!==selection.visible&&s.field===selection.field&&s.start===selection.start&&s.end===selection.end;
+        selection=s;
+        if(s)bookmark=s;
+        renderer?.repaint(current,t,pages,s);
+        controls();
+        if(s&&!blink)revealCaret();
+      },
+      onMove:(offset,key)=>renderer?.info(current.id)?.layout?.move(offset,key)
+    });
+    const inline=()=>bar.hasAttribute('data-inline');
+    function revealCaret(){
+      if(!current||!selection||hold||camera.flying)return;
+      const caret=renderer?.info(current.id)?.layout?.caret;
+      if(!caret)return;
+      const a=current.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+      const dx=caret.x-current.width/2,dy=caret.y+caret.height/2-current.height/2;
+      const x=current.x+dx*c-dy*s,y=current.y+dx*s+dy*c;
+      const frame=articleFrame();
+      if(window.visualViewport)frame.height=Math.max(50,Math.min(frame.height,visualViewport.height-frame.y-15));
+      const next=camera.reveal({x:x-17,y:y-19,width:34,height:38,elevation:levels.get(current.id)},[frame]);
+      if(next!==camera.pose)camera.set(next);
+    }
+    window.visualViewport?.addEventListener('resize',revealCaret);
+    const cardTools=globalThis.NomadPersonalCard?.mount({bar,language,getRow:()=>current,getRows:()=>rows,change:()=>persist()});
+    const levels=new Map(),pages=new Map();
+    function paint(){
+      renderer?.paint(rows,levels,t,pages,current,hold);
+      controls();
+    }
+    function controls(){
+      const info=current&&renderer?.info(current.id);
+      prev.hidden=next.hidden=!(info?.pages>1);
+      prev.disabled=!info?.page;
+      next.disabled=!info||info.page>=info.pages-1;
+    }
+    function layout(changed=false){
+      clearTimeout(timer);
+      loads=rows.map(r=>({x:r.x,y:r.y,angle:r.angle,halfX:r.width/2,halfY:r.height/2,cardOrder:r.cardOrder??highest}));
+      const poses=loads.length?noteElevation.stack(loads,read?.()):[];
+      levels.clear();
+      rows.forEach((r,i)=>levels.set(r.id,poses[i].elevation));
+      paint();
+      if(changed)onLoadsChanged?.();
+    }
+    function persist(geometry=false){
+      storage.setItem(key,JSON.stringify(rows));
+      if(geometry)layout(true);else paint();
+      onChange?.();
+    }
+    function redrawMenu(){
+      if(!panel)return;
+      const {container,close}=panel;
+      container.replaceChildren();
+      container.hidden=!broken&&!rows.length;
+      if(container.hidden)return;
+      const header=document.createElement('strong');
+      header.textContent=t[3];container.append(header);
+      if(broken||rows.length>=64){
+        const warning=document.createElement('div');
+        warning.textContent=t[broken?16:15];container.append(warning);
+      }
+      const list=document.createElement('div');
+      list.className='personal-list';container.append(list);
+      rows.slice().reverse().forEach((r,i)=>button(list,r.title.trim()||t[kinds.indexOf(r.kind)]+' '+(rows.length-i),
+        ()=>{close?.();open(r);}));
+    }
+    function setMode(direct){
+      bar.toggleAttribute('data-inline',direct);
+      mode.hidden=current.kind==='card'||!renderer;
+      const hint=direct?
+        ({ru:'Редактор внизу',es:'Editor inferior',id:'Editor bawah'}[language]||'Bottom editor'):
+        ({ru:'Писать на листе',es:'Escribir en la hoja',id:'Tulis di halaman'}[language]||'Write on paper');
+      mode.dataset.dockHint=hint;mode.setAttribute('aria-label',hint);
+      const d=direct?'M2 5h20v14H2zM5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8':
+        'M4 4h9M4 9h6M4 14h3M4 20h16M10 17l1-4L20 4l3 3-9 9zM18 6l3 3';
+      mode.innerHTML='<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="'+d+'"/></svg>';
+    }
+    function open(r,fresh=false,position=null){
+      const direct=!!renderer&&r.kind!=='card';
+      const place=position??{field:fresh?'title':'body',offset:0};
+      if(current===r&&position&&inline()){
+        input.focus(r,place.field,place.offset);
+        return;
+      }
+      input.blur();selection=bookmark=null;
+      current=r;kind.value=editorKind(r.kind);title.value=r.title;body.value=r.body;
+      editingPage?.(direct);
+      setMode(direct);
+      showTemplates();
+      if(dock.classList.contains('is-panel-collapsed'))dock.querySelector('.dock-handle').click();
+      bar.hidden=false;dock.setAttribute('data-personal-editor','');
+      cardTools?.(r);
+      body.placeholder=r.kind==='card'?({ru:'Подпись под названием',es:'Subtítulo',id:'Subjudul'}[language]||'Subtitle'):t[5].replace('##','## / ###');
+      body.setAttribute('aria-label',body.placeholder);
+      disarm();paint();
+      const frame=articleFrame();
+      // The common touch guide takes the first corner with 23 CSS pixels
+      // of clearance. Keep its left arc away from the zoom rail on the right.
+      if(!direct&&r.kind!=='card'&&frame.width<500){
+        const inset=Math.min(Math.max(0,55-frame.x),Math.max(0,frame.width-135));
+        frame.x+=inset;frame.width-=inset;
+      }
+      const a=r.angle*Math.PI/180,s=Math.abs(Math.sin(a)),c=Math.abs(Math.cos(a));
+      const width=r.width*c+r.height*s+66,height=r.height*c+r.width*s+66;
+      if(!position){
+        const z=levels.get(r.id);
+        let target=camera.fit({x:r.x-width/2,y:r.y-height/2,width,height},frame,1.25,undefined,z);
+        if(direct&&frame.width<460){
+          // Allow screen-space clearance for the left rotation arc and right
+          // brackets without forcing the text smaller to fit the zoom rail.
+          frame.x+=37;frame.width=Math.max(100,frame.width-43);
+          frame.y+=48;frame.height=Math.max(100,frame.height-64);
+          target=camera.fit(boundsOf(r),frame,1.2,undefined,z);
+        }
+        camera.fly(target,motion.matches?0:260,false,undefined,revealCaret);
+      }
+      if(direct)input.focus(r,place.field,place.offset);
+      else (fresh?title:body).focus({preventScroll:true});
+    }
+    function create(k){
+      if(!kinds.includes(k)||broken||rows.length>=64)return false;
+      const center=camera.toWorld({x:innerWidth/2,y:innerHeight*.42},0);
+      const id='p-'+Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
+      const r={id,kind:editorKind(k),title:'',body:template(k,t),x:clamp(center.x,-100000,100000),y:clamp(center.y,-100000,100000),
+        angle:0,width:404,height:468,cardOrder:highest};
+      if(k==='card')globalThis.NomadPersonalCard.init(r);
+      Object.assign(r,freeSpot({x:r.x,y:r.y},r.width,r.height,obstacles(),rows));
+      rows.push(r);
+      persist(true);redrawMenu();open(r,true);
+      return true;
+    }
+    function finish(){
+      input.blur();selection=bookmark=null;
+      editingPage?.(false);
+      current=null;bar.hidden=true;dock.removeAttribute('data-personal-editor');
+      cardTools?.(null);paint();
+      redrawMenu();viewport.focus({preventScroll:true});
+    }
+    function edit(){
+      disarm();
+      if(kind.value==='recipe'){
+        kind.value='article';
+        if(!body.value)body.value=template('recipe',t);
+        body.focus({preventScroll:true});
+      }
+      showTemplates();
+      const switched=editorKind(current.kind)!==kind.value;
+      if(switched){
+        if(kind.value==='card')globalThis.NomadPersonalCard.init(current);
+        else if(current.kind==='card')Object.assign(current,{width:404,height:468});
+        if(collides(current,paperObstacles())){
+          const {width,height}=boundsOf(current);
+          Object.assign(current,freeSpot({x:current.x,y:current.y},width,height,obstacles(),rows.filter(r=>r!==current)));
+        }
+      }
+      Object.assign(current,{title:title.value,body:body.value,kind:switched?kind.value:current.kind});
+      pages.delete(current.id);
+      persist(switched);
+      if(switched)open(current);
+      redrawMenu();
+    }
+    title.oninput=body.oninput=kind.onchange=edit;
+    const remember=e=>{
+      const el=e.target;
+      bookmark={field:el===title?'title':'body',start:el.selectionStart,end:el.selectionEnd,direction:el.selectionDirection};
+    };
+    for(const el of [title,body])el.addEventListener('blur',remember);
+    bar.onkeydown=e=>{
+      e.stopPropagation();
+      if(e.isComposing)return;
+      if(e.key==='Escape'||(e.key==='Enter'&&(e.metaKey||e.ctrlKey))){e.preventDefault();finish();}
+    };
+    function page(step){
+      const info=renderer?.info(current.id);
+      if(!info)return;
+      input.blur();
+      pages.set(current.id,clamp(info.page+step,0,info.pages-1));paint();
+      bookmark={field:'body',start:info.layout?.hit(19,86).offset??0};
+      bookmark.end=bookmark.start;
+    }
+    const mode=button(tools,'',()=>{
+      const s=bookmark??{field:'body',start:0,end:0};
+      if(inline()){
+        input.blur();setMode(false);
+        const field=s.field==='title'?title:body;
+        field.focus({preventScroll:true});field.setSelectionRange(s.start,s.end,s.direction);
+      }else{
+        setMode(true);
+        input.focus(current,s.field,s.direction==='backward'?s.end:s.start,s.direction==='backward'?s.start:s.end);
+      }
+    });
+    mode.id='personal-mode';mode.removeAttribute('title');
+    const prev=button(tools,t[12],()=>page(-1),'‹'),next=button(tools,t[13],()=>page(1),'›');
+    const move=button(tools,t[17],()=>{open(current);move.focus({preventScroll:true});},'✥');
+    move.title+=language==='ru'?' · Размер: Shift + стрелки':' · Resize: Shift + arrows';
+    move.onkeydown=e=>{
+      const d={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+      if(!d)return;
+      e.preventDefault();
+      if(e.shiftKey&&current.kind!=='card'){
+        const target=resize(current,'se',d[0]*10,d[1]*10);
+        if(coord(target.x)&&coord(target.y)&&!collides(target,paperObstacles())){Object.assign(current,target);persist(true);}
+        return;
+      }
+      const x=clamp(current.x+d[0]*10,-100000,100000);
+      const y=clamp(current.y+d[1]*10,-100000,100000);
+      if(collides({...current,x,y},paperObstacles()))return;
+      Object.assign(current,{x,y});
+      persist(true);
+    };
+    button(tools,t[11],()=>{
+      const angle=(current.angle+195)%360-180;
+      if(collides({...current,angle},paperObstacles()))return;
+      current.angle=angle;persist(true);
+    },'↻');
+    function disarm(){armed=false;del.textContent=t[7];del.setAttribute('aria-label',t[7]);}
+    const del=button(tools,t[7],()=>{
+      if(!armed){armed=true;del.textContent=t[8];del.setAttribute('aria-label',t[8]);return;}
+      rows=rows.filter(r=>r!==current);
+      pages.delete(current.id);finish();persist(true);
+    });
+    del.onblur=disarm;
+    button(tools,t[6],finish);
+    const point=e=>({x:e.clientX,y:e.clientY});
+    const take=e=>{e.preventDefault();e.stopImmediatePropagation();};
+    viewport.addEventListener('click',e=>{
+      if(suppress&&e.detail&&performance.now()<suppress.until&&Math.hypot(e.clientX-suppress.x,e.clientY-suppress.y)<10)take(e);
+      suppress=undefined;
+    },true);
+    viewport.addEventListener('pointerdown',e=>{
+      if(e.button!==0||!e.isPrimary||hold||e.altKey||camera.terrainSurface||e.target.closest('.notes-paper'))return;
+      const grip=renderer?.handle(e.clientX,e.clientY,e.pointerType);
+      const target=grip?{id:current?.id}:renderer?.target(e.clientX,e.clientY);
+      const id=target?.id;
+      if(!id)return;
+      const r=rows.find(row=>row.id===id);
+      if(!r)return;
+      take(e);camera.stop();viewport.setPointerCapture(e.pointerId);
+      const z=levels.get(id);
+      const position=target.position;
+      const selecting=target.overText&&r===current&&inline()&&e.pointerType==='mouse'&&selection;
+      hold={r,id:e.pointerId,z,at:point(e),start:camera.toWorld(point(e),z),initial:{...r},position,selecting,...grip};
+    },true);
+    viewport.addEventListener('pointermove',e=>{
+      if(hold?.id!==e.pointerId)return;
+      take(e);
+      const {r,at,start,z,initial,action,corner}=hold;
+      if(!hold.moved&&Math.hypot(e.clientX-at.x,e.clientY-at.y)<6)return;
+      hold.moved=true;
+      if(hold.selecting){
+        const target=renderer?.target(e.clientX,e.clientY);
+        if(target?.id===r.id&&target.position?.field===hold.position.field){
+          input.focus(r,hold.position.field,hold.position.offset,target.position.offset);
+        }
+        return;
+      }
+      const p=camera.toWorld(point(e),z);
+      const dx=p.x-start.x,dy=p.y-start.y;
+      const target=action==='resize'?resize(initial,corner,dx,dy):action==='rotate'?rotate(initial,start,p):
+        {...r,x:clamp(initial.x+dx,-100000,100000),y:clamp(initial.y+dy,-100000,100000)};
+      hold.blocked=!coord(target.x)||!coord(target.y)||collides(target,paperObstacles());
+      if(hold.blocked)return;
+      Object.assign(r,target);
+      levels.set(r.id,Math.max(z,noteElevation({x:r.x,y:r.y,halfX:r.width/2,halfY:r.height/2,angle:r.angle,cardOrder:highest}))+6);
+      paint();
+    },true);
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(event,e=>{
+      if(hold?.id!==e.pointerId)return;
+      take(e);
+      const {r,moved,initial,blocked,action,position,selecting}=hold;
+      hold=null;
+      if(event!=='pointerup'){Object.assign(r,initial);layout();return;}
+      suppress={...point(e),until:performance.now()+450};
+      if(!moved){if(!action)open(r,false,position);return;}
+      if(selecting)return;
+      if(blocked||collides(r,paperObstacles())){Object.assign(r,initial);layout();return;}
+      r.cardOrder=highest;
+      rows.push(...rows.splice(rows.indexOf(r),1));
+      persist(true);redrawMenu();
+    },true);
+    editor={paint,controls,create,language,get selection(){return selection;},menu:redrawMenu,loads:()=>loads,supports(fn){
+      read=fn;
+      if(!rows.length||hold)return;
+      clearTimeout(timer);timer=setTimeout(()=>{if(!hold)layout();},65);
+    }};
+    layout(true);redrawMenu();
+  }
+  globalThis.NomadPersonal={scene,mount,menu,decode,linesFor,freeSpot,collides,resize,rotate,
+    create:(k)=>editor?.create(k)??false,
+    supports(fn,z){if(Number.isFinite(z))highest=z;editor?.supports(fn);},
+    loads:()=>editor?.loads()??[]};
+})();
+
+
+;
+'use strict';
+
+(() => {
+  const key='nomad101.space.v1';
+  const limit={marks:64,panels:32,blocks:12};
+  const fields=(obj,names)=>obj && typeof obj==='object' && !Array.isArray(obj) &&
+    Object.keys(obj).length===names.length && names.every(name=>Object.hasOwn(obj,name));
+  const between=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
+  const locationOK=p=>between(p.x,-100000,100000)&&between(p.y,-100000,100000);
+  const list=(arr,max,check)=>Array.isArray(arr)&&arr.length<=max&&arr.every(check);
+  const validMark=m=>fields(m,['name','x','y','zoom','zoomTilt','manualPitch','side','azimuth','roll']) &&
+    typeof m.name==='string' && m.name.trim().length>0 && m.name.length<=64 && locationOK(m) &&
+    between(m.zoom,.1,2.8)&&between(m.zoomTilt,0,1)&&between(m.manualPitch,-67,67)&&
+    between(m.side,-Math.PI/6,Math.PI/6)&&between(m.azimuth,-Math.PI,Math.PI)&&between(m.roll,-180,180);
+  const validPanel=p=>fields(p,['x','y','width','height','elevation'])&&locationOK(p)&&
+    p.width===520&&p.height===360&&p.elevation===24.1;
+  const validBlock=b=>fields(b,['x','y','heights','sources'])&&locationOK(b)&&
+    list(b.heights,4225,v=>Number.isInteger(v)&&between(v,8,138))&&b.heights.length===4225&&
+    list(b.sources,32,p=>Array.isArray(p)&&p.length===2&&p.every(Number.isInteger)&&between(p[0],0,4224)&&between(p[1],9,139))&&
+    new Set(b.sources.map(s=>s[0])).size===b.sources.length;
+  const blockRect=b=>({x:b.x-480,y:b.y-480,width:960,height:960});
+  const overlap=(a,b)=>a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height;
+  function valid(state){
+    if(!fields(state,['version','marks','panels','blocks'])||state.version!==1||
+       !list(state.marks,limit.marks,validMark)||!list(state.panels,limit.panels,validPanel)||
+       !list(state.blocks,limit.blocks,validBlock))return false;
+    const footprints=[...state.panels,...state.blocks.map(blockRect)];
+    return footprints.every((r,i)=>!footprints.slice(0,i).some(s=>overlap(s,r)));
+  }
+  function capture(camera,name){
+    const {cx,cy}=camera.optics, {x,y}=camera.toWorld({x:cx,y:cy});
+    const {zoom,zoomTilt,manualPitch,side,azimuth=0,roll}=camera.pose;
+    return {name,x,y,zoom,zoomTilt,manualPitch,side,azimuth,roll};
+  }
+  function jump(camera,mark){
+    const {cx,cy}=camera.optics;
+    camera.fly(camera.anchored(mark,{x:cx,y:cy},mark.zoom,mark),0,false);
+  }
+
+  function create({camera,viewport,storage,locale,invalidate,getHome,notice=()=>{},obstacles=()=>[],onChange=()=>{},onJump=()=>{}}){
+    let data={version:1,marks:[],panels:[],blocks:[]},damaged=false;
+    try{
+      const raw=storage.getItem(key);
+      if(raw!=null){
+        const value=JSON.parse(raw);
+        if(valid(value))data=value;
+        else damaged=true;
+      }
+    }catch{damaged=true;}
+    const ru=locale.current().primary==='ru';
+    const words=(r,e)=>ru?r:e;
+    const noRoom=words('Нужно свободное место. Отдалите камеру или сдвиньте стол.','Zoom out or pan to a clear area.');
+    const failed=words('Не удалось сохранить изменения стола.','Could not save table changes.');
+    let render,tool,stroke,dock,refresh=()=>{},undo;
+    const objects=()=>[...data.panels,...data.blocks.map(blockRect),...obstacles()];
+    function commit(next,previous){
+      if(damaged||!valid(next)){notice(failed);return false;}
+      try{storage.setItem(key,JSON.stringify(next));}catch{notice(failed);return false;}
+      data=next;
+      if(previous)undo=previous;
+      refresh();invalidate();onChange();
+      return true;
+    }
+    function end(cancel){
+      if(!stroke)return;
+      const {id,operation}=stroke;
+      stroke=null;
+      if(viewport.hasPointerCapture(id))viewport.releasePointerCapture(id);
+      const next=operation.result();
+      if(cancel||!next||!commit(next,{panels:data.panels,blocks:data.blocks}))operation.cancel();
+      invalidate();
+    }
+    function stop(){
+      end(true);
+      dock?.remove();dock=tool=undefined;
+      viewport.removeAttribute('data-space-tool');
+    }
+    function activate(mode,label,leave){
+      stop();
+      if(!render||camera.terrainSurface){
+        notice(words('Вернитесь на основной 3D-стол.','Return to the main 3D table.'));
+        return;
+      }
+      leave?.();
+      camera.stop();
+      tool=mode;viewport.dataset.spaceTool=mode;
+      dock=document.createElement('button');
+      dock.type='button';dock.className='glass-panel';
+      dock.dataset.spaceDone='';
+      dock.textContent=label+'  ·  '+words('Готово','Done')+'  ✓';
+      dock.style.cssText='position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);z-index:110;min-height:44px;max-width:calc(100vw - 124px);padding:6px 12px;border:1px solid #263c2d;border-radius:24px;background:#345740;color:#fff8e3;font:600 14px system-ui';
+      dock.onclick=stop;
+      document.body.append(dock);
+      notice(mode==='panel'?words('Коснитесь свободного места для панели.','Tap a clear spot for the panel.'):
+        words('Проведите по свободному месту или острову.','Brush an empty spot or an island.'));
+    }
+    function down(event){
+      if(!tool||event.button!==0||event.altKey||!viewport.contains(event.target)||
+        event.target.closest('button,input,textarea,a,[contenteditable],.glass-panel,.terrain-editor'))return;
+      if(camera.terrainSurface){stop();return;}
+      event.preventDefault();event.stopImmediatePropagation();
+      if(stroke||!event.isPrimary)return;
+      camera.stop();
+      const point={x:event.clientX,y:event.clientY};
+      const world=camera.toWorld(point);
+      if(tool==='panel'){
+        const panel={x:world.x-260,y:world.y-180,width:520,height:360,elevation:24.1};
+        if(data.panels.length>=limit.panels){notice(words('Максимум 32 панели.','Up to 32 panels.'));return;}
+        if(objects().some(r=>overlap(panel,r))){notice(noRoom);return;}
+        if(commit({...data,panels:[...data.panels,panel]},{panels:data.panels,blocks:data.blocks}))stop();
+        return;
+      }
+      const operation=render.begin(point,tool,data,obstacles());
+      if(!operation){
+        notice(data.blocks.length>=limit.blocks?words('Максимум 12 островов.','Up to 12 islands.'):noRoom);
+        return;
+      }
+      viewport.setPointerCapture(event.pointerId);
+      stroke={id:event.pointerId,operation};
+    }
+    window.addEventListener('pointerdown',down,true);
+    for(const type of ['pointermove','pointerup','pointercancel','lostpointercapture']){
+      window.addEventListener(type,event=>{
+        if(!stroke||stroke.id!==event.pointerId)return;
+        event.stopImmediatePropagation();
+        if(type==='pointermove')stroke.operation.move({x:event.clientX,y:event.clientY});
+        else end(type!=='pointerup');
+      },true);
+    }
+    window.addEventListener('keydown',event=>{
+      if(tool&&event.key==='Escape'){event.stopImmediatePropagation();event.preventDefault();stop();}
+    },true);
+    window.addEventListener('blur',()=>end(true));
+    function mount(panel,leave){
+      function el(parent,tag,label){
+        const node=document.createElement(tag);
+        if(label)node.textContent=label;
+        parent.append(node);return node;
+      }
+      function button(parent,label,click){
+        const b=el(parent,'button',label);
+        b.type='button';b.onclick=click;
+        return b;
+      }
+      const marks=el(panel,'details');
+      const title=el(marks,'summary');
+      if(getHome)button(marks,words('Личная область','Personal area'),()=>{
+        stop();leave?.();camera.fly(getHome(),0,false);onJump();
+      }).dataset.spaceHome='';
+      const form=el(marks,'div');form.className='desk-list';
+      const row=el(form,'div');
+      const input=el(row,'input');
+      input.className='desk-title';input.maxLength=64;
+      input.placeholder=words('Название места','Place name');
+      input.setAttribute('aria-label',input.placeholder);
+      const add=button(row,'＋',()=>{
+        const name=input.value.trim() || words('Место ','Place ')+(data.marks.length+1);
+        if(commit({...data,marks:[...data.marks,capture(camera,name)]}))input.value='';
+      });
+      add.title=words('Запомнить текущий вид','Save current view');add.setAttribute('aria-label',add.title);
+      input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add.click();}e.stopPropagation();};
+      const items=el(marks,'div');items.className='desk-list';
+      const tools=el(panel,'details');
+      el(tools,'summary',words('Панели и рельеф','Panels and terrain'));
+      const grid=el(tools,'div');
+      grid.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px';
+      for(const [mode,label] of [['panel',words('Деревянная панель','Wood panel')],['raise',words('Земля ↑','Raise land')],['lower',words('Земля ↓','Lower land')],['flat',words('Выровнять','Level')],['fill',words('Вода ↑','Water ↑')],['drain',words('Вода ↓','Water ↓')]]){
+        const b=button(grid,label,()=>activate(mode,label,leave));
+        b.dataset.spaceMode=mode;b.style.backgroundColor='#707c4619';
+        b.disabled=damaged;
+      }
+      const back=button(tools,words('Отменить последнее действие с рельефом или панелью','Undo last terrain or panel edit'),()=>{
+        if(!undo)return;
+        stop();
+        if(commit({...data,...undo})){undo=undefined;refresh();}
+      });
+      if(damaged)el(panel,'p',words('Данные пространства повреждены. Запись остановлена.','Invalid space data. Saving stopped.'));
+      refresh=()=>{
+        title.textContent=words('Закладки','Bookmarks')+' · '+data.marks.length;
+        items.replaceChildren();
+        add.disabled=damaged||data.marks.length>=limit.marks;
+        back.disabled=!undo;
+        data.marks.forEach((mark,i)=>{
+          const line=el(items,'div');
+          const go=button(line,mark.name,()=>{stop();leave?.();jump(camera,mark);onJump();});
+          go.className='desk-name';
+          const del=button(line,'×',()=>commit({...data,marks:data.marks.filter((_,j)=>i!==j)}));
+          del.className='desk-remove';
+          del.setAttribute('aria-label',words('Удалить закладку ','Delete bookmark ')+mark.name);
+        });
+      };
+      refresh();
+    }
+    return {mount,panels:()=>data.panels,blocks:()=>data.blocks,attach(renderer){
+      render=renderer;
+      return ()=>{if(render===renderer){stop();render=undefined;}};
+    }};
+  }
+  const api=Object.freeze({create,valid,key,capture,jump,blockRect,overlap,limit});
+  globalThis.NomadSpace=api;
+  if(typeof window!=='undefined')window.NomadSpace=api;
 })();
 
 ;
@@ -526,8 +2373,8 @@ window.NomadWorkspace = (() => {
   const prefixFor=id=>'nomad101.copy.'+id+'.';
   const valid=id=>/^[0-9a-f]{24}$/.test(id);
   const words={
-    ru:['Мои столы','Первый стол','Сохранить в файл','Открыть файл','Открыть прошлое состояние отдельно','Не удалось прочитать стол. Проверь файл.','Нет места или запись недоступна. Сохрани стол в файл.','Стол','Файл откроется отдельным столом. Текущий стол сохранится.'],
-    en:['My tables','First table','Save to file','Open file','Open previous state separately','Cannot read the table. Check the file.','Storage unavailable or full. Save to file.','Table','The file opens as a separate table. Your current table is kept.'],
+    ru:['Мой стол','Первый стол','Экспорт в файл','Открыть файл','Открыть прошлое состояние отдельно','Не удалось прочитать стол. Проверь файл.','Нет места или запись недоступна. Сохрани стол в файл.','Стол','Файл откроется отдельным столом. Текущий стол сохранится.'],
+    en:['My table','First table','Export to file','Open file','Open previous state separately','Cannot read the table. Check the file.','Storage unavailable or full. Save to file.','Table','The file opens as a separate table. Your current table is kept.'],
     es:['Mis mesas','Primera mesa','Guardar archivo','Abrir archivo','Abrir el estado anterior aparte','No se pudo leer la mesa. Revisa el archivo.','Sin espacio o acceso. Guarda el archivo.','Mesa','El archivo se abre en otra mesa. Se conserva la mesa actual.'],
     id:['Meja saya','Meja pertama','Simpan ke berkas','Buka berkas','Buka versi sebelumnya secara terpisah','Meja tidak terbaca. Periksa berkas.','Penyimpanan penuh atau tidak tersedia. Simpan ke berkas.','Meja','Berkas dibuka di meja terpisah. Meja saat ini tetap tersimpan.']
   };
@@ -594,7 +2441,7 @@ window.NomadWorkspace = (() => {
     };
   }
 
-  function mount({personal,persistence,ids,captureScene,language,protectedRestore=()=>false,safeResume}){
+  function mount({personal,persistence,space,blank,ids,captureScene,language,protectedRestore=()=>false,safeResume}){
     const {storage}=persistence;
     const file=window.NomadDeskFile;
     const labels=words[language]||words.en;
@@ -612,7 +2459,7 @@ window.NomadWorkspace = (() => {
       panel.append(node);
       return node;
     };
-    let editing;
+    let editing, closeMenu;
     const host=document.getElementById('desk-switcher');
     const trigger=document.getElementById('desk-trigger');
     const ui=actions[language]||actions.en;
@@ -626,6 +2473,7 @@ window.NomadWorkspace = (() => {
         trigger.setAttribute('aria-expanded',String(open));
         panel.removeAttribute('data-confirm');
       };
+      closeMenu=()=>toggle(false);
       trigger.onclick=()=>{
         const start=panel.hidden && window.NomadLocalJournal?.active ? performance.now() : undefined;
         if(start!==undefined)window.NomadLocalJournal.mark('desks-begin');
@@ -675,11 +2523,28 @@ window.NomadWorkspace = (() => {
     };
     const save=icon('save',labels[2]),load=icon('open',labels[3]);
     const caption=add('strong',labels[0]);
-    heading.append(caption,load,save);
-    for(const button of [save,load]){
-      for(const event of ['pointerenter','focus'])button.addEventListener(event,()=>caption.textContent=button.title);
-      for(const event of ['pointerleave','blur'])button.addEventListener(event,()=>caption.textContent=labels[0]);
-    }
+    heading.append(caption);
+    const ru=language==='ru';
+    const title=(r,e)=>ru?r:e;
+    const mode=add('div');
+    mode.className='desk-mode';
+    mode.setAttribute('role','status');
+    const hint=add('div');
+    hint.className='desk-hint';
+    const editor=add('div');
+    editor.className='desk-personal';
+    window.NomadPersonal?.menu(editor,closeMenu,language);
+    window.NomadDockMenu.mount({space,language});
+    const group=add('section');
+    group.className='desk-folder';
+    const connect=add('button',title('Сохранить в папку','Save to folder'));
+    const open=add('button',title('Открыть папку','Open folder'));
+    const write=add('button',title('Сохранить сейчас','Save now'));
+    const detach=add('button',title('Отключить','Disconnect'));
+    const explanation=add('small');
+    group.append(connect,open,write,detach,explanation);
+    const backup=add('button',title('Скачать полную копию','Download full backup'));
+    backup.className='desk-backup';
     const picker=add('div');
     picker.className='desk-list';
     const alert=alerts[language]||alerts.en;
@@ -697,10 +2562,12 @@ window.NomadWorkspace = (() => {
     const include=add('label');
     const notes=add('input');
     notes.type='checkbox';
-    include.append(notes,({ru:'Включить заметки и личные карточки',en:'Include notes and personal cards',es:'Incluir notas y fichas personales',id:'Sertakan catatan dan kartu pribadi'})[language]||'Include notes and personal cards');
-    const visibility=()=>{include.hidden=!JSON.parse(storage.getItem('nomad101.notes.v1')||'[]')?.length;};
+    include.append(notes,({ru:'Добавить личные записи, закладки и 3D-блоки в экспорт',en:'Include private writing, bookmarks and 3D blocks in export',es:'Incluir notas y fichas personales',id:'Sertakan catatan dan kartu pribadi'})[language]||'Include notes and personal cards');
+    const visibility=()=>{include.hidden=!['nomad101.notes.v1','nomad101.personal.v1','nomad101.space.v1']
+      .some(k=>{const data=JSON.parse(storage.getItem(k)||'[]');return data?.length||data?.marks?.length||data?.panels?.length||data?.blocks?.length;});};
     try{visibility();}catch{include.hidden=true;}
     trigger?.addEventListener('click',()=>{try{visibility();}catch{}});
+    const storageUI=window.NomadStorageUI.mount({title,labels,save,load,include,backup,mode,hint,group,connect,open,write,detach,explanation,trigger});
     const ask=add('div');
     ask.className='desk-ask';
     const question=add('strong');
@@ -823,20 +2690,87 @@ window.NomadWorkspace = (() => {
     const historyWarning=()=>{if(!persistence.unavailable)message.textContent=alert[2];};
     const guard=event=>{event.preventDefault();event.returnValue=true;};
     persistence.onFailure(reason=>{
-      window.addEventListener('beforeunload',guard);
-      message.textContent=reason==='conflict'?alert[0]:reason==='quota'?alert[3]:labels[6];
+      if(reason!=='access')window.addEventListener('beforeunload',guard);
+      message.textContent=reason==='conflict'?alert[0]:reason==='quota'?alert[3]:'';
       confirm.disabled=picker.inert=true;
       history.hidden=trash.hidden=true;
       load.disabled=restore.disabled=true;
       load.hidden=restore.hidden=true;
       fork.hidden=reason!=='conflict' && reason!=='quota';
       save.style.gridColumn=fork.style.gridColumn='1/-1';
-      document.getElementById('table-memory').textContent=message.textContent;
+      if(reason!=='access')document.getElementById('table-memory').textContent=message.textContent;
+      queueMicrotask(()=>showFolder());
     });
     backups().then(update,historyWarning);
     const snapshot=(include=true)=>file.encode(captureScene(),storage,ids,include);
+    // The original desk has no random id. Never reconnect its directory
+    // to a fresh browser profile if localStorage was reset but IndexedDB survived.
+    const localFolderKey='nomad101.firstDesk.folder.v1';
+    const nextId=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join('');
+    let folderId=personal.id;
+    if(!folderId){
+      try{
+        const value=localStorage.getItem(localFolderKey);
+        if(valid(value))folderId='first-'+value;
+      }catch{}
+    }
+    const api=window.NomadFolderStore;
+    const supported=api.supported();
+    let status='idle',folderName='',problem='',busy=false,lastScheduled;
+    const folder=api.create({ids,capture:()=>snapshot(),onState:state=>{
+      status=state.status;
+      folderName=state.name;
+      problem=state.error?.code;
+      showFolder();
+    }});
+    function showFolder(){
+      storageUI.render({bound:folder.active,supported,unavailable:persistence.unavailable,
+        protectedDesk:protectedRestore(),status,folderName,problem,busy});
+    }
+    async function run(action){
+      if(busy)return;
+      busy=true;problem=undefined;showFolder();
+      try{await action();}
+      catch(error){if(error.name!=='AbortError')problem=error.code||'write';}
+      finally{busy=false;showFolder();}
+    }
+    showFolder();
+    connect.onclick=()=>run(async()=>{
+      if(!persistence.writable)return warning();
+      await folder.connect();
+      if(!folderId){
+        const token=nextId();
+        localStorage.setItem(localFolderKey,token);
+        folderId='first-'+token;
+      }
+      await folder.bind(folderId);
+      persist();
+    });
+    open.onclick=()=>run(async()=>{
+      if(!persistence.writable)return warning();
+      const incoming=api.create({ids});
+      const text=await incoming.open();
+      await importCopy(text,false,incoming);
+    });
+    write.onclick=()=>run(async()=>{
+      if(status==='permission')await folder.resume();
+      persist();
+      await folder.flush();
+    });
+    detach.onclick=()=>run(async()=>{
+      if(status!=='permission'&&status!=='error'&&persistence.writable){
+        persist();
+        await folder.flush();
+      }
+      await folder.disconnect();
+      lastScheduled=undefined;
+    });
+    const pendingGuard=event=>{
+      if(folder.active && (status==='saving'||status==='pending'||timer))guard(event);
+    };
+    addEventListener('beforeunload',pendingGuard);
     function persist(){
-      clearTimeout(timer);
+      clearTimeout(timer);timer=undefined;
       if(!active || protectedRestore())return;
       commitScene(captureScene());
     }
@@ -848,8 +2782,18 @@ window.NomadWorkspace = (() => {
         latest=text;
       }
       if(!persistence.writable)return;
-      try{backups(file.encode(scene,storage,ids)).then(update,historyWarning);}
-      catch {message.textContent=labels[5];}
+      try{
+        const data=file.encode(scene,storage,ids);
+        backups(data).then(update,historyWarning);
+        if(folder.active && data!==lastScheduled){
+          lastScheduled=data;
+          folder.schedule(data);
+        }
+      }
+      catch {
+        message.textContent=labels[5];
+        if(folder.active){status='error';problem='invalid';showFolder();}
+      }
     }
     function visit(id,branch=false){
       if(!branch && !persistence.writable){return false;}
@@ -867,9 +2811,9 @@ window.NomadWorkspace = (() => {
       return true;
     }
 
-    save.onclick=()=>{
+    function download(full){
       try {
-        const blob=new Blob([snapshot(notes.checked)],{type:'application/json'});
+        const blob=new Blob([full?snapshot():file.encode(file.portableScene(captureScene()),storage,ids,notes.checked)],{type:'application/json'});
         const a=document.createElement('a');
         a.href=URL.createObjectURL(blob);
         a.download='Nomad101-'+new Date().toISOString().slice(0,10)+'.nomad101.json';
@@ -877,11 +2821,13 @@ window.NomadWorkspace = (() => {
         setTimeout(()=>URL.revokeObjectURL(a.href),30000);
       } catch {message.textContent=labels[5];}
     };
-    function importCopy(text,branch=false){
+    save.onclick=()=>download(false);
+    backup.onclick=()=>download(true);
+    async function importCopy(text,branch=false,incoming){
       persist();
       if(!branch && !persistence.writable)return;
       const {scene,entries}=file.decode(text,ids);
-      const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join('');
+      const id=nextId();
       const prefix=prefixFor(id);
       const added=[];
       try{
@@ -891,17 +2837,19 @@ window.NomadWorkspace = (() => {
           localStorage.setItem(prefix+key,value);
           added.push(prefix+key);
         }
+        if(incoming)await incoming.bind(id);
         if(!visit(id,branch))throw Error();
       } catch {
+        if(incoming)await incoming.disconnect().catch(()=>{});
         for(const key of added){try{localStorage.removeItem(key);}catch{}}
         return warning();
       }
     }
-    fork.onclick=()=>{
-      try{importCopy(snapshot(),true);}catch{message.textContent=labels[5];}
+    fork.onclick=async()=>{
+      try{await importCopy(snapshot(),true);}catch{message.textContent=labels[5];}
     };
-    restore.onclick=()=>{
-      try{importCopy(previous);}catch{message.textContent=labels[5];}
+    restore.onclick=async()=>{
+      try{await importCopy(previous);}catch{message.textContent=labels[5];}
     };
     load.onclick=()=>upload.click();
     upload.onchange=async()=>{
@@ -910,10 +2858,10 @@ window.NomadWorkspace = (() => {
       if(!item)return;
       try{
         if(item.size>file.maxBytes)throw Error();
-        importCopy(await item.text());
+        await importCopy(await item.text());
       }catch{message.textContent=labels[5];}
     };
-    let resume;
+    let resume=blank;
     try {
       latest=storage.getItem(resumeKey);
       if(latest && latest.length<=file.maxBytes){
@@ -922,9 +2870,9 @@ window.NomadWorkspace = (() => {
       }
     } catch {}
     // Explicit folds can update the original snapshot without copying temporary camera state.
-    function closedJournal(id){
+    function closedJournal(id,folded){
       if(!protectedRestore() || !resume?.journals.some(item=>item.id===id))return;
-      resume={...resume,journals:resume.journals.filter(item=>item.id!==id)};
+      resume={...resume,journals:resume.journals.filter(item=>item.id!==id).concat(folded?[folded]:[])};
       if(resume.active===id){
         delete resume.active;
         if(resume.view==='paper')resume.view='free';
@@ -938,10 +2886,26 @@ window.NomadWorkspace = (() => {
     };
     return {resume:protectedRestore()?{...resume,...safeResume}:resume,closedJournal,schedule,start(){
       active=true;
+      if(folderId&&supported&&!protectedRestore()&&!persistence.unavailable)run(async()=>{
+        if(await folder.restore(folderId))schedule();
+      });
       addEventListener('pagehide',persist,true);
       // Station commits and closing a journal can change only storage, not the route.
-      persistence.observe(key=>{if(file.keys.includes(key))schedule();});
-      document.addEventListener('visibilitychange',()=>{if(document.hidden)persist();});
+      const personalEdits=new Map(['nomad101.notes.v1','nomad101.personal.v1','nomad101.space.v1']
+        .map(key=>[key,storage.getItem(key)]));
+      persistence.observe(key=>{
+        if(persistence.reason==='access' && personalEdits.has(key) && storage.getItem(key)!==personalEdits.get(key)){
+          window.addEventListener('beforeunload',guard);
+          trigger?.toggleAttribute('data-desk-alert',true);
+          trigger?.setAttribute('aria-label',labels[0]+' · '+hint.textContent);
+        }
+        if(file.keys.includes(key))schedule();
+      });
+      document.addEventListener('visibilitychange',()=>{
+        if(!document.hidden)return;
+        persist();
+        if(folder.active&&status==='pending')folder.flush().catch(()=>{});
+      });
       document.getElementById('table-settings').addEventListener('close',schedule);
       schedule();
     }};
@@ -961,7 +2925,7 @@ window.createDeskContacts = function ({
   let supportRows = [];
 
   function tableSurfaces(sheets) {
-    return [...(desk.woodRect ? [desk.woodRect] : []), packageLabel, mapSurface(), ...periodicFootprints(), ...bookSupports(), ...sheets];
+    return [...(desk.woodRect ? [desk.woodRect] : []), packageLabel, mapSurface(), ...periodicFootprints(), ...bookSupports(), ...(desk.spacePanels??[]), ...sheets];
   }
 
   function supportsCard(surface, card) {
@@ -1197,6 +3161,8 @@ window.createDeskContacts = function ({
     solids.push(contactSurface(packageLabel, 'nameplate'), {...contactSurface(mapSurface(), 'map'), material:'map', walkable:true}, ...periodicSupports());
     solids.push(...bookSupports().map(surface => ({...contactSurface(surface, `collection-book-${surface.id}`, 'block'),material:'leather'})));
     if (desk.woodRect) solids.push({...contactSurface(desk.woodRect, 'wood', 'block'),material:'wood'});
+    for(const [i,rect] of (desk.spacePanels??[]).entries())
+      solids.push({...contactSurface(rect,'wood-extra-'+i,'block'),material:'wood'});
     for (const solid of desk.toolSolids ?? []) if (solid.tool!==movingTool) solids.push(solid);
     const cardSolids = [];
     for (const card of order) {
@@ -1336,10 +3302,17 @@ window.createDeskPrints = function ({
 
   function cardPrintData(id) {
     const article = byId.get(id);
+    // The first-step article embeds its full-size URL even in the compact
+    // catalogue. Start with the same small print as the dock and promote
+    // only after the full JPEG decodes, just like split catalogue entries.
+    const preview = article.thumbnail && thumb(id);
+    const full = article.images?.[0] && artworkUrl(article.images[0]);
+    const illustration = fullArtwork.get(id) || preview || full || thumb(id);
     return {
       title:displayTitle(article), latin:secondaryName(article), category:article.type, categoryLabel:article.translations?.[locale.current().primary]?.start || article.start || labelFor(article.type),
       nameLines:printedNames.get(id).map(({name}) => name),
-      illustration:fullArtwork.get(id) || (article.images?.[0] ? artworkUrl(article.images[0]) : thumb(id)),
+      illustration,
+      alternateArtwork:preview && full && full !== preview ? (illustration === preview ? full : preview) : undefined,
       level:['learned', 'verified'].includes(seen[id]) ? 1 : 0,
     };
   }
@@ -1708,17 +3681,17 @@ window.createDeskCameraControls = function ({
     if (!desk.openPaper && desk.view !== 'salt' && desk.view !== 'free') setView('free');
   }
 
-  function touchPair() {
-    const [a, b] = pointers.values();
+  function touchPair(contacts = pointers) {
+    const [a, b] = contacts.values();
     const dx = b.x - a.x, dy = b.y - a.y;
     return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, Math.hypot(dx, dy)), bearing: Math.atan2(dy, dx) };
   }
 
   // The original midpoint stays fixed on screen. The pair's vertical travel
   // controls pitch; a single finger still pans the desk.
-  function beginTouchCamera(id, point, elevation = 0) {
-    const pair = touchPair();
-    const base = beginOrbit(id, pair.middle, true, elevation);
+  function beginTouchCamera(id, point, elevation = 0, contacts) {
+    const pair = touchPair(contacts);
+    const base = beginOrbit(id, contacts ? point : pair.middle, true, elevation);
     return { ...base, mode:touchOrbit?'touch-roll':'touch-camera', pair,
       anchor:base.origin, bearing:pair.bearing, tooClose:pair.distance<18 };
   }
@@ -1824,7 +3797,7 @@ window.showDeskRouteScene = function ({
     && saved.pose.zoom >= minZoom && saved.pose.zoom <= maxZoom) {
     if (initial && Array.isArray(saved.journals)) {
       for (const item of saved.journals) {
-        if (!byId.has(item?.id) || ![item.origin?.x, item.origin?.y].every(Number.isFinite)) continue;
+        if (item?.folded === true || !byId.has(item?.id) || ![item.origin?.x, item.origin?.y].every(Number.isFinite)) continue;
         // With storage blocked only restore sheets that still have their source on the desk.
         if (persistence.unavailable && !cards.some(card => card.id === item.id && card.x === item.origin.x && card.y === item.origin.y)) continue;
         restoringJournals.set(item.id,item);
@@ -1876,6 +3849,11 @@ window.showDeskRouteScene = function ({
             const newRoot=panel.origin.sheetPosition;
             const offset=oldRoot && newRoot && {x:newRoot.x-oldRoot.x,y:newRoot.y-oldRoot.y};
             if (entry.item.growth) panel.growth?.restore(entry.item.growth,offset);
+            if (panel.id===saved.active && panel.id==='butterfly-pea' && compact() &&
+                panel.growth?.snapshots().some(s=>s.habitat) && new URLSearchParams(location.search).get('fold')==='1'){
+              desk.hideZoomForPaper=true;
+              syncZoomPanel();
+            }
             if (!desk.openPaper && panel.id === saved.active) desk.openPaper = panel;
           }
           // A transient load or placement failure remains part of the next snapshot.
@@ -1927,7 +3905,10 @@ window.showDeskRouteScene = function ({
       announceStatus();
     }
     goToCard(route.card, initial && document.documentElement.dataset.tableStartup === 'pending' ? 0 : undefined,{queueBook:!initial,allowOpenBook});
-    if (explicitArticle) requestPaper('article');
+    if (explicitArticle) {
+      const query=new URLSearchParams(location.search);
+      requestPaper('article',query.get('family')==='1',route.card==='butterfly-pea' && query.get('fold')==='1');
+    }
   } else if (initial && !contactsDemo && !route.view && !route.scene && !route.card) {
     // The intro flight is deferred. It would take the camera back from the pond.
     const params=new URLSearchParams(location.search);
@@ -2082,7 +4063,7 @@ window.createDeskGestures = function ({
       const width = 2*cx;
       const height = 2*cy;
       const speed = (value, extent) => value < edge ? -(edge - value) / edge : value > extent - edge ? (value - extent + edge) / edge : 0;
-      const pocketArea = collectionBook.open && collectionBook.contains(state.gesture.point);
+      const pocketArea = state.gesture.heldCamera || (collectionBook.open && collectionBook.contains(state.gesture.point));
       const x = pocketArea ? 0 : clamp(speed(state.gesture.point.x, width), -1.5, 1.5);
       const y = pocketArea ? 0 : clamp(speed(state.gesture.point.y, height), -1.5, 1.5);
       const dt = Math.min(32, time - previous);
@@ -2234,7 +4215,7 @@ window.createDeskState = function ({
   function savePositions() {
     if (desk.bookBatch) return;
     placements.syncDesk(Object.fromEntries(cards.filter(card => !card.bookPull)
-      .map(card => [card.id, committedPoint(card)])));
+      .map(card => [card.id, committedPoint(card)])),desk.undoFolded);
   }
 
   function restoreCards() {
@@ -2522,8 +4503,12 @@ window.installDeskPointerRelease = function ({
   }[locale.current().primary]);
   let workspace;
   const personal = window.NomadWorkspace.current();
-  const persistence=window.createTableStorage(() => { $('#table-memory').textContent=copy()[0]; },personal.prefix);
+  const persistence=window.createTableStorage(() => {},personal.prefix);
   const {storage}=persistence;
+  const firstVisit = !personal.id && !location.hash &&
+    !['card','view','scene','panel','terrain','layout','desk'].some(key=>new URLSearchParams(location.search).has(key)) &&
+    !window.NomadDeskFile.keys.some(key=>storage.getItem(key)!==null) &&
+    !storage.getItem(window.NomadDeskFile.resumeKey);
   const categoryKeys = { resource: 'category.plant', bird: 'category.bird', animal:'category.animal',
     technology: 'category.technology', substance: 'category.substances' };
   const labelFor = type => t(categoryKeys[type]);
@@ -2754,6 +4739,7 @@ window.installDeskPointerRelease = function ({
   let tabBlocked;
   let hideZoomForPaper = false;
   let hideZoomForHelp = false;
+  let hideZoomForPersonal = false;
   let hideZoomForMap = false;
   let hideZoomForBook = false;
   let bookCamera;
@@ -2766,6 +4752,10 @@ window.installDeskPointerRelease = function ({
     desk: {
       get bookBatch() { return bookBatch; },
       get journalTug() { return journalTug; },
+      undoFolded(id,before,after) {
+        const card=cards.find(item=>item.id===id);
+        if(card && foldedSpreads.has(card))return familyUndo(id,before,after[0]-before[0],after[1]-before[1]);
+      },
       get gridPull() { return gridPull; },
       get woodCargo() { return woodCargo; },
       get bookDrag() { return bookDrag; },
@@ -2806,6 +4796,20 @@ window.installDeskPointerRelease = function ({
     });
 
   const camera = window.NomadTableCamera.create(world, ground, viewport, motion, showZoom);
+  const personalHome=()=>camera.fit({x:-6700,y:-6300,width:700,height:600},visibleFrame(),1.05,
+    {zoomTilt:0,side:0,manualPitch:0,roll:0});
+  const noteBounds=n=>{
+    const r=Math.hypot(n.halfX,n.halfY);
+    return {x:n.x-r,y:n.y-r,width:2*r,height:2*r};
+  };
+  const deskObstacles=()=>[...paperFootprints(),...cards.map(c=>({x:c.x-180,y:c.y-180,width:360,height:360})),
+    ...(woodNotes?.loads?.()??[]).map(noteBounds)];
+  const space=window.NomadSpace.create({camera,viewport,storage,locale,notice,getHome:personalHome,
+    invalidate:()=>tableRenderer?.invalidate(),
+    obstacles:()=>[woodBounds(),mapPose.bounds(mapFoot(),getMapPose()),periodicBounds(),collectionBook.snapshot.bounds,
+      packageLabel,...deskObstacles(),...(window.NomadPersonal?.loads?.()??[]).map(noteBounds),
+      ...plantedLayout.map(plantBounds)].filter(Boolean),
+    onChange:()=>{drawCards();navigation.persist();},onJump:()=>{setView('free');navigation.persist();}});
   const sceneFoldHandles = window.NomadSceneFoldHandles.create({world,camera,motion,ids:['map','book','periodic'],
     onClose(id) {
       if (id === 'periodic') return togglePeriodicFold(!periodic.folded);
@@ -2998,7 +5002,8 @@ window.installDeskPointerRelease = function ({
       animateBodies, touchesBookMotion, hasOpenJournal,
       desk: {
         get toolSolids() { return tableRenderer?.toolSolids?.() ?? []; },
-        noteLoads: () => woodNotes?.loads?.() ?? [],
+        noteLoads: () => [...(woodNotes?.loads?.() ?? []), ...(window.NomadPersonal?.loads?.() ?? [])],
+        get spacePanels(){return space.panels();},
         get woodRect() { return woodRect; },
         get collectionBook() { return collectionBook; },
         get bookSlide() { return bookSlide; },
@@ -3022,6 +5027,7 @@ window.installDeskPointerRelease = function ({
   }, {root:viewport});
 
   const framing = window.NomadFraming({camera,toolbox,frame:articleFrame,
+    invalidate:()=>tableRenderer?.invalidate(),
     language:() => locale.current().primary, go:(id,back) => navigation.go(back ? {card:id} : {view:'map',card:id})});
 
   function mountPeriodic() {
@@ -3113,7 +5119,7 @@ window.installDeskPointerRelease = function ({
 
   function applyLanguage() {
     labelUndo();
-    if (persistence.unavailable) $('#table-memory').textContent = copy()[0];
+
     savePositions();
     navigation.persist();
     location.reload();
@@ -3159,7 +5165,7 @@ window.installDeskPointerRelease = function ({
       const controls = handle.getAttribute('aria-controls').split(' ').map(id => document.getElementById(id));
       let collapsed = contactsDemo && key === 'zoom';
       const update = () => {
-        const hidden = collapsed || (mobileControls.matches && key === 'zoom' && (hideZoomForPaper || hideZoomForMap || hideZoomForBook || hideZoomForHelp));
+        const hidden = collapsed || (mobileControls.matches && key === 'zoom' && (hideZoomForPaper || hideZoomForMap || hideZoomForBook || hideZoomForHelp || hideZoomForPersonal));
         panel.classList.toggle('is-panel-collapsed', hidden);
         handle.setAttribute('aria-expanded', String(!hidden));
         handle.setAttribute('aria-label', t(`table.${hidden ? 'expand' : 'collapse'}${label}`));
@@ -3169,7 +5175,7 @@ window.installDeskPointerRelease = function ({
       };
       handle.addEventListener('click', () => {
         collapsed = handle.getAttribute('aria-expanded') === 'true';
-        if (key === 'zoom') hideZoomForPaper = hideZoomForMap = hideZoomForBook = hideZoomForHelp = false;
+        if (key === 'zoom') hideZoomForPaper = hideZoomForMap = hideZoomForBook = hideZoomForHelp = hideZoomForPersonal = false;
         update();
         requestAnimationFrame(restorePaperFrame);
       });
@@ -3955,7 +5961,10 @@ window.installDeskPointerRelease = function ({
     syncSceneFoldHandles();
     updateOcclusionOutline();
     syncPaper();
-    if (!woodCargo) woodNotes?.refreshSupports(noteSupports, physical, highest);
+    if (!woodCargo) {
+      woodNotes?.refreshSupports(noteSupports, physical, highest);
+      window.NomadPersonal?.supports?.(noteSupports,highest);
+    }
     syncAutoGrowth(physical);
     syncPlanting();
     scheduleArtwork();
@@ -4491,6 +6500,188 @@ window.installDeskPointerRelease = function ({
     notice(t(result.saved ? 'plant.saved' : 'plant.notSaved'));
   }
 
+  function createFamilyMove(card) {
+    const panel=journals.get(card.id);
+    if (!panel || panel.growth?.animating || panel.layout().progress<.999) return;
+    const start=deskPoint(card);
+    const move=panel.familyTranslation();
+    const prior=panel.growth?.position;
+    let dx=0,dy=0,done=false,preview=false;
+    const valid=()=>journals.get(card.id)===panel && !panel.growth?.animating && move.valid();
+    function update(x,y) {
+      if(done || !valid() || !Number.isFinite(x) || !Number.isFinite(y))return;
+      if(preview && x===dx && y===dy)return;
+      dx=x;dy=y;preview=true;
+      panel.familyPreview={prior};
+      move.paint(dx,dy,false);
+    }
+    function cancel() {
+      if(done)return;
+      done=true;
+      delete panel.familyPreview;
+      if(preview && valid())move.paint(0,0,false);
+    }
+    function commit() {
+      if(done || !preview || !valid() || Math.hypot(dx,dy)<.01 ||
+         !move.allowed(dx,dy) || Math.max(Math.abs(start[0]+dx),Math.abs(start[1]+dy))>100000){
+        cancel();
+        return false;
+      }
+      const point=[start[0]+dx,start[1]+dy,start[2],start[3]];
+      // The history entry owns the placement AND the paper transform.
+      const restore=familyUndo(card.id,start,dx,dy);
+      if(!placements.moveFamily(card.id,point,restore)){cancel();return false;}
+      done=true;
+      delete panel.familyPreview;
+      card.x=point[0];card.y=point[1];
+      move.paint(dx,dy,true);
+      navigation.persist();
+      animateBodies();
+      return true;
+    }
+    return {update,cancel,commit};
+  }
+
+  // Do not retain old detached paper elements or their GPU material in undo history.
+  function familyUndo(id,start,dx,dy) {
+    return ()=>{
+      const source=cards.find(item=>item.id===id);
+      if(!source)return;
+      const inverse=journals.get(id)?.familyTranslation();
+      Object.assign(source,{x:start[0],y:start[1],angle:start[2],z:start[3]});
+      inverse?.paint(-dx,-dy,true);
+      drawCards();
+    };
+  }
+  // The same outside contour as the card's paper dock. Walking along the
+  // contour or across a sheet costs no tension, even at a re-entrant corner.
+  function journalClearance(sheets,half) {
+    const boxes=sheets.map(({x,y,width,height,grip})=>({
+      left:x-half.x-39-(grip==='left'?48:0),
+      right:x+width+half.x+39+(grip==='right'?48:0),
+      top:y-half.y-10-(grip==='top'?48:0),
+      bottom:y+height+half.y+10+(grip==='down'?48:0),
+    }));
+    return ({x,y})=>{
+      let distance=Infinity;
+      for(const b of boxes) {
+        const dx=Math.max(b.left-x,x-b.right),dy=Math.max(b.top-y,y-b.bottom);
+        // Freshly opened journals sit 17–65 units closer than a re-docked
+        // card. Count that initial slack from the actual grab position.
+        const gap=Math.max(dx,dy)<=0?Math.max(dx,dy):Math.hypot(Math.max(0,dx),Math.max(0,dy));
+        distance=Math.min(distance,gap);
+      }
+      return distance;
+    };
+  }
+
+  function journalThreshold(origin,point,width,height) {
+    const x=point.x-origin.x,y=point.y-origin.y,d=Math.hypot(x,y);
+    if(!d)return 104;
+    const remaining=(start,delta,size)=>delta===0 ? Infinity :
+      (delta<0 ? start : size-start)*d/Math.abs(delta);
+    return clamp(.65*Math.min(remaining(origin.x,x,width),remaining(origin.y,y,height)),40,104);
+  }
+
+  function createJournalTug(current,sheets,half) {
+    const {card,start,touch}=current;
+    const move=createFamilyMove(card);
+    if(!move)return;
+    const distance=journalClearance(sheets,half),initial=Math.max(-65,distance(card));
+    const zoom=camera.pose.zoom;
+    const labels=({
+      ru:['Тяните дальше, чтобы перенести все листы','Переносим все листы'],
+      en:['Pull farther to move all sheets','Moving all sheets'],
+      id:['Tarik lagi untuk memindahkan semua lembar','Memindahkan semua lembar'],
+      es:['Sigue tirando para mover todas las hojas','Moviendo todas las hojas'],
+    })[locale.current().primary] ?? ['Pull farther to move all sheets','Moving all sheets'];
+    const note=document.createElement('div');
+    note.className='journal-family-notice';
+    note.setAttribute('role','status');
+    note.hidden=true;
+    viewport.append(note);
+    let armed=false,detached=false,pulsed=false,threshold;
+    let pulseAt=-Infinity,detachedAt,lag,delta,previous;
+    function signal(strength) {
+      if(motion.matches)return;
+      if(touch && typeof navigator.vibrate==='function'){
+        try {navigator.vibrate(strength);} catch { /* Optional on touch devices. */ }
+      }
+    }
+    function show(pointer,amount){
+      const phase=detached?'carrying':'ready';
+      if(viewport.dataset.familyTug!==phase){
+        viewport.dataset.familyTug=phase;
+        note.textContent=labels[Number(detached)];
+        note.hidden=false;
+      }
+      const width=Math.min(244,innerWidth-24);
+      const x=clamp(pointer.x,width/2+12,innerWidth-width/2-12);
+      const y=pointer.y>=140?pointer.y-89:pointer.y+89;
+      note.style.transform='translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%)';
+      note.style.setProperty('--pull',Math.min(1,amount));
+    }
+    function hide() {
+      delete viewport.dataset.familyTug;
+      note.hidden=true;
+    }
+    function update(raw,pointer,limit){
+      delta={x:raw.x-card.x,y:raw.y-card.y};
+      if(detached){show(pointer,1);return raw;}
+      // Freeze both the pixel scale and the directional threshold while
+      // armed. A stationary finger changing camera pose cannot tear a group.
+      const moved=!previous || previous.x!==pointer.x || previous.y!==pointer.y;
+      previous={x:pointer.x,y:pointer.y};
+      const travel=Math.hypot(pointer.x-start.x,pointer.y-start.y);
+      const excess=Math.min(travel,Math.max(0,distance(raw)-initial)*zoom);
+      if(!armed)threshold=journalThreshold(start,pointer,innerWidth,innerHeight);
+      const amount=excess/threshold;
+      const bounded=limit(raw,110);
+      const resistance=clamp((amount-.18)/.82,0,1);
+      const tension=resistance*resistance*.36*threshold/zoom;
+      const k=1-Math.min(.4,tension/Math.max(1,Math.hypot(delta.x,delta.y)));
+      const point={x:card.x+(bounded.x-card.x)*k,y:card.y+(bounded.y-card.y)*k};
+      if(moved && !armed && amount>=.38) {
+        armed=true;
+        pulseAt=performance.now();
+        if(!pulsed && amount<1){pulsed=true;signal(9);}
+      } else if(moved && armed && amount<.24) {
+        armed=false;
+        hide();
+      }
+      if(moved && amount>=1) {
+        detached=true;
+        detachedAt=performance.now();
+        lag={x:raw.x-point.x,y:raw.y-point.y};
+        signal(18);
+      }
+      if(armed)show(pointer,amount);
+      return detached?raw:point;
+    }
+    function sample(now,point){
+      if(detached){
+        const t=motion.matches?1:clamp((now-detachedAt)/125,0,1);
+        const decay=(1-t)**3;
+        if(t<1)animateBodies();
+        move.update(delta.x*(1-decay),delta.y*(1-decay));
+        return {x:point.x-lag.x*decay,y:point.y-lag.y*decay};
+      }
+      const t=(now-pulseAt)/155;
+      if(motion.matches || !armed || t>=1)return point;
+      animateBodies();
+      return {...point,x:point.x+Math.sin(Math.max(0,t)*Math.PI*6)*(1-t)*1.65/zoom};
+    }
+    function finish(accept) {
+      hide();
+      note.remove();
+      if(detached && accept) {
+        move.update(delta.x,delta.y);
+        return move.commit();
+      }
+      move.cancel();
+    }
+    return {get detached(){return detached;},update,sample,finish};
+  }
   function hasOpenJournal(id) {
     const journal = journals.get(id);
     return Boolean(journal && !journal.element.hidden) || isJournalFolding(id);
@@ -4535,21 +6726,30 @@ window.installDeskPointerRelease = function ({
       const family=panel.growth?.snapGuides;
       family?.show('card',[{id:'root'},...panel.growth.rootAnchors()],null,camera.pose.zoom);
       journalTug={card,gesture:current,start:deskPoint(card),elevation,path,limit,family,
+        tug:createJournalTug(current,sheets,half),
         guide:window.NomadJournalPath.guide(viewport,camera,card,path),
         grab:camera.toWorld(current.start,elevation)};
     }
-    const {start,grab,elevation,path}=journalTug;
+    const {start,grab,elevation,path,tug}=journalTug;
     const at=camera.toWorld(point,elevation);
-    const next=path.move(journalTug.limit({x:start[0]+at.x-grab.x,y:start[1]+at.y-grab.y},110));
-    journalTug.point=next;
+    const raw={x:start[0]+at.x-grab.x,y:start[1]+at.y-grab.y};
+    const next=tug?tug.update(raw,point,journalTug.limit):journalTug.limit(raw,110);
+    journalTug.point=tug?.detached?next:path.move(next);
     animateBodies();
   }
 
   function releaseJournalTug(current,released) {
     if(!journalTug || journalTug.gesture!==current || journalTug.releasedAt!==undefined) return;
-    const {card,start,path,point,elevation,guide}=journalTug;
+    const {card,start,path,point,elevation,guide,tug}=journalTug;
     guide.remove();
     journalTug.family?.clear('card');
+    if(tug?.detached){
+      journalTug=undefined;
+      tug.finish(released && journals.has(card.id));
+      animateBodies();
+      return;
+    }
+    tug?.finish(false);
     const proposed=released && journals.has(card.id) && path.preview();
     const accepted=proposed && journalTug.limit(proposed)===proposed && proposed;
     const rest=accepted || {x:start[0],y:start[1]};
@@ -4566,8 +6766,9 @@ window.installDeskPointerRelease = function ({
   function sampleJournalTug(now) {
     if(!journalTug) return;
     if(journalTug.releasedAt===undefined) {
-      journalTug.guide.paint();
-      const {card,point,elevation}=journalTug;
+      const {card,elevation,tug}=journalTug;
+      if(!tug?.detached)journalTug.guide.paint();
+      const point=tug?tug.sample(now,journalTug.point):journalTug.point;
       return {card,x:point.x-card.x,y:point.y-card.y,elevation};
     }
     const {card,x,y,releasedAt}=journalTug;
@@ -4593,7 +6794,7 @@ window.installDeskPointerRelease = function ({
     const covered = idle && [...physical].some(([card, pose]) => card !== selected
       && cardRest.overlapRise(resting.surface, pose.surface) > .08);
     if (selected && (!idle || covered)) tabBlocked = {id:selected.id, until:now + 75};
-    const available = idle && !covered && sheet?.mode !== 'tree' && !(sheet?.layout().feed && sheet.layout().progress<1) && !isJournalFolding(selected.id)
+    const available = idle && !covered && sheet?.mode !== 'tree'
       && !plantMode && !collectionBook.active && view !== 'periodic';
     const waiting = available && tabBlocked?.id === selected.id && now < tabBlocked.until;
     if (waiting) animateBodies();
@@ -4624,8 +6825,19 @@ window.installDeskPointerRelease = function ({
     const {id,x,y,angle} = owner;
     const {top:elevation,tiltX,tiltY} = pose;
     const slots = open ? refreshTabs(byId.get(id), !alignAvailable) : tabPose.slots;
+    // The book grip slides back under the card as the paper clears it.
+    // Read the very same travel on the return stroke, including interruption.
+    const paper=journals.get(id)??[...foldingPapers].find(p=>p.id===id&&p.mode==='article');
+    const articleEdge=articleTravel(owner,{id,x,y,angle,elevation,tiltX,tiltY},paper,now);
+    const articleAmount=paper&&paper.layout().progress>=1?0:1;
+    const article=tabs.querySelector('[data-tab="article"]');
+    if(article){
+      article.inert=Boolean(paper);
+      article.style.visibility=articleAmount?'':'hidden';
+      article.style.setProperty('--tab-closed',1-amount*articleAmount);
+    }
     // Inactive tabs still share the moving card's pose until they are under its face.
-    tabPose = {id,x,y,angle,elevation,tiltX,tiltY,slots};
+    tabPose = {id,x,y,angle,elevation,tiltX,tiltY,slots,articleAmount,articleBusy:Boolean(paper||articleEdge),articleEdge};
     const point = surfacePoint(tabPose, {x:0,y:0,z:-.22});
     tabs.style.left = `${point.x}px`;
     tabs.style.top = `${point.y}px`;
@@ -5692,7 +7904,8 @@ window.installDeskPointerRelease = function ({
   function refreshTabs(article, aligned) {
     const showPlant = canPlant(article.id);
     const showReturn = Boolean(placements.mapReturn(article.id) && !paperFor(article.id));
-    const key = `${article.id}/${aligned}/${showPlant}/${showReturn}/${view}/${locale.current().primary}`;
+    const journalOpen=journals.has(article.id);
+    const key = `${article.id}/${aligned}/${showPlant}/${showReturn}/${view}/${locale.current().primary}/${journalOpen}`;
     const actions = view === 'map' && showReturn ? ['map-return'] : ['article', ...(article.type === 'resource' && article.taxonomy?.family ? ['branch'] : []),
       ...(map.hasRange(article.id) ? ['map'] : []), 'align', ...(showPlant ? ['plant'] : []), ...(showReturn ? ['map-return'] : [])];
     if (window.NomadInspect && actions.includes('article')) actions.push('inspect');
@@ -5702,7 +7915,7 @@ window.installDeskPointerRelease = function ({
       tabs.dataset.kind = article?.type ?? '';
       const definition = {
         inspect: [window.NomadInspect?.label(locale.current().primary), 'search', 'data-inspect aria-keyshortcuts="F"'],
-        article: [t('table.article'), 'article', 'data-paper="article"'],
+        article: [t('table.article'), 'article', `data-paper="article" aria-expanded="${journalOpen}"`],
         branch: [t('table.branch'), 'tree', 'data-paper="tree"'],
         map: [t('map.title'), 'map', 'data-flight="map"'],
         'map-return': [mapText('returnCard'), 'map-return', 'data-map-return'],
@@ -5927,26 +8140,49 @@ window.installDeskPointerRelease = function ({
     // A moved overview can be above a module or another journal. Use the
     // same world heights for the DOM hit targets and the ink cut-outs.
     const paperCovers=[];
+    // World and print coordinates must rotate about the same centre as the mesh.
+    const spun=new Map();
     for(const sheet of inkSheets) {
-      if(sheet.progress<.999 || !(sheet.looseLeaf || sheet.mode==='article') || !sheet.ink)continue;
+      if((sheet.progress<.999 && !(sheet.fileSlide && sheet.progress>.001)) || !(sheet.looseLeaf || sheet.mode==='article') || !sheet.ink)continue;
       const {x,y,width,height,slopeX=0,slopeY=0}=sheet.sheetBounds;
       const heightAt=p=>sheet.elevation+(p.x-x)*slopeX+(p.y-y)*slopeY;
-      const points=[{x,y},{x:x+width,y},{x:x+width,y:y+height},{x,y:y+height}];
+      // Hidden stock under the index must never erase ink on its owner.
+      const exposed=y+(sheet.fileSlide?.cut ?? 0);
+      const points=[{x,y:exposed},{x:x+width,y:exposed},{x:x+width,y:y+height},{x,y:y+height}];
       const owner=sheet.ink.parentElement;
       const order=String(5+Math.round(heightAt({x:x+width/2,y:y+height/2})*10));
       if(owner && owner.style.zIndex!==order)owner.style.zIndex=order;
-      paperCovers.push({sheet,bounds:{left:x,top:y,right:x+width,bottom:y+height},
+      let bounds={left:x,top:exposed,right:x+width,bottom:y+height};
+      if(sheet.rotation){
+        const c=Math.cos(sheet.rotation),s=Math.sin(sheet.rotation);
+        const cx=x+width/2,cy=y+height/2;
+        for(const p of points){
+          const u=p.x-cx,v=p.y-cy;
+          p.x=cx+c*u-s*v;p.y=cy+s*u+c*v;
+        }
+        bounds={left:Math.min(...points.map(p=>p.x)),right:Math.max(...points.map(p=>p.x)),
+          top:Math.min(...points.map(p=>p.y)),bottom:Math.max(...points.map(p=>p.y))};
+        spun.set(sheet,{c,s,bounds,low:Math.min(...points.map(heightAt))});
+      }
+      paperCovers.push({sheet,bounds,
         top:Math.max(...points.map(heightAt)),points,heightAt});
+    }
+    const tools=globalThis.NomadSceneTools;
+    if(tools)for(const part of [tools.patch,tools.topics]){
+      for(const cover of part.covers?.()??[])paperCovers.push({...cover,tool:true});
     }
     const cards=inkCards.map(({surface,top})=>({...surface,top}));
     for (const sheet of inkSheets) {
       if (!sheet.ink) continue;
       const {x,y,width,height,slopeX=0,slopeY=0} = sheet.sheetBounds;
-      const low=sheet.elevation+Math.min(0,width*slopeX)+Math.min(0,height*slopeY);
+      const turn=spun.get(sheet);
+      const extent=turn?.bounds ?? {left:x,right:x+width,top:y,bottom:y+height};
+      const low=turn?.low ?? sheet.elevation+Math.min(0,width*slopeX)+Math.min(0,height*slopeY);
       const polygons = [];
-      if (sheet.progress >= .999) for (const cover of sheet.looseLeaf ? paperCovers.concat(cards) : paperCovers) {
+      let bookmarkCover;
+      if (sheet.progress >= .999 || sheet.fileSlide) for (const cover of sheet.looseLeaf ? paperCovers.concat(cards) : paperCovers) {
         const {left,top,right,bottom}=cover.bounds;
-        if (cover.sheet===sheet || cover.top<=low+.02 || x+width+24<left || right+24<x || y+height+24<top || bottom+24<y) continue;
+        if (cover.sheet===sheet || cover.top<=low+.02 || extent.right+24<left || right+24<extent.left || extent.bottom+24<top || bottom+24<extent.top) continue;
         const points=cover.points.map(point=>{
           const z=cover.heightAt(point);
           return {...point,z,delta:z-sheet.elevation-(point.x-x)*slopeX-(point.y-y)*slopeY};
@@ -5960,8 +8196,9 @@ window.installDeskPointerRelease = function ({
           above.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
         }
         if (above.length<3) continue;
-        const polygon=above.map(point=>{
-          const screen=camera.toScreen(point,point.z);
+        const projected=above.map(point=>camera.toScreen(point,point.z));
+        const calibrated=cover.tool ? tools.patch.clipFor?.(sheet.ink,projected) : null;
+        const polygon=calibrated??projected.map(screen=>{
           const at=camera.toWorld(screen,sheet.elevation);
           if(!slopeX && !slopeY)return [at.x-x,at.y-y];
           const next=camera.toWorld(screen,sheet.elevation+1);
@@ -5970,9 +8207,26 @@ window.installDeskPointerRelease = function ({
           const rise=Math.abs(denom)<1e-6?0:((at.x-x)*slopeX+(at.y-y)*slopeY)/denom;
           return [at.x-x+rise*dx,at.y-y+rise*dy];
         });
+        if(turn && !calibrated)for(const p of polygon){
+          const u=p[0]-width/2,v=p[1]-height/2;
+          p[0]=width/2+turn.c*u+turn.s*v;
+          p[1]=height/2+turn.c*v-turn.s*u;
+        }
         if(polygon.every(([u])=>u<=.02)||polygon.every(([u])=>u>=width-.02)||
           polygon.every(([,v])=>v<=.02)||polygon.every(([,v])=>v>=height-.02))continue;
+        if(sheet.mode==='article' && cover.sheet?.habitat && Math.max(...polygon.map(p=>p[0]))>width-39 &&
+          Math.min(...polygon.map(p=>p[1]))<72 && Math.max(...polygon.map(p=>p[1]))>38)bookmarkCover=polygon;
         polygons.push(polygon);
+      }
+      if(sheet.mode==='article' && sheet.id==='butterfly-pea'){
+        const bookmark=sheet.ink.parentElement?.querySelector('.paper-bookmark');
+        // Match the independent 41 × 34 reference tab in papers.css, including its notch.
+        if(bookmark && (bookmarkCover || bookmark.style.clipPath)){
+          const key=bookmarkCover && visibleInk(41,34,[
+            [[0,0],[6.15,17],[0,34]], bookmarkCover.map(([u,v])=>[u-width+39,v-38])
+          ]);
+          bookmark.style.clipPath=key ? 'path("'+key+'")' : '';
+        }
       }
       // A data-URL mask may still be decoding when the compositor paints.
       // Clip synchronously in the same style update as the moving leaf.
@@ -5983,6 +8237,51 @@ window.installDeskPointerRelease = function ({
     }
   }
 
+  function spreadFrame(panel) {
+    const root=panel.layout();
+    const sheets=[root,...(panel.growth?.snapshots() ?? [])];
+    if(sheets.length<2 || !root.feed)return sheets;
+    const p=root.progress;
+    if(p===1){
+      if(panel.familyFlying){
+        delete panel.familyFlying;
+        for(const sheet of sheets)sheet.ink?.parentElement?.style.removeProperty('translate');
+      }
+      return sheets;
+    }
+    const card=cards.find(item=>item.id===panel.id);
+    if(!card)return sheets;
+    panel.familyFlying=true;
+    const source={x:card.x-95,y:card.y-152,width:190,height:304};
+    const arc=Math.sin(Math.PI*p);
+    return sheets.map((sheet,index)=>{
+      const rect=sheet.sheetBounds;
+      // The exposed tip of a diagonal feed is constrained to the nearest
+      // shared edge. Move that tip from the card to its own resting corner.
+      const feed=window.NomadLeafMotion.join(rect,source);
+      const {nx,ny,i,j,lo,hi}=feed;
+      const u=nx<0?rect.width:0,v=ny<0?rect.height:0;
+      const a=(j?clamp(u,lo,hi):u)-rect.width/2;
+      const b=(i?clamp(v,lo,hi):v)-rect.height/2;
+      const c=Math.cos(sheet.rotation||0),s=Math.sin(sheet.rotation||0);
+      const x=rect.x+rect.width/2+a*c-b*s;
+      const y=rect.y+rect.height/2+a*s+b*c;
+      const dx=(clamp(x,source.x,source.x+source.width)-x)*(1-p)**2;
+      const dy=(clamp(y,source.y,source.y+source.height)-y)*(1-p)**2;
+      const dz=arc*(14+Math.min(42,index*5));
+      const owner=sheet.ink?.parentElement;
+      // The animation tick may run after Three has already consumed this
+      // frame. Publish ink position in the same pass as the bent geometry,
+      // otherwise a fast or distant sheet prints one frame ahead of its edge.
+      function moveInk(){
+        if(owner)owner.style.translate=dx+'px '+dy+'px '+dz+'px';
+      }
+      if(!tableRenderer)moveInk();
+      return {...sheet,feed,elevation:sheet.elevation+dz,paint(){moveInk();sheet.paint();},
+        sheetBounds:{...rect,x:rect.x+dx,y:rect.y+dy}};
+    });
+  }
+
   function syncPaper() {
     const next = new Set(tableRenderer ? visiblePapers() : []);
     for (const panel of webglPapers) if (!next.has(panel)) panel.setWebGL(false);
@@ -5991,9 +8290,23 @@ window.installDeskPointerRelease = function ({
     const nacl = journals.get(sodiumChloride);
     const latticeAvailable = next.has(nacl);
     nacl?.setLatticeAvailable(latticeAvailable);
-    inkSheets=visiblePapers().flatMap(panel => [panel.layout(),...(panel.growth?.snapshots() ?? [])]);
-    syncPaperInk();
-    tableRenderer?.setPapers(inkSheets);
+    const pending=visiblePapers().flatMap(spreadFrame);
+    // A frame can end between the input event and the renderer consuming
+    // its new snapshot. Keep the visible cut-outs until the last sheet in
+    // that render has painted, including the landing or cancellation frame.
+    if(tableRenderer && pending.length &&
+      (pending.some(s=>s.fileSlide) || inkSheets.some(s=>s.fileSlide))){
+      const last=pending.at(-1);
+      pending[pending.length-1]={...last,paint(){
+        last.paint();
+        inkSheets=pending;
+        syncPaperInk();
+      }};
+    }else{
+      inkSheets=pending;
+      syncPaperInk();
+    }
+    tableRenderer?.setPapers(pending);
     tableRenderer?.setNaclLattice(latticeAvailable ? nacl.layout().lattice : undefined);
   }
 
@@ -6066,6 +8379,9 @@ window.installDeskPointerRelease = function ({
   }
 
   function restorePaperFrame() {
+    // Changing editor modes resizes the dock. While typing, the caret owns
+    // the camera even if an atlas page is still open elsewhere on the desk.
+    if (toolbox.hasAttribute('data-personal-editor')) return;
     if (view !== 'paper' || openPaper?.mode !== 'article' || camera.flying || pointers.size || gesture) return;
     // Keep the reader's requested pose across successive rotations. Any
     // independent camera input replaces the pose object and ends this chain.
@@ -6074,6 +8390,10 @@ window.installDeskPointerRelease = function ({
     const preferred = last?.panel === openPaper && last.applied === camera.pose
       ? {...last.preferred,x:last.preferred.x+cx-last.cx,y:last.preferred.y+cy-last.cy}
       : camera.pose;
+    // The direct prototype route fits once on first creation. On reload a
+    // deliberate close-up of a corner must retain the reader's exact pose.
+    if(openPaper.id==='butterfly-pea' && new URLSearchParams(location.search).get('fold')==='1' &&
+       openPaper.growth?.snapshots().some(s=>s.habitat))return;
     const adjusted = framing.paperPose(openPaper,preferred);
     paperCorrection = adjusted === preferred ? undefined : {panel:openPaper,applied:adjusted,preferred,cx,cy};
     if (adjusted !== camera.pose) camera.set(adjusted);
@@ -6100,14 +8420,64 @@ window.installDeskPointerRelease = function ({
 
   let growthModule;
   let growthRequest;
+  let returningGrip;
+
+  // Keep the grab offset in world units. An enlarged touch target must not
+  // snap the leather centre to a finger that landed beside it.
+  function articleTravel(owner,pose,paper,now){
+    const slot=tabSlot('article');
+    const start=surfacePoint(pose,{x:slot.x+slot.width/2,y:slot.y+slot.height/2,z:-.22});
+    const hand=gridPull?.card===owner?gridPull:null;
+    const back=returningGrip?.card===owner?returningGrip:null;
+    if(!paper&&!hand&&!back)return;
+    const sheet=paper?.layout(),p=sheet?.progress??0;
+    const smooth=t=>(t=clamp(t,0,1),t*t*(3-2*t));
+    const between=(a,b,t)=>a+(b-a)*t;
+    if(hand){
+      const a=camera.toWorld(hand.start,start.z),b=camera.toWorld(hand.latest,start.z);
+      const dx=b.x-a.x,dy=b.y-a.y;
+      const reach=Math.hypot(dx,dy);
+      if(reach<1){hand.edge=null;return;}
+      const lift=smooth(reach/42);
+      const z=between(start.z,Math.max(start.z+5,hand.plan?.elevation??0),lift);
+      const tip=camera.toWorld(hand.latest,z);
+      hand.edge={x:start.x+tip.x-a.x,y:start.y+tip.y-a.y,z,
+        width:Math.min(hand.size?.width??380,reach+5),height:between(38,Math.min(276,hand.size?.height??276),smooth(reach/180)),
+        inset:between(19,58,smooth(reach/130))};
+      return hand.edge;
+    }
+    if(!sheet){
+      if(!back)return;
+      const t=motion.matches?1:smooth((now-back.time)/175);
+      if(t>=1){returningGrip=null;return;}
+      animateBodies();
+      const e=back.edge;
+      return {x:between(e.x,start.x,t),y:between(e.y,start.y,t),z:between(e.z,start.z,t),
+        width:e.width*(1-t),height:between(e.height,38,t),inset:between(e.inset,19,t)};
+    }
+    if(p>=1||motion.matches)return;
+    const e=(!foldingPapers.has(paper)&&paper.grabbedEdge)||{...start,width:0,height:38,inset:19};
+    const b=sheet.sheetBounds;
+    // The travelling front lands at the right edge. The last part of the
+    // unfolding clock withdraws the grip beneath the settled stock.
+    const travel=smooth(p/.82),tuck=smooth((p-.82)/.18);
+    const inset=Math.min(58,b.height/3);
+    const angle=sheet.rotation||0,u=b.width/2+14-43*tuck,v=inset-b.height/2;
+    const x=b.x+b.width/2+Math.cos(angle)*u-Math.sin(angle)*v;
+    const y=b.y+b.height/2+Math.sin(angle)*u+Math.cos(angle)*v;
+    return {x:between(e.x,x,travel),y:between(e.y,y,travel),
+      z:between(e.z,sheet.elevation-.3,travel)+(motion.matches?0:Math.sin(travel*Math.PI)*7),
+      width:between(e.width,b.width,travel),height:between(e.height,b.height,travel),
+      inset:between(e.inset,inset,travel),angle:angle*travel,tuck};
+  }
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=121b').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=140b').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
 
-  function requestPaper(mode) {
+  function requestPaper(mode,fitFamily=false,openHabitat=false) {
     const card = selected;
     if (!card) return;
     const entry = byId.get(card.id);
@@ -6122,12 +8492,12 @@ window.installDeskPointerRelease = function ({
     Promise.all([source.load(card.id),loadGrowth()]).then(([article]) => {
       if (pendingArticle !== token || selected !== card) return;
       pendingArticle = undefined;
-      paper(mode, article ?? entry);
+      paper(mode, article ?? entry, undefined, fitFamily, openHabitat);
     }).catch(() => {
       if (pendingArticle !== token) return;
       pendingArticle = undefined;
       returnToSalt = false;
-      notice('Статья пока недоступна. Попробуй открыть её ещё раз.');
+      notice(t('reader.unavailable'));
     });
   }
 
@@ -6169,6 +8539,7 @@ window.installDeskPointerRelease = function ({
   function beginGridPull(card,id,start) {
     if(!compactGrid.enabled||!card||hasOpenJournal(card.id)||throwFlight||leafMotion||
       mapTravel||bookBatch||objectTools.editing) return;
+    returningGrip=null;
     const pull={mode:'grid-article',id,card,start,original:new Map(),latest:start};
     pull.outline=document.createElement('div');
     pull.outline.className='grid-article-outline';
@@ -6251,6 +8622,7 @@ window.installDeskPointerRelease = function ({
 
   function finishGridPull(pull,point) {
     gridPull=undefined;
+    if(pull.edge)returningGrip={edge:pull.edge,card:pull.card,time:performance.now()};
     gridClickSuppressionUntil=performance.now()+450;
     pull.outline.remove();
     // A quick drag can end before the first article request or font load.
@@ -6285,13 +8657,24 @@ window.installDeskPointerRelease = function ({
         return [id,[other.x,other.y,other.angle,other.z]];
       });
       applyCardPoses(moves);
-      if(paper('article',pull.article,{...plan.rect,reserve:plan.reserve})) {
+      const panel=paper('article',pull.article,{...plan.rect,reserve:plan.reserve});
+      if(panel) {
+        panel.grabbedEdge=returningGrip?.edge;
+        returningGrip=null;
         if(moves.length)savePositions();
       }else applyCardPoses(before);
     }else if(point&&!pull.moved&&selected===pull.card){
       requestPaper('article');
     }
     drawCards();
+  }
+
+  function fitHabitat(rect,duration=260,demo=false){
+    const f=articleFrame();
+    const pad=Math.min(68,f.width*.14,f.height*.16);
+    const room=demo ? Math.min(f.width*.10,72) : 0;
+    const frame={x:f.x+pad,y:f.y+pad,width:f.width-pad*2-room,height:f.height-pad*2};
+    camera.fly(camera.fit(rect,frame,1.2,undefined,rect.elevation??3),motion.matches?0:duration);
   }
 
   function mountSheet(mode, article, origin, previousGrowth) {
@@ -6301,7 +8684,7 @@ window.installDeskPointerRelease = function ({
       // Only direct pulls can stack on stable supports. Automatic layout still
       // prefers clear desk space. The contact solver supplies the actual height.
       return [{...footprint,paperSupport:!mapPacked && !mapChanging && !mapTravel},
-        periodicBounds(),{...woodBounds(),paperSupport:!woodCargo},collectionBook.snapshot.bounds,
+        periodicBounds(),{...woodBounds(),paperSupport:!woodCargo},...space.panels().map(p=>({...p,paperSupport:true})),collectionBook.snapshot.bounds,
         ...paperFootprints().map(sheet=>({...sheet,stackableSheet:true})),...cards.filter(card => (includeSourceCard || card.id !== article.id) && !card.bookPull).map(card => {
           const {left,right,top,bottom} = cardRest.face(card,displayedPose(card)).bounds;
           return {x:left,y:top,width:right-left,height:bottom-top,paperSupport:card.id!==article.id,cardFace:true};
@@ -6313,13 +8696,15 @@ window.installDeskPointerRelease = function ({
       !['fibonacci-1','fibonacci-2','fibonacci-compact-1'].includes(previousGrowth.layout);
     panel = window.NomadTablePapers.open(paperLayer, {
       article, mode, ...origin, compact: compact(), articles,
+      // Earlier journals stored the root rectangle on the spread only.
+      rootSize:origin.rootSize ?? (previousGrowth && {w:previousGrowth.rootWidth,h:previousGrowth.rootHeight}),
       growthModule, sourceCard:cards.find(c=>c.id===article.id), growthOccupied:growthObstacles, stockUnit:origin.stockUnit ?? 34,
       a08:a08 ? {...a08World(article.id),moduleGrid:!keepPreviousLayout,initialReserve:origin.gridReserve,canDock:(rect,id)=>growthObstacles(true).every(other =>
         other.growthOwner === id || !worldOverlap(rect,other))} : undefined,
       onGrowthPlace:size => {
         if(!compactGrid.enabled) return findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size);
         if(size.savedPosition && origin.sheetPosition && previousGrowth) return size.savedPosition;
-        if(size.savedPosition) return size.growsDown ? findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size) : undefined;
+        if(size.savedPosition) return undefined;
         const owner=cards.find(card=>card.id===article.id);
         const proposal=owner&&gridPlacement(owner,size);
         return proposal ? {...proposal.rect,reserve:proposal.reserve} : findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size);
@@ -6333,7 +8718,8 @@ window.installDeskPointerRelease = function ({
           rect.x+rect.width <= other.x+.05 || rect.x >= other.x+other.width-.05 ||
           rect.y+rect.height <= other.y+.05 || rect.y >= other.y+other.height-.05));
       },
-      onGrowthFocus:(rect,duration=280) => {
+      onGrowthFocus:(rect,duration=280,fitCorners=false) => {
+        if(fitCorners && article.id==='butterfly-pea')return fitHabitat(rect,duration);
         const bounds = {x:rect.x-35,y:rect.y-25,width:rect.width+70,height:rect.height+50};
         camera.fly(camera.fit(bounds,articleFrame(),compact()?1.18:1.04),motion.matches?0:duration);
       },
@@ -6343,7 +8729,7 @@ window.installDeskPointerRelease = function ({
       onGrowthCursor:() => navigation.persist(),
       elevationAt: rect => {
         const mapBounds = {...mapPose.bounds(mapFoot(),getMapPose()),elevation:mapSurface().elevation};
-        const supports = [mapBounds, {...periodicBounds(),elevation:periodicRect.elevation}, {...woodBounds(),elevation:woodRect.elevation}, ...paperFootprints(panel)].filter(Boolean);
+        const supports = [mapBounds, {...periodicBounds(),elevation:periodicRect.elevation}, {...woodBounds(),elevation:woodRect.elevation}, ...space.panels(), ...paperFootprints(panel)].filter(Boolean);
         return supports.reduce((highest, surface) => {
           const intersects = rect.x < surface.x + surface.width && rect.x + rect.width > surface.x
             && rect.y < surface.y + surface.height && rect.y + rect.height > surface.y;
@@ -6371,11 +8757,16 @@ window.installDeskPointerRelease = function ({
       },
       onInsertChange: () => navigation.persist(),
       onLowerChange: () => navigation.persist(),
-      onRootMove(x,y,elevation) {
+      onRootMove(x,y,elevation,rootSize) {
         if(!panel?.origin)return;
         const previous=panel.origin.sheetPosition;
         if(!previous || previous.x!==x || previous.y!==y)delete panel.origin.gridReserve;
         Object.assign(panel.origin,{sheetPosition:{x,y},elevation});
+        if(rootSize){
+          panel.origin.rootSize=rootSize;
+          delete panel.origin.gridReserve;
+          navigation.persist();
+        }
       },
       onClose: () => closeStudyPaper(panel),
       onLayout: () => {
@@ -6398,38 +8789,23 @@ window.installDeskPointerRelease = function ({
 
   function findArticlePosition(article, mode, card, measured) {
     const dimensions = measured ?? window.NomadTablePapers.dimensions?.(article, mode);
-    if (!dimensions || mode !== 'article' || article.id === sodiumChloride) return undefined;
-    const {width, height, growsDown, savedPosition} = dimensions;
+    if (!dimensions || mode !== 'article') return undefined;
+    const {width, height} = dimensions;
     const preferBelow = compact() && viewport.clientHeight >= viewport.clientWidth;
-    const owner=growsDown && cards.find(other=>other.id===card.id);
-    const face=owner && cardRest.face(owner,displayedPose(owner)).bounds;
-    // Leave the owner's face and leather controls outside the entire downward
-    // growth corridor, even when the current depth has a short overview.
-    const edge=face ? {left:face.left-55,right:face.right+55,bottom:face.bottom+55} :
-      {left:card.x-112,right:card.x+112,bottom:card.y+176};
-    if(growsDown && savedPosition && (savedPosition.x+width<=edge.left || savedPosition.x>=edge.right ||
-      savedPosition.y>=edge.bottom)) return undefined;
+    const edge={left:card.x-112,right:card.x+112,bottom:card.y+176};
     const directions = [
       {x:edge.right, y:card.y - 152, axis:'y'},
       {x:card.x - width / 2, y:edge.bottom, axis:'x'},
       {x:edge.left - width, y:card.y - 152, axis:'y'},
     ];
-    if(!growsDown) directions.push({x:card.x - width / 2,y:card.y - height - 176,axis:'x'});
+    directions.push({x:card.x - width / 2,y:card.y - height - 176,axis:'x'});
     if (preferBelow) directions.unshift(directions.splice(1, 1)[0]);
-    // The map and wood can support the reader. Other leaves and actual card
-    // outlines determine where it can grow without obscuring either print.
-    const papers = growsDown ? paperFootprints() : tableSurfaces(paperFootprints());
-    const occupied = [...papers, ...cards.filter(other => (measured ? other.id !== card.id : other !== card) && !other.bookPull).map(other => {
-      if(!growsDown) return {x:other.x - 100,y:other.y - 158,width:200,height:316};
-      const {left,right,top,bottom}=cardRest.face(other,displayedPose(other)).bounds;
-      return {x:left-45,y:top-12,width:right-left+90,height:bottom-top+24};
-    })];
-    // Maize can grow several thousand world units downward. Use a clear
-    // corridor in the existing layout rather than fitting only its overview.
-    const occupiedEnd = growsDown ? occupied.reduce((end,item)=>Math.max(end,item.y+item.height),-Infinity) : -Infinity;
+    const papers = tableSurfaces(paperFootprints());
+    const occupied = [...papers, ...cards.filter(other => (measured ? other.id !== card.id : other !== card) && !other.bookPull)
+      .map(other => ({x:other.x - 100,y:other.y - 158,width:200,height:316}))];
     const overlap = rect => occupied.reduce((area, item) => area
       + Math.max(0, Math.min(rect.x + width, item.x + item.width) - Math.max(rect.x, item.x))
-      * Math.max(0, Math.min(Math.max(rect.y + height,occupiedEnd), item.y + item.height) - Math.max(rect.y, item.y)), 0);
+      * Math.max(0, Math.min(rect.y + height, item.y + item.height) - Math.max(rect.y, item.y)), 0);
     const candidates = [0, -90, 90, -180, 180, -270, 270].flatMap(shift => directions.map(({x, y, axis}) => ({
       x:x + (axis === 'x' ? shift : 0), y:y + (axis === 'y' ? shift : 0),
     })));
@@ -6446,7 +8822,48 @@ window.installDeskPointerRelease = function ({
     return candidates.map(point => ({point, area:overlap(point)})).sort((a, b) => a.area - b.area)[0].point;
   }
 
-  function paper(mode, article, gridPosition) {
+  // A folded spread belongs to the actual card on this desk. Only geometry
+  // and reading ranges go into the existing journal snapshot.
+  const foldedSpreads=new WeakMap();
+  // Folded sheets have no live DOM. Translate every absolute position
+  // once from the stored card origin, including manually detached sheets.
+  function foldedAt(entry,x,y) {
+    const dx=x-entry.origin.x,dy=y-entry.origin.y;
+    if(!dx && !dy)return entry;
+    const shift=rect=>({...rect,x:rect.x+dx,y:rect.y+dy});
+    const origin={...entry.origin,x,y,sheetPosition:shift(entry.origin.sheetPosition)};
+    if(origin.gridReserve)origin.gridReserve=shift(origin.gridReserve);
+    const growth={...entry.growth};
+    if(growth.sheets)growth.sheets=Object.fromEntries(Object.entries(growth.sheets).map(([id,row])=>{
+      const next=shift(row);
+      // Supports and unused space are local to the old neighbourhood.
+      delete next.beneath;
+      delete next.reserves;
+      delete next.reserveOrigin;
+      return [id,next];
+    }));
+    return {...entry,origin,growth};
+  }
+  function captureFoldedJournals(){
+    return cards.flatMap(card=>{
+      const entry=foldedSpreads.get(card);
+      if(!entry || journals.has(card.id) || restoringJournals.has(card.id))return [];
+      const point=placements.location(card.id)?.point;
+      return [point ? foldedAt(entry,point[0],point[1]) : entry];
+    });
+  }
+  function restoreFoldedJournals(items){
+    for(const card of cards)foldedSpreads.delete(card);
+    if(!Array.isArray(items))return;
+    for(const item of items){
+      if(item?.folded!==true || !Array.isArray(item.growth?.pages))continue;
+      const card=cards.find(card=>card.id===item.id);
+      const origin=item.origin;
+      if(!card || ![origin?.x,origin?.y,origin?.sheetPosition?.x,origin?.sheetPosition?.y].every(Number.isFinite))continue;
+      foldedSpreads.set(card,item);
+    }
+  }
+  function paper(mode, article, gridPosition, fitFamily=false, openHabitat=false) {
     if (!selected || isJournalFolding(selected.id) || (mode === 'tree' && !byId.get(selected.id).taxonomy?.family)) return;
     framing.leave();
     const existing = mode === 'article' && journals.get(article.id);
@@ -6455,13 +8872,26 @@ window.installDeskPointerRelease = function ({
       if (throwFlight?.card === selected) stopThrow();
     }
     if (openPaper?.mode !== 'article') discardPaper(openPaper);
-    const below = mode === 'article' && (article.id === sodiumChloride || viewport.clientWidth <= 660 && viewport.clientWidth < viewport.clientHeight);
+    const below = mode === 'article' && viewport.clientWidth <= 660 && viewport.clientWidth < viewport.clientHeight;
     const sheetPosition = findArticlePosition(article, mode, selected);
-    const panel = existing || mountSheet(mode, article, { x: selected.x, y: selected.y, below, sheetPosition,gridPosition });
+    const saved=mode==='article' && !existing && !gridPosition && foldedSpreads.get(selected);
+    const restore=saved && (saved.growth.locale===locale.current().primary || article.id==="butterfly-pea" && saved.growth.pages?.some(p=>p.habitat)) ? foldedAt(saved,selected.x,selected.y) : undefined;
+    const offset=restore && {x:selected.x-restore.origin.x,y:selected.y-restore.origin.y};
+    const origin=restore ? {...restore.origin,x:selected.x,y:selected.y,gridReserve:undefined,
+      sheetPosition:{x:restore.origin.sheetPosition.x+offset.x,y:restore.origin.sheetPosition.y+offset.y}} :
+      {x:selected.x,y:selected.y,below,sheetPosition,gridPosition};
+    const panel = existing || mountSheet(mode,article,origin,restore?.growth);
     if (!panel) {
       notice(t('book.noRoom'));
       if(compactGrid.enabled&&mode==='article')openings.flash('grid-root',[{x:selected.x-95,y:selected.y-152,width:190,height:304}]);
       return;
+    }
+    // Rebuild the spread while it is still off-scene. Rendering or saving
+    // a partially restored family loses leaves on a quick reverse/reload.
+    if(restore){
+      panel.setInsertOpen?.(Boolean(restore.insertOpen),false);
+      if(typeof restore.lowerOpen==='boolean')panel.setLowerOpen?.(restore.lowerOpen,false);
+      panel.growth?.restore(restore.growth,offset);
     }
     openPaper = Object.assign(panel, { mode, id: article.id, backToSalt: returnToSalt });
     if (mode === 'article') {
@@ -6475,7 +8905,9 @@ window.installDeskPointerRelease = function ({
     hideZoomForPaper = mode === 'article' && viewport.clientWidth <= 660;
     syncZoomPanel();
     const framePaper = {...panel.bounds};
+    const tabs = panel.growth?.tabDepth || 0;
     const edge = panel.growth?.firstEdgeBounds;
+    if(tabs) framePaper.height += tabs;
     if (edge) {
       const right = Math.max(framePaper.x + framePaper.width,edge.x + edge.width);
       const bottom = Math.max(framePaper.y + framePaper.height,edge.y + edge.height);
@@ -6490,7 +8922,19 @@ window.installDeskPointerRelease = function ({
     const flyToPaper = (target,duration,dip=false) =>
       camera.fly(framing.paperPose(panel,target),duration,dip,undefined,restorePaperFrame);
     if (remembered) flyToPaper(remembered,270);
-    else if (panel.element.hasAttribute('data-module-grid') && edge && compact()) {
+    else if(!existing && !restore && !openHabitat && !fitFamily && mode==='article' && tabs>0 &&
+            new URLSearchParams(location.search).get('tabs')==='1') {
+      const sheet=panel.layout().sheetBounds;
+      const frame=articleFrame();
+      const inset=compact()?Math.max(0,($('#desk-trigger')?.getBoundingClientRect().bottom??0)+6-frame.y):0;
+      flyToPaper(camera.fit({...sheet,height:sheet.height+Math.max(tabs+12,98)},
+        {...frame,y:frame.y+inset,height:Math.max(100,frame.height-inset)},.95),flyTime);
+    }
+    else if(fitFamily && !existing && !restore) {
+      // The explicit family link reserves a hand-width beside the source card.
+      const frame=articleFrame(),pad=Math.min(64,frame.width*.16);
+      flyToPaper(camera.fit(framePaper,{...frame,x:frame.x+pad+Math.min(60,Math.max(0,156-innerWidth*.3)),width:frame.width-2*pad},.82),flyTime);
+    } else if (panel.element.hasAttribute('data-module-grid') && edge && compact()) {
       const frame=articleFrame();
       // Keep room to pull through the size thresholds on the initial phone view.
       const pullRoom=compactGrid.enabled ? 48 : Math.min(150,frame.width*.43);
@@ -6503,7 +8947,12 @@ window.installDeskPointerRelease = function ({
     } else {
       paperFocus(mode === 'article' ? framePaper : { ...panel.entryBounds, height: Math.min(panel.entryBounds.height, compact() ? 285 : 320) });
     }
-    animatePaper(panel, 1);
+    if(mode==='article')foldedSpreads.delete(selected);
+    animatePaper(panel, 1,openHabitat && !restore ? ()=>{
+      if (journals.get(article.id)!==panel || openPaper!==panel || selected?.id!==article.id)return;
+      const bounds=panel.growth?.openHabitat?.();
+      if(bounds)fitHabitat(bounds,260,true);
+    } : undefined);
     const heading = $('h2', panel.element);
     if (heading) {
       heading.tabIndex = -1;
@@ -6520,11 +8969,12 @@ window.installDeskPointerRelease = function ({
       bookActive:collectionBook.active, bookSelection:collectionBook.selectedSlot,
       journals: [...journals.values()].filter(panel => !panel.element.hidden)
         .map(panel => ({id: panel.id, origin: panel.origin, backToSalt: panel.backToSalt,
-          insertOpen:panel.insertOpen, lowerOpen:panel.lowerOpen, growth:panel.growth?.position}))
-        .concat([...restoringJournals.values()])};
+          insertOpen:panel.insertOpen, lowerOpen:panel.lowerOpen, growth:panel.familyPreview ? panel.familyPreview.prior : panel.growth?.position}))
+        .concat([...restoringJournals.values()],captureFoldedJournals())};
   }
 
   function showRouteScene(route, saved, initial = false, preserveBookPose = false, historyTraversal = false) {
+    if (initial) restoreFoldedJournals(saved?.journals ?? workspace?.resume?.journals);
     return window.showDeskRouteScene({
       framing, byId, persistence, placements, minZoom, maxZoom, cards, restoringJournals,
       map, cameraControls, setCameraMode, camera, journals, t, contactsDemo, packageLabel,
@@ -6539,6 +8989,7 @@ window.installDeskPointerRelease = function ({
         set restoringActive(value) { restoringActive = value; },
         get mappedArticle() { return mappedArticle; },
         set mappedArticle(value) { mappedArticle = value; },
+        set hideZoomForPaper(value) { hideZoomForPaper = value; },
         set hideZoomForMap(value) { hideZoomForMap = value; },
         set hideZoomForBook(value) { hideZoomForBook = value; },
         get openPaper() { return openPaper; },
@@ -6560,7 +9011,7 @@ window.installDeskPointerRelease = function ({
       releaseJournalTug(journalTug.gesture,false);
       journalTug=undefined;
     }
-    if (panel.mode === 'article') { journals.delete(panel.id); workspace?.closedJournal(panel.id); markRead(panel.id); }
+    if (panel.mode === 'article') { journals.delete(panel.id); workspace?.closedJournal(panel.id,captureFoldedJournals().find(item=>item.id===panel.id)); markRead(panel.id); }
     const wasActive = panel === openPaper;
     if (wasActive) { framing.leave(); openPaper = undefined; }
     if (wasActive && hideZoomForPaper) {
@@ -6580,7 +9031,9 @@ window.installDeskPointerRelease = function ({
       updateDock();
       if (panel.mode === 'article') navigation.persist();
     });
-    if(!panel.growth?.foldAll(closeRoot)) closeRoot();
+    // A card owns the whole spread. Only an individual corner is allowed
+    // to remove a branch, the journal closes every sheet on the same clock.
+    closeRoot();
   }
 
   function closeStudyPaper(panel = paperFor(selected?.id) || openPaper, fromSwipe = false) {
@@ -6658,8 +9111,99 @@ window.installDeskPointerRelease = function ({
     if (primaryTouch?.id===e.pointerId) primaryTouch.point=scenePoint(e);
   },true);
   for (const name of ['pointercancel','pointerup']) window.addEventListener(name,e=>{
-    if (primaryTouch?.id===e.pointerId) primaryTouch=undefined;
+    if (primaryTouch?.id===e.pointerId) {
+      stopHeldCamera(name==='pointerup');
+      primaryTouch=undefined;
+    }
   },true);
+
+  // Once the card has actually moved, the other hand can operate the camera.
+  // Keep those contacts out of the desk map: lifting them must not drop the
+  // card, and lifting the card first must not turn them into a new pan.
+  const cameraFingers = new Map();
+  function heldTouch() {
+    return primaryTouch && gesture?.id===primaryTouch.id &&
+      (gesture.mode==='card' || gesture.mode==='journal-path');
+  }
+  function gripHeight() {
+    return gesture.mode==='card' ? gesture.elevation : journalTug?.elevation ?? 0;
+  }
+  function consumeCameraFinger(event) {
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function paintHeldCamera(current) {
+    if (!heldTouch() || current!==gesture || !current.heldCamera || cameraFingers.size!==2) return;
+    const base=current.heldCamera;
+    base.frame=0;
+    // Re-anchor each sample: the first finger may move during a pinch.
+    // Only a real drag changes the world position of the grab point.
+    base.center=current.point;
+    const anchorZ=gripHeight();
+    base.anchor={...camera.toWorld(base.center,anchorZ),anchorZ};
+    updateTouchCamera(base,touchPair(cameraFingers),tableRenderer?.invalidate);
+    if (current.mode==='journal-path' && !journalTug?.tug?.detached) journalTug?.guide?.paint();
+  }
+  function stopHeldCamera(flush) {
+    const base=gesture?.heldCamera;
+    if (!base) return;
+    if (base.frame) {
+      cancelAnimationFrame(base.frame);
+      if (flush) paintHeldCamera(gesture);
+    }
+    gesture.heldCamera=undefined;
+  }
+  window.addEventListener('pointerdown',event=>{
+    if (event.pointerType!=='touch' || event.isPrimary || !heldTouch() || !viewport.contains(event.target)) return;
+    consumeCameraFinger(event);
+    if (cameraFingers.size>=2) return;
+    viewport.setPointerCapture(event.pointerId);
+    cameraFingers.set(event.pointerId,scenePoint(event));
+    if (cameraFingers.size===2) {
+      camera.stop();
+      gesture.heldCamera=beginTouchCamera(event.pointerId,gesture.point,gripHeight(),cameraFingers);
+    }
+  },true);
+  window.addEventListener('pointermove',event=>{
+    if (!cameraFingers.has(event.pointerId)) return;
+    consumeCameraFinger(event);
+    cameraFingers.set(event.pointerId,scenePoint(event));
+    const current=gesture;
+    if (current?.heldCamera && !current.heldCamera.frame)
+      current.heldCamera.frame=requestAnimationFrame(()=>paintHeldCamera(current));
+  },true);
+  for (const name of ['pointerup','pointercancel','lostpointercapture']) window.addEventListener(name,event=>{
+    if (name==='lostpointercapture' && event.target!==viewport) return;
+    if (!cameraFingers.has(event.pointerId)) return;
+    consumeCameraFinger(event);
+    stopHeldCamera(name==='pointerup');
+    cameraFingers.delete(event.pointerId);
+  },true);
+  viewport.addEventListener('touchstart',e=>{
+    if (heldTouch() && e.touches.length>1 && e.cancelable) e.preventDefault();
+  },{capture:true,passive:false});
+
+  function cancelHeldCard() {
+    if (gesture?.mode!=='journal-path' && gesture?.mode!=='card') return;
+    const id=gesture.id;
+    endMove();
+    gesture=undefined;
+    pointers.delete(id);
+    if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
+    drawCards();
+  }
+  window.addEventListener('keydown',event=>{
+    if (event.key!=='Escape' || gesture?.mode!=='journal-path') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    cancelHeldCard();
+  },true);
+  window.addEventListener('blur',()=>{
+    cancelHeldCard();
+    for (const id of cameraFingers.keys()) if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
+    cameraFingers.clear();
+    primaryTouch=undefined;
+  });
 
   viewport.addEventListener('wheel', timedInput(event => {
     if (!event.ctrlKey && !event.shiftKey && scrollableSheet(event.target)) return;
@@ -6890,7 +9434,7 @@ window.installDeskPointerRelease = function ({
       ? tableRenderer?.pickSalt(point) || salt?.pickFlat(point, Boolean(tableRenderer)) : undefined;
     const pendingThrow = Boolean(card && throwFlight?.card === card);
     const current = { id: event.pointerId, mode: card && isJournalFolding(card.id) ? 'journal-folding' : 'pending',
-      card, point, start: point, pose: { ...camera.pose }, sceneStage,
+      card, touch, point, start: point, pose: { ...camera.pose }, sceneStage,
       origin, inPaper: Boolean(event.target.closest('.table-paper')),
       pendingThrow, time: performance.now(), inputTime: event.timeStamp };
     gesture = current;
@@ -6970,6 +9514,33 @@ window.installDeskPointerRelease = function ({
     return { x: dx * gain, y: dy * gain };
   }
 
+  // A detached family can travel farther than a phone's viewport. Don't
+  // move the camera before the deliberate break or during a second-hand pinch.
+  function moveJournalPointer(current, point) {
+    pullJournal(current, point);
+    if (edgeFrame || !journalTug?.tug?.detached) return;
+    let last=performance.now();
+    function edgePan(now) {
+      edgeFrame=0;
+      if (gesture!==current || !journalTug?.tug?.detached || current.heldCamera) return;
+      const speed=(v,size)=>{
+        const band=Math.min(54,size*.12);
+        return clamp((v-band)/band,-1,0)+clamp((v-size+band)/band,0,1);
+      };
+      const vx=speed(current.point.x,viewport.clientWidth);
+      const vy=speed(current.point.y,viewport.clientHeight);
+      if (!vx && !vy) return;
+      const dt=clamp(now-last,0,32);
+      last=now;
+      const anchorZ=journalTug.elevation;
+      const anchor={...camera.toWorld(current.point,anchorZ),anchorZ};
+      camera.set(camera.anchored(anchor,{x:current.point.x-vx*dt*.56,y:current.point.y-vy*dt*.56},camera.pose.zoom));
+      pullJournal(current,current.point,true);
+      edgeFrame=requestAnimationFrame(edgePan);
+    }
+    edgeFrame=requestAnimationFrame(edgePan);
+  }
+
   viewport.addEventListener('pointermove', timedInput(event => {
     pointer = scenePoint(event);
     if (nativePaperPointer?.id === event.pointerId) nativePaperPointer.point = pointer;
@@ -7011,7 +9582,7 @@ window.installDeskPointerRelease = function ({
       viewport.classList.add('is-panning');
     }
     if (gesture.mode === 'journal-path') {
-      pullJournal(gesture, pointer);
+      moveJournalPointer(gesture, pointer);
       return;
     }
     if (gesture.mode === 'tab') {
@@ -7050,7 +9621,7 @@ window.installDeskPointerRelease = function ({
       if (gesture.card) {
         if (hasOpenJournal(gesture.card.id)) {
           gesture.mode = 'journal-path';
-          pullJournal(gesture, pointer);
+          moveJournalPointer(gesture, pointer);
           return;
         }
         if (openPaper?.mode === 'tree') foldPaper(false);
@@ -7072,6 +9643,7 @@ window.installDeskPointerRelease = function ({
 
   function endMove(releaseTime, releasePoint) {
     const released = releaseTime !== undefined;
+    stopHeldCamera(released);
     objectTools.cancelHold(gesture);
     if(gesture?.mode==='grid-article') {
       finishGridPull(gesture,released?releasePoint:undefined);
@@ -7226,9 +9798,24 @@ window.installDeskPointerRelease = function ({
       navigation.go({view: next, card: next === 'map' ? selected?.id || mappedArticle : undefined});
     }
     else if (mode) {
+      if(button.dataset.tab==='article'&&selected&&hasOpenJournal(selected.id))return;
       if (mode === 'article' && selected?.id === salt?.id && view === 'salt') returnToSalt = true;
       requestPaper(mode);
-    } else if (button.hasAttribute('data-collapse')) closeStudyPaper();
+    } else if (button.hasAttribute('data-collapse')) {
+      const panel=paperFor(selected?.id) || openPaper;
+      const owner=panel?.mode==='article'&&cards.find(card=>card.id===panel.id);
+      if(owner){
+        if(panel.growth?.animating)return;
+        // Preserve the complete spread when stowing it from the dock.
+        const growth=panel.growth?.position;
+        if(growth?.pages && panel.origin.sheetPosition)foldedSpreads.set(owner,structuredClone({
+          id:panel.id,folded:true,growth,backToSalt:panel.backToSalt,
+          origin:{...panel.origin,x:owner.x,y:owner.y},
+          insertOpen:panel.insertOpen,lowerOpen:panel.lowerOpen,
+        }));
+      }
+      closeStudyPaper(panel);
+    }
     else if (button.hasAttribute('data-salt-open')) navigation.go({scene: salt.id});
     else if (button.hasAttribute('data-align')) alignCard(selected);
     else if (layer) toggleRange(layer);
@@ -7380,12 +9967,12 @@ window.installDeskPointerRelease = function ({
   }
 
   function undoPlacement() {
-    if (openingSceneBusy() || pendingArticle || gridPull ||
+    if (openingSceneBusy() || pendingArticle || gridPull || gesture ||
         cards.some(card => card.turn || card.vx || card.vy || card.bookGrow)) return notice({
           ru:'Дождись окончания движения',en:'Wait for movement to finish',es:'Espera a que termine el movimiento',id:'Tunggu hingga gerakan selesai'
         }[locale.current().primary]);
     if (placements.sheetLast) {
-      placements.undo();
+      if(!placements.undo())return notice(copy()[4]);
       navigation.persist();
       return;
     }
@@ -7493,8 +10080,10 @@ window.installDeskPointerRelease = function ({
   }
   bindingReady = true;
   workspace = contactsDemo ? undefined : window.NomadWorkspace.mount({
-    personal, persistence, ids:[...byId.keys()], captureScene, language:locale.current().primary,
+    personal, persistence, space, ids:[...byId.keys()], captureScene, language:locale.current().primary,
     protectedRestore:()=>protectedRestore, safeResume,
+    blank:firstVisit ? {view:'free',journals:[],flatView:false,hideZoomForMap:false,bookActive:false,bookSelection:null,
+      pose:personalHome()} : undefined,
   });
   window.NomadInspect?.install({getCard:()=>selected, getNode:id=>nodes.get(id),
     getPrint:id=>tableRenderer?.cardPrint(id), cardPrintData, catalogueRoot, locale, viewport,
@@ -7583,7 +10172,7 @@ window.installDeskPointerRelease = function ({
     function recover(reason) {
       if (!currentAttempt()) return;
       if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('gpu-fallback',
-        {reason,tableReady,bookReady,bookInStartupFrame});
+        {reason,phase,api:usingGPU?'webgpu':'pending',tableReady,bookReady,bookInStartupFrame});
       window.nomadRecordFallback?.(reason,phase);
       if (reason==='startup-timeout' || reason==='book-timeout')
         window.NomadDiagnostics?.mark(reason,{phase,tableReady,bookReady,bookInStartupFrame});
@@ -7611,13 +10200,14 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    import('./table-render.js?v=123').then(async ({ makeTableRenderer }) => {
+    import('./table-render.js?v=140b').then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
       progress.update('module');
       phase='renderer';
       const renderer = await makeTableRenderer({
+        space, syncInk:syncPaperInk, toolSupports:()=>tableSurfaces(paperFootprints()).map(rect=>cardRest.rectangle(rect)), resumeToolTouch:touch=>{nativePaperPointer=touch;},
         storage,
-        cameraGesture:() => gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
+        cameraGesture:() => Boolean(gesture?.heldCamera?.pair) || gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
         toolPhysics:{
           velocity:(trail,elevation,now)=>trail.length>1 && window.NomadTableSettings?.contactsEnabled()!==false &&
             releaseVelocity({trail,elevation,card:{}},now),
@@ -7628,7 +10218,7 @@ window.installDeskPointerRelease = function ({
           },
           save(){savePositions(); navigation.persist();},
         },
-        propSupports:()=>[...paperFootprints(),...periodicFootprints(),...bookSupports(),woodRect,packageLabel,
+        propSupports:()=>[...space.panels(),...paperFootprints(),...periodicFootprints(),...bookSupports(),woodRect,packageLabel,
           ...plantedLayout.map(plantBounds)],
         canDragProp:()=>!gesture && !plantMode && !mapChanging && !mapPacked && !mapPreview &&
           !objectTools.active && !camera.terrainSurface && !catalog.open,
@@ -7662,6 +10252,7 @@ window.installDeskPointerRelease = function ({
         onCollectionBookError() {
           if (!currentAttempt()) return;
           if (window.NomadLocalJournal?.active) window.NomadLocalJournal.mark('book-cover',{reason:'book-mesh'});
+          window.NomadLocalJournal?.mark('gpu-fallback',{reason:'book-mesh',phase:'book',tableReady,bookReady});
           window.nomadRecordFallback?.('book-mesh','book');
           bookLoadFailed = true;
           retryWebGL.hidden = false;
@@ -7755,4 +10346,11 @@ window.installDeskPointerRelease = function ({
   if (!contactsDemo) woodNotes = window.NomadNotes?.mount({camera, world, storage,
     focusNote:rect=>camera.fly(camera.fit(rect,articleFrame(),1.24),motion.matches?0:320),
     language:locale.current().primary, noteElevation, onLoadsChanged:animateBodies});
+  if (!contactsDemo) window.NomadPersonal?.mount({camera, viewport, storage, language:locale.current().primary,
+    editingPage:active=>{
+      hideZoomForPersonal=active;
+      zoomRuler.toggleAttribute('data-personal-page',active);
+      syncZoomPanel?.();
+    },
+    noteElevation, motion, articleFrame, paperObstacles:paperFootprints, obstacles:()=>[...deskObstacles(),...space.blocks().map(window.NomadSpace.blockRect)], onChange:()=>navigation.persist(), onLoadsChanged:animateBodies});
 })();

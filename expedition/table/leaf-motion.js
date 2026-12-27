@@ -27,6 +27,30 @@
       contact:clamp((lo+hi)/2-(near+far)/2,-(far-near)*.44,(far-near)*.44)};
   }
   const duration = ({length,span}) => Math.round(clamp(318+.46*length+.083*span,420,890));
+  // The lower edge follows the finger in desk units. The back edge stays
+  // tucked under the selected tab until the last strip of stock clears it.
+  // Only after release do we steer the sheet towards its free resting slot.
+  function extract(root,tab,final,draw,land,reduced=false) {
+    const {width,height}=final;
+    const mouth=root.y+root.height+tab.tip-8;
+    const x=root.x+tab.x-width/2;
+    const out=height*clamp(draw);
+    const home=smooth(land);
+    const over=smooth((land-.68)/.32);
+    const lip=Math.max(.75,root.elevation-1.2);
+    const top=mouth-height+out+(final.y-mouth)*home;
+    const cut=clamp(mouth-top,0,height);
+    // A shallow pitch lifts the leading edge. The same plane is used by
+    // the ink compositor and the physical sheet. Settle without a Z snap.
+    const free=smooth((top-mouth)/Math.max(8,Math.min(24,final.y-mouth)));
+    const slope=reduced?0:Math.min(.048,17/height)*(1-home);
+    const lift=reduced?0:Math.sin(Math.PI*land)*12;
+    return {
+      x:(x-final.x)*(1-home),y:top-final.y,cut,
+      elevation:lip+((final.elevation-lip)*home+lift)*free-cut*slope,
+      slopeX:(final.slopeX||0)*over,slopeY:slope+(final.slopeY||0)*over,
+    };
+  }
   function card(snapshot) {
     if (!snapshot?.feed || snapshot.progress<=0 || snapshot.progress>=1) return;
     const {i,j,contact}=snapshot.feed;
@@ -220,6 +244,43 @@
     const {progress:p,feed,ink}=snapshot;
     if(p>=1 || p<=0 || !feed) {reset(entry);return;}
     const {sheet}=entry;
+    if(snapshot.fileSlide){
+      // Stock passes behind the mouth of the folder. Clip the actual mesh
+      // and its ink at the same material coordinate, preserving type size.
+      if(!entry.stroke){
+        const flat=sheet.geometry,out=flat.clone();
+        entry.stroke={flat,out,ink};
+        sheet.geometry=out;
+      }
+      const {flat,out}=entry.stroke;
+      const cut=snapshot.fileSlide.cut,y=feed.h/2-cut;
+      const src=flat.attributes.position,dst=out.attributes.position;
+      const srcUV=flat.attributes.uv,dstUV=out.attributes.uv;
+      for(let k=0;k<src.count;k++){
+        const at=src.getY(k),next=Math.min(y,at);
+        dst.setY(k,next);
+        // Preserve the grain's physical pitch on the exposed stock.
+        dstUV.setY(k,srcUV.getY(k)+(next-at)/490);
+      }
+      dst.needsUpdate=dstUV.needsUpdate=true;
+      out.computeBoundingSphere();
+      if(entry.shadow)entry.shadow.visible=false;
+      if(entry.turn){
+        const turn=entry.turn;
+        entry.stroke.turn??={position:turn.position.clone(),scale:turn.scale.clone(),visible:turn.visible};
+        turn.visible=false;
+      }
+      if(ink){
+        ink.dataset.feeding='';
+        const shown=feed.h-cut;
+        ink.style.setProperty('--leaf-fade','linear-gradient(0deg,black '+Math.max(0,shown-2)+'px,transparent '+shown+'px)');
+        ink.style.visibility='visible';
+        ink.style.setProperty('--paper-ink-opacity','1');
+        const text=ink.querySelector('.world-growth-content');
+        if(text)text.style.visibility='visible';
+      }
+      return;
+    }
     if(!entry.stroke) {
       entry.stroke={...strips(THREE,sheet.geometry,feed),ink};
       sheet.geometry=entry.stroke.out;
@@ -238,5 +299,5 @@
       turn.position.copy(saved.position);
     }
   }
-  window.NomadLeafMotion={join,duration,card,apply,reset};
+  window.NomadLeafMotion={join,duration,card,apply,reset,extract};
 })();

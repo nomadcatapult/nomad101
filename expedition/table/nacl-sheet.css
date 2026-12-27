@@ -3,76 +3,17 @@
   --nacl-rule: #a18b81;
   --nacl-plum: #634d6c;
   --nacl-lift: #f1e3d2;
-  height: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 8px;
-  color: var(--nacl-ink);
-}
-
-.nacl-sheet [hidden] { display: none; }
-.nacl-heading, .nacl-navigation, .nacl-model-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
-}
-.nacl-heading {
-  justify-content: flex-start;
-  gap: 14px;
-  border-bottom: 1px solid var(--nacl-rule);
-  padding: 1px 4px 6px;
-}
-.nacl-sheet .nacl-heading h2 {
-  font: 700 28px/1 'Georgia', serif;
-  color: var(--nacl-ink);
-  margin: 0;
-}
-.nacl-formula {
-  margin: 2px 0 0;
-  color: var(--nacl-plum);
-  font: italic 700 16px/1 'Georgia', serif;
-}
-.nacl-sheet .nacl-depth {
-  flex: 0 0 auto;
-  max-width: 130px;
-  font: 700 17px/1.1 system-ui, sans-serif;
-  color: var(--nacl-ink);
-  border-color: var(--nacl-rule);
-  padding: 6px;
-}
-.nacl-spread {
-  display: grid;
-  min-height: 0;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr) 174px;
-  grid-template-rows: minmax(0, 1fr);
+  flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
+  color: var(--nacl-ink);
 }
-.nacl-sheet .nacl-reading {
-  font: 19px/1.31 system-ui, sans-serif;
-  padding: 2px 9px 8px 4px;
-  overflow-wrap: anywhere;
-}
-.nacl-reading a { color: #513b61; text-underline-offset: .17em; }
-.nacl-level { margin: 0 0 11px; }
-.nacl-level h3 {
-  margin: 0 0 4px;
-  font: 700 24px/1.1 'Georgia', serif;
-}
-.nacl-level p { margin: 0 0 8px; }
-.nacl-level-label {
-  display: inline-block;
-  vertical-align: middle;
-  margin-inline-start: 7px;
-  padding: 3px 5px;
-  border-radius: 3px;
-  color: #fff8ed;
-  background: var(--nacl-plum);
-  font: 650 13px/1 system-ui, sans-serif;
-}
-.nacl-sources { border-top: 1px solid var(--nacl-rule); padding-top: 5px; }
-.nacl-sources ul { padding-inline-start: 24px; }
+.nacl-sheet [hidden] {display:none}
+.nacl-navigation, .nacl-model-actions {display:flex;align-items:center;gap:7px}
+.nacl-navigation {flex:1 1 160px;min-width:0}
+.nacl-navigation button {max-width:100%;overflow-wrap:anywhere}
 .nacl-figure {
   position: relative;
   display: flex;

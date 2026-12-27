@@ -7,6 +7,52 @@
   const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
   const previewDelay = 300, holdDuration = 460;
 
+  // One interaction and one set of paths for model and paper corners. Model
+  // controls use SVG, the paper renderer sweeps the same paths into solids.
+  const paths={
+    rotate:[['M',18,-16],['Q',32,0,18,16],['M',19,-9],['L',18,-16],['L',25,-14],
+      ['M',19,9],['L',18,16],['L',25,14]],
+    scale:[['M',8,0],['H',29],['M',14,-4],['L',8,0],['L',14,4],
+      ['M',23,-4],['L',29,0],['L',23,4]],
+  };
+  const path=kind=>paths[kind].map(([cmd,...values])=>cmd+values.join(' ')).join('');
+  function frame(width,height,point) {
+    const center=point(0,0);
+    const span=(x,y)=>Math.max(.001,distance(point(x,y),center));
+    const ux=span(1,0),uy=span(0,1);
+    const w=Math.max(width/2+9/ux,36/ux),h=Math.max(height/2+9/uy,36/uy);
+    const dx=Math.min(w*.46,21/ux),dy=Math.min(h*.46,21/uy);
+    return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j])=>{
+      const p=point(i*w,j*h);
+      const x=point(i*(w-dx),j*h);
+      const y=point(i*w,j*(h-dy));
+      const heading=angle(p,center);
+      const turn={x:p.x+31*Math.cos(heading),y:p.y+31*Math.sin(heading)};
+      return {...p,heading,turn,lx:i*w,ly:j*h,dx:i*dx,dy:j*dy,
+        d:'M'+x.x+' '+x.y+'L'+p.x+' '+p.y+'L'+y.x+' '+y.y};
+    });
+  }
+  function nearestCorner(corners,point,outer) {
+    let best=outer?23:26,index=-1;
+    corners.forEach((p,i)=>{
+      const d=distance(outer?p.turn:p,point);
+      if(d<best) {best=d;index=i;}
+    });
+    return index;
+  }
+  function touchGuide(corners,viewport) {
+    if (!document.documentElement?.hasAttribute('data-touch-input')) return -1;
+    return corners.findIndex(({turn:p})=>p.x>=23 && p.y>=23 && p.x<viewport.clientWidth-23 && p.y<viewport.clientHeight-23);
+  }
+  function dragAxis(start,center,screen) {
+    const dx=screen.x-start.x,dy=screen.y-start.y;
+    const a=angle(start,center);
+    const radial=Math.abs(dx*Math.cos(a)+dy*Math.sin(a));
+    const tangent=Math.abs(dy*Math.cos(a)-dx*Math.sin(a));
+    if (Math.max(radial,tangent)<8 || Math.abs(radial-tangent)<2 && distance(screen,start)<17) return;
+    return radial>tangent?'scale':'rotate';
+  }
+
   // World-axis extents of a rotated footprint. Round objects align by trunk.
   function bounds(p) {
     const a=(p.yaw||0)*Math.PI/180,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));
@@ -67,7 +113,7 @@
     // outside the resize grip, with a full touch target around the arc.
     const turn=document.createElementNS('http://www.w3.org/2000/svg','path');
     turn.setAttribute('class','axis turn-guide');
-    turn.setAttribute('d','M18 -16Q32 0 18 16M19 -9L18 -16L25 -14M19 9L18 16L25 14');
+    turn.setAttribute('d',path('rotate'));
     cue.after(turn);
     let hover=-1;
     const groups = [...contour.querySelectorAll('g')];
@@ -83,18 +129,7 @@
     const project = shape => {
       const a=(shape.yaw||0)*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
       const point = (x,y) => camera.toScreen({x:shape.x+x*c-y*s,y:shape.y+x*s+y*c},shape.z??.2);
-      const center=point(0,0);
-      const span=(x,y)=>Math.max(.001,distance(point(x,y),center));
-      const ux=span(1,0),uy=span(0,1);
-      const w=Math.max(shape.width/2+9/ux,36/ux),h=Math.max(shape.height/2+9/uy,36/uy);
-      return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j])=>{
-        const p=point(i*w,j*h);
-        const x=point(i*(w-Math.min(w*.46,21/ux)),j*h);
-        const y=point(i*w,j*(h-Math.min(h*.46,21/uy)));
-        const heading=angle(p,center);
-        const turn={x:p.x+31*Math.cos(heading),y:p.y+31*Math.sin(heading)};
-        return {...p,heading,turn,d:`M${x.x} ${x.y}L${p.x} ${p.y}L${y.x} ${y.y}`};
-      });
+      return frame(shape.width,shape.height,point);
     };
     function paint(enabled=!blocked) {
       blocked=!enabled;
@@ -121,12 +156,10 @@
       if (scale) {
         const p=corners[active],center=camera.toScreen(shape,shape.z);
         cue.setAttribute('transform','translate('+p.x+' '+p.y+') rotate('+angle(p,center)*180/Math.PI+')');
-        cue.setAttribute('d','M8 0H29M14 -4L8 0L14 4M23 -4L29 0L23 4');
+        cue.setAttribute('d',path('scale'));
       }
       let guide=phase==='rotate'?active:phase==='selected'&&!held?.visible?hover:-1;
-      if(guide<0 && phase==='selected' && !held?.visible && document.documentElement?.hasAttribute('data-touch-input')) {
-        guide=corners.findIndex(({turn:p})=>p.x>=23 && p.y>=23 && p.x<viewport.clientWidth-23 && p.y<viewport.clientHeight-23);
-      }
+      if(guide<0 && phase==='selected' && !held?.visible) guide=touchGuide(corners,viewport);
       showTurn(guide);
       corners.forEach(({d},i)=>{
         groups[i].toggleAttribute('data-active',i===active);
@@ -141,12 +174,7 @@
       turn.toggleAttribute('data-shown',index>=0);
     }
     function nearest(point,outer) {
-      let best=outer?23:26,index=-1;
-      corners.forEach((p,i)=>{
-        const d=distance(outer?p.turn:p,point);
-        if(d<best) {best=d;index=i;}
-      });
-      return index;
+      return nearestCorner(corners,point,outer);
     }
     function hoverTurn(next) {
       if(hover===next) return;
@@ -283,13 +311,10 @@
       if (g.axis==='outside'||g.axis==='fixed') return;
       const {base,start,center,z}=g;
       if (g.axis==='axis') {
-        const dx=screen.x-start.x,dy=screen.y-start.y;
-        const a=angle(start,center);
-        const radial=Math.abs(dx*Math.cos(a)+dy*Math.sin(a));
-        const tangent=Math.abs(dy*Math.cos(a)-dx*Math.sin(a));
-        if (Math.max(radial,tangent)<8 || Math.abs(radial-tangent)<2 && distance(screen,start)<17) return;
-        if (radial>tangent && !base.cardId) {g.axis='fixed';invalid=true;paint();return;}
-        g.axis=radial>tangent?'scale':'rotate';
+        const axis=dragAxis(start,center,screen);
+        if (!axis) return;
+        if (axis==='scale' && !base.cardId) {g.axis='fixed';invalid=true;paint();return;}
+        g.axis=axis;
       }
       phase=g.axis==='spin'?'rotate':g.axis;
       if (!g.ready) {
@@ -388,5 +413,5 @@
       releaseHeld(released){if(!released)clear();},
       clearOutside(screen){if(selected&&!adapter.contains(item(),screen))return clear(true);return false;}};
   }
-  window.NomadWorldObjectTools={create,snapMove};
+  window.NomadWorldObjectTools={create,snapMove,handles:{frame,nearestCorner,dragAxis,touchGuide,paths}};
 })();

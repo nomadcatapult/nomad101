@@ -167,6 +167,15 @@ function createPagePrints(THREE, seats, anisotropy, invalidate, {tileWidth,tileH
       open = value;
       prints.visible = open && geometry.drawRange.count > 0;
     },
+    releaseGPU() {
+      // Keep the painted canvas and any pending faces. Rebuild the material's
+      // bindings and upload that same atlas on the first draw after reopening.
+      prints.visible = false;
+      open = false;
+      material.dispose();
+      texture.dispose();
+      texture.needsUpdate = true;
+    },
     opacity(value) {
       const transparent = value < 1;
       if (material.transparent !== transparent) {
@@ -294,6 +303,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
   let lastView;
   let detailProfile;
   let canPromoteDetail = false;
+  let printsResident = false;
   const allowPromotion = () => canPromoteDetail && !disposed && !editionRequest;
 
   function publishDetails() {
@@ -486,12 +496,24 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
       reducedGeometry = reduceGeometry;
       model.setOpen(open, reducedGeometry);
     }
+    if (open > .10) printsResident = true;
     for (const page of pagePrints) page.show(open > .10);
+  }
+
+  function releaseFoldedPrints() {
+    if (!printsResident || disposed || (firstShaderPass && !shadersReady)) return;
+    printsResident = false;
+    clearDetails();
+    lastView = undefined;
+    for (const tile of detailTiles) tile.dispose();
+    detailTiles.length = 0;
+    for (const page of pagePrints) page.releaseGPU();
   }
 
   function prewarm(camera, lightingScene = scene) {
     prepared ??= Promise.resolve().then(() => {
       if (disposed || renderer.getContext()?.isContextLost?.()) return;
+      printsResident = true;
       const maps = new Set(textures);
       root.traverse(object => {
         for (const material of [object.material].flat()) {
@@ -553,5 +575,5 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     return local ? model.root.localToWorld(local) : undefined;
   }
 
-  return {root, set, refine, prewarm, restoreContext, dispose, pocketPrint, setStrapGrip, strapGripPoint};
+  return {root, set, refine, prewarm, releaseFoldedPrints, restoreContext, dispose, pocketPrint, setStrapGrip, strapGripPoint};
 }

@@ -51,11 +51,25 @@ export function maizeFromReader(reader) {
   const levels = [...reader.querySelectorAll('[data-depth-level]')].map(block => {
     const heading = block.querySelector('h2')?.cloneNode(true);
     heading?.querySelector('.plant-depth-label')?.remove();
-    const lines = [...block.querySelectorAll('h3,p,dt,dd,caption,tr')].map(node => {
+    const nodes = [...block.querySelectorAll('h3,p,dt,dd,caption,tr')];
+    const lines = nodes.map(node => {
       const cells = node.tagName === 'TR' && [...node.cells];
       return cells ? cells.map(cell => cell.textContent.trim()).join(' · ') : node.textContent.trim();
     });
-    return { title: heading?.textContent.trim(), paragraphs: lines.filter(present) };
+    // Preserve the canonical text offsets for existing extracted sheets.
+    // Structured data accompanies, rather than replaces, those saved ranges.
+    const references=[...block.querySelectorAll('.plant-depth-sources a[href]')].map(a=>({label:a.textContent.trim(),url:a.href}));
+    const table=block.querySelector('table');
+    const overviewParagraphs=[];
+    for(const [i,node] of nodes.entries()){
+      if(node.closest('.reader-region')||!present(lines[i]))continue;
+      if(node.tagName==='DD' && nodes[i-1]?.tagName==='DT' && overviewParagraphs.length){
+        overviewParagraphs[overviewParagraphs.length-1]+=' — '+lines[i];
+      }else overviewParagraphs.push(lines[i]);
+    }
+    return { title: heading?.textContent.trim(), paragraphs: lines.filter(present), references,
+      overviewParagraphs,
+      ...(table ? {table:{caption:table.caption?.textContent.trim(),rows:[...table.rows].map(row=>[...row.cells].map(c=>c.textContent.trim()))}}:{}) };
   });
   return { beginner, levels };
 }
@@ -102,10 +116,20 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     overview.artwork = false;
     copy.topics.forEach(({label,body},i) => add('intro-'+i,'explanation',label,[body]));
   } else if (maize) {
-    maize.levels.forEach((level, index) => add(maizeSectionIds[index], 'study-level', level.title, level.paragraphs, index + 1));
+    maize.levels.forEach((level, index) => {
+      add(maizeSectionIds[index], 'study-level', level.title, level.paragraphs, index + 1);
+      const section=sections.at(-1);
+      if(level.references?.length){
+        section.references=level.references;
+        section.referenceEnd=level.paragraphs.join('\n').length;
+      }
+      if(level.table)section.table=level.table;
+      if(level.overviewParagraphs)section.overviewParagraphs=level.overviewParagraphs;
+    });
   } else if (article.atomicNumber) {
     return {locale, requestedLocale, sections};
   } else if (article.type === 'substance') {
+    if(article.id==='sodium-chloride')overview.tool='ionic-lattice';
     for (const [stage, level] of copy.levels.entries()) for (const [slot, section] of level.sections.entries()) {
       const id=sodiumSectionIds[stage][slot];
       add(id, 'study-level', section.title, section.paragraphs, stage);

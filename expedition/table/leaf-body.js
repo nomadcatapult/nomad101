@@ -254,8 +254,8 @@
       const pose=drag.limit(at(ground+3),110);
       magnet=undefined;
       const candidate={...pose,elevation:ground};
-      const relatives=anchors();
-      const snap=snapGuides?.resolve(candidate,relatives,grid,canAlign,drag.capture,findJoin);
+      const relatives=candidate.rotation?[]:anchors().filter(row=>!row.rect.rotation);
+      const snap=candidate.rotation ? {} : snapGuides?.resolve(candidate,relatives,grid,canAlign,drag.capture,findJoin);
       drag.candidate=candidate;
       drag.alignment=snap?.alignment;
       if(snap) drag.preview=snap.preview;
@@ -321,7 +321,7 @@
       const next=bound({...rect,x:rect.x+(findJoin ? Math.sign(dx)*grid : dx),y:rect.y+(findJoin ? Math.sign(dy)*grid : dy)});
       if(Math.hypot(next.x-rect.x,next.y-rect.y)<.001)return;
       if(findJoin) {
-        const relatives=anchors();
+        const relatives=next.rotation?[]:anchors().filter(row=>!row.rect.rotation);
         const snap=snapGuides?.resolve(next,relatives,grid,canAlign,undefined,findJoin);
         if(snap?.alignment && bound(snap.alignment.pose)===snap.alignment.pose) {magnet=undefined;onFree?.();settle(snap.alignment.pose);return;}
         const join=snap ? snap.preview : findJoin(next,relatives);

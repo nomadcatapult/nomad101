@@ -113,10 +113,7 @@
   group.className = 'dock-paper-actions';
   bar.insertBefore(group,bar.querySelector('[data-collapse]'));
   const reference = document.createElement('a');
-  const depth = document.createElement('select');
-  group.append(depth,reference);
-  let currentDepth;
-  depth.onchange = () => currentDepth?.run(depth.value);
+  group.append(reference);
   dock.bindPaper = sheet => {
     const actions = sheet?.actions || [];
     const ref = actions.find(a => a.key === 'reference');
@@ -128,20 +125,7 @@
       reference.textContent = window.NomadLocale.t('reader.print') + ' ↗';
       reference.setAttribute('aria-label',ref?.label || window.NomadLocale.t('reader.reference'));
     }
-    currentDepth = actions.find(a => a.key === 'depth' && a.options.length);
-    depth.hidden = !currentDepth;
-    if (currentDepth) {
-      const options = currentDepth.options;
-      const signature = JSON.stringify(options);
-      if (signature !== depth.dataset.options) {
-        depth.replaceChildren(...options.map(o => new Option(o.label,o.value)));
-        depth.dataset.options = signature;
-      }
-      depth.setAttribute('aria-label',currentDepth.label || options[0].label);
-      depth.value = currentDepth.value;
-      depth.disabled = currentDepth.disabled;
-    }
-    group.hidden = !href && !currentDepth;
+    group.hidden = reference.hidden;
   };
   dock.bindPaper();
   const returnCard = originalReturn.cloneNode(true);

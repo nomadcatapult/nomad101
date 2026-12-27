@@ -6,7 +6,6 @@ export function paperActions(paper) {
     close:'[data-paper-close]', reference:'[data-paper-control="reference"]',
     lower:'[data-foldout-lower-toggle]', ponds:'[data-foldout-ponds]',
     insert:'.foldout-insert-tab', map:'[data-paper-map]',
-    depth:'[data-depth-select],[data-nacl-depth]',
   };
   const actions=[];
   function register(key,node) {
