@@ -37,7 +37,7 @@ export function limitSheetSize(start,width,height,minHeight,maxHeight){
   height=Math.max(minHeight?.(width)??H,start.height+dh*hi);
   return {width,height};
 }
-export function resizePose(start,corner,dx,dy,minHeight,minWidth=W,maxHeight,maxWidth,reachableHeight){
+export function resizePose(start,corner,dx,dy,minHeight,minWidth=W,maxHeight,maxWidth,reachableHeight,settleHeight){
   const left=corner.endsWith('w'),top=corner.startsWith('n');
   const c=Math.cos(start.rotation||0),s=Math.sin(start.rotation||0);
   const rawW=start.width+(left?-1:1)*(c*dx+s*dy),rawH=start.height+(top?-1:1)*(c*dy-s*dx);
@@ -53,6 +53,7 @@ export function resizePose(start,corner,dx,dy,minHeight,minWidth=W,maxHeight,max
   if(reachableHeight && h>start.height && maxHeight(w)>900){
     h=Math.min(h,Math.max(start.height,reachableHeight(w)));
   }
+  if(settleHeight && h>minHeight(w))h=settleHeight(w,h,start.height);
   const {width,height}=limitSheetSize(start,w,h,minHeight,maxHeight);
   // Half the local size change moves the centre. The opposite corner stays fixed.
   const hx=(width-start.width)*(left?-1:1)/2,hy=(height-start.height)*(top?-1:1)/2;
@@ -420,8 +421,13 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
         preview(drag.rect,undefined,true);
         return;
       }
-      const {minHeight,maxHeight,maxWidth,reachableHeight}=entry.habitat;
-      let {rect,rawW,rawH}=resizePose(initial,corner,dx,dy,minHeight,minWidth,maxHeight,maxWidth,reachableHeight);
+      const {minHeight,maxHeight,maxWidth,reachableHeight,settleHeight}=entry.habitat;
+      const distance=Math.hypot(world.point(e).x-drag.press.x,world.point(e).y-drag.press.y);
+      // Restoring the grip within the precision of a pointer must also restore
+      // its exact width. Under perspective a vertical stroke changes both axes.
+      const home=distance<=3 && settleHeight;
+      let {rect,rawW,rawH}=home ? {rect:initial,rawW:initial.width,rawH:initial.height} :
+        resizePose(initial,corner,dx,dy,minHeight,minWidth,maxHeight,maxWidth,reachableHeight,settleHeight);
       const now={...world.point(e),rawW,rawH,rect,...atMinimum(entry.habitat,rect,minWidth)};
       // An outward drag from lvl 0 may pass through the entire first level
       // on its way back. Returning to the original corner is always safe.
@@ -435,7 +441,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
         const {rect}=resizePose(initial,corner,u*c-v*s,u*s+v*c,minHeight,minWidth,maxHeight,maxWidth,reachableHeight);
         return {rect,...atMinimum(entry.habitat,rect,minWidth)};
       });
-      if(!bend && Math.hypot(now.x-drag.press.x,now.y-drag.press.y)>2){
+      if(!bend && !home && distance>2){
         const aligned=snap(rect,corner,drag.touch);
         // A nearby edge must not take away a paragraph that already fits
         // under the pointer. A few pixels of width may wrap its last line.

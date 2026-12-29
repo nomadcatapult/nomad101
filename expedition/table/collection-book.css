@@ -493,7 +493,7 @@
 }
 .collection-book[data-book-moving] :is(.collection-book-index, .collection-book-folio-heading,
     .collection-book-folio-count, .collection-book-folio-rule) { visibility: hidden; }
-#table-viewport.has-table-webgl:has(.board-card[data-pocket-transfer]) .collection-book[data-webgl='true']
+#table-viewport.has-table-webgl .collection-book[data-webgl='true']
   :is(.collection-book-folio-heading, .collection-book-folio-count, .collection-book-folio-rule) { opacity: 0; }
 .collection-book :is(.collection-book-index, .collection-book-index-tab, .collection-book-folio-heading,
     .collection-book-folio-count, .collection-book-folio-rule)[hidden] { display: none; }

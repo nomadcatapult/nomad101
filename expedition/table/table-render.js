@@ -1,4 +1,4 @@
-import {createLeafHandles} from './scene-handles.js?v=159a';
+import {createLeafHandles} from './scene-handles.js?v=161b';
 import {createKinship} from './scene-kinship.js?v=149c';
 import {createSpaceRenderer} from './space-tools-render.js?v=136b';
 import {createToolPicker} from './scene-pick.js';
@@ -13,7 +13,7 @@ import {createBackend} from './table-backend.js?v=127';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=149b';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=159a';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=161b';
 import { createNaclWorld } from './nacl-world.js?v=149b';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
@@ -23,7 +23,7 @@ import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
-import { boardHeight, createCardLayer } from './render-split-cards.js?v=141c';
+import { boardHeight, createCardLayer } from './render-split-cards.js?v=163a';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
 import { createRenderLayout } from './table-render-layout.js?v=149b';
 
@@ -622,7 +622,7 @@ export async function makeTableRenderer({
       return left+w/2+radius>=x && left+w/2-radius<=x+wide &&
         top+h/2+radius>=y && top+h/2-radius<=y+tall;
     });
-    if (mobile && !wantsBook && !bookLoaded && !carriesPaper) {
+    if (mobile && !wantsBook && !bookLoaded && !carriesPaper && !previewCover) {
       if (visible && !coverReported && window.NomadLocalJournal?.active) {
         coverReported = true;
         window.NomadLocalJournal.mark('book-cover',graphicsSample());
@@ -642,7 +642,7 @@ export async function makeTableRenderer({
       }
       bookPending = true;
       window.NomadDiagnostics?.mark('book-import');
-      import('./collection-book-3d.js?v=127').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=164d').then(({createCollectionBook3D}) => {
         if (!dead) window.NomadDiagnostics?.mark('book-create');
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone,
           gpu ? (root, camera, lighting) => compileOne(root, camera, lighting, false) : undefined);
@@ -770,6 +770,16 @@ export async function makeTableRenderer({
   const tools=createSceneTools({THREE,scene,view,camera,viewport,cards,toolSupports,sheetMesh:worldPaper.sheetMesh,
     invalidate:()=>{shadowsDirty=true;invalidate();},nextFrame:invalidate,getPapers:()=>activePapers,syncInk,resumeToolTouch});
   let initialGPU = gpu ? 'cold' : 'ready';
+  const previewMode=globalThis.NOMAD_CONTENT?.mode==='preview' && document.documentElement.dataset.deskPreview;
+  const previewCover=previewMode==='kitchen'||previewMode==='diary';
+  let timeline;
+  if(previewMode==='timeline'){
+    try {
+      const {mount}=await import('./preview-timeline.js?v=163a');
+      timeline=await mount({T:THREE,view,camera,scene,viewport,mapPaper,mapRect,
+        makeBoard,loadStudioStock,createToolPicker,invalidate,getMapPose});
+    } catch(error) { console.warn('Timeline unavailable',error); }
+  }
   function render(now) {
     if (!dead && !lost) camera.flushWheel?.();
     frame = 0;
@@ -1094,6 +1104,7 @@ export async function makeTableRenderer({
   function destroy() {
     if (dead) return;
     dead = true;
+    timeline?.dispose();
     personal?.destroy();
     kinship.dispose();
     queueProbe?.stop();

@@ -33,17 +33,19 @@
     ['all',        0, -137,   -139.7, 1, '#b7a888', '#c5b793'],
     ['resource',   0,  -94.5,  -88.1, 3, '#9ea571', '#acb47d'],
     ['bird',       0,  -52,    -36.5, 5, '#94a0a2', '#a4afb0'],
+    ['personal',   1,   15,     11.5, 3, '#d39563', '#efb875'],
     ['animal',     1,   42,     26.5, 2, '#b09b85', '#c0aa92'],
     ['technology', 1,   84.5,   78.1, 4, '#c8a171', '#d6b07c'],
     ['substance',  1,  127,    129.7, 1, '#ad9098', '#bfa1a7'],
   ];
   const indexTabs = mounts.map(([id, side, x, hitCenter, foldsBelowTop, color, activeColor]) => ({
-    id, side, x, y:-96.5, edge:'top', hitCenter, foldsBelowTop, width:50.6, color, activeColor,
+    id, side, x, y:-96.5, edge:'top', hitCenter, foldsBelowTop, width:id==='personal' ? 25 : 50.6, color, activeColor,
   }));
 
   // Shared 24-unit stamp outlines for the canvas texture and the SVG face.
   // Both renderers use the even-odd fill rule to preserve the cutouts.
   const tabIconPaths = Object.freeze({
+    personal:'M12 1.5a4.7 4.7 0 1 1 0 9.4a4.7 4.7 0 1 1 0-9.4z M2 22c0-6 4-9.5 10-9.5S22 16 22 22z',
     all: 'M2 2.4h13.6v2H4v12.2H2z M5.2 5.8h13.4v2H7.3v12.1H5.2z M9.2 9.3h11.7q.8 0 .8.8v11.4q0 .8-.8.8H9.2q-.8 0-.8-.8V10.1q0-.8.8-.8z M11.3 12v1.7h7.4V12z',
     resource: 'M21.7 1.7c.5 6.8-1.3 12.7-5.7 15.7-2.9 2-6.2 2.1-8.8.7l-3.4 4-1.8-1.5 3.8-4.1C3.8 12.9 4.7 9.3 7 6.8c3-3.2 8.7-3.9 14.7-5.1z M7.8 15.9c3.5-1.8 7.5-6 10-9.8-4.5 3.2-7.7 5.6-10 9.8z',
     bird: 'M1 12.6l5.7 1.2c2.9-1.6 3.6-6.2 7.4-8.5 2.9-1.7 5.8-.8 6.5 1.9l3.1 1.3-3.4 1.4c-1.2 4.8-4.4 7.3-9.3 7.7l-3.4 3.3-1.5-1 2.2-2.6-3.1.6z M8.4 14.6c3.2-.3 6.3-2.2 7.8-5-2.8 1.3-5.6 3.2-7.8 5z',

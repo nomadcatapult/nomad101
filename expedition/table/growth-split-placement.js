@@ -1,5 +1,5 @@
 import { makeMeasure } from './paper-measure.js?v=142f';
-import { moduleChoices } from './module-paper-content.js?v=144';
+import { moduleChoices } from './module-paper-content.js?v=165a';
 import { moduleSeam, outsideRuns } from './module-paper-grid.js?v=compact-release1';
 
 // The same rule runs for preview, pointer release and saved sheet recovery.

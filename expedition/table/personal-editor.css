@@ -1,3 +1,5 @@
+/* A catalog selection can remain parked behind the personal card. */
+#table-toolbox:has(#personal-pencil:not([hidden])) #selection-bar {display:none!important}
 #table-toolbox[data-personal-editor]:not(.is-panel-collapsed) > :not(#personal-editor,.dock-handle,.table-dock-status,.dock-d03-hint) {
   display:none!important;
 }
@@ -42,3 +44,64 @@
 @media (max-width:660px) {
   .zoom-ruler[data-personal-page].is-panel-collapsed .zoom-handle {top:-51px}
 }
+
+/* Record commands share the application dock. The page itself stays in WebGL. */
+#table-toolbox:not(.is-panel-collapsed) #personal-actions:not([hidden]) {
+  display:flex; justify-content:center; align-items:center; gap:4px;
+  flex-wrap:wrap; padding:4px; border-top:1px solid var(--glass-line,#d1cabd);
+}
+#table-toolbox.is-panel-collapsed #personal-actions,
+#table-toolbox #personal-actions[hidden],
+#table-toolbox :is(#personal-actions,#personal-editor .personal-tools) [hidden] {display:none!important}
+#table-toolbox #personal-actions button:not([hidden]),
+#table-toolbox #personal-editor :is(#personal-add-cover,#personal-remove-cover,#personal-cancel-cover,#personal-recipe):not([hidden]) {
+  display:flex; width:auto; min-height:40px; min-width:36px; padding:5px 9px;
+  align-items:center; justify-content:center; border-radius:9px;
+  font:600 13px/1.2 system-ui,sans-serif; color:inherit; white-space:normal;
+  background:rgba(255,255,255,.54);
+}
+#table-toolbox #personal-actions button:disabled {opacity:.45}
+#table-toolbox #personal-actions #personal-store:not([hidden]),
+#table-toolbox #personal-editor #personal-add-cover:not([hidden]) {background:#375744;color:#fff9e9}
+#table-toolbox #personal-editor #personal-cover-warning:not([hidden]) {
+  flex-basis:100%; padding:5px; font:600 13px/1.3 system-ui; color:#882f20;
+}
+#table-toolbox #personal-editor #personal-cancel-cover:not([hidden]) + #personal-remove-cover {color:#882f20}
+#table-toolbox #personal-editor .personal-tools {gap:3px}
+#table-toolbox #personal-editor:not([hidden]) {max-height:70dvh;overflow-y:auto;overscroll-behavior:contain}
+
+/* The authoring form occupies the system dock, never a screen-space page. */
+#table-toolbox[data-personal-builder]:not(.is-panel-collapsed) > :not(#personal-builder,.dock-handle,.table-dock-status) {display:none!important}
+#table-toolbox.is-panel-collapsed #personal-builder,
+#table-toolbox #personal-builder [hidden],
+#table-toolbox #personal-builder output:empty {display:none!important}
+#table-toolbox:not(.is-panel-collapsed) #personal-builder {
+  box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1fr);
+  gap:7px; width:100%; min-width:0;
+  max-height:min(78dvh,650px); overflow:auto; overscroll-behavior:contain;
+  padding:10px; color:var(--glass-ink,#302e28); font:500 14px/1.3 system-ui,sans-serif;
+}
+#personal-builder strong {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#personal-builder > div:not(#personal-paragraphs), #personal-paragraphs > div > div {
+  display:flex; align-items:center; gap:6px; justify-content:space-between; min-width:0;
+}
+#personal-builder small {font-size:13px;opacity:.86;white-space:normal}
+#personal-builder output {color:#852e19;white-space:normal}
+#table-toolbox #personal-builder :is(select,input,textarea) {
+  background:#ffffffab; color:inherit; min-width:0; box-sizing:border-box;
+  border:1px solid var(--glass-line,#cbb999); border-radius:8px; padding:7px;
+  font:400 16px/1.3 system-ui; user-select:text; -webkit-user-select:text; touch-action:auto;
+}
+#personal-builder :is(select,input) {flex:1; min-height:40px}
+#personal-builder #personal-paragraphs {overflow:auto; min-height:0; touch-action:pan-y}
+#personal-builder textarea {width:100%; min-height:72px; resize:vertical}
+#table-toolbox #personal-builder button:not([hidden]),
+#table-toolbox #personal-editor #personal-contents {
+  display:flex; justify-content:center; align-items:center; min-height:40px;
+  width:auto; font:600 13px/1.15 system-ui; color:inherit; background:#ffffff88;
+  padding:5px 9px; border-radius:9px; white-space:normal;
+}
+#table-toolbox #personal-builder button:disabled {opacity:.46}
+#table-toolbox #personal-builder #personal-save {color:white;background:#375744}
+#table-toolbox #personal-builder :is(#personal-delete-section,[data-delete-level]) {color:#882f20}
+#table-toolbox #personal-builder #personal-paragraphs button {min-height:32px; background:none}

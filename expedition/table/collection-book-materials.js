@@ -97,6 +97,13 @@ export async function createBookMaterials(THREE, renderer, phone=false) {
     liner:paper('Форзац', 0xcfba90, .63),
     pocket:paper('Архивная бумага', 0xd6bf95, .73),
   };
+  const style=globalThis.document?.documentElement?.dataset?.deskPreview;
+  if(globalThis.NOMAD_CONTENT?.mode==='preview' && (style==='kitchen'||style==='diary')){
+    try {
+      const {paintBook}=await import('./preview-book-style.js?v=163a');
+      await paintBook(style,materials,textures);
+    } catch(error) { console.warn('Book style unavailable',error); }
+  }
   const brassEnvironment = await brassReady;
   return {materials, textures:[...textures.values()], anisotropy, brassEnvironment};
 }

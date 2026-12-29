@@ -9,7 +9,7 @@
     drop: 'Отпусти карточку над её местом в журнале.',
     browse: 'Список карманов', number: 'Разворот', short: 'Журнал',
     all:'Все', allTitle:'Вся коллекция',
-    categories:{resource:'Растения',bird:'Птицы',animal:'Животные',technology:'Технологии',substance:'Вещества'},
+    categories:{resource:'Растения',bird:'Птицы',animal:'Животные',technology:'Технологии',substance:'Вещества',personal:'Мои'},
   }, en: {
     title: 'Collection journal', open: 'Open the collection journal', close: 'Close journal',
     previous: 'Previous spread', next: 'Next spread', of: 'of',
@@ -18,7 +18,7 @@
     drop: 'Release the card over its place in the journal.',
     browse: 'Browse pockets', number: 'Spread', short: 'Journal',
     all:'All', allTitle:'Entire collection',
-    categories:{resource:'Plants',bird:'Birds',animal:'Animals',technology:'Technologies',substance:'Substances'},
+    categories:{resource:'Plants',bird:'Birds',animal:'Animals',technology:'Technologies',substance:'Substances',personal:'Mine'},
   }, id: {
     title: 'Jurnal koleksi', open: 'Buka jurnal koleksi', close: 'Tutup jurnal',
     previous: 'Bentangan sebelumnya', next: 'Bentangan berikutnya', of: 'dari',
@@ -27,7 +27,7 @@
     drop: 'Lepaskan kartu di atas tempatnya dalam jurnal.',
     browse: 'Daftar kantong', number: 'Bentangan', short: 'Jurnal',
     all:'Semua', allTitle:'Seluruh koleksi',
-    categories:{resource:'Tumbuhan',bird:'Burung',animal:'Hewan',technology:'Teknologi',substance:'Zat'},
+    categories:{resource:'Tumbuhan',bird:'Burung',animal:'Hewan',technology:'Teknologi',substance:'Zat',personal:'Milik saya'},
   }, es: {
     title:'Diario de la colección',open:'Abrir el diario de la colección',close:'Cerrar el diario',
     previous:'Doble página anterior',next:'Doble página siguiente',of:'de',
@@ -35,7 +35,7 @@
     return:'A la mesa',fold:'Cierra el artículo antes de guardar su tarjeta.',
     drop:'Suelta la tarjeta sobre su lugar en el diario.',browse:'Lista de bolsillos',number:'Doble página',short:'Diario',
     all:'Todas',allTitle:'Toda la colección',
-    categories:{resource:'Plantas',bird:'Aves',animal:'Animales',technology:'Tecnologías',substance:'Sustancias'},
+    categories:{resource:'Plantas',bird:'Aves',animal:'Animales',technology:'Tecnologías',substance:'Sustancias',personal:'Mías'},
   }};
   const labelsFor = language => copy[language] || copy.ru;
 
@@ -113,7 +113,7 @@
     return sign !== 0;
   }
 
-  function mount({world, dock, rect, closedRect, slots, articleFor, thumb, titleFor, officialFace,
+  function mount({world, dock, rect, closedRect, slots, articleFor, thumb, titleFor, officialFace, personalFor, personalSubtitle,
     onOpen, onClose, onWithdraw, onPocketPointerDown, onPlace, onLocate, onPocketSelect, onPage, onCategory, onEditionReady}) {
     const language = window.NomadLocale?.current().primary;
     const labels = copy[language] || copy.ru;
@@ -202,6 +202,11 @@
     const {slotsPerPage:perPage, columnsPerPage:columns, rowsPerPage:rows} = window.NomadCollectionBookLayout;
     const entries = new Map();
     const slotData = (index, id, away = false) => {
+      const row = personalFor?.(id);
+      if (row) {
+        const title = [row.title.trim() || labels.categories.personal, personalSubtitle?.(id)].filter(Boolean).join(' · ');
+        return {title, image:row.image, label:`${labels.full} ${index + 1} · ${title} · ${labels.return}`};
+      }
       let item = entries.get(id);
       if (id && (!item || item.language !== window.NomadLocale?.current().primary)) {
         const article = articleFor(id);
@@ -217,6 +222,10 @@
       const absolute = address(index);
       const id = state.homes[absolute];
       if (id && absolute === state.extracting) return;
+      if (personalFor?.(id)) {
+        onPocketSelect?.(absolute,id);
+        return;
+      }
       onPocketSelect?.(absolute, id);
       if (id && fromKeyboard && !details.hidden) withdraw.focus({preventScroll:true});
     }
@@ -505,7 +514,9 @@
       details.toggleAttribute('data-card-on-desk', away);
       if (inspected) {
         const {title, image} = slotData(selected, inspected, away);
-        if (preview.getAttribute('src') !== image) preview.src = image;
+        preview.hidden = !image;
+        if (!image) preview.removeAttribute('src');
+        else if (preview.getAttribute('src') !== image) preview.src = image;
         if (detailTitle.textContent !== title) detailTitle.textContent = title;
       }
       const note = articleOpen ? labels.fold : carrying && carrySlot !== null ? labels.drop : '';
@@ -536,6 +547,9 @@
         else delete slot.dataset.collectionSlot;
         if (id) slot.dataset.collectionId = id;
         else delete slot.dataset.collectionId;
+        const personal = personalFor?.(id);
+        if (personal) slot.dataset.personalId = personal.id;
+        else delete slot.dataset.personalId;
         slot.setAttribute('aria-label', label);
         slot.setAttribute('aria-pressed', String(Boolean(active && id && absolute === selected)));
         slot.toggleAttribute('data-card-present', Boolean(ids[absolute]));

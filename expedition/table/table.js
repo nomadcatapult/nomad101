@@ -317,6 +317,21 @@ window.createTableStorage = function(onUnavailable,prefix='') {
   const xy = {x:coord,y:coord};
   const station = {...xy,yaw:coord};
   const version = one(1);
+  const nonblank = max => text => typeof text==='string' && text.length<=max && text.trim().length>0;
+  const paragraph = nonblank(1000);
+  const section = shape({
+    id:value=>typeof value==='string' && /^s-[a-zA-Z0-9_-]{1,30}$/.test(value),
+    title:nonblank(48),
+    levels:value=>list(paragraph,11)(value) && value.length>0,
+  });
+  // The root starts at body. A section's first paragraph is its own level zero.
+  function withinArticleBudget({body,levels=[],sections=[]}){
+    if(!unique(sections.map(item=>item.id)))return false;
+    let length=body.length;
+    for(const text of levels)length+=text.length;
+    for(const item of sections)for(const text of item.levels)length+=text.length;
+    return length<=12000;
+  }
   // Closed sheets carry no visibility, text or parent links.
   // Keep it separate from journals so closing twenty leaves never consumes
   // the import budget reserved for live 3D objects.
@@ -527,10 +542,17 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       validLandscape,
       v=>list(shape({id:token,kind:one('card','article','recipe'),title:s=>typeof s==='string'&&s.length<=90,
         body:s=>typeof s==='string'&&s.length<=4000,...xy,angle:coord,width:number(190,1200),
+        levels:optional(list(paragraph,10)),sections:optional(list(section,8)),
+        articleKind:optional(one('article','recipe')),inBook:optional(bool),
         card:optional(one(true)),pattern:optional(one('leaf','sun','wave')),
         color:optional(s=>typeof s==='string'&&/^#[a-f0-9]{6}$/i.test(s)),
         image:optional(s=>typeof s==='string'&&s.length<=64000&&/^data:image\/jpeg;base64,\/9j\/[a-z0-9+/]+={0,2}$/i.test(s)),
         height:number(160,1200),cardOrder:optional(coord)}),64)(v) && unique(v.map(item=>item.id)) &&
+        v.every(withinArticleBudget) &&
+        // Legacy text-only "card" rows have no cover. A personal pocket is
+        // carried by the covered row itself, never by a catalog slot.
+        v.every(item=>(item.inBook===undefined && item.articleKind===undefined) ||
+          (item.kind==='card' && item.card===true && item.width===190 && item.height===304)) &&
         v.every(item=>item.card?!!item.pattern && !!item.color:
           item.width>=220 && !item.pattern && !item.color && !item.image) &&
         v.reduce((sum,item)=>sum+(item.image?.length||0),0)<=450000,
@@ -629,7 +651,7 @@ window.NomadFolderStore=(()=>{
       'Cards.txt':render(notes.filter(item=>item.card)),
       'Notes.txt':render(notes.filter(item=>!item.card))
     };
-    for(const {id,title,body,card,image,color,pattern} of cards){
+    for(const {id,title,body,card,image,color,pattern,levels=[],sections=[]} of cards){
       // Avoid separators, reserved device names and case collisions on Windows.
       const key=/^[a-z0-9-]+$/.test(id)?id:'_'+Array.from(id,c=>c.charCodeAt(0).toString(16)).join('');
       const escape=text=>text.replace(/([\\<>\[\]])/g,'\\$1');
@@ -644,7 +666,15 @@ window.NomadFolderStore=(()=>{
           cover='<!-- Nomad101 '+pattern+' '+color+' -->\n\n';
         }
       }
-      result[stem+'.md']='# '+escape(title)+'\n\n'+cover+escape(body)+'\n';
+      // Keep legacy mirrors byte-identical. Only the JSON carries section IDs.
+      const plain=text=>escape(text).replace(/([*_#~\x60|])/g,'\\$1');
+      const parts=['# '+escape(title),cover+escape(body)];
+      levels.forEach((text,i)=>parts.push('## L'+(i+1),plain(text)));
+      for(const section of sections){
+        parts.push('## '+plain(section.title).replace(/[\r\n]+/g,' '));
+        section.levels.forEach((text,i)=>parts.push('### L'+i,plain(text)));
+      }
+      result[stem+'.md']=parts.join('\n\n')+'\n';
     }
     return result;
   }
@@ -1000,19 +1030,41 @@ window.NomadStorageUI = {
   }
   const tasks=new WeakMap();
   function dispose(ctx){tasks.get(ctx)?.abort();tasks.delete(ctx);}
+  // Use the author's wording on the print, in the pocket list and in the dock.
+  const serving=/(?:^|[^\p{L}])(?:порци(?:я|и|й|ю|ях|ям|ями)|servings?|porciones|raciones|porsi)(?!\p{L})/iu;
+  const heading=/^(?:ингредиенты|состав|приготовление|способ приготовления|шаги|порции|порций|ingredients|directions|method|servings|ingredientes|preparación|porciones|bahan(?:-bahan)?|cara membuat|porsi)\s*:?$/iu;
+  function subtitle(row){
+    const blocks=[row.body,...(row.levels??[]),...(row.sections??[]).flatMap(section=>section.levels)];
+    let first='';
+    for(const block of blocks)for(const raw of block.split(/[\r\n]+/u)){
+      const line=raw.trim().replace(/^#{1,6}\s+/u,'').replace(/^[-*•]\s+/u,'').trim();
+      if(!line||heading.test(line)||line===row.title.trim()||!/[\p{L}\p{N}]/u.test(line))continue;
+      if(serving.test(line))return shortLine(line);
+      if(!first&&!/^\s*#{1,6}\s/u.test(raw))first=line;
+    }
+    return shortLine(first);
+  }
+  function shortLine(line){
+    const chars=Array.from(line);
+    return chars.length<=54?line:chars.slice(0,53).join('').trimEnd()+'…';
+  }
+  function face(row,language,printScale=.5,signal){
+    const t=labels(language);
+    const data={title:row.title.trim()||t[1],latin:subtitle(row),category:{label:t[0],color:shade(row.color,.4)},
+      printScale,strongPrint:true,signal,requireArtwork:true};
+    const print=illustration=>globalThis.NomadCardPrint.render({...data,illustration});
+    const picture=row.image;
+    return print(picture||patternArt(row)).catch(error=>{
+      if(signal?.aborted||!picture)throw error;
+      return print(patternArt(row));
+    });
+  }
   function paint({ctx,row,language,invalidate}){
     dispose(ctx);
-    const job=new AbortController(),t=labels(language);
+    const job=new AbortController();
     tasks.set(ctx,job);
-    const data={title:row.title.trim()||t[1],latin:row.body.trim().split('\n')[0].replace(/^#{1,3}\s+/,''),category:{label:t[0],color:shade(row.color,.4)},
-      printScale:Math.min(1,ctx.canvas.width/950),strongPrint:true,signal:job.signal,requireArtwork:true};
-    const print=illustration=>globalThis.NomadCardPrint.render({...data,illustration});
     const width=row.width,height=row.height;
-    const picture=row.image;
-    print(picture||patternArt(row)).catch(error=>{
-      if(job.signal.aborted||!picture)throw error;
-      return print(patternArt(row));
-    }).then(canvas=>{
+    face(row,language,Math.min(1,ctx.canvas.width/950),job.signal).then(canvas=>{
       if(job.signal.aborted)return;
       ctx.drawImage(canvas,0,0,width,height);
       invalidate();
@@ -1098,7 +1150,7 @@ window.NomadStorageUI = {
     });
     return update;
   }
-  globalThis.NomadPersonalCard={init,valid,paint,dispose,mount,prompt};
+  globalThis.NomadPersonalCard={init,valid,paint,face,subtitle,dispose,mount,prompt};
 })();
 
 ;
@@ -1332,6 +1384,12 @@ window.NomadDockMenu=(()=>{
     return rows;
   }
 
+  const capacity=height=>Math.max(1,Math.floor((height-108)/step));
+  function pageAt(ctx,row,offset){
+    const lines=compose(ctx,row.body,row.width-40);
+    const index=lines.findLastIndex(line=>line.start<=offset);
+    return Math.floor(Math.max(0,index)/capacity(row.height));
+  }
   function render({ctx,row,page=0,ink,titlePlaceholder='',bodyPlaceholder='',selection=null}){
     const {title,body,width:w,height:h}=row,width=w-40;
     let layout=cache.get(ctx);
@@ -1342,7 +1400,7 @@ window.NomadDockMenu=(()=>{
       cache.set(ctx,layout);
     }
     const {rows,titleRow}=layout;
-    const count=Math.max(1,Math.floor((h-108)/step));
+    const count=capacity(h);
     const pages=Math.ceil(rows.length/count);
     const field=selection?.field;
     const focus=selection?.focus??(selection?.direction==='backward'?selection.start:selection?.end)??0;
@@ -1461,7 +1519,13 @@ window.NomadDockMenu=(()=>{
     }
     return {page,pages,hit,move,caret,overText};
   }
-  globalThis.NomadPaperLayout={render};
+  // Use the same glyph advances and line budget as render(), including
+  // headings and hard breaks. Long entries continue on numbered pages.
+  function naturalHeight(ctx,body,width){
+    const lines=compose(ctx,body,width-40).length;
+    return clamp(108+lines*step+8,180,468);
+  }
+  globalThis.NomadPaperLayout={render,naturalHeight,pageAt};
 })();
 
 ;
@@ -1476,7 +1540,7 @@ window.NomadDockMenu=(()=>{
     es:['Título en la hoja','Texto en la hoja'],
     id:['Judul halaman','Teks halaman']
   };
-  function mount({bar,language,onChange,onSelection,onDone,onMove}){
+  function mount({bar,language,onChange,onSelection,onDone,onMove,bodyLimit=()=>4000}){
     const doc=bar.ownerDocument;
     const names=labels[language]||labels.en;
     let fields={},active=null,current=null,composing=false,timer,last;
@@ -1594,6 +1658,7 @@ window.NomadDockMenu=(()=>{
       if(row.id!==current?.id)reset();
       current=row;
       const el=fields[field]??=make(field);
+      if(field==='body')el.maxLength=bodyLimit(row);
       if(active!==el)blur();
       if(el.value!==row[field])el.value=row[field];
       active=el;
@@ -1613,6 +1678,66 @@ window.NomadDockMenu=(()=>{
 ;
 'use strict';
 
+// A personal reader owns an immutable text snapshot and a private reading
+// position store. It never registers a catalogue entry or a journal route.
+(() => {
+  const labels = {
+    ru: ['Статья', 'Рецепт'], en: ['Article', 'Recipe'],
+    id: ['Artikel', 'Resep'], es: ['Artículo', 'Receta'],
+  };
+  // Keep one measured paragraph per reading. Format only the line prefixes
+  // recognised by the editor. All other characters remain literal text.
+  function printText(node) {
+    const lines=node.textContent.split(/\r?\n/u);
+    node.style.whiteSpace='pre-line';
+    node.style.overflowWrap='anywhere';
+    node.replaceChildren();
+    for(const [i,line] of lines.entries()){
+      if(i)node.append('\n');
+      const heading=line.match(/^(#{2,3})[ \t]+(?=\S)/u);
+      if(!heading){node.append(line);continue;}
+      const depth=heading[1].length;
+      const label=node.ownerDocument.createElement('strong');
+      label.textContent=line.slice(heading[0].length);
+      label.setAttribute('role','heading');
+      label.setAttribute('aria-level',String(depth));
+      label.style.font=depth===2?'bold 17px system-ui':'bold italic 16px Georgia,serif';
+      node.append(label);
+    }
+  }
+  function prepare(row, primary, growth) {
+    if (!row?.levels?.length && !row?.sections?.length) return;
+    const locale = Object.hasOwn(labels,primary) ? primary : 'ru';
+    const start = labels[locale][(row.articleKind ?? row.kind) === 'recipe' ? 1 : 0];
+    const title = row.title.trim() || start;
+    const article = {id:'personal-'+row.id, title, start, summary:row.body,
+      translations:{[locale]:{title}}};
+    const sections = [
+      {id:'overview',kind:'overview',stage:0,directionHint:'root',title,
+        paragraphs:[row.body],facts:[...(row.levels ?? [])]},
+      ...(row.sections ?? []).map(({id,title,levels},index)=>({
+        id,title,kind:'personal',stage:index+1,directionHint:'down',
+        paragraphs:[...levels],startAtMinimum:true,authoredLevels:true,
+      })),
+    ];
+    const edition = {locale,sections,authoredLevels:true};
+    const growthModule = {...growth,articleGrowthSections(source,...rest) {
+      return source === article ? edition : growth.articleGrowthSections(source,...rest);
+    }};
+    // A separate instance per session also works with long imported row IDs.
+    const sizes = window.NomadDeskFile.readingSizes();
+    const memory = {
+      readingSize:section=>sizes.get('personal',section,locale),
+      rememberSize:(section,size,rect)=>sizes.put('personal',section,locale,size,rect),
+    };
+    return {article,growthModule,memory};
+  }
+  window.NomadPersonalReader = Object.freeze({prepare,printText});
+})();
+
+;
+'use strict';
+
 // Personal sheets use the same board stock, support solver, picking ray and
 // workspace as the atlas. Text, selection and cursor share the face texture.
 (() => {
@@ -1626,13 +1751,35 @@ window.NomadDockMenu=(()=>{
   };
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
   const coord=x=>Number.isFinite(x)&&Math.abs(x)<=100000;
+  const structured=r=>!!(r?.levels?.length||r?.sections?.length);
+  const extraLength=({levels=[],sections=[]})=>sections.reduce((n,s)=>n+s.levels.reduce((a,v)=>a+v.length,0),
+    levels.reduce((a,v)=>a+v.length,0));
+  function validStructure(r){
+    const {levels=[],sections=[]}=r;
+    const text=(v,max)=>typeof v==='string'&&v.length<=max&&v.trim().length>0;
+    const paragraphs=(a,max)=>Array.isArray(a)&&a.length<=max&&a.every(v=>text(v,1000));
+    return paragraphs(levels,10)&&Array.isArray(sections)&&sections.length<=8&&
+      sections.every(s=>s&&Object.keys(s).length===3&&typeof s.id==='string'&&/^s-[a-zA-Z0-9_-]{1,30}$/.test(s.id)&&
+        text(s.title,48)&&paragraphs(s.levels,11)&&s.levels.length>0)&&
+      new Set(sections.map(s=>s.id)).size===sections.length&&r.body.length+extraLength(r)<=12000;
+  }
+  const bodyLimit=r=>Math.min(4000,12000-extraLength(r));
+  const labels={
+    ru:['Добавить карточку','Снять обложку','Снять обложку и фото?','Открыть статью','Закрыть статью','В книгу','Вынуть и изменить','В книге','Не удалось сохранить изменения.','Шаблон рецепта'],
+    en:['Add card','Remove cover','Remove cover and photo?','Open article','Close article','Put in book','Take out and edit','In book','Could not save changes.','Recipe template'],
+    es:['Añadir ficha','Quitar portada','¿Quitar portada y foto?','Abrir artículo','Cerrar artículo','Al libro','Sacar y editar','En el libro','No se pudo guardar.','Plantilla de receta'],
+    id:['Tambah kartu','Lepas sampul','Hapus sampul dan foto?','Buka artikel','Tutup artikel','Ke buku','Ambil dan edit','Di buku','Gagal menyimpan.','Templat resep']
+  };
   function decode(raw){
     const rows=JSON.parse(raw??'[]');
     if(!Array.isArray(rows)||rows.length>64||!rows.every(r=>r&&typeof r.id==='string'&&
       /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(r.id)&&kinds.includes(r.kind)&&
       typeof r.title==='string'&&r.title.length<=90&&typeof r.body==='string'&&r.body.length<=4000&&
+      validStructure(r)&&
       coord(r.x)&&coord(r.y)&&coord(r.angle)&&(r.cardOrder===undefined||coord(r.cardOrder))&&
       (globalThis.NomadPersonalCard?.valid(r)??!r.card)&&
+      (r.inBook===undefined||typeof r.inBook==='boolean'&&r.kind==='card'&&r.card===true)&&
+      (r.articleKind===undefined||['recipe','article'].includes(r.articleKind)&&r.kind==='card'&&r.card===true)&&
       (r.kind==='card'&&r.card===true?r.width===190&&r.height===304:
       coord(r.width)&&r.width>=220&&r.width<=1200&&coord(r.height)&&r.height>=160&&r.height<=1200))||
       new Set(rows.map(r=>r.id)).size!==rows.length)throw TypeError('Invalid personal sheets');
@@ -1785,7 +1932,7 @@ window.NomadDockMenu=(()=>{
       ctx.fillStyle=ink;ctx.fillRect(19,18,6,13);
       ctx.font='bold 12px system-ui';ctx.fillText(t[kind].toUpperCase(),33,29,w-80);
       item.layout=globalThis.NomadPaperLayout.render({ctx,row:r,page,ink,titlePlaceholder:t[4],selection,
-        bodyPlaceholder:({ru:'Нажмите, чтобы писать…',es:'Toca para escribir…',id:'Ketuk untuk menulis…'}[editor?.language]||'Tap to write…')});
+        bodyPlaceholder:r.owner?'':({ru:'Нажмите, чтобы писать…',es:'Toca para escribir…',id:'Ketuk untuk menulis…'}[editor?.language]||'Tap to write…')});
       map.needsUpdate=true;
       Object.assign(item,{title:r.title,body:r.body,kind:r.kind,page:item.layout.page,pages:item.layout.pages,stale:false});
     }
@@ -1806,6 +1953,8 @@ window.NomadDockMenu=(()=>{
           print(item,r,t,pages.get(r.id)??0,r===selected?editor?.selection:null);
           pages.set(r.id,item.page);
           const {mesh}=item;
+          // The tint belongs to the existing lit 3D face, including its depth test.
+          if(r.kind==='card')mesh.material[0].color.setHex(r===selected?0xffe4a9:0xffffff);
           mesh.position.set(r.x,-r.y,levels.get(r.id)-.225);
           mesh.rotation.z=-r.angle*Math.PI/180;
           mesh.updateMatrixWorld();
@@ -1863,31 +2012,19 @@ window.NomadDockMenu=(()=>{
     return renderer;
   }
 
-  function mount({camera,viewport,storage,language,noteElevation,motion,articleFrame,onChange,onLoadsChanged,editingPage,obstacles=()=>[],paperObstacles=()=>[]}){
+  function mount({camera,viewport,storage,language,noteElevation,motion,articleFrame,onChange,onLoadsChanged,editingPage,obstacles=()=>[],paperObstacles=()=>[],bookBounds=()=>null,onBookChange,personalReader}){
     const t=words[language]||words.en;
+    const [addLabel,removeLabel,confirmLabel,showLabel,closeLabel,storeLabel,takeLabel,bookLabel,errorLabel,recipeLabel]=labels[language]||labels.en;
     let rows=[],broken=false;
     try{rows=decode(storage.getItem(key));}catch{broken=true;}
     const dock=document.getElementById('table-toolbox');
     const bar=document.createElement('section');
     bar.id='personal-editor';bar.hidden=true;
     bar.setAttribute('aria-label',t[3]);
-    bar.innerHTML='<div><select></select><input type="text" maxlength="90" autocomplete="off"></div><textarea maxlength="4000" rows="3"></textarea><div class="personal-tools"></div>';
+    bar.innerHTML='<div><input type="text" maxlength="90" autocomplete="off"></div><textarea maxlength="4000" rows="3"></textarea><div class="personal-tools"></div>';
     dock.append(bar);
-    const kind=bar.querySelector('select'),title=bar.querySelector('input'),body=bar.querySelector('textarea');
+    const title=bar.querySelector('input'),body=bar.querySelector('textarea');
     const tools=bar.lastChild;
-    kind.setAttribute('aria-label',t[3]);
-    // Earlier desks stored recipes as a distinct kind. Keep their IDs and
-    // contents intact, but expose only cards and articles in the editor.
-    const editorKind=k=>k==='recipe'?'article':k;
-    kinds.slice(0,2).forEach((k,i)=>kind.add(new Option(t[i],k)));
-    const templates=document.createElement('optgroup');
-    templates.label=({ru:'Шаблоны статьи',es:'Plantillas de artículo',id:'Templat artikel'}[language]||'Article templates');
-    templates.append(new Option(t[2],'recipe'));
-    function showTemplates(){
-      const available=kind.value==='article'&&!body.value;
-      if(available&&!templates.parentNode)kind.append(templates);
-      if(!available)templates.remove();
-    }
     title.placeholder=t[4];body.placeholder=t[5].replace('##','## / ###');
     title.setAttribute('aria-label',t[4]);body.setAttribute('aria-label',body.placeholder);
     function button(parent,label,run,short=label){
@@ -1896,14 +2033,74 @@ window.NomadDockMenu=(()=>{
       el.onclick=run;parent.append(el);return el;
     }
     let current,hold,timer,loads=[],read,armed=false,suppress,selection,bookmark;
-    const input=globalThis.NomadPaperInput.mount({bar,language,onDone:finish,
+    let picked,reader,autoHeight,editOffset,session,builder,visible=[];
+    const resumeEdit=new WeakMap();
+    const actions=document.createElement('div');
+    actions.id='personal-actions';actions.hidden=true;
+    dock.append(actions);
+    const contentLabel=({ru:'Содержание',es:'Contenido',id:'Isi'})[language]||'Contents';
+    const contents=button(actions,contentLabel,buildContents);
+    contents.id='personal-contents';
+    const showPage=button(actions,showLabel,togglePage);
+    showPage.id='personal-show-page';
+    const readPrev=button(actions,t[12],()=>turnPage(-1),'‹');
+    const readNext=button(actions,t[13],()=>turnPage(1),'›');
+    const store=button(actions,storeLabel,storeInBook);
+    store.id='personal-store';
+    store.hidden=!onBookChange;
+    const rail=dock.querySelector('.dock-d03-rail');
+    const editLabel=({ru:'Редактировать карточку',es:'Editar ficha',id:'Edit kartu'})[language]||'Edit card';
+    const editArticle=({ru:'Редактировать статью',es:'Editar artículo',id:'Edit artikel'})[language]||'Edit article';
+    const pencil=button(rail,editLabel,()=>{if(picked&&!hold)open(picked);});
+    pencil.id='personal-pencil';
+    pencil.hidden=true;
+    pencil.setAttribute('aria-controls',bar.id);
+    pencil.innerHTML='<span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"><path d="M4 15 16 3l5 5L9 20l-6 1zM13 6l5 5"/></svg></span><span class="tool-caption"></span>';
+    pencil.lastChild.textContent=editLabel;
+    rail.prepend(pencil);
+    function choose(r){
+      if(session&&session.row!==r)closeSession();
+      picked=r;
+      actions.hidden=!r;
+      pencil.hidden=!picked;
+      const article=picked&&picked.kind!=='card';
+      const editName=article?editArticle:editLabel;
+      const label=picked?.title.trim()?editName+' · '+picked.title:editName;
+      pencil.lastChild.textContent=editName;
+      showPage.hidden=!!article&&!structured(r);
+      store.hidden=!onBookChange||!!article;
+      if(article)actions.prepend(addCover);
+      else if(addCover.parentNode===actions)tools.prepend(addCover);
+      if(r)actions.prepend(contents);
+      else tools.prepend(contents);
+      pencil.title=label;
+      pencil.setAttribute('aria-label',label);
+      if(picked){
+        if(dock.classList.contains('is-panel-collapsed'))dock.querySelector('.dock-handle').click();
+        rail.scrollLeft=0;
+      }
+      paint();
+    }
+    function activate(r,position){
+      if(r===reader)r=reader.owner;
+      if(r.inBook){
+        if(takeFromBook(r.id))open(r);
+        return;
+      }
+      if(r.kind!=='card')return open(r,false,position);
+      if(current)finish(false);
+      choose(r);
+      pencil.focus({preventScroll:true});
+    }
+    const input=globalThis.NomadPaperInput.mount({bar,language,onDone:finish,bodyLimit,
       onChange(field,value,s){
         if(!current||!inline())return;
         disarm();
         current[field]=value;
+        if(field==='body')editOffset=s.direction==='backward'?s.start:s.end;
         (field==='title'?title:body).value=value;
         selection=bookmark=s;
-        showTemplates();persist();redrawMenu();revealCaret();
+        persist();redrawMenu();revealCaret();
       },
       onSelection(s){
         if(!current||!inline())return;
@@ -1933,10 +2130,24 @@ window.NomadDockMenu=(()=>{
     const cardTools=globalThis.NomadPersonalCard?.mount({bar,language,getRow:()=>current,getRows:()=>rows,change:()=>persist()});
     const levels=new Map(),pages=new Map();
     function paint(){
-      renderer?.paint(rows,levels,t,pages,current,hold?.cancelled?null:hold);
+      const selected=current?(current.kind==='card'?null:current):(picked?.kind==='card'?picked:null);
+      renderer?.paint(visible,levels,t,pages,selected,hold?.cancelled?null:hold);
       controls();
     }
     function controls(){
+      const reading=reader&&reader.owner===picked;
+      const sheet=!session&&renderer?.info(reading?reader.id:picked?.id);
+      const text=reading||session?closeLabel:showLabel;
+      if(showPage.textContent!==text){
+        showPage.title=showPage.textContent=text;
+        showPage.setAttribute('aria-label',text);
+      }
+      readPrev.hidden=readNext.hidden=!(sheet?.pages>1);
+      readPrev.disabled=!sheet?.page;
+      readNext.disabled=!sheet||sheet.page>=sheet.pages-1;
+      recipe.hidden=!current||current.kind==='card'||!!current.body;
+      addCover.hidden=!(current||picked)||(current||picked).kind==='card';
+      removeCover.hidden=current?.kind!=='card';
       const info=current&&renderer?.info(current.id);
       prev.hidden=next.hidden=!(info?.pages>1);
       prev.disabled=!info?.page;
@@ -1944,17 +2155,268 @@ window.NomadDockMenu=(()=>{
     }
     function layout(changed=false){
       clearTimeout(timer);
-      loads=rows.map(r=>({x:r.x,y:r.y,angle:r.angle,halfX:r.width/2,halfY:r.height/2,cardOrder:r.cardOrder??highest}));
+      // A bare record has one physical sheet. While reading, its temporary
+      // paper owns the scene, picking and support, but never the saved pose.
+      visible=rows.filter(r=>!r.inBook&&(r!==session?.row||r.kind==='card'));
+      if(reader)visible.push(reader);
+      loads=visible.map(r=>({x:r.x,y:r.y,angle:r.angle,halfX:r.width/2,halfY:r.height/2,cardOrder:r.cardOrder??highest}));
       const poses=loads.length?noteElevation.stack(loads,read?.()):[];
       levels.clear();
-      rows.forEach((r,i)=>levels.set(r.id,poses[i].elevation));
+      visible.forEach((r,i)=>levels.set(r.id,poses[i].elevation));
       paint();
       if(changed)onLoadsChanged?.();
     }
+    function write(next){
+      try{
+        if(storage.setItem(key,JSON.stringify(next))!==false)return true;
+      }catch{}
+      document.getElementById('table-memory').textContent=errorLabel;
+      return false;
+    }
     function persist(geometry=false){
-      storage.setItem(key,JSON.stringify(rows));
+      write(rows);
       if(geometry)layout(true);else paint();
       onChange?.();
+    }
+    function closeReader(){
+      if(!reader)return;
+      pages.delete(reader.id);
+      reader=null;
+    }
+    function closeSession(){
+      if(!session)return;
+      const {row}=session;
+      session=null;
+      try{personalReader.close(row.id);}
+      finally{layout(true);}
+    }
+    function buildContents(){
+      const row=current||picked;
+      if(!row||hold||builder)return;
+      // Keep unfolded sheets in place until replace() commits the draft.
+      if(current)finish();
+      const copy={
+        ru:['Основная статья','Добавить раздел','Название раздела','Удалить раздел','Добавить уровень','Уровень','Первый текст раздела','Сохранить','Отмена','Заполните название и текст каждого блока.','Основной текст уже на листе. Каждый уровень добавляет один абзац.','Вытяните вкладку при чтении, чтобы открыть этот раздел.','Уберите лишние символы.'],
+        en:['Main article','Add section','Section title','Delete section','Add level','Level','First paragraph','Save','Cancel','Fill in all titles and paragraphs.','The main text stays on the sheet. Each level adds a paragraph.','Pull the tab while reading to open this section.','Shorten the text.'],
+        es:['Artículo principal','Añadir sección','Título de sección','Eliminar sección','Añadir nivel','Nivel','Primer párrafo','Guardar','Cancelar','Completa los títulos y párrafos.','El texto principal está en la hoja. Cada nivel añade un párrafo.','Tira de la pestaña para abrir esta sección.','Acorta el texto.'],
+        id:['Artikel utama','Tambah bagian','Judul bagian','Hapus bagian','Tambah tingkat','Tingkat','Paragraf pertama','Simpan','Batal','Isi semua judul dan paragraf.','Teks utama ada di lembar. Setiap tingkat menambah satu paragraf.','Tarik tab saat membaca untuk membuka bagian ini.','Persingkat teks.']
+      };
+      const [main,newPart,name,drop,more,level,first,save,cancel,missing,rootHint,partHint,shorten]=copy[language]||copy.en;
+      // Changes stay detached, including nested arrays and section names.
+      const draft={levels:[...(row.levels||[])],sections:(row.sections||[]).map(s=>({...s,levels:[...s.levels]}))};
+      let part=draft;
+      const panel=builder=document.createElement('section');
+      panel.id='personal-builder';
+      panel.setAttribute('aria-label',contentLabel);
+      dock.append(panel);dock.setAttribute('data-personal-builder','');
+      const add=(parent,tag,id)=>{
+        const el=document.createElement(tag);
+        if(id)el.id='personal-'+id;
+        parent.append(el);return el;
+      };
+      const action=(parent,id,label,fn)=>{
+        const el=button(parent,label,fn);
+        el.id='personal-'+id;
+        return el;
+      };
+      add(panel,'strong').textContent=contentLabel+' · '+(row.title||t[1]);
+      const head=add(panel,'div');
+      const parts=add(head,'select','part');
+      parts.setAttribute('aria-label',contentLabel);
+      const createSection=action(head,'add-section',newPart,()=>{
+        if(draft.sections.length>=8)return;
+        const id='s-'+Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>v.toString(16).padStart(2,'0')).join('');
+        part={id,title:'',levels:['']};
+        draft.sections.push(part);draw();heading.focus();
+      });
+      const section=add(panel,'div');
+      const heading=add(section,'input','section-title');
+      heading.placeholder=name;heading.maxLength=48;heading.setAttribute('aria-label',name);
+      heading.oninput=()=>{
+        part.title=heading.value;
+        parts.selectedOptions[0].textContent=part.title||name;
+        count();
+      };
+      action(section,'delete-section',drop,()=>{
+        draft.sections.splice(draft.sections.indexOf(part),1);
+        part=draft;draw();parts.focus();
+      });
+      const hint=add(panel,'small');
+      const list=add(panel,'div','paragraphs');
+      const commands=add(panel,'div');
+      const extend=action(commands,'add-level',more,()=>{
+        part.levels.push('');draw();list.lastChild.querySelector('textarea').focus();
+      });
+      const meter=add(commands,'small');
+      const feedback=add(panel,'output','feedback');
+      feedback.setAttribute('aria-live','polite');
+      const footer=add(panel,'div');
+      function exit(){
+        panel.remove();builder=null;dock.removeAttribute('data-personal-builder');
+        choose(row);contents.focus({preventScroll:true});
+      }
+      action(footer,'cancel',cancel,exit);
+      action(footer,'save',save,()=>{
+        const next={...row,...draft};
+        if(total()>12000){feedback.textContent=shorten;return;}
+        if(!validStructure(next)){
+          part=[draft,...draft.sections].find(s=>(s!==draft&&!s.title.trim())||s.levels.some(v=>!v.trim()))||draft;
+          draw();
+          feedback.textContent=missing;
+          const index=part.levels.findIndex(v=>!v.trim());
+          (part!==draft&&!part.title.trim()?heading:list.children[index]?.querySelector('textarea'))?.focus();
+          return;
+        }
+        if(!next.levels.length)delete next.levels;
+        if(!next.sections.length)delete next.sections;
+        if(!replace(row,next)){feedback.textContent=errorLabel;return;}
+        exit();
+      });
+      panel.onkeydown=e=>{
+        e.stopPropagation();
+        if(!e.isComposing&&e.key==='Escape'){e.preventDefault();exit();}
+      };
+      parts.onchange=()=>{
+        part=draft.sections.find(s=>s.id===parts.value)||draft;
+        draw();
+      };
+      const total=()=>row.body.length+extraLength(draft);
+      function count(){
+        meter.textContent=total()+' / 12000';
+        feedback.textContent=total()>12000?shorten:'';
+      }
+      function draw(){
+        const root=part===draft;
+        parts.replaceChildren(new Option(main,'root'));
+        draft.sections.forEach((s,i)=>parts.add(new Option(s.title||name+' '+(i+1),s.id)));
+        parts.value=root?'root':part.id;
+        createSection.disabled=draft.sections.length>=8;
+        section.hidden=root;heading.value=part.title||'';
+        hint.textContent=root?rootHint:partHint;
+        list.replaceChildren();
+        part.levels.forEach((value,i)=>{
+          const n=i+(root?1:0),group=add(list,'div'),line=add(group,'div');
+          const label=add(line,'label');
+          label.textContent=n?level+' '+n:first;
+          if(n){
+            const del=button(line,t[7]+' · '+level+' '+n,()=>{
+              part.levels.splice(i,1);draw();extend.focus();
+            },t[7]);
+            del.dataset.deleteLevel=n;
+          }
+          const field=add(group,'textarea','level-'+n);
+          label.htmlFor=field.id;field.dataset.level=n;
+          field.rows=3;field.maxLength=1000;field.value=value;
+          field.oninput=()=>{part.levels[i]=field.value;count();};
+        });
+        extend.disabled=part.levels.length>=(root?10:11);
+        count();
+      }
+      draw();parts.focus({preventScroll:true});
+    }
+    function spot(r,at,others,book=bookBounds()){
+      const {width,height}=boundsOf(r);
+      const blocks=book?[...obstacles(),book]:obstacles();
+      return freeSpot(at,width,height,blocks,others);
+    }
+    function focusObject(r){
+      const b=boundsOf(r);
+      const frame=articleFrame();
+      // The scale can still be sliding back in when inline input closes.
+      if(r.kind!=='card'&&viewport.clientWidth<600)
+        frame.width=Math.max(100,Math.min(frame.width,viewport.clientWidth-84-frame.x));
+      const pad=r.kind==='card'?25:14;
+      camera.fly(camera.fit({x:b.x-pad,y:b.y-pad,width:b.width+2*pad,height:b.height+2*pad},
+        frame,1.25,undefined,levels.get(r.id)),motion.matches?0:260);
+    }
+    function pageHeight(r){
+      const ctx=renderer?.info(r.id)?.ctx;
+      return ctx&&globalThis.NomadPaperLayout?.naturalHeight?.(ctx,r.body,404)||468;
+    }
+    // Reflow can change the page count. Locate the edit by its text offset
+    // only after the final height and the surface to be read are known.
+    function resumePage(sheet,offset){
+      const ctx=renderer?.info((sheet.owner||sheet).id)?.ctx;
+      if(ctx&&Number.isInteger(offset))pages.set(sheet.id,globalThis.NomadPaperLayout.pageAt(ctx,sheet,offset));
+    }
+    function togglePage(){
+      if(!picked||hold)return;
+      if(session)return closeSession();
+      if(structured(picked)){
+        closeReader();
+        const active=session={row:picked};
+        // Retire the editor mesh before the reader chooses a landing spot.
+        layout(true);
+        const onClose=()=>{
+          if(active!==session)return;
+          session=null;
+          layout(true);
+        };
+        let accepted=false;
+        try{accepted=personalReader?.open(picked,{onClose});}
+        catch(error){console.warn('Personal reader unavailable',error);}
+        if(!accepted){
+          onClose();
+          document.getElementById('table-memory').textContent=({ru:'Не удалось открыть статью.',id:'Artikel tidak dapat dibuka.',es:'No se pudo abrir el artículo.'})[language]||'Cannot open article.';
+        }
+        return;
+      }
+      const close=reader?.owner===picked;
+      closeReader();
+      if(!close){
+        // A transient second surface reads the original text directly. Only
+        // the owner's ID and data belong in the saved list.
+        const owner=picked;
+        reader={id:'#page:'+owner.id,kind:owner.articleKind||'article',owner,
+          width:404,height:pageHeight(owner),angle:0,cardOrder:highest};
+        Object.defineProperties(reader,{
+          title:{get:()=>owner.title},body:{get:()=>owner.body}
+        });
+        const b=boundsOf(owner);
+        const at={x:b.x+b.width+reader.width/2+36,y:owner.y};
+        Object.assign(reader,spot(reader,at,rows.filter(r=>!r.inBook)));
+        resumePage(reader,resumeEdit.get(owner));
+        resumeEdit.delete(owner);
+      }
+      layout(true);
+      focusObject(reader||picked);
+    }
+    function turnPage(step){
+      const target=picked?.kind==='card'?reader:picked;
+      const item=target&&renderer?.info(target.id);
+      if(!item)return;
+      pages.set(target.id,clamp(item.page+step,0,item.pages-1));
+      paint();
+    }
+    // Stage changes of ownership before moving either physical surface.
+    function replace(r,next){
+      if(hold||!rows.includes(r)||!validStructure(next)||!write(rows.map(x=>x===r?next:x)))return false;
+      if(session?.row===r)closeSession();
+      if(reader?.owner===r)closeReader();
+      for(const field of Object.keys(r))if(!(field in next))delete r[field];
+      Object.assign(r,next);
+      pages.delete(r.id);
+      layout(true);redrawMenu();onChange?.();
+      return true;
+    }
+    function storeInBook(){
+      const r=picked;
+      if(!onBookChange||!r||r.inBook||r.kind!=='card'||!replace(r,{...r,inBook:true}))return;
+      choose(null);
+      viewport.focus({preventScroll:true});
+      onBookChange(r.id);
+    }
+    function takeFromBook(id){
+      const r=rows.find(x=>x.id===id&&x.inBook);
+      if(!r||hold||builder)return false;
+      const center=camera.toWorld({x:innerWidth/2,y:innerHeight*.42},0);
+      const pos=spot(r,{x:clamp(center.x,-100000,100000),y:clamp(center.y,-100000,100000)},visible);
+      if(!replace(r,{...r,...pos,cardOrder:highest,inBook:false}))return false;
+      if(current)finish(false);
+      choose(r);pencil.focus({preventScroll:true});
+      onBookChange?.(id);
+      focusObject(r);
+      return true;
     }
     function redrawMenu(){
       if(!panel)return;
@@ -1970,8 +2432,10 @@ window.NomadDockMenu=(()=>{
       }
       const list=document.createElement('div');
       list.className='personal-list';container.append(list);
-      rows.slice().reverse().forEach((r,i)=>button(list,r.title.trim()||t[kinds.indexOf(r.kind)]+' '+(rows.length-i),
-        ()=>{close?.();open(r);}));
+      rows.slice().reverse().forEach((r,i)=>{
+        const name=r.title.trim()||t[kinds.indexOf(r.kind)]+' '+(rows.length-i);
+        button(list,r.inBook?bookLabel+' · '+name+' · '+takeLabel:name,()=>{close?.();activate(r);});
+      });
     }
     function setMode(direct){
       bar.toggleAttribute('data-inline',direct);
@@ -1985,22 +2449,26 @@ window.NomadDockMenu=(()=>{
       mode.innerHTML='<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="'+d+'"/></svg>';
     }
     function open(r,fresh=false,position=null){
+      if(builder)return;
+      closeSession();
+      if(picked)choose(null);
       const direct=!!renderer&&r.kind!=='card';
-      const place=position??{field:fresh?'title':'body',offset:0};
+      const surface=reader?.owner===r?reader:r;
+      const place=position??{field:fresh?'title':'body',offset:renderer?.info(surface.id)?.layout?.hit(19,86).offset??0};
       if(current===r&&position&&inline()){
         input.focus(r,place.field,place.offset);
         return;
       }
       input.blur();selection=bookmark=null;
-      current=r;kind.value=editorKind(r.kind);title.value=r.title;body.value=r.body;
+      editOffset=undefined;
+      current=r;title.value=r.title;body.value=r.body;body.maxLength=bodyLimit(r);
+      tools.prepend(contents);
+      autoHeight=r.kind!=='card'&&r.width===404&&(r.height===468||r.height===pageHeight(r))?r.height:null;
       editingPage?.(direct);
       setMode(direct);
-      showTemplates();
       if(dock.classList.contains('is-panel-collapsed'))dock.querySelector('.dock-handle').click();
       bar.hidden=false;dock.setAttribute('data-personal-editor','');
       cardTools?.(r);
-      body.placeholder=r.kind==='card'?({ru:'Подпись под названием',es:'Subtítulo',id:'Subjudul'}[language]||'Subtitle'):t[5].replace('##','## / ###');
-      body.setAttribute('aria-label',body.placeholder);
       disarm();paint();
       const frame=articleFrame();
       // The common touch guide takes the first corner with 23 CSS pixels
@@ -2024,51 +2492,110 @@ window.NomadDockMenu=(()=>{
         camera.fly(target,motion.matches?0:260,false,undefined,revealCaret);
       }
       if(direct)input.focus(r,place.field,place.offset);
-      else (fresh?title:body).focus({preventScroll:true});
+      else{
+        (fresh?title:body).focus({preventScroll:true});
+        if(!fresh)body.setSelectionRange?.(place.offset,place.offset);
+      }
     }
     function create(k){
-      if(!kinds.includes(k)||broken||rows.length>=64)return false;
+      if(builder||!kinds.includes(k)||broken||rows.length>=64)return false;
       const center=camera.toWorld({x:innerWidth/2,y:innerHeight*.42},0);
       const id='p-'+Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
-      const r={id,kind:editorKind(k),title:'',body:template(k,t),x:clamp(center.x,-100000,100000),y:clamp(center.y,-100000,100000),
+      const r={id,kind:k==='recipe'?'article':k,title:'',body:template(k,t),x:clamp(center.x,-100000,100000),y:clamp(center.y,-100000,100000),
         angle:0,width:404,height:468,cardOrder:highest};
       if(k==='card')globalThis.NomadPersonalCard.init(r);
-      Object.assign(r,freeSpot({x:r.x,y:r.y},r.width,r.height,obstacles(),rows));
+      Object.assign(r,spot(r,{x:r.x,y:r.y},visible));
       rows.push(r);
       persist(true);redrawMenu();open(r,true);
       return true;
     }
-    function finish(){
+    function finish(keep=true){
+      const previous=current;
       input.blur();selection=bookmark=null;
       editingPage?.(false);
       current=null;bar.hidden=true;dock.removeAttribute('data-personal-editor');
-      cardTools?.(null);paint();
+      cardTools?.(null);
+      const saved=keep&&rows.includes(previous)?previous:null;
+      if(saved&&saved.kind!=='card'){
+        if(saved.width===404&&saved.height===autoHeight&&saved.body){
+          const height=pageHeight(saved);
+          if(height!==saved.height){saved.height=height;persist(true);}
+        }
+        resumePage(saved,editOffset);
+      }
+      choose(saved);
+      if(saved&&saved.kind!=='card')focusObject(saved);
+      if(saved&&reader?.owner===saved){
+        // Editing a cover frames the card. Return to the live page and
+        // recompute its line budget before exposing page navigation again.
+        reader.height=pageHeight(saved);
+        resumePage(reader,editOffset);
+        layout(true);
+        focusObject(reader);
+      }else if(saved?.kind==='card'&&Number.isInteger(editOffset))resumeEdit.set(saved,editOffset);
       redrawMenu();viewport.focus({preventScroll:true});
     }
     function edit(){
       disarm();
-      if(kind.value==='recipe'){
-        kind.value='article';
-        if(!body.value)body.value=template('recipe',t);
-        body.focus({preventScroll:true});
-      }
-      showTemplates();
-      const switched=editorKind(current.kind)!==kind.value;
-      if(switched){
-        if(kind.value==='card')globalThis.NomadPersonalCard.init(current);
-        else if(current.kind==='card')Object.assign(current,{width:404,height:468});
-        if(collides(current,paperObstacles())){
-          const {width,height}=boundsOf(current);
-          Object.assign(current,freeSpot({x:current.x,y:current.y},width,height,obstacles(),rows.filter(r=>r!==current)));
-        }
-      }
-      Object.assign(current,{title:title.value,body:body.value,kind:switched?kind.value:current.kind});
-      pages.delete(current.id);
-      persist(switched);
-      if(switched)open(current);
+      if(body.value!==current.body)editOffset=body.selectionDirection==='backward'?body.selectionStart:body.selectionEnd;
+      Object.assign(current,{title:title.value,body:body.value});
+      persist();
       redrawMenu();
     }
-    title.oninput=body.oninput=kind.onchange=edit;
+    title.oninput=body.oninput=edit;
+    const recipe=button(tools,recipeLabel,()=>{
+      if(!current||current.body||template('recipe',t).length>bodyLimit(current))return;
+      body.value=template('recipe',t);
+      edit();
+      const offset=body.value.indexOf('\n')+1;
+      if(inline())input.focus(current,'body',offset);
+      else{body.focus({preventScroll:true});body.setSelectionRange(offset,offset);}
+    });
+    recipe.id='personal-recipe';
+    const addCover=button(tools,addLabel,()=>{
+      const r=current||picked;
+      if(!r||r.kind==='card')return;
+      const next={...r,articleKind:r.kind,kind:'card'};
+      globalThis.NomadPersonalCard.init(next);
+      if(replace(r,next))open(r);
+    });
+    addCover.id='personal-add-cover';
+    const warning=document.createElement('span');
+    warning.id='personal-cover-warning';
+    warning.setAttribute('role','alert');
+    warning.textContent=({ru:'Фото будет удалено из записи. Текст останется.',es:'Se borrará la foto de la ficha. Se conservará el texto.',id:'Foto akan dihapus dari kartu. Teks tetap ada.'})[language]||'The photo will be removed from this entry. The text will stay.';
+    warning.hidden=true;tools.append(warning);
+    const cancelCover=button(tools,({ru:'Отмена',es:'Cancelar',id:'Batal'})[language]||'Cancel',cancelRemoval);
+    cancelCover.id='personal-cancel-cover';cancelCover.hidden=true;
+    const removeCover=button(tools,removeLabel,()=>{
+      if(current?.kind!=='card')return;
+      if(cancelCover.hidden||current.image&&warning.hidden){
+        disarm();
+        cancelCover.hidden=false;
+        warning.hidden=!current.image;
+        removeCover.textContent=current.image?confirmLabel:removeLabel+'?';
+        removeCover.setAttribute('aria-label',removeCover.textContent);
+        cancelCover.focus({preventScroll:true});
+        return;
+      }
+      const next={...current,kind:current.articleKind||'article',width:404,height:pageHeight(current)};
+      for(const field of ['articleKind','card','color','pattern','image','inBook'])delete next[field];
+      // Test the expanded, rotated sheet before committing the conversion.
+      // Its own cover and temporary reading surface disappear together.
+      const book=bookBounds();
+      if(book&&near(boundsOf(next),book,0)){
+        const others=visible.filter(r=>r!==current&&r.owner!==current);
+        Object.assign(next,spot(next,{x:next.x,y:next.y},others,book));
+        if(near(boundsOf(next),book,0))return;
+      }
+      if(replace(current,next))open(current);
+    });
+    removeCover.id='personal-remove-cover';
+    function cancelRemoval(){
+      warning.hidden=cancelCover.hidden=true;
+      removeCover.textContent=removeLabel;
+      removeCover.setAttribute('aria-label',removeLabel);
+    }
     const remember=e=>{
       const el=e.target;
       bookmark={field:el===title?'title':'body',start:el.selectionStart,end:el.selectionEnd,direction:el.selectionDirection};
@@ -2077,6 +2604,7 @@ window.NomadDockMenu=(()=>{
     bar.onkeydown=e=>{
       e.stopPropagation();
       if(e.isComposing)return;
+      if(e.key==='Escape'&&!cancelCover.hidden){e.preventDefault();cancelRemoval();removeCover.focus();return;}
       if(e.key==='Escape'||(e.key==='Enter'&&(e.metaKey||e.ctrlKey))){e.preventDefault();finish();}
     };
     function page(step){
@@ -2086,6 +2614,7 @@ window.NomadDockMenu=(()=>{
       pages.set(current.id,clamp(info.page+step,0,info.pages-1));paint();
       bookmark={field:'body',start:info.layout?.hit(19,86).offset??0};
       bookmark.end=bookmark.start;
+      editOffset=bookmark.start;
     }
     const mode=button(tools,'',()=>{
       const s=bookmark??{field:'body',start:0,end:0};
@@ -2122,11 +2651,18 @@ window.NomadDockMenu=(()=>{
       if(collides({...current,angle},paperObstacles()))return;
       current.angle=angle;persist(true);
     },'↻');
-    function disarm(){armed=false;del.textContent=t[7];del.setAttribute('aria-label',t[7]);}
+    function disarm(){
+      cancelRemoval();
+      armed=false;del.textContent=t[7];del.setAttribute('aria-label',t[7]);
+    }
     const del=button(tools,t[7],()=>{
+      cancelRemoval();
       if(!armed){armed=true;del.textContent=t[8];del.setAttribute('aria-label',t[8]);return;}
-      rows=rows.filter(r=>r!==current);
-      pages.delete(current.id);finish();persist(true);
+      const next=rows.filter(r=>r!==current);
+      if(hold||!write(next))return;
+      if(reader?.owner===current)closeReader();
+      rows=next;
+      pages.delete(current.id);finish();layout(true);onChange?.();
     });
     del.onblur=disarm;
     button(tools,t[6],finish);
@@ -2138,6 +2674,11 @@ window.NomadDockMenu=(()=>{
       Object.assign(r,{x,y,width,height,angle});
     }
     window.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&!hold&&!e.isComposing&&e.keyCode!==229&&
+         (e.target===viewport||e.target===pencil)){
+        if(current?.kind==='card'){take(e);finish();return;}
+        if(picked){take(e);choose(null);viewport.focus({preventScroll:true});return;}
+      }
       if(e.key!=='Escape'||e.isComposing||e.keyCode===229||
          (hold?.action!=='resize' && hold?.action!=='rotate'))return;
       take(e);
@@ -2151,13 +2692,17 @@ window.NomadDockMenu=(()=>{
       if(suppress&&e.detail&&performance.now()<suppress.until&&Math.hypot(e.clientX-suppress.x,e.clientY-suppress.y)<10)take(e);
       suppress=undefined;
     },true);
+    document.addEventListener('pointerdown',e=>{
+      if(picked&&!hold&&e.target.closest('.notes-paper,#notes-add'))choose(null);
+    },true);
     viewport.addEventListener('pointerdown',e=>{
+      if(builder){take(e);return;}
       if(e.button!==0||!e.isPrimary||hold||e.altKey||camera.terrainSurface||e.target.closest('.notes-paper'))return;
       const grip=renderer?.handle(e.clientX,e.clientY,e.pointerType);
       const target=grip?{id:current?.id}:renderer?.target(e.clientX,e.clientY);
       const id=target?.id;
-      if(!id)return;
-      const r=rows.find(row=>row.id===id);
+      if(!id){if(picked&&!session&&!builder)choose(null);return;}
+      const r=visible.find(row=>row.id===id);
       if(!r)return;
       take(e);camera.stop();viewport.setPointerCapture(e.pointerId);
       const z=levels.get(id);
@@ -2205,7 +2750,7 @@ window.NomadDockMenu=(()=>{
         layout();return;
       }
       suppress={...point(e),until:performance.now()+450};
-      if(!moved){if(!action)open(r,false,position);return;}
+      if(!moved){if(!action)activate(r,position);return;}
       if(selecting)return;
       if(blocked||collides(r,paperObstacles())){
         if(action)applyGrip(r,initial);
@@ -2213,10 +2758,13 @@ window.NomadDockMenu=(()=>{
         layout();return;
       }
       r.cardOrder=highest;
+      if(r===reader){layout(true);return;}
       rows.push(...rows.splice(rows.indexOf(r),1));
       persist(true);redrawMenu();
+      if(r.kind==='card'&&!current)choose(r);
     },true);
-    editor={paint,controls,create,language,get selection(){return selection;},menu:redrawMenu,loads:()=>loads,supports(fn){
+    editor={paint,controls,create,language,takeFromBook,bookCards:()=>rows.filter(r=>r.inBook),
+      get selection(){return selection;},menu:redrawMenu,loads:()=>loads,supports(fn){
       read=fn;
       if(!rows.length||hold)return;
       clearTimeout(timer);timer=setTimeout(()=>{if(!hold)layout();},65);
@@ -2224,6 +2772,8 @@ window.NomadDockMenu=(()=>{
     layout(true);redrawMenu();
   }
   globalThis.NomadPersonal={scene,mount,menu,decode,linesFor,freeSpot,collides,resize,rotate,
+    bookCards:()=>editor?.bookCards()??[],
+    takeFromBook:id=>editor?.takeFromBook(id)??false,
     create:(k)=>editor?.create(k)??false,
     supports(fn,z){if(Number.isFinite(z))highest=z;editor?.supports(fn);},
     loads:()=>editor?.loads()??[]};
@@ -3612,14 +4162,14 @@ window.createDeskCameraControls = function ({
     update();
   }
 
-  function setCameraMode(flat) {
+  function setCameraMode(flat,keepArticle=false) {
     flatView = flat;
     cameraMode.dataset.cameraMode = flat ? 'flat' : 'auto';
     cameraMode.setAttribute('aria-pressed', String(flat));
     cameraMode.title = t(flat ? 'table.perspective' : 'table.topView');
     cameraMode.setAttribute('aria-label', cameraMode.title);
     setTouchOrbit(false);
-    resetCameraAngle();
+    resetCameraAngle(keepArticle);
   }
 
   function dimGlass() {
@@ -3660,11 +4210,23 @@ window.createDeskCameraControls = function ({
     clearTimeout(reflectionIdle);
   }
 
-  function resetCameraAngle() {
+  function resetCameraAngle(keepArticle=false) {
     const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     desk.camera.stop();
-    desk.camera.set(desk.camera.anchored(desk.camera.toWorld(center), center, desk.camera.pose.zoom,
-      { zoomTilt: flatView ? 0 : 1, side: 0, manualPitch: 0, roll: 0 }));
+    let next=desk.camera.anchored(desk.camera.toWorld(center), center, desk.camera.pose.zoom,
+      { zoomTilt: flatView ? 0 : 1, side: 0, manualPitch: 0, roll: 0 });
+    // The explicit top-view button may project the reading sheet off the
+    // desk. Keep a fully visible article in view without zooming, moving
+    // the paper or altering history restores and deliberate offscreen poses.
+    const sheet=keepArticle && desk.openPaper?.committedRoot;
+    if(sheet && !sheet.rotation && !desk.gesture){
+      const frame={x:0,y:0,width:viewport.clientWidth,height:viewport.clientHeight};
+      if(desk.camera.reveal(sheet,[frame])===desk.camera.pose){
+        const visible=desk.camera.reveal(sheet,[{x:6,y:6,width:frame.width-12,height:frame.height-12}],next);
+        if(visible.zoom===next.zoom)next=visible;
+      }
+    }
+    desk.camera.set(next);
   }
 
   function pivot(point, elevation = 0) {
@@ -3815,7 +4377,7 @@ window.createDeskCameraControls = function ({
     zoomRange.addEventListener('input', () => zoomCentered(minZoom * Math.exp(Number(zoomRange.value) * zoomSpan / 1000)));
     zoomIn.addEventListener('click', () => zoomCentered(desk.camera.pose.zoom * 1.2));
     zoomOut.addEventListener('click', () => zoomCentered(desk.camera.pose.zoom / 1.2));
-    cameraMode.addEventListener('click', () => setCameraMode(!flatView));
+    cameraMode.addEventListener('click', () => setCameraMode(!flatView,true));
     touchOrbitButton.addEventListener('click', () => setTouchOrbit(!touchOrbit));
   }
 
@@ -4576,8 +5138,69 @@ window.installDeskPointerRelease = function ({
     es:['Solo en memoria · se perderán los cambios','Hacer espacio','Deshacer','Cierra el diario y espera a que todo se detenga','La disposición cambió. Recarga la página.'],
   }[locale.current().primary]);
   let workspace;
-  const personal = window.NomadWorkspace.current();
-  const persistence=window.createTableStorage(() => {},personal.prefix);
+  // Preview variants never open a desk or acquire a lock on a user's workspace.
+  function previewChoice(mode,search){
+    if(mode!=='preview')return '';
+    const p=new URLSearchParams(search);
+    if(p.get('deck')==='1')return 'deck';
+    if(p.get('timeline')==='1')return 'timeline';
+    const style=p.get('bookStyle');
+    return ['kitchen','diary'].includes(style)?style:'';
+  }
+
+  function previewMemory(){
+    const values=new Map();
+    return {unavailable:false,writable:false,observe(){},onFailure(){},storage:{
+      getItem:k=>values.get(k)??null,
+      setItem:(k,v)=>values.set(k,String(v)),
+      removeItem:k=>values.delete(k)
+    }};
+  }
+
+  function frameExperiment(name){
+    setView('free');
+    if(name==='timeline')return focusLecture(camera);
+    if(name==='deck')return;
+    camera.stop();
+    camera.set(camera.fit(bookCover,articleFrame(),1.05,
+      {zoomTilt:0,manualPitch:9,side:0,azimuth:0,roll:0},bookCover.elevation*.63));
+  }
+
+  function focusLecture(camera){
+    const view=document.getElementById('table-viewport'),m=window.NomadMapLayout;
+    const small=view.clientWidth<680,side=small?56:101;
+    const [x,y,width,height]=small?[-353,54,408,758]:[0,16,1230,905];
+    const rect={x:m.x+1559+x-width/2,y:m.y+614+y-height/2,width,height};
+    camera.stop();
+    camera.set(camera.fit(rect,{x:7,y:12,width:Math.max(1,view.clientWidth-side),
+      height:Math.max(1,view.clientHeight-(small?162:185))},2,
+      {zoomTilt:0,manualPitch:0,side:0,azimuth:0,roll:0},5));
+  }
+
+  async function startPreviewDeck(renderer){
+    try {
+      const {createDeck}=await import('./preview-deck.js?v=163b');
+      if(renderer!==tableRenderer || deck)return;
+      deck=createDeck({placements,cards,tableSurfaces,paperFootprints,noteBounds,plantBounds,space,collectionBook,
+      cardDepth,cardPrintData,framing,visibleFrame,camera,openingSceneBusy,viewport,scenePoint,
+      drawCards,motion,readyMeshes,addCard,select,announceStatus,notice,t,toolbox,locale,
+      get woodNotes(){return woodNotes},
+      get plantedLayout(){return plantedLayout},
+      get tableRenderer(){return tableRenderer},
+      get bookBatch(){return bookBatch},
+      get highest(){return highest}});
+      drawCards();
+    } catch(error){console.warn('Deck unavailable',error);}
+  }
+  const experiment=previewChoice(window.NOMAD_CONTENT?.mode,location.search);
+  let deck;
+  const personal = experiment ? {id:'',prefix:''} : window.NomadWorkspace.current();
+  const persistence=experiment ? previewMemory() : window.createTableStorage(() => {},personal.prefix);
+  if(experiment){
+    document.documentElement.dataset.deskPreview=experiment;
+    $('#desk-trigger').hidden=true;
+    $('#table-memory').textContent=copy()[0];
+  }
   const {storage}=persistence;
   const categoryKeys = { resource: 'category.plant', bird: 'category.bird', animal:'category.animal',
     technology: 'category.technology', substance: 'category.substances' };
@@ -4781,6 +5404,9 @@ window.installDeskPointerRelease = function ({
   let inkCards = [];
   const inkMask = new WeakMap();
   const journals = new Map();
+  // The personal reader is a live spread only. It has no catalogue placement,
+  // reading progress, discovery status or URL to store with the journals.
+  let personalSession;
   // A route or camera change can persist before article modules finish loading.
   const restoringJournals = new Map();
   let restoringActive;
@@ -4868,6 +5494,57 @@ window.installDeskPointerRelease = function ({
       },
     });
 
+  // The book is created before the editor. Provide the validated rows for
+  // restoreBinding without acquiring a second writable copy of the desk.
+  function readInitialPockets() {
+    if (contactsDemo || !window.NomadPersonal) return [];
+    try {
+      return window.NomadPersonal.decode(storage.getItem('nomad101.personal.v1'))
+        .filter(row => row.kind==='card' && row.card===true && row.inBook===true);
+    } catch {
+      // The editor surfaces the existing error and protects the original.
+      return [];
+    }
+  }
+  let initialPockets = readInitialPockets();
+  const personalBook = contactsDemo ? undefined : {
+    rows: () => initialPockets ?? window.NomadPersonal?.bookCards?.() ?? [],
+    take(id) {
+      if (bookBatch || bookInsertion || collectionBook.snapshot.animating) return false;
+      return window.NomadPersonal?.takeFromBook?.(id) ?? false;
+    },
+    face(row) {
+      const scale = compact() ? .25 : .5;
+      return window.NomadPersonalCard.face(row,locale.current().primary,scale);
+    },
+  };
+
+  function personalBookChanged(id) {
+    collectionBook.refresh();
+    if (personalBook.rows().some(row => row.id === id)) {
+      visitCollectionBook(id);
+    } else {
+      // Leave the open book on the desk, but let the editor own the focus.
+      framing.leave();
+      releaseBookFocus();
+      if (view === 'book') setView('free');
+    }
+    navigation.persist();
+  }
+
+  // Older saves could retain the camera at the previous card or at a different
+  // screen size. Repair only an active personal pocket outside the usable frame.
+  function restorePersonalPocketFrame() {
+    if (view!=='book' || !collectionBook.open || !collectionBook.active || camera.flying ||
+        binding.category!=='personal' || !Number.isInteger(collectionBook.selectedSlot)) return;
+    const pocket=collectionBook.pocketRect(collectionBook.selectedSlot);
+    if (!pocket) return;
+    const p=camera.toScreen({x:pocket.x+pocket.width/2,y:pocket.y+pocket.height/2},pocket.cardElevation??pocket.elevation);
+    const frame=articleFrame();
+    if (p.x>=frame.x && p.x<frame.x+frame.width && p.y>=frame.y && p.y<frame.y+frame.height) return;
+    camera.set(bookOverviewPose());
+    navigation.persist();
+  }
   const camera = window.NomadTableCamera.create(world, ground, viewport, motion, showZoom);
   const personalHome=()=>camera.fit({x:-6700,y:-6300,width:700,height:600},visibleFrame(),1.05,
     {zoomTilt:0,side:0,manualPitch:0,roll:0});
@@ -5075,7 +5752,7 @@ window.installDeskPointerRelease = function ({
       desk: {
         get toolSolids() { return tableRenderer?.toolSolids?.() ?? []; },
         noteLoads: () => [...(woodNotes?.loads?.() ?? []), ...(window.NomadPersonal?.loads?.() ?? [])],
-        get spacePanels(){return space.panels();},
+        get spacePanels(){return deck ? [...space.panels(),...deck.surfaces()] : space.panels();},
         get woodRect() { return woodRect; },
         get collectionBook() { return collectionBook; },
         get bookSlide() { return bookSlide; },
@@ -5142,7 +5819,7 @@ window.installDeskPointerRelease = function ({
   let bookBatch;
   let bookSweep;
   const collectionBook = window.NomadCollectionBookController.create({
-    world, dock:toolbox, origin:bookOrigin, entries:articles.length, placements, station:bookPose,
+    world, dock:toolbox, origin:bookOrigin, entries:articles.length, placements, personalBook, station:bookPose,
     unproject:(point, z) => camera.toWorld(point, z),
     articleFor:id => byId.get(id), thumb, titleFor:displayTitle,
     printFor:cardPrintData, t,
@@ -5221,8 +5898,9 @@ window.installDeskPointerRelease = function ({
     scheduleArtwork();
     scheduleFlatPrints();
     workspace?.schedule();
-    if (journals.size) {
-      for(const panel of journals.values())panel.growth?.followCamera?.();
+    for(const panel of journals.values())panel.growth?.followCamera?.();
+    personalSession?.panel?.growth?.followCamera?.();
+    if (workspace || journals.size) {
       clearTimeout(poseSaveTimer);
       poseSaveTimer = setTimeout(() => navigation.persist(), 340);
     }
@@ -5316,7 +5994,7 @@ window.installDeskPointerRelease = function ({
   }
 
   function visiblePapers() {
-    const panels = [...journals.values(), openPaper?.mode === 'tree' ? openPaper : undefined, gesturePaper, ...foldingPapers];
+    const panels = [...journals.values(), personalSession?.panel, openPaper?.mode === 'tree' ? openPaper : undefined, gesturePaper, ...foldingPapers];
     return panels.filter(panel => panel && !panel.element.hidden);
   }
 
@@ -5832,7 +6510,8 @@ window.installDeskPointerRelease = function ({
         // Include the physical tabs, which project past its lower edge.
         const flatHeight=()=>{
           const height=cardRest.minimum(body,surfaces,body.depth,0,0);
-          const tabs=root && (openingTabs??journals.get(articleId)?.growth?.tabDepth);
+          const owner=personalSession?.panel?.id===articleId ? personalSession.panel : journals.get(articleId);
+          const tabs=root && (openingTabs??owner?.growth?.tabDepth);
           if(!root)return height;
           // The closed cover includes a raised border beyond the flat
           // inner collision planes. Open pages retain their own profiles.
@@ -5979,7 +6658,7 @@ window.installDeskPointerRelease = function ({
     advanceThrow(now);
     if((!gesture || (gesture.mode==='card' && gesture.raised && gesture.coverSheets?.length)) && !throwFlight && !leafMotion) {
       let changed=false;
-      for(const panel of journals.values()) {
+      for(const panel of personalSession?.panel ? [...journals.values(),personalSession.panel] : journals.values()) {
         if(panel.refreshRootSupport?.())changed=true;
         if(panel.growth?.refreshSupports(false))changed=true;
       }
@@ -6113,6 +6792,7 @@ window.installDeskPointerRelease = function ({
       }
     });
     // Only saved or manually placed models belong to the desk.
+    deck?.render(models);
     tableRenderer?.update(models, [], tabFrame);
     if (!tableRenderer) window.NomadSceneFPS?.flat();
     if (mapTravel?.pose) paintMapTravel(mapTravel.card,mapTravel.pose);
@@ -7213,6 +7893,7 @@ window.installDeskPointerRelease = function ({
   }
 
   let openingBookFromDock = false;
+  let openingPersonalPocket = false;
   function openCollectionBook(slot, queue = true) {
     if (collectionBook.open || openingBookFromDock || (!queue && bookOpenClear())) showCollectionBook(slot);
     else requestBookOpen(() => showCollectionBook(slot));
@@ -7252,17 +7933,29 @@ window.installDeskPointerRelease = function ({
       reflectBookOpen(true);
     }
     activateBook();
-    const spread = collectionBook.frame;
-    const transferRoom = compact() ? 0 : 345;
-    const frame = {...spread, y:spread.y - transferRoom, height:spread.height + transferRoom};
-    const remembered = framing.enter('book',spread);
-    camera.fly(remembered || camera.fit(frame, articleFrame(), 1.05,
-      {side:0, manualPitch:12, zoomTilt:0, roll:0}), 480);
+    camera.stop();
+    const remembered = framing.enter('book',collectionBook.frame);
+    const target = !openingPersonalPocket && remembered || bookOverviewPose();
+    const trip = stationFlight = {destination:'book',target};
+    camera.fly(target,480,true,(_progress,_ease,cancelled)=>{
+      if (cancelled && stationFlight===trip) stationFlight=undefined;
+    },()=>{
+      if (stationFlight!==trip) return;
+      stationFlight=undefined;
+      navigation.persist();
+    });
     if (Number.isInteger(slot)) {
       collectionBook.select(slot);
       collectionBook.focusSlot(slot);
     } else collectionBook.focusOpen();
     drawCards();
+  }
+
+  function bookOverviewPose() {
+    const spread = collectionBook.frame;
+    const transferRoom = compact() ? 0 : 345;
+    const frame = {...spread, y:spread.y - transferRoom, height:spread.height + transferRoom};
+    return camera.fit(frame,articleFrame(),1.05,{side:0,manualPitch:12,zoomTilt:0,roll:0});
   }
 
   function closeCollectionBook(cleared = false) {
@@ -7292,14 +7985,21 @@ window.installDeskPointerRelease = function ({
     navigation.persist();
   }
 
-  function visitCollectionBook() {
+  function visitCollectionBook(personalId) {
+    const visit = () => {
+      if (typeof personalId === 'string' && !personalBook?.rows().some(row => row.id === personalId)) return;
+      openingPersonalPocket = typeof personalId === 'string';
+      try { navigation.go({view:'book'}); }
+      finally { openingPersonalPocket = false; }
+      if (typeof personalId === 'string') collectionBook.showPersonal(personalId);
+    };
     if (collectionBook.open) {
-      navigation.go({view:'book'});
+      visit();
       return;
     }
     requestBookOpen(() => {
       openingBookFromDock = true;
-      try { navigation.go({view:'book'}); }
+      try { visit(); }
       finally { openingBookFromDock = false; }
     });
   }
@@ -8947,7 +9647,7 @@ window.installDeskPointerRelease = function ({
   }
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=158c').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=165b').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -9322,18 +10022,19 @@ window.installDeskPointerRelease = function ({
       motion.matches?0:260,false,undefined,()=>navigation.persist());
   }
 
-  function mountSheet(mode, article, origin, previousGrowth, frameArticle=false) {
+  function mountSheet(mode, article, origin, previousGrowth, frameArticle=false, session) {
     let panel;
     let stackedHeight=origin.gridPosition?.support;
-    const card=cards.find(c=>c.id===article.id);
+    const card=session?.row ?? cards.find(c=>c.id===article.id);
     const lang=locale.current().primary;
+    const sizes=session?.sizes ?? paperSizes;
     const lastSize=mode==='article' && !previousGrowth && !origin.rootSize && !Number.isFinite(origin.elevation)
-      ?paperSizes.get(article.id,'root',lang):undefined;
+      ?sizes.get(article.id,'root',lang):undefined;
     // A deliberate book pull supplies a new landing. A click recalls world coordinates.
     const recall=!origin.gridPosition && lastSize?.pose;
     if(recall)origin={...origin,sheetPosition:{x:recall.x,y:recall.y},elevation:recall.elevation,beneath:recall.beneath};
     const portrait=compact() && viewport.clientHeight>viewport.clientWidth;
-    const preferredWidth=mode==='article' && card && !previousGrowth && !origin.rootSize && !lastSize &&
+    const preferredWidth=session ? (portrait ? 336 : undefined) : mode==='article' && card && !previousGrowth && !origin.rootSize && !lastSize &&
       !Number.isFinite(origin.elevation) ? origin.gridPosition?.width ??
         (frameArticle ? portrait ? clamp(visibleFrame().width-10,275,10*compactGrid.unit-4) : undefined : deskPaperWidth(card)) : undefined;
     function growthObstacles(includeSourceCard = false) {
@@ -9341,6 +10042,7 @@ window.installDeskPointerRelease = function ({
       // Only direct pulls can stack on stable supports. Automatic layout still
       // prefers clear desk space. The contact solver supplies the actual height.
       return [{...footprint,paperSupport:!mapPacked && !mapChanging && !mapTravel},
+        ...(session ? personalFootprints() : []),
         periodicBounds(),{...woodBounds(),paperSupport:!woodCargo},...space.panels().map(p=>({...p,paperSupport:true})),collectionBook.snapshot.bounds,
         ...paperFootprints().map(sheet=>({...sheet,stackableSheet:true})),...cards.filter(card => (includeSourceCard || card.id !== article.id) && !card.bookPull).map(card => {
           const {left,right,top,bottom} = cardRest.face(card,displayedPose(card)).bounds;
@@ -9355,13 +10057,15 @@ window.installDeskPointerRelease = function ({
       article, mode, ...origin, compact: compact(), articles, preferredWidth,
       // Earlier journals stored the root rectangle on the spread only.
       rootSize:origin.rootSize ?? lastSize ?? (previousGrowth && {w:previousGrowth.rootWidth,h:previousGrowth.rootHeight}),
-      growthModule, sourceCard:card, growthOccupied:growthObstacles, stockUnit:origin.stockUnit ?? 34,
+      growthModule:session?.growthModule ?? growthModule, sourceCard:card, growthOccupied:growthObstacles, stockUnit:origin.stockUnit ?? 34,
       a08:a08 ? {...a08World(article.id),moduleGrid:!keepPreviousLayout,initialReserve:origin.gridReserve,
-        readingSize:section=>paperSizes.get(article.id,section,lang),
-        rememberSize:(section,size,rect)=>paperSizes.put(article.id,section,lang,size,rect),
+        ...(session ? {rememberSheet(){},forgetSheet(){}} : {}),
+        readingSize:section=>sizes.get(article.id,section,lang),
+        rememberSize:(section,size,rect)=>sizes.put(article.id,section,lang,size,rect),
         canDock:(rect,id)=>growthObstacles(true).every(other =>
         other.growthOwner === id || !worldOverlap(rect,other))} : undefined,
       onGrowthPlace:size => {
+        if(session)return personalLanding(card,size,growthObstacles(true));
         if(!compactGrid.enabled) return findArticlePosition(article,mode,{x:origin.x,y:origin.y,id:article.id},size);
         if(size.savedPosition && origin.sheetPosition && previousGrowth) return size.savedPosition;
         if(size.savedPosition) return undefined;
@@ -9420,13 +10124,13 @@ window.installDeskPointerRelease = function ({
         else delete panel.origin.beneath;
         if(rootSize){
           rootSize.exact=true;
-          paperSizes.put(article.id,'root',lang,rootSize,{x,y,elevation,rotation:rootSize.rotation,beneath});
+          sizes.put(article.id,'root',lang,rootSize,{x,y,elevation,rotation:rootSize.rotation,beneath});
           panel.origin.rootSize=rootSize;
           delete panel.origin.gridReserve;
           navigation.persist();
         }
       },
-      onClose: () => closeStudyPaper(panel),
+      onClose: () => session ? closePersonalReader(session,true) : closeStudyPaper(panel),
       onLayout: () => {
         syncPaper();
         openings.reconsider();
@@ -9671,6 +10375,124 @@ window.installDeskPointerRelease = function ({
     return panel;
   }
 
+  // Personal records own the text. Only a live session owns the transient
+  // reading panels and in-memory sizes. Never insert a personal ID in journals.
+  const personalEditions = new WeakMap();
+
+  function personalBox(row) {
+    const radians=row.angle*Math.PI/180;
+    const c=Math.abs(Math.cos(radians)),s=Math.abs(Math.sin(radians));
+    const w=row.width??row.halfX*2,h=row.height??row.halfY*2;
+    const width=w*c+h*s,height=w*s+h*c;
+    return {x:row.x-width/2,y:row.y-height/2,width,height};
+  }
+
+  function personalFootprints() {
+    return window.NomadPersonal.loads().map(personalBox);
+  }
+
+  function personalLanding(row,size,occupied) {
+    const {width,height}=size;
+    // With no cover, reading replaces the visible writing surface in situ.
+    // The reserved space for later levels is not part of today's sheet.
+    if(row.kind!=='card')return {x:row.x-width/2,y:row.y-(size.sheetHeight??height)/2};
+    const box=personalBox(row);
+    const at={x:box.x+box.width+width/2+36,y:box.y+height/2};
+    const spot=window.NomadPersonal.freeSpot(at,width,height,occupied,[]);
+    return {x:spot.x-width/2,y:spot.y-height/2};
+  }
+
+  function revealPersonalOwner(row) {
+    if(row.inBook)return;
+    camera.stop();
+    const frame=articleFrame(),box=personalBox(row);
+    const padded={x:box.x-14,y:box.y-14,width:box.width+28,height:box.height+28};
+    const next=camera.reveal(padded,[frame]);
+    if(next!==camera.pose)camera.fly(next,motion.matches?0:260);
+  }
+
+  function closePersonalReader(session,fold=false) {
+    if(!session || personalSession!==session)return;
+    personalSession=undefined;
+    const panel=session.panel;
+    if(panel) {
+      openings.cancel('article:'+panel.id);
+      panel.growth?.rememberLeaves?.();
+      panel.element.inert=true;
+      if(fold){
+        panel.element.dataset.paperFolding='';
+        foldingPapers.add(panel);
+        animatePaper(panel,0,session.onClose);
+        revealPersonalOwner(session.row);
+        return;
+      }else{
+        discardPaper(panel);
+        drawCards();
+        revealPersonalOwner(session.row);
+      }
+    }
+    session.onClose?.();
+  }
+
+  async function showPersonalReader(session) {
+    await Promise.all([loadGrowth(),document.fonts.ready]);
+    if(personalSession!==session)return;
+    const {row}=session;
+    const language=locale.current().primary;
+    const key=JSON.stringify([language,row.title,row.body,row.levels,row.sections,row.kind,row.articleKind,row.x,row.y,row.width,row.height,row.angle]);
+    let edition=personalEditions.get(row);
+    if(edition?.key!==key) {
+      const next=window.NomadPersonalReader.prepare(row,language,growthModule);
+      if(!next?.article?.id || byId.has(next.article.id))throw Error('Invalid personal article ID');
+      edition={key,...next};
+      personalEditions.set(row,edition);
+    }
+    const {article,memory}=edition;
+    session.growthModule=edition.growthModule;
+    session.sizes={
+      get:(_,section)=>{
+        const stored=memory.readingSize(section);
+        // Keep the chosen level and size but never move the original writing
+        // surface to an old landing when a transient reader is reopened.
+        return stored && section==='root' && row.kind!=='card' ? {w:stored.w,h:stored.h} : stored;
+      },
+      put:(_,section,lang,size,rect)=>memory.rememberSize(section,size,rect),
+    };
+    for(const previous of foldingPapers)if(previous.id===article.id)discardPaper(previous);
+    const origin={x:row.x,y:row.y,below:false};
+    const panel=session.panel=mountSheet('article',article,origin,undefined,false,session);
+    if(!panel || (row.sections?.length && !panel.growth))throw Error('Personal article unavailable');
+    panel.element.dataset.personalReader=row.id;
+    panel.setProgress(1);
+    window.NomadTablePapers.selectArticle(panel.element);
+    // Family selection alone does not expose the physical row on its owner.
+    window.dispatchEvent(new CustomEvent('nomad:topics-grab',{detail:panel.element}));
+    framing.leave();
+    drawCards();
+    const {sheetBounds,elevation}=panel.layout();
+    const tabs=panel.growth?.tabDepth||0;
+    const frame=articleFrame();
+    const box={...sheetBounds,height:sheetBounds.height+tabs};
+    const inset={x:frame.x+16,y:frame.y+18,width:Math.max(100,frame.width-32),height:Math.max(100,frame.height-40)};
+    camera.fly(camera.fit(box,inset,1.25,undefined,elevation),motion.matches?0:260);
+  }
+
+  const personalReader={
+    isOpen:id=>!!personalSession && personalSession.row.id===id,
+    close(id){if(this.isOpen(id))closePersonalReader(personalSession);},
+    open(row,{onClose}={}) {
+      if(!row || row.inBook || !window.NomadPersonalReader || location.protocol==='file:')return false;
+      closePersonalReader(personalSession);
+      const session=personalSession={row,onClose};
+      showPersonalReader(session).catch(error=>{
+        if(personalSession!==session)return;
+        closePersonalReader(session);
+        console.warn('Personal article could not be opened',error);
+        notice(t('reader.unavailable'));
+      });
+      return true;
+    },
+  };
   const paperSizes=window.NomadDeskFile.readingSizes();
   function captureScene() {
     const flightTarget = stationFlight?.destination === view ? stationFlight.target : undefined;
@@ -10896,14 +11718,15 @@ window.installDeskPointerRelease = function ({
     if (collectionBook.open) reflectBookOpen(true);
   }
   bindingReady = true;
-  workspace = contactsDemo ? undefined : window.NomadWorkspace.mount({
+  workspace = contactsDemo || experiment ? undefined : window.NomadWorkspace.mount({
     personal, persistence, space, ids:[...byId.keys()], captureScene, language:locale.current().primary,
     protectedRestore:()=>protectedRestore, safeResume,
   });
   window.NomadInspect?.install({getCard:()=>selected, getNode:id=>nodes.get(id),
     getPrint:id=>tableRenderer?.cardPrint(id), cardPrintData, catalogueRoot, locale, viewport,
     busy:()=>Boolean(gesture||plantMode)});
-  navigation.start();
+  if(experiment) frameExperiment(experiment);
+  else navigation.start();
   workspace?.start();
   if (protectedRestore && !persistence.unavailable) $('#table-memory').textContent = {
     ru:'После сбоя камера и книга временные. Исходный вид сохранён.',
@@ -10945,6 +11768,8 @@ window.installDeskPointerRelease = function ({
     retryWebGL.hidden = restarting || location.protocol === 'file:';
     const renderer = tableRenderer;
     tableRenderer = undefined;
+    deck?.dispose();
+    deck=undefined;
     terrainEntry.hidden=true;
     renderedPlantings = [];
     mapPacked = mapChanging = false;
@@ -11021,7 +11846,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    const modulePath='./table-render.js?v=159a';
+    const modulePath='./table-render.js?v=164d';
     const reloadModule=previousFailure==='module'||previousFailure==='startup-timeout';
     import(reloadModule?modulePath+'&retry='+attempt:modulePath).then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
@@ -11131,6 +11956,7 @@ window.installDeskPointerRelease = function ({
       }).catch(() => {});
       renderer.setPeriodicPose(periodicDisplayPose);
       renderer.setElementSpecimen(activeSpecimen);
+      if(experiment==='deck' && !contactsDemo) startPreviewDeck(renderer);
       salt?.render();
       drawCards();
       updateDock();
@@ -11165,10 +11991,14 @@ window.installDeskPointerRelease = function ({
     focusNote:rect=>camera.fly(camera.fit(rect,articleFrame(),1.24),motion.matches?0:320),
     language:locale.current().primary, noteElevation, onLoadsChanged:animateBodies});
   if (!contactsDemo) window.NomadPersonal?.mount({camera, viewport, storage, language:locale.current().primary,
+    onBookChange:personalBookChanged,bookBounds:()=>collectionBook.snapshot.bounds,personalReader,
     editingPage:active=>{
       hideZoomForPersonal=active;
       zoomRuler.toggleAttribute('data-personal-page',active);
       syncZoomPanel?.();
     },
     noteElevation, motion, articleFrame, paperObstacles:paperFootprints, obstacles:()=>[...deskObstacles(),...space.blocks().map(window.NomadSpace.blockRect)], onChange:()=>navigation.persist(), onLoadsChanged:animateBodies});
+  initialPockets = undefined;
+  if (!contactsDemo) collectionBook.refresh();
+  if (workspace && !protectedRestore) restorePersonalPocketFrame();
 })();

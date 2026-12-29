@@ -124,6 +124,8 @@ export function createCardLayer({
   let previousCenter;
   let direction = {x:0,y:0};
   let directionUntil = 0;
+  // Only keep IDs. The actual prints remain in the ordinary cold cache.
+  let returnView;
 
   function classify(entry, width, height, now, pose) {
     const data = entry.snapshot;
@@ -258,6 +260,9 @@ export function createCardLayer({
     // prints across a reverse zoom, without admitting speculative loads.
     const reserveRecent = !mobile && budget?.signal.backend === 'webgpu' ? standby/4 : 0;
     const coldBudget = pressure === 'critical' ? reserveRecent : pressure === 'high' ? standby/4 : standby;
+    // At zero standby allow only tiny return faces (5 phone / 11 desktop).
+    const returnBudget = coldBudget || (returnView ? (mobile ? .5 : 1)*1048576 : 0);
+    const priority = entry=>returnView?.has(entry.snapshot.id) ? 1 : 0;
     const queue = [], cold = [];
     let waiting = false, pendingReturn = false, bytes = 0;
     for (const entry of cards.values()) {
@@ -286,7 +291,7 @@ export function createCardLayer({
           && failure.printScale === Math.max(entry.scale,entry.detail)) continue;
       if (!entry.reducing && (!entry.model || entry.job || (entry.rank < 3 && !data.pocketTransfer && (changed || sharper)))) queue.push(entry);
     }
-    cold.sort((a,b) => a.rank-b.rank || (b.used || 0)-(a.used || 0) || a.distance-b.distance);
+    cold.sort((a,b) => priority(b)-priority(a) || a.rank-b.rank || (b.used || 0)-(a.used || 0) || a.distance-b.distance);
     queue.sort((a,b) => a.rank-b.rank || Number(!!a.model)-Number(!!b.model)
       || Number(!!b.job)-Number(!!a.job) || a.distance-b.distance);
     const ahead = queue.find(entry => entry.rank === 3 && !entry.model);
@@ -294,15 +299,20 @@ export function createCardLayer({
     // At Retina density a single close-up can consume nearly the whole
     // standby allowance. Keep recent meshes drawable on a reverse zoom.
     // Only shrink idle, unique offscreen prints, within the existing budget.
-    if (reserveRecent && pressure !== 'normal') {
-      const compactScale = .25;
+    if ((reserveRecent || returnView) && pressure !== 'normal') {
+      const compactScale = coldBudget ? .25 : .125;
       const compactBytes = Math.round(950*compactScale)*1520*compactScale*4;
-      const recent = cold.slice(0, Math.floor(coldBudget/compactBytes));
+      const recent = cold.slice(0, Math.floor(returnBudget/compactBytes));
       let demand = recent.reduce((sum, entry) => sum + entry.bytes, 0);
       let remaining = slots;
-      for (const entry of recent.sort((a,b) => b.bytes - a.bytes)) {
-        if (demand <= coldBudget || !remaining || entry.bytes <= compactBytes) break;
-        if (entry.job || entry.face?.users !== 1 || entry.snapshot.pocketPrint ||
+      for (const entry of recent.sort((a,b) => priority(b)-priority(a) || b.bytes - a.bytes)) {
+        if (!remaining) break;
+        // Compact a departing view progressively. Waiting for the whole
+        // group to exceed the cap can exhaust the per-frame work slots.
+        if (!priority(entry) && (!reserveRecent || demand <= coldBudget)) break;
+        if (entry.bytes <= compactBytes) continue;
+        // A previously compacted canvas is private after forgetFace.
+        if (entry.job || (entry.face?.users ?? 1) !== 1 || entry.snapshot.pocketPrint ||
             !entry.model.compactPrint?.(compactScale)) continue;
         forgetFace(entry);
         demand -= entry.bytes - compactBytes;
@@ -314,8 +324,8 @@ export function createCardLayer({
     }
     let cached = 0;
     for (const entry of cold) {
-      const reserved = entry.rank === 4 && reserve <= coldBudget ? reserve : 0;
-      if (cached + entry.bytes + reserved <= coldBudget) {
+      const reserved = !priority(entry) && entry.rank === 4 && reserve <= coldBudget ? reserve : 0;
+      if (cached + entry.bytes + reserved <= (priority(entry) ? returnBudget : coldBudget)) {
         cached += entry.bytes;
         continue;
       }
@@ -386,6 +396,13 @@ export function createCardLayer({
   }
 
   function classifyCards(width, height, now, pose) {
+    const periodic = viewport?.dataset?.view === 'periodic';
+    if (periodic && !returnView) {
+      returnView = new Set();
+      for (const entry of cards.values()) {
+        if (entry.inView && entry.model) returnView.add(entry.snapshot.id);
+      }
+    } else if (!periodic && !camera.flying) returnView = undefined;
     trackCamera(width,height,now);
     for (const entry of cards.values()) if (entry.lastPose !== pose || !sameProjection(entry.lastData,entry.snapshot)
         || width !== frame.renderWidth || height !== frame.renderHeight || entry.lastTravel !== travelingCard?.id

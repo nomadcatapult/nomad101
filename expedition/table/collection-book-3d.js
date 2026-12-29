@@ -1,5 +1,5 @@
 import { create as createBook } from './collection-book-model.js?v=104';
-import { createBookMaterials } from './collection-book-materials.js?v=2039';
+import { createBookMaterials } from './collection-book-materials.js?v=163a';
 
 const {scale:unitsPerMillimetre, miniatureScale, columnsPerPage, rowsPerPage} = globalThis.NomadCollectionBookLayout;
 const standardTile = {tileWidth:160, tileHeight:256};
@@ -7,6 +7,60 @@ const phoneTile = {tileWidth:120, tileHeight:192};
 const compactDetail = {width:320, height:512, limit:12};
 const phoneDetail = {...compactDetail, limit:6};
 const wideDetail = {width:475, height:760, limit:8};
+
+// Print on each moving endpaper, in the same millimetres as the sleeve seats.
+// A sheet covering the journal must hide both the letters and the fine rule.
+function createFolioInk(THREE, parent, side, anisotropy, phone) {
+  const {paperStock, pageExtent:[left,,,top], pivots} = globalThis.NomadCollectionBookLayout;
+  const start = side ? 5 : -128, span = side ? 127 : 123;
+  const bottom = 70, height = 23;
+  const geometry = new THREE.PlaneGeometry(span,height,32,5);
+  const {position,uv} = geometry.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const x = start + span * uv.getX(i), y = bottom + height * uv.getY(i);
+    position.setXYZ(i,x,y,paperStock.heightAt(side ? 1 : -1,x,y) + .14);
+  }
+  geometry.computeVertexNormals();
+  const canvas = document.createElement('canvas');
+  canvas.width = phone ? 768 : 1024;
+  canvas.height = phone ? 144 : 192;
+  const context = canvas.getContext('2d');
+  context.scale(canvas.width/span,canvas.height/height);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = anisotropy;
+  const material = new THREE.MeshStandardMaterial({map,transparent:true,depthWrite:false,roughness:.96});
+  const mesh = new THREE.Mesh(geometry,material);
+  mesh.name = side ? 'folio-count' : 'folio-heading';
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  let previous, locale, formatter;
+  const width = globalThis.NomadCollectionBookLayout.pageExtent[2] - left;
+  const at = fraction => left + fraction * width - pivots[side] - start;
+  function update(navigation, force = false) {
+    const language = globalThis.NomadLocale?.current().primary || 'ru';
+    const value = side ? navigation?.count : navigation?.title;
+    if (!force && value === previous && language === locale) return;
+    if (side && locale !== language) formatter = globalThis.NomadCollectionBookTabs.cardFormatter(language);
+    previous = value;
+    locale = language;
+    context.clearRect(0,0,span,height);
+    if (value != null) {
+      context.fillStyle = '#342f25';
+      context.textAlign = side ? 'right' : 'left';
+      context.textBaseline = 'middle';
+      context.font = side ? '550 13.6px Oswald, "Arial Narrow", sans-serif' : '650 16.1px Georgia, serif';
+      context.letterSpacing = side ? '0px' : '-0.4px';
+      const printed = side ? formatter(value) : value;
+      context.fillText(printed,at(side ? .937 : .055),bottom+height-top*.803,width*.4);
+      context.fillStyle = '#8b7658aa';
+      context.fillRect(at(side ? .551 : .055),bottom+height-top*.712,width*.406,.48);
+      mesh.userData.printed = printed;
+    }
+    map.needsUpdate = true;
+  }
+  return {mesh, update};
+}
 
 function drawPrint(context, picture, x, y, width, height, away) {
   context.save();
@@ -280,6 +334,18 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
   root.add(model.root);
   scene.add(root);
   const middle = model.slots.length / 2;
+  const ink = [0,1].map(side => createFolioInk(THREE,model.slots[side * middle].parent,side,anisotropy,phone));
+  let currentNavigation;
+  function printFolio(navigation,force) {
+    currentNavigation = navigation;
+    for (const part of ink) part.update(navigation,force);
+  }
+  document.fonts?.ready.then(() => {
+    if (!disposed && currentNavigation) {
+      printFolio(currentNavigation,true);
+      invalidate?.();
+    }
+  });
   const pagePrints = [model.slots.slice(0, middle), model.slots.slice(middle)]
     .map(seats => createPagePrints(THREE, seats, anisotropy, invalidate, tile));
   let currentEdition;
@@ -425,6 +491,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
       cancelAnimationFrame(editionFrame);
       editionRequest = undefined;
       for (const page of pagePrints) page.opacity(1);
+      for (const part of ink) part.mesh.material.opacity = 1;
       for (const tile of detailTiles) {
         tile.mesh.material.transparent = false;
         tile.mesh.material.opacity = 1;
@@ -433,6 +500,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     }
     if (!transition) {
       editionRevision = revision;
+      printFolio(layout.navigation);
       if (currentEdition !== layout.slots) applyEdition(layout.slots);
       return;
     }
@@ -447,10 +515,12 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
         const progress = Math.min(1,(now-start)/240);
         if (progress >= .5 && !swapped) {
           swapped = true;
+          printFolio(request.layout.navigation);
           applyEdition(request.layout.slots);
         }
         const opacity = Math.abs(1-2*progress);
         for (const page of pagePrints) page.opacity(opacity);
+        for (const part of ink) part.mesh.material.opacity = opacity;
         for (const {mesh} of detailTiles) {
           const material = mesh.material;
           if (material.transparent !== (opacity < 1)) {
@@ -498,6 +568,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     }
     if (open > .10) printsResident = true;
     for (const page of pagePrints) page.show(open > .10);
+    for (const part of ink) part.mesh.visible = open > .10;
   }
 
   function releaseFoldedPrints() {
@@ -508,6 +579,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     for (const tile of detailTiles) tile.dispose();
     detailTiles.length = 0;
     for (const page of pagePrints) page.releaseGPU();
+    for (const part of ink) part.mesh.material.map.dispose();
   }
 
   function prewarm(camera, lightingScene = scene) {
@@ -536,6 +608,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     detailTiles.length = 0;
     lastView = prepared = firstShaderPass = undefined;
     for (const page of pagePrints) page.restoreContext();
+    for (const part of ink) part.mesh.material.map.needsUpdate = true;
     invalidate?.();
   }
 

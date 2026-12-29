@@ -1,6 +1,6 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
-import { createHabitatCurl } from './scene-curl.js?v=158b';
-import { createLeafHandles } from './scene-handles.js?v=159a';
+import { createHabitatCurl } from './scene-curl.js?v=161b';
+import { createLeafHandles } from './scene-handles.js?v=161b';
 import { loadStudioStock } from '../card-3d/card-face.js?v=2037';
 
 const stockDepth = 1.7;

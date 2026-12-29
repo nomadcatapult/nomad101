@@ -57,6 +57,7 @@
   new ResizeObserver(measureRail).observe(rail);
 
   const tooltipScope = 'button';
+  let hintedButton;
   function updateHint(button) {
     if (button === mine) {
       const mineLabel = `${mineCaption.textContent.trim()} (${mineCount.textContent.trim()})`;
@@ -64,7 +65,12 @@
     }
     const label = button.getAttribute('aria-label') || button.querySelector('.tool-caption, [data-l10n], span:not(.tool-icon)')?.textContent.trim()
       || button.textContent.trim() || button.getAttribute('title');
-    if (label && button.dataset.dockHint !== label) button.dataset.dockHint = label;
+    if (label && button.dataset.dockHint !== label) {
+      // The current action can change while the pointer stays on one button.
+      if (hintedButton === button && overflowHint.textContent === button.dataset.dockHint)
+        overflowHint.textContent = label;
+      button.dataset.dockHint = label;
+    }
   }
 
   function refreshCopy() {
@@ -206,13 +212,13 @@
   else document.addEventListener('DOMContentLoaded',connect,{once:true});
   window.NomadLocale?.subscribe(reconcile);
   navigation.before(overflowHint);
-  const defaultHint=()=>dock.classList.contains('is-panel-collapsed')?'':plant.hidden?dock.dataset.kinshipHint||'':plantHint.textContent;
+  const defaultHint=()=>dock.classList.contains('is-panel-collapsed')?'':plant.hidden?dock.dataset.kinshipHint||dock.dataset.deckHint||'':plantHint.textContent;
   const contextualHint=new MutationObserver(()=>{
     if(![...dock.querySelectorAll('button[data-dock-hint]:hover, button[data-dock-hint]:focus-visible')].some(button=>button.offsetWidth))
       overflowHint.textContent=defaultHint();
   });
   contextualHint.observe(plantHint,{childList:true});
-  contextualHint.observe(dock,{attributes:true,attributeFilter:['data-kinship-hint']});
+  contextualHint.observe(dock,{attributes:true,attributeFilter:['data-kinship-hint','data-deck-hint']});
   rangeAction.querySelector('svg').insertAdjacentHTML('beforeend','<path class="dock-return-arrow" d="M9 4 2 11l7 7M3 11h12q6 0 6 8"/>');
   const hintTarget = event => event.target.closest('button[data-dock-hint]');
   function show(event) {
@@ -222,6 +228,7 @@
       if (!button.matches(':focus-visible')) return;
       button.scrollIntoView({block:'nearest',inline:'nearest'});
     }
+    hintedButton = button;
     overflowHint.textContent = button.dataset.dockHint;
   }
   dock.addEventListener('focusin',show);
@@ -231,7 +238,10 @@
   dock.addEventListener('pointerdown',show);
   function clearHint(event) {
     const button = hintTarget(event);
-    if (button && !button.contains(event.relatedTarget)) overflowHint.textContent = defaultHint();
+    if (button && !button.contains(event.relatedTarget)) {
+      hintedButton = undefined;
+      overflowHint.textContent = defaultHint();
+    }
   }
   for (const type of ['pointerout','focusout','pointercancel']) dock.addEventListener(type,clearHint);
   dock.addEventListener('pointerup',event => {

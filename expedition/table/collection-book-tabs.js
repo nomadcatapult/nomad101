@@ -12,6 +12,12 @@
     id: {sections:'Bagian jurnal', other:'kartu'},
     es: {sections:'Secciones del diario', one:'tarjeta', other:'tarjetas'},
   };
+  function cardFormatter(locale) {
+    const copy = languageCopy[locale] || languageCopy.ru;
+    const number = new Intl.NumberFormat(locale);
+    const plurals = new Intl.PluralRules(locale);
+    return n => number.format(n) + ' ' + (copy[plurals.select(n)] || copy.other);
+  }
   function updateMesh(spec, node) {
     const section = sections.get(spec.id);
     node.visible = Boolean(section);
@@ -305,15 +311,18 @@
       sections = new Map(visible ? nav.categories.map(item => [item.id, item]) : []);
       syncMeshes();
       if (!visible) return;
-      const number = new Intl.NumberFormat(locale);
-      const plurals = new Intl.PluralRules(locale);
-      const cards = n => number.format(n) + ' ' + (copy[plurals.select(n)] || copy.other);
+      const cards = cardFormatter(locale);
       title.textContent = nav.title;
       count.textContent = cards(nav.count);
       for (const {button, spec, path, ink} of ordered) {
         const category = nav.categories.find(item => item.id === spec.id);
         button.hidden = !category;
         if (!category) continue;
+        // Split the existing inner hit area only when the seventh slip is visible.
+        const narrow = spec.id === 'animal' && sections.has('personal');
+        const hitCenter = narrow ? 38 : spec.hitCenter;
+        button.style.left = px(hitCenter - left);
+        button.style.setProperty('--tab-width',px(narrow ? 26 : spec.width));
         const active = category.id === nav.category;
         const profile = layout.stickerProfile(spec, active);
         const length = profile.reach + profile.inset;
@@ -322,7 +331,7 @@
           surface.flatZ = surface.pageZ + profile.flatOffset * unit;
           surface.meshZ = (layout.bookLift + profile.inkZ) * unit;
         }
-        button.style.setProperty('--paper-shift', px(spec.x - spec.hitCenter));
+        button.style.setProperty('--paper-shift', px(spec.x - hitCenter));
         // The flat stock is at the root's reference elevation. The WebGL
         // folio has its own base above the table and a curved upper sheet.
         button.style.setProperty('--tab-flat-level', px(profile.flatOffset));
@@ -353,5 +362,5 @@
     render(undefined, false);
     return {render};
   }
-  globalThis.NomadCollectionBookTabs = Object.freeze({mount, bindMesh, coveringCardAt, project:(...args) => projectHits?.(...args)});
+  globalThis.NomadCollectionBookTabs = Object.freeze({mount, bindMesh, coveringCardAt, cardFormatter, project:(...args) => projectHits?.(...args)});
 })();

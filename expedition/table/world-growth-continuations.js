@@ -1,14 +1,14 @@
-import { resizeSnap, attachHabitat } from './habitat-resize.js?v=158b';
+import { resizeSnap, attachHabitat } from './habitat-resize.js?v=161b';
 import {contentFor,moduleContent,makeMeasure} from './paper-measure.js?v=142f';
 export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
 import { readingTabs } from './article-growth-adapter.js?v=154a';
 export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=154a';
 export { paperActions } from './paper-actions.js?v=145b';
-export { overviewFormat } from './module-paper-content.js?v=144';
-import { restoreEdition, availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=144';
+export { overviewFormat } from './module-paper-content.js?v=165a';
+import { restoreEdition, availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=165a';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
-import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=157c';
+import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=165a';
 import {createSnapGuides} from './snap-guides.js?v=121b';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=134b';
 import { makeTopicPicker } from './growth-split-topics.js?v=155b';
@@ -28,8 +28,8 @@ const labels = {
 const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
 const stowTime = 125;
 
-import { sectionLeaf } from './paper-levels.js?v=154a';
-export { rootLevels } from './paper-levels.js?v=154a';
+import { sectionLeaf } from './paper-levels.js?v=165b';
+export { rootLevels } from './paper-levels.js?v=165b';
 
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({

@@ -1,5 +1,5 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
-import { curlLimit } from './habitat-resize.js?v=158b';
+import { curlLimit } from './habitat-resize.js?v=161b';
 
 import {printTexture} from './scene-curl-print.js?v=151a';
 

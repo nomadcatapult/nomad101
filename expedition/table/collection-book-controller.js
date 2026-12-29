@@ -4,7 +4,7 @@
   const geometry = window.NomadCollectionBookLayout;
   const catalogueRoot = new URL('../../',document.currentScript.src);
 
-  function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor, onBindingChange,
+  function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor, personalBook, onBindingChange,
     onOpen, onClose, onActivate, onPocketPointerDown, onSelect, place, withdraw, locate, paint, unproject, station}) {
     const slotsPerSpread = geometry.slotCount;
     const languageFor = () => window.NomadLocale?.current().primary || 'ru';
@@ -62,6 +62,66 @@
     let idleTicket;
     let afterPrints;
     let printVersion = 0;
+    // Addresses beyond the last catalogue spread exist only in the view.
+    // The editor remains the sole owner of the record and its placement.
+    const personal = new Map();
+    const personalKey = id => 'personal:' + id;
+    const isPersonal = id => typeof id === 'string' && id.startsWith('personal:');
+    let personalVersion = 0;
+    function bookSnapshot() {
+      const {pockets, slots = pockets} = placements.snapshot();
+      if (!personalBook || batchFlight) return {pockets, slots};
+      const rows = personalBook.rows() ?? [];
+      if (!rows.length && !personal.size) return {pockets, slots};
+      const homes = slots.slice(), ids = pockets.slice(), present = new Set();
+      const language = languageFor();
+      for (const row of rows) {
+        if (!row?.id) continue;
+        const key = personalKey(row.id);
+        if (present.has(key)) continue;
+        present.add(key);
+        const slot = homes.length;
+        const old = personal.get(key);
+        const subtitle = window.NomadPersonalCard?.subtitle?.(row) || '';
+        const changed = !old || old.language !== language || old.subtitle !== subtitle || ['title','body','color','pattern','image','cover']
+          .some(field => old.row[field] !== row[field]);
+        if (changed || old.slot !== slot) {
+          if (changed) prints.delete(key);
+          personal.set(key,{slot, language, subtitle, row:{...row}});
+          personalVersion++;
+        }
+        homes.push(key);
+        ids[slot] = key;
+      }
+      for (const key of personal.keys()) if (!present.has(key)) {
+        prints.delete(key);
+        personal.delete(key);
+        personalVersion++;
+      }
+      return {slots:homes,pockets:ids};
+    }
+
+    function personalFace(id) {
+      const item = personal.get(id);
+      if (!item) return;
+      const cached = prints.get(id);
+      if (cached) return cached;
+      const entry = {key:String(++printVersion)};
+      prints.set(id,entry);
+      trimPrints();
+      entry.ready = queuePrint(id,0,async () => {
+        if (prints.get(id) !== entry) return;
+        const picture = await personalBook.face(item.row);
+        if (prints.get(id) === entry) return entry.canvas = picture;
+      }).then(canvas => {
+        if (!canvas && prints.get(id) === entry) {
+          prints.delete(id);
+          uiKey = undefined;
+        }
+        return canvas;
+      });
+      return entry;
+    }
     const idle = window.requestIdleCallback?.bind(window) ?? (fn => setTimeout(fn, 240));
     const cancelIdle = window.cancelIdleCallback?.bind(window) ?? clearTimeout;
 
@@ -104,6 +164,7 @@
     });
 
     function officialFace(id, priority = 0) {
+      if (isPersonal(id)) return personalFace(id);
       const data = printFor(id);
       const illustration = thumb(id) || data.illustration;
       const key = JSON.stringify({...data, illustration});
@@ -230,17 +291,21 @@
       world, dock, rect: pages, closedRect: relative({...cover, elevation:geometry.closedCaseElevation * scale}),
       slots: pockets.map(rect => ({...relative(rect), hit:relative(rect.hit)})),
       articleFor, thumb, titleFor, officialFace, language,
+      personalFor:id => personal.get(id)?.row,
+      personalSubtitle:id => personal.get(id)?.subtitle,
       onOpen, onClose,
-      onWithdraw: withdraw,
+      onWithdraw:(id,slot) => isPersonal(id) ? takePersonal(id,slot) : withdraw?.(id,slot),
       onPlace(slot) {
         if (place?.(slot)) onActivate?.();
       },
       onLocate: locate,
       onPocketPointerDown(event, slot, id) {
+        if (isPersonal(id)) return;
         onActivate?.();
         onPocketPointerDown?.(event, slot, id);
       },
-      onPocketSelect(slot) {
+      onPocketSelect(slot,id) {
+        if (isPersonal(id)) return takePersonal(id,slot);
         onActivate?.();
         select(slot);
       },
@@ -286,7 +351,7 @@
         all.push(id ? slot : null);
         if (!id) return;
         count++;
-        const type = articleFor(id)?.type;
+        const type = isPersonal(id) ? 'personal' : articleFor(id)?.type;
         if (type) {
           if (!members.has(type)) members.set(type, []);
           members.get(type).push(slot);
@@ -303,7 +368,7 @@
 
     function refresh(eligibility = cardEligibility) {
       cardEligibility = eligibility;
-      const {pockets:ids, slots = ids} = placements.snapshot();
+      const {pockets:ids, slots} = bookSnapshot();
       indexCatalog(slots);
       activeSlots = members.get(category);
       pageCount = Math.max(1, Math.ceil(activeSlots.length / slotsPerSpread));
@@ -325,7 +390,7 @@
           count:section.count, page, pageCount, revision, instant:Boolean(batchFlight)};
       }
       if (selected !== null && !visibleSlots.includes(selected)) selected = null;
-      const domState = {open:opened, active, ids, homes:slots, page, pageCount, visibleSlots, navigation, hovered, selected, webgl, carrying, carrySlot,
+      const domState = {open:opened, active, ids, homes:slots, personalVersion, page, pageCount, visibleSlots, navigation, hovered, selected, webgl, carrying, carrySlot,
         awaitingMesh:transition?.clock === 'waiting', extracting, batchMask, editionChanging:lockedEdition !== null, ...eligibility};
       const nextUIKey = JSON.stringify(domState);
       if (uiKey !== nextUIKey) {
@@ -359,6 +424,38 @@
 
     function bindingChanged() {
       onBindingChange?.({open:opened, category, page, slot:selected});
+    }
+
+    function takePersonal(key,slot) {
+      const item = personal.get(key);
+      if (!opened || animating || batchFlight || lockedEdition !== null || extracting !== null ||
+          !item || item.slot !== slot || !visibleSlots.includes(slot)) return false;
+      if (!personalBook.take(item.row.id)) return false;
+      selected = null;
+      refresh();
+      bindingChanged();
+      return true;
+    }
+
+    function showPersonal(id) {
+      if (!personalBook || batchFlight || extracting !== null) return false;
+      refresh();
+      const item = personal.get(personalKey(id));
+      if (!item) return false;
+      const next = Math.floor(members.get('personal').indexOf(item.slot) / slotsPerSpread);
+      if (category !== 'personal' || page !== next) revision++;
+      category = 'personal';
+      page = next;
+      hovered = carrySlot = null;
+      selected = item.slot;
+      refresh();
+      bindingChanged();
+      if (opened) {
+        if (lockedEdition !== null) focusAfterEdition = selected;
+        else if (animating) focusAfterTurn = selected;
+        else view.focusSlot(selected);
+      }
+      return true;
     }
 
     function select(slot) {
@@ -518,6 +615,7 @@
     }
 
     function restoreBinding(binding) {
+      if (personalBook) refresh();
       setCategory(binding.category);
       setPage(binding.page);
       if (!binding.open) return;
@@ -543,7 +641,7 @@
       get snapshot() { return snapshot; },
       get surface() { return surface(progress >= 1 ? pages : cover); },
       get frame() { return footprint(openBounds); },
-      refresh, select, clearSelection, setOpen, restoreBinding, setActive, setPage, setCategory, setBatchFlight,
+      refresh, select, showPersonal, clearSelection, setOpen, restoreBinding, setActive, setPage, setCategory, setBatchFlight,
       officialFace:transferFace, prewarmVisible,
       setWorldPose(next) {
         if (!next || next === worldPose) return;

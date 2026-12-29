@@ -518,6 +518,9 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     const growthRoot = typed || Boolean(sectionSet && !foldout);
     const modular=typed || Boolean(sectionSet && a08?.moduleGrid);
     const moduleOverview = modular && growthRoot;
+    // A standalone personal sheet replaces the editor page in place.
+    // Only an actual cover occupies a second area and offers a snap edge.
+    const standalone=sectionSet?.authoredLevels && sourceCard?.kind!=='card';
     const hinged = Boolean(growthRoot);
     const size = stockUnit === 38 && foldout ? {width:570,height:608} : dimensions(article, mode);
     let foldoutHalf = stockUnit === 38 ? 304 : foldoutDefaultHalf;
@@ -535,6 +538,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     const domPads = !branch && !foldout && needsDomPads();
     paper.toggleAttribute('data-dom-pads', domPads);
     paper.dataset.paperCard = article.id;
+    if(sectionSet?.authoredLevels)paper.dataset.authoredLevels='';
     if(!branch)crease(paper,article.id,'root');
     paper.toggleAttribute('data-compact-stock', stockUnit !== 38);
     paper.toggleAttribute('data-hinged',hinged);
@@ -724,6 +728,9 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         if(map?.parentElement===content)extraRows.push(map);
       }
       content.append(...extraRows);
+      if(sectionSet.authoredLevels){
+        for(const row of content.querySelectorAll('.reader-summary,.overview-fact'))window.NomadPersonalReader.printText(row);
+      }
       for(const link of content.querySelectorAll(':scope > [data-paper-map], :scope > .table-paper-relatives')){
         if(link.hasAttribute('data-paper-map'))link.removeAttribute('data-paper-control');
         content.append(link);
@@ -759,9 +766,18 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       paper.dataset.paperFormat=moduleFormat.id;
       paper.setAttribute('data-module-grid','');
       paper.style.width=width+'px';
-      if(extraRows.length || narrowed){
+      if(extraRows.length || narrowed || sectionSet.authoredLevels){
         for(const row of extraRows)row.hidden=true;
         moduleFormat.height=Math.max(178,content.offsetTop+content.scrollHeight+4);
+      }
+      if(sectionSet.authoredLevels){
+        const limit=900-24*extraRows.length;
+        if(moduleFormat.height>limit){
+          moduleFormat.height=limit;
+          const face=content.parentElement;
+          face.classList.add('sheet-reading');
+          face.style.height='100%';
+        }
       }
       paper.style.height=`${moduleFormat.height}px`;
     }
@@ -841,7 +857,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         growth = growthModule.createWorldGrowth({layer,articleId:article.id,sectionSet,root,layoutById,
           frameOverview:Boolean(growthRoot && content.querySelector('.sheet-height-source')),
           stockUnit,a08:growthRoot ? a08 : undefined,rootElement:paper,moduleFormat,
-          card:{get x(){return (sourceCard?.x??x)-cardHalfWidth;},
+          card:standalone?undefined:{get x(){return (sourceCard?.x??x)-cardHalfWidth;},
             get y(){return (sourceCard?.y??y)-cardHalfHeight;},width:cardHalfWidth*2,height:cardHalfHeight*2},
           occupied:growthOccupied?.() ?? [], readOccupied:growthOccupied, canPlace:growthCanPlace,
           onLayout, onFocus:onGrowthFocus, onBlocked:onGrowthBlocked,onCursor:onGrowthCursor,
@@ -1064,7 +1080,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       };
       body=window.NomadA08.attach({element:paper,layer,id:rootId,locale:primary,
         read,update,anchors:()=>growth?.rootAnchors?.()??[],grid:stockUnit,world:{...a08,velocity:()=>undefined},
-        links:()=>growth?.rootLinks?.()??[{x:(sourceCard?.x??x)-95,y:(sourceCard?.y??y)-152,width:190,height:304}],
+        links:()=>growth?.rootLinks?.()??(standalone?[]:[{x:(sourceCard?.x??x)-95,y:(sourceCard?.y??y)-152,width:190,height:304}]),
         panelId:'root',snapGuides:{
           show:(...args)=>growth?.snapGuides?.show(...args),
           clear:(...args)=>growth?.snapGuides?.clear(...args),
@@ -1181,6 +1197,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       refreshRootSupport(){return beneath && progress>=.999 && !resizing?.active && body?.refreshSupport(false,false);},
       actions:growthModule?.paperActions?.(paper) ?? [],
       get bounds() {
+        if(standalone)return sheetBounds();
         const cx=sourceCard?.x??x, cy=sourceCard?.y??y;
         const x0 = Math.min(left, cx - cardHalfWidth);
         const y0 = Math.min(top, cy - cardHalfHeight);

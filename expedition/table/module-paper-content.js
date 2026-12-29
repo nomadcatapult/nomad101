@@ -25,7 +25,11 @@ function paperContent(section, from, to, locale) {
     from,to,
     artwork:from ? false : section.artwork,
     illustrations:from ? undefined : section.illustrations,
-    paragraphs:section.paragraphs.join('\n').slice(from,to).split('\n').map(text=>text.trim()).filter(Boolean)};
+    // In an authored level a line break can separate two ingredients.
+    // Only the array boundary starts a new reading, never the line break.
+    paragraphs:section.authoredLevels && !from && to===section.paragraphs.join('\n').length
+      ? section.paragraphs.slice()
+      : section.paragraphs.join('\n').slice(from,to).split('\n').map(text=>text.trim()).filter(Boolean)};
 }
 
 export function availableModuleRanges(sections, pages) {

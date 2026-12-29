@@ -243,9 +243,28 @@ export function createLeafHandles(THREE,context,papers) {
         }
       }
     }
-    if(!candidate || window.NomadSceneTools?.toolAt?.(x,y))return;
-    const picked=pick(candidate.u,candidate.v);
+    let tip;
+    // An emerging stroke can be the nearest candidate while it is still
+    // hidden under the paper. Keep the exposed tip eligible until the
+    // stroke itself passes the depth test.
+    if(type!=='touch' && hover>=0 && owner.sheet){
+      const q=corners[hover],edge=screen(q.lx-q.dx*gap,q.ly-q.dy*gap);
+      const radius=Math.min(4,Math.hypot(q.x-edge.x,q.y-edge.y)*.55);
+      if(Math.hypot(x-r.left-edge.x,y-r.top-edge.y)<=radius){
+        // The stock has a rounded cut. Sample just inside the cut, even
+        // where the visual tip itself is empty.
+        tip=screen(q.lx-q.dx*(gap+4),q.ly-q.dy*(gap+4));
+      }
+    }
+    if(!candidate && !tip)return;
+    if(window.NomadSceneTools?.toolAt?.(x,y))return;
+    const picked=candidate && pick(candidate.u,candidate.v);
     if(picked?.hit.object.travel?.to && (picked.action==='resize'||picked.action==='rotate'))return {corner:picked.hit.object.userData.corner,action:picked.action};
+    // The tip of the paper lies just inside the visible L. A quick press
+    // can also arrive before the animated bracket reaches its destination.
+    // Keep the target tiny at low zoom and depth-test BOTH surfaces.
+    if(tip && pick(r.left+tip.x,r.top+tip.y,owner.sheet) && exposed(hover))
+      return {corner:names[hover],action:'resize'};
   }
   function hoverAt(index,turn=false) {
     if(!owner||phase!=='selected'||(index===hover&&turn===outward))return;
