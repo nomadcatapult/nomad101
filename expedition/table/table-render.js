@@ -1,30 +1,31 @@
-import {createLeafHandles} from './scene-handles.js?v=134b';
+import {createLeafHandles} from './scene-handles.js?v=159a';
+import {createKinship} from './scene-kinship.js?v=149c';
 import {createSpaceRenderer} from './space-tools-render.js?v=136b';
 import {createToolPicker} from './scene-pick.js';
 import {makeBoard} from '../card-3d/card-geometry.js';
 import {loadStudioStock} from '../card-3d/card-face.js?v=2037';
-import {createSceneTools} from './scene-tools.js?v=140b';
-import { createCanopy } from './table-canopy.js?v=94';
+import {createSceneTools} from './scene-tools.js?v=158a';
+import { createCanopy } from './table-canopy.js?v=141e';
 import { crownContact } from './plant-contact.js?v=94';
 import { createTextureBudget } from './texture-budget.js?v=2037';
 import {Vector3} from '../card-3d/vendor/three.core.js';
 import {createBackend} from './table-backend.js?v=127';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=104';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=149b';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=139h';
-import { createNaclWorld } from './nacl-world.js';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=159a';
+import { createNaclWorld } from './nacl-world.js?v=149b';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
-import { createMapPaper } from './board-map-3d.js?v=119d';
+import { createMapPaper } from './board-map-3d.js?v=144';
 import { createStationProps } from './station-props.js?v=134b';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
 import './surface-orientation.js';
-import { boardHeight, createCardLayer } from './render-split-cards.js?v=139d';
+import { boardHeight, createCardLayer } from './render-split-cards.js?v=141c';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
-import { createRenderLayout } from './table-render-layout.js?v=139f';
+import { createRenderLayout } from './table-render-layout.js?v=149b';
 
 const {cardSurfaceAngles, cardSurfacePoint} = globalThis.NomadTableSurface;
 const floorSize = 131072;
@@ -137,8 +138,32 @@ export async function makeTableRenderer({
   const view = new THREE.PerspectiveCamera();
   const key = setupLighting(renderer, scene, mobile, THREE, keyOffset);
   backendAttempt?.ready?.('light');
+  // The timeout may expire with a texture still decoding. Release the
+  // partial scene now and retire late results before attaching any canvas.
+  const staged=[];
+  let abandoned=false;
+  function abandon() {
+    if(abandoned)return;
+    abandoned=true;
+    for(const dispose of staged) dispose();
+    staged.length=0;
+    key.shadow.dispose();
+    budget.dispose();
+    renderer.dispose();
+    canvas.width=canvas.height=0;
+  }
   async function track(key, resource) {
     const value = await resource;
+    const dispose=()=>{
+      if(key==='paper'){
+        const {material}=value;
+        material.map.dispose();
+        if(material.bumpMap!==material.map) material.bumpMap?.dispose();
+        material.dispose();
+      }else value?.dispose?.();
+    };
+    if(abandoned){dispose();return;}
+    staged.push(dispose);
     backendAttempt?.ready?.(key);
     return value;
   }
@@ -148,16 +173,21 @@ export async function makeTableRenderer({
   let boards;
   let worldPaper;
   try {
+    backendAttempt?.check?.();
+    backendAttempt?.signal?.addEventListener('abort',abandon,{once:true});
     [paper, boards, worldPaper] = await Promise.all([
       track('paper', makeStudioPaper(THREE, {...floorStock, persistent: true})),
       track('wood', createBoardMaterials(THREE, renderer, {compact: mobile})),
       track('sheets', createWorldPaper(THREE, renderer, {scene,view,viewport,camera,invalidate})),
       viewport.dataset.view === 'map' ? track('map', map.print.decode()) : undefined,
     ]);
+    backendAttempt?.check?.();
   } catch (error) {
-    budget.dispose();
-    renderer.dispose();
+    abandon();
     throw error;
+  } finally {
+    backendAttempt?.signal?.removeEventListener('abort',abandon);
+    staged.length=0;
   }
 
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(floorSize, floorSize), paper.material);
@@ -179,7 +209,7 @@ export async function makeTableRenderer({
   let strapPull = 0;
 
   function prepareMapFold() {
-    pendingMap ??= import('./webgl-fold-map.js?v=121b').then(async ({createFoldMap}) => {
+    pendingMap ??= import('./webgl-fold-map.js?v=144').then(async ({createFoldMap}) => {
       const model = await createFoldMap(THREE, {
         mapRect, map, initialOpen:!getMapPose().folded,
         invalidate() { shadowsDirty = true; invalidate(); },
@@ -375,7 +405,8 @@ export async function makeTableRenderer({
 
   const cards = new Map();
   let tabFrame;
-  const {paperTabs, layoutTabs, clearGlint, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming} = createRenderLayout({
+  const {paperTabs, layoutTabs, clearGlint, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming,disposeTabHover} = createRenderLayout({
+    viewport,invalidate,
     pullStock:worldPaper.pullStock,
     THREE, scene, view, camera, cards, boards, tabs, salt, cardSurfaceAngles,
     mapRect, mapPose, getMapPose,
@@ -581,7 +612,17 @@ export async function makeTableRenderer({
     // On phones the printed cover stays interactive until the first opening.
     // target can already be true while progress is zero and waiting for a mesh.
     const wantsBook = collectionBook.target || collectionBook.open > 0 || collectionBook.animating;
-    if (mobile && !wantsBook && !bookLoaded) {
+    // The lightweight closed cover is in front of the whole WebGL canvas.
+    // A sheet resting on that cover needs the journal in the same depth
+    // buffer, even if the user has never opened the book.
+    const carriesPaper = mobile && !bookLoaded && visible && activePapers.some(sheet => {
+      if(!sheet.sheetBounds || sheet.elevation < elevation)return false;
+      const {x:left,y:top,width:w,height:h}=sheet.sheetBounds;
+      const radius=Math.hypot(w/2,h/2+48);
+      return left+w/2+radius>=x && left+w/2-radius<=x+wide &&
+        top+h/2+radius>=y && top+h/2-radius<=y+tall;
+    });
+    if (mobile && !wantsBook && !bookLoaded && !carriesPaper) {
       if (visible && !coverReported && window.NomadLocalJournal?.active) {
         coverReported = true;
         window.NomadLocalJournal.mark('book-cover',graphicsSample());
@@ -726,7 +767,7 @@ export async function makeTableRenderer({
 
   const personal=window.NomadPersonal?.scene({createLeafHandles,THREE,scene,view,camera,viewport,invalidateInk:invalidate,
     invalidate:()=>{shadowsDirty=true;invalidate();},createToolPicker,makeBoard,loadStudioStock});
-  const tools=createSceneTools({THREE,scene,view,camera,viewport,cards,toolSupports,
+  const tools=createSceneTools({THREE,scene,view,camera,viewport,cards,toolSupports,sheetMesh:worldPaper.sheetMesh,
     invalidate:()=>{shadowsDirty=true;invalidate();},nextFrame:invalidate,getPapers:()=>activePapers,syncInk,resumeToolTouch});
   let initialGPU = gpu ? 'cold' : 'ready';
   function render(now) {
@@ -853,8 +894,8 @@ export async function makeTableRenderer({
     if (map.wantsTiles) map.tiles.update(visible && !folded ? bounds : undefined);
     const inkReveal = map.inkReveal(now, visible && !folded && mapPaper.ready);
     if (mapPaper.update({camera:ios ? camera : null, compact, projectedWidth:mapRect.width * pose.zoom * ratio,
-      settled:!camera.flying && now >= detailAfter && now >= printDensityUntil, visible:visible && !folded, groundVisible:floor.visible, detailed:map.markerVisible, overviewRevision:map.overviewRevision,
-      closeRevision:map.closeRevision, blend:map.blend, shadows:shadows && !mapOverview, noteScale:map.noteScale, inkReveal}) || inkReveal < 1) invalidate();
+      settled:!camera.flying && now >= detailAfter && now >= printDensityUntil, visible:visible && !folded, groundVisible:floor.visible, overviewRevision:map.overviewRevision,
+      closeRevision:map.closeRevision, blend:map.blend, shadows:shadows && !mapOverview, inkReveal}) || inkReveal < 1) invalidate();
     const variant = Number(key.castShadow) + (bookLoaded?.root.visible ? 2 : 0);
     const programsBefore = (renderer.info.programs?.length ?? 0);
     let canopyPass;
@@ -1054,6 +1095,7 @@ export async function makeTableRenderer({
     if (dead) return;
     dead = true;
     personal?.destroy();
+    kinship.dispose();
     queueProbe?.stop();
     tools.dispose();
     detachProbe?.();
@@ -1085,6 +1127,7 @@ export async function makeTableRenderer({
     for (const entry of cards.values()) removeCard(entry);
     cards.clear();
     clearGlint();
+    disposeTabHover();
     paperTabs?.clear();
     boards.dispose();
     paper.material.map.dispose();
@@ -1113,6 +1156,7 @@ export async function makeTableRenderer({
     canvas.width = canvas.height = 0;
   }
 
+  const kinship=createKinship({THREE,scene,view,viewport,mobile,invalidate});
   const spaceRender=space && createSpaceRenderer({THREE,scene,view,camera,space,invalidate});
   const detachProbe = queueProbe && window.NomadDiagnostics?.queueSample?.(queueProbe.snapshot);
   if (gpu) canvas.addEventListener('nomaddevicelost', suspend);
@@ -1152,5 +1196,6 @@ export async function makeTableRenderer({
     return strongest;
   }
   return {brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+    setKinship:kinship.set,moveKinship:kinship.move,pickKinship:kinship.pick,pickKinshipElevation:kinship.elevation,
     toolSolids:props.solids, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

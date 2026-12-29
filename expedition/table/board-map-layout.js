@@ -20,10 +20,6 @@ window.NomadMapLayout = Object.freeze({
     "right": 371,
     "bottom": 167.7
   },
-  "amed": {
-    "x": 115.65,
-    "y": 8.34
-  },
   "tiles": {
     "columns": 8,
     "rows": 4,

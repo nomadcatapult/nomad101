@@ -1,41 +1,40 @@
 .nacl-sheet {
   --nacl-ink: #302833;
-  --nacl-rule: #a18b81;
-  --nacl-plum: #634d6c;
-  --nacl-lift: #f1e3d2;
-  display: flex;
+  /* Keep the same plate height as the text column widens. */
+
+  display: grid;
+  grid-template-columns: min(46%, 134px) minmax(0, 1fr);
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   color: var(--nacl-ink);
 }
-.nacl-sheet [hidden] {display:none}
+.nacl-sheet[hidden], .nacl-sheet [hidden] {display:none}
 .nacl-navigation, .nacl-model-actions {display:flex;align-items:center;gap:7px}
-.nacl-navigation {flex:1 1 160px;min-width:0}
-.nacl-navigation button {max-width:100%;overflow-wrap:anywhere}
+.nacl-navigation {flex-direction:column;align-items:flex-start;min-width:0}
 .nacl-figure {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
+  min-height: 185px;
   margin: 0;
-  padding: 5px 0 0;
+  padding: 12px 0 0;
 }
 .nacl-diagram {
   position: relative;
-  width: 132px;
-  height: 132px;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  appearance: none;
   flex: 0 0 auto;
   border: 1px solid #b29a8f;
   border-radius: 4px;
   background: #f9edd8;
   box-shadow: 0 1px 0 #fffcf4 inset;
 }
-.nacl-diagram svg { display: block; width: 100%; height: 100%; }
-.nacl-sheet[data-nacl-lifted='true'] .nacl-diagram { background: transparent; border-color: transparent; box-shadow: none; }
-.nacl-sheet[data-nacl-lifted='true'] .nacl-diagram svg { opacity: 0; }
+.nacl-diagram svg { pointer-events:none; display: block; width: 100%; height: 100%; }
 .nacl-print-rule { fill: none; stroke: #8e776e; stroke-width: 1; }
 .nacl-print-grid { fill: none; stroke: #997e70; stroke-width: 1; stroke-dasharray: 3 2; opacity: .75; }
 .nacl-ion-na { fill: #efc08e; stroke: #9b6542; }
@@ -48,8 +47,9 @@
   text-anchor: middle;
   font: 700 16px/1 system-ui, sans-serif;
 }
-.nacl-model-actions { flex-wrap: wrap; justify-content: center; margin-block-start: 5px; }
-.nacl-model-status { font: 600 13px/1 system-ui, sans-serif; white-space: nowrap; }
+/* Keep the same measure while the printed caption becomes a 3D button. */
+.nacl-model-actions { min-height: 34px; flex-wrap: wrap; justify-content: center; margin-block-start: 5px; }
+.nacl-model-status { font: 600 13px/1 system-ui, sans-serif; text-align:center; }
 .nacl-sheet[data-nacl-webgl='true'] .nacl-model-status {
   position: absolute;
   width: 1px;
@@ -57,17 +57,29 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.nacl-model-actions .nacl-action { min-height: 34px; font-size: 16px; }
-.nacl-action {
-  min-height: 37px;
-  padding: 4px 8px;
-  border: 1px solid #9b8079;
-  border-radius: 4px;
-  color: #422f49;
-  background: var(--nacl-lift);
-  box-shadow: 0 1px 0 #fff6e9 inset;
-  font: 700 17px/1.1 system-ui, sans-serif;
-  text-align: center;
+.nacl-sheet[data-nacl-webgl='true'] .nacl-diagram { cursor: pointer; }
+.nacl-model-actions .nacl-action {
+  min-height: 34px;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: #305947;
+  font: 600 16px/1.1 Georgia, serif;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
 }
-.nacl-action:hover, .nacl-action[aria-pressed='true'] { background: #deccd8; }
-.nacl-navigation { flex-wrap: wrap; border-top: 1px solid var(--nacl-rule); padding: 4px 0 0; }
+.nacl-action:hover, .nacl-action[aria-pressed='true'] { color: #823e23; }
+
+/* The same plate shares the title and text rows on a landscape sheet.
+   Its ink and meshes still use the diagram's position in paper units. */
+@container (min-width: 448px) {
+  .paper-flow > .nacl-sheet:not([hidden]) { display: contents; }
+  .nacl-sheet > .nacl-figure {
+    grid-column: 2;
+    grid-row: 1 / span 4;
+    width: 134px;
+    margin-inline-start: 8px;
+  }
+}

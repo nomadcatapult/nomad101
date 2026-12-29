@@ -7,33 +7,33 @@
     title, start, summary, topics:topics.map(([label,body]) => ({label,body}))
   });
   const ru = lesson('Энциклопедия Nomad101','Первый шаг',
-    'Добро пожаловать в визуальную энциклопедию! У каждой карточки есть статья. Нажми на вкладку внизу статьи или потяни её на стол, чтобы открыть лист. Чтобы убрать статью со всеми листами, нажми «Свернуть» внизу экрана.',
-    ['Осмотрись','Потяни стол за свободное место, чтобы увидеть другие карточки.'],
-    ['Приблизь лист','Разведи два пальца на столе или прокрути колесо мыши вперёд.'],
-    ['Открой книгу','Нажми на значок книги внизу. В книге у каждой карточки есть свой карман.'],
-    ['Найди карточку','Нажми на лупу внизу и введи «соль». В списке появятся подходящие карточки.']);
+    'Нажми на этот лист, и снизу появятся вкладки. Чтобы открыть раздел, потяни вкладку на стол или нажми на неё.',
+    ['Стол','Потяни за свободное место на столе, чтобы увидеть другие карточки.'],
+    ['Масштаб','Чтобы рассмотреть карточку, разведи два пальца на экране или прокрути колесо мыши вперёд.'],
+    ['Лист','Перетащи этот лист за заголовок. Чтобы свернуть лист, дважды нажми на заголовок.'],
+    ['Поиск','Нажми на лупу внизу экрана и введи «соль». Выбери карточку в списке.']);
   const en = lesson('Nomad101 Encyclopedia','First steps',
-    'Welcome to the visual encyclopedia! Each card has an article. Tap a tab at the bottom of the article or drag it onto the table to open a sheet. Use the fold button at the bottom of the screen to put away the article and its sheets.',
-    ['Look around','Drag an empty part of the table to see more cards.'],
-    ['Zoom in','Spread two fingers on the table or scroll the mouse wheel up.'],
-    ['Open the book','Select the book icon at the bottom. Each card has its own pocket in the book.'],
-    ['Find a card','Select the magnifying glass at the bottom and type “salt” to see matching cards.']);
+    'Tap this sheet to see the tabs along its bottom edge. Tap a tab or drag it onto the table to open a section.',
+    ['Table','Drag an empty spot on the table to see more cards.'],
+    ['Zoom','To take a closer look at a card, spread two fingers on the screen or scroll the mouse wheel up.'],
+    ['Sheet','Drag this sheet by its title. Double-tap the title to put the sheet away.'],
+    ['Search','Tap the magnifying glass at the bottom of the screen and type “salt”. Choose a card from the list.']);
   const id = lesson('Ensiklopedia Nomad101','Langkah awal',
-    'Selamat datang di ensiklopedia visual! Setiap kartu memiliki artikel. Ketuk tab di bagian bawah artikel atau seret tab ke meja untuk membuka lembar. Gunakan tombol lipat di bagian bawah layar untuk melipat artikel dan semua lembarnya.',
-    ['Lihat sekeliling','Geser bagian meja yang kosong untuk melihat kartu lain.'],
-    ['Perbesar lembar','Rentangkan dua jari di atas meja atau putar roda tetikus ke atas.'],
-    ['Buka buku','Pilih ikon buku di bagian bawah. Setiap kartu memiliki kantong sendiri di dalam buku.'],
-    ['Cari kartu','Pilih kaca pembesar di bagian bawah dan ketik “garam” untuk melihat kartu yang cocok.']);
+    'Ketuk lembar ini untuk melihat tab di tepi bawahnya. Ketuk tab atau seret ke meja untuk membuka satu bagian.',
+    ['Meja','Geser bagian meja yang kosong untuk melihat kartu lain.'],
+    ['Zoom','Untuk memperbesar kartu, renggangkan dua jari di layar atau putar roda tetikus ke atas.'],
+    ['Lembar','Seret judul untuk memindahkan lembar ini. Ketuk judul dua kali untuk menutupnya.'],
+    ['Cari','Ketuk ikon kaca pembesar di bawah layar dan ketik “garam”. Pilih kartu dari daftar.']);
   const es = lesson('Enciclopedia Nomad101','Primeros pasos',
-    '¡Te damos la bienvenida a la enciclopedia visual! Cada ficha tiene un artículo. Pulsa una pestaña al pie del artículo o arrástrala a la mesa para abrir una hoja. Para guardar el artículo y sus hojas, pulsa el botón de plegar en la parte inferior de la pantalla.',
-    ['Explora la mesa','Arrastra una zona libre de la mesa para ver más fichas.'],
-    ['Amplía la hoja','Separa dos dedos sobre la mesa o gira la rueda del ratón hacia arriba.'],
-    ['Abre el libro','Pulsa el icono del libro en la barra inferior. Cada ficha tiene su propio bolsillo en el libro.'],
-    ['Busca una ficha','Pulsa la lupa de la barra inferior y escribe «sal» para ver las fichas que coinciden.']);
+    'Toca esta hoja para ver las pestañas del borde inferior. Toca una pestaña o arrástrala a la mesa para abrir una sección.',
+    ['Mesa','Arrastra una zona libre de la mesa para ver más fichas.'],
+    ['Zoom','Para ampliar una ficha, separa dos dedos en la pantalla o gira la rueda del ratón hacia arriba.'],
+    ['Hoja','Arrastra esta hoja por el título. Toca el título dos veces para cerrar la hoja.'],
+    ['Buscar','Toca la lupa de la parte inferior de la pantalla y escribe «sal». Elige una ficha de la lista.']);
   // Append only on the table, preserving the order of every existing home slot.
   catalog.articles.push({
     ...ru, id:'nomad101', type:'technology', english:en.title, indonesian:id.title, spanish:es.title,
-    translations:{en,id,es}, aliases:['жесты','книга','помощь','gestures','help','bantuan','ayuda'],
+    translations:{en,id,es}, aliases:['жесты','помощь','gestures','help','bantuan','ayuda'],
     images:['assets/birds/chestnut-headed-bee-eater.jpg'], thumbnail:'assets/thumbs/chestnut-headed-bee-eater.jpg'
   });
 })();

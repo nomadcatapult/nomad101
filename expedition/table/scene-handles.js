@@ -1,15 +1,25 @@
 import { createToolPicker } from './scene-pick.js?v=130d';
 
-// The bracket, scale axis and curved guide live on the leaf's support plane.
-// The model tool owns the dimensions, paths, touch guide and gesture logic.
+// One model-space unit corresponds to one unit of the paper. Only the
+// tolerance for pointer input is specified in pixels.
+const arm=17, gap=7.5, plane=.08, turnDistance=21, scaleDistance=16;
 const colors = {
-  selected:[0xffbc38,0xfff9c0,0x633305],
-  scale:[0xdb8aff,0xfff0ff,0x521078],
-  rotate:[0x00ccc7,0xc1feff,0x04454a],
-  minimum:[0xff4c20,0xffdfc9,0x8d1a0d],
+  selected:[0x948573,0xd6c6a7,0xeadbbc,0x6d6256,0xc4ad88],
+  scale:[0x14534c,0x257864,0x1e6c5b,0x382c1b,0xd09951],
+  rotate:[0x14534c,0x257864,0x1e6c5b,0x382c1b,0xd09951],
+  minimum:[0x802c1e,0xa4351c,0xb94420,0x522318,0xe4b165],
 };
 const names=['nw','ne','se','sw'];
 
+function paperCorners(width,height,point){
+  const w=width/2+gap,h=height/2+gap;
+  const angle=Math.atan2(h,w);
+  return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([dx,dy])=>{
+    const lx=dx*w,ly=dy*h;
+    const turn=point(lx+dx*turnDistance*Math.cos(angle),ly+dy*turnDistance*Math.sin(angle));
+    return {...point(lx,ly),lx,ly,dx,dy,turn};
+  });
+}
 function guidePaths(commands,center) {
   const paths=[];
   let points;
@@ -26,78 +36,107 @@ function guidePaths(commands,center) {
   return paths.map(path=>path.map(([x,y])=>[x-center,y]));
 }
 
-// The central stroke and bevel are solid and pickable. The outer glow has
-// its own depth-tested translucent falloff and cannot receive an input hit.
-function geometry(THREE,paths,kind,halo) {
-  const points=[],colors=[],idx=[],labels=[];
-  const r=kind==='scale'?1.2:kind==='rotate'?1.5:kind==='active'?2:1.3;
-  const rim=kind==='scale'?r:Math.max(2.5,r+.5);
-  const profile=halo?[[-rim-4,-.43,0,0],[-rim,-.43,0,.64],[rim,-.43,0,.64],[rim+4,-.43,0,0]]:
-    [[-rim,-.36,2],[-rim,.14,2],[-r,.45,2],[-r+.14,.49,1],
-      [r-.14,.49,1],[r,.45,2],[rim,.14,2],[rim,-.36,2]];
-  const n=profile.length;
-  for(const path of paths) {
-    for(let i=0;i<path.length;i++){
-      const [x,y]=path[i],a=path[Math.max(0,i-1)],b=path[Math.min(i+1,path.length-1)];
-      const theta=Math.atan2(b[1]-a[1],b[0]-a[0]);
-      const start=points.length/3;
-      const miter=path.length===3 && kind!=='rotate' && kind!=='scale' && i===1 ? Math.SQRT2 : 1;
-      for(const [offset,z,index,alpha=1] of profile) {
-        points.push(x-offset*Math.sin(theta)*miter,y+offset*Math.cos(theta)*miter,z);
-        colors.push(1,1,1,alpha);
-        labels.push(index);
+// Sweep a three-lobed cross section along a flat curve. Its grooves wind
+// through the actual normals, so the twist catches the same light as paper.
+// A whipping at each cut end is part of the same indexed, capped mesh.
+function cord(THREE,paths,radius,bound){
+  const positions=[],indices=[],labels=[],rings=[];
+  const sides=12;
+  for(const path of paths){
+    const curve=[];
+    let length=0;
+    for(let i=1;i<path.length;i++){
+      const [x,y]=path[i-1],[u,v]=path[i];
+      const size=Math.hypot(u-x,v-y);
+      if(!size)continue;
+      const steps=Math.ceil(size/.6);
+      for(let j=0;j<steps;j++){
+        const f=j/steps;
+        curve.push([x+f*(u-x),y+f*(v-y),length+size*f]);
       }
-      if(i)for(let k=0;k<n-(halo?1:0);k++){
-        const p=start+k,q=start+(k+1)%n;
-        idx.push(p-n,p,q,p-n,q,q-n);
+      length+=size;
+    }
+    curve.push([...path.at(-1),length]);
+    for(let i=0;i<curve.length;i++){
+      const [x,y,s]=curve[i],a=curve[Math.max(0,i-1)],b=curve[Math.min(curve.length-1,i+1)];
+      const t=Math.atan2(b[1]-a[1],b[0]-a[0]);
+      const d=Math.min(s,length-s),wrap=bound&&d<3.15;
+      const start=positions.length/3;
+      rings.push({x,y,sin:Math.sin(t),cos:Math.cos(t)});
+      for(let j=0;j<sides;j++){
+        const angle=Math.PI*2*(j/sides+s/10.8);
+        const r=radius*(wrap?1.02+.055*Math.cos(d*5.2):j%4===0?.76:1)
+          *(d<.45?.75:1);
+        const n=r*Math.cos(angle);
+        positions.push(x-n*Math.sin(t),y+n*Math.cos(t),r*Math.sin(angle));
+        labels.push(wrap?(d>.95&&d<2.15?4:3):j%4===0?3:Math.floor(j/4));
+        if(i){
+          const p=start+j,q=start+(j+1)%sides;
+          indices.push(p-sides,q-sides,q,p-sides,q,p);
+        }
       }
-      if(!halo && (i===0 || i===path.length-1))for(let k=1;k<n-1;k++){
-        if(i===0)idx.push(start,start+k,start+k+1);
-        else idx.push(start,start+k+1,start+k);
+      if(!i||i===curve.length-1)for(let j=1;j<sides-1;j++){
+        if(i)indices.push(start,start+j,start+j+1);
+        else indices.push(start,start+j+1,start+j);
       }
     }
   }
-  const g=new THREE.BufferGeometry();
-  const attr=new THREE.Float32BufferAttribute(colors,4);
-  g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
-  g.setAttribute('color',attr);
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  const tint=new THREE.Color();
-  let last;
-  return {g,paint(palette){
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const tint=new THREE.Float32BufferAttribute(new Float32Array(labels.length*3),3);
+  geometry.setAttribute('color',tint);
+  let last,spin=0;
+  return {geometry,twist(angle){
+    if(angle===spin)return;
+    spin=angle;
+    const c=Math.cos(angle),s=Math.sin(angle),p=geometry.attributes.position;
+    // Rotate the fluted section around its own tangent. Every sample starts
+    // from the original strand to avoid accumulating drift on repeated hover.
+    for(let i=0;i<rings.length;i++){
+      const {x,y,sin,cos}=rings[i];
+      for(let j=i*sides;j<(i+1)*sides;j++){
+        const z=positions[j*3+2],n=(positions[j*3+1]-y)*cos-(positions[j*3]-x)*sin;
+        const u=n*c-z*s;
+        p.setXYZ(j,x-sin*u,y+cos*u,z*c+n*s);
+      }
+    }
+    p.needsUpdate=true;
+    geometry.computeVertexNormals();
+    geometry.boundingSphere=geometry.boundingBox=null;
+  },paint(palette){
     if(last===palette)return;
     last=palette;
+    const tones=palette.map(value=>new THREE.Color(value));
     labels.forEach((index,i)=>{
-      tint.setHex(kind==='scale' ? (halo?0xffffff:palette[2]) : palette[index]);
-      attr.setXYZ(i,tint.r,tint.g,tint.b);
+      const c=tones[index];
+      tint.setXYZ(i,c.r,c.g,c.b);
     });
-    attr.needsUpdate=true;
+    tint.needsUpdate=true;
   }};
 }
-
-export function createLeafHandles(THREE,context) {
+export function createLeafHandles(THREE,context,papers) {
   const {camera,scene,view,viewport,invalidate}=context;
-  const {frame,paths,nearestCorner,touchGuide}=window.NomadWorldObjectTools.handles;
+  const {paths,touchGuide}=window.NomadWorldObjectTools.handles;
   const root=new THREE.Group();
   root.name='habitat-manipulators';
   const pick=createToolPicker({THREE,root,scene,view,viewport});
-  const body=new THREE.MeshStandardMaterial({roughness:.95,vertexColors:true,side:THREE.DoubleSide});
-  const light=new THREE.MeshBasicMaterial({transparent:true,vertexColors:true,depthWrite:false,side:THREE.DoubleSide});
+  const body=new THREE.MeshStandardMaterial({roughness:.96,vertexColors:true});
   const lines={
-    resize:[[[-21,0],[0,0],[0,-21]]],
+    // The centre of the rounded bend coincides with the mesh origin.
+    resize:guidePaths([['M',-arm,1],['L',-3,1],['Q',1,1,1,-3],['L',1,-arm]],0),
     rotate:guidePaths(paths.rotate,25),
     scale:guidePaths(paths.scale,18.5),
   };
-  const forms={};
-  for(const key of ['resize','active','rotate','scale']){
-    const line=lines[key==='active'?'resize':key];
-    forms[key]={solid:geometry(THREE,line,key,false),glow:geometry(THREE,line,key,true)};
-  }
-  function make(key) {
-    const form=forms[key];
-    const mesh=new THREE.Mesh(form.solid.g,body);
-    mesh.add(new THREE.Mesh(form.glow.g,light));
+  const forms={
+    resize:cord(THREE,lines.resize,1.56,true),
+    rotate:cord(THREE,lines.rotate,1.38,false),
+    scale:cord(THREE,lines.scale,1.2,false)
+  };
+  function make(key){
+    const mesh=new THREE.Mesh(forms[key].geometry,body);
+    mesh.receiveShadow=true;
     root.add(mesh);
     return mesh;
   }
@@ -109,36 +148,76 @@ export function createLeafHandles(THREE,context) {
   });
   const guide=make('rotate');
   let owner,ink,lastPose,corners=[],hover=-1,active=-1,phase='selected',touch=false;
-  function showGuide(){
-    let index=phase==='selected' ? hover : active;
-    if(index<0 && phase==='selected')index=touchGuide(corners,viewport);
-    guide.visible=index>=0;
+  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const clock=context.now??(()=>performance.now());
+  let outward=false,running=false,pointer;
+  function slide(mesh,enabled,now){
+    const target=Number(enabled);
+    if(!mesh.travel || mesh.travel.to!==target)mesh.travel={
+      from:mesh.travel?.at||0,to:target,start:now
+    };
+    const m=mesh.travel;
+    const t=!reduced||reduced.matches||phase!=='selected'||m.from===target ? 1 :
+      Math.max(0,Math.min(1,(now-m.start)/(target?245:155)));
+    if(t<1)running=true;
+    const ease=target?1-(1-t)**2.5:t*t*(3-2*t);
+    m.at=t===1?target:m.from+(target-m.from)*ease;
+    if(t===1)m.from=target;
+    mesh.visible=m.at>0;
+    return m.at;
+  }
+  function place(mesh,index,f){
+    const {lx,ly,dx,dy}=corners[index];
+    const inset=12*(1-f);
+    mesh.position.set(owner.width/2+lx-dx*inset,-owner.height/2-ly+dy*inset,plane-1.76*(1-f));
+    mesh.scale.set(dx,-dy,1);
+    mesh.updateWorldMatrix(false,false);
+  }
+  function showGuide(now){
+    let index=phase==='selected' ? outward?hover:-1 : active;
+    if(index<0 && phase==='selected'&&touch&&!ink.previewHabitatHandle)index=touchGuide(corners,viewport);
+    if(index>=0 && guide.index!==index){guide.travel=null;guide.index=index;}
+    const f=slide(guide,index>=0,now);
     if(!guide.visible)return;
+    index=guide.index;
     const key=phase==='scale'||phase==='minimum'?'scale':'rotate';
     const {lx,ly}=corners[index];
     const bracket=brackets[index];
     const angle=Math.atan2(-ly,lx),dx=Math.cos(angle),dy=Math.sin(angle);
-    const p=screen(lx,ly);
-    function unit(a,b) {
-      const q=screen(lx+a,ly-b);
-      return 1/Math.max(.04,Math.hypot(p.x-q.x,p.y-q.y));
-    }
-    const radial=unit(dx,dy),normal=unit(-dy,dx);
-    const offset=(key==='scale'?18.5:25)*radial;
+    const offset=key==='scale'?scaleDistance:turnDistance;
     guide.position.copy(bracket.position);
-    guide.position.x+=dx*offset;
-    guide.position.y+=dy*offset;
-    guide.rotation.z=angle;
-    guide.scale.set(radial,normal,1);
-    guide.geometry=forms[key].solid.g;
-    guide.children[0].geometry=forms[key].glow.g;
+    guide.position.x+=dx*(offset-22*(1-f));
+    guide.position.y+=dy*(offset-22*(1-f));
+    guide.position.z-=1.65*(1-f);
+    guide.rotation.z=angle-.28*(1-f);
+    guide.scale.setScalar(offset/(key==='scale'?18.5:25));
+    guide.geometry=forms[key].geometry;
     guide.name='habitat-'+key+'-'+names[index];
     guide.userData={corner:names[index],action:key,habitatAction:key};
     guide.updateWorldMatrix(true,true);
   }
+  const touchInput=()=>document.documentElement.dataset?.paperPointer
+    ? document.documentElement.dataset.paperPointer==='touch'
+    : document.documentElement.hasAttribute('data-touch-input');
+  function draw(){
+    const now=clock();
+    const local=owner.snapshot?.localGrips;
+    const focused=ink?.parentElement?.querySelector?.('.habitat-corner:focus-visible')?.dataset.corner;
+    running=false;
+    let roll=0;
+    brackets.forEach((mesh,i)=>{
+      const selected=phase==='selected' ? hover===i||names[i]===focused||(!ink.previewHabitatHandle&&(!local||touch)) : i===active;
+      const f=slide(mesh,selected,now);
+      place(mesh,i,f);
+      roll=Math.max(roll,4*f*(1-f));
+    });
+    forms.resize.twist(.52*roll);
+    showGuide(now);
+    if(running)invalidate();
+  }
   const point=new THREE.Vector3();
   function screen(x,y) {
-    point.set(owner.width/2+x,-owner.height/2-y,.8).applyMatrix4(root.matrixWorld);
+    point.set(owner.width/2+x,-owner.height/2-y,plane).applyMatrix4(root.matrixWorld);
     return camera.toScreen({x:point.x,y:-point.y},point.z);
   }
   // Only visible solid strokes participate. The touch margin resolves to the
@@ -147,12 +226,12 @@ export function createLeafHandles(THREE,context) {
     if(!owner||!root.parent||phase!=='selected')return;
     const r=viewport.getBoundingClientRect();
     const project=(mesh,[u,v])=>{
-      point.set(u,v,.4).applyMatrix4(mesh.matrixWorld).project(view);
+      point.set(u,v,0).applyMatrix4(mesh.matrixWorld).project(view);
       return {x:r.left+(point.x+1)*r.width/2,y:r.top+(1-point.y)*r.height/2};
     };
-    let best=type==='touch'?19:10,candidate;
+    let best=type==='touch'?19:5,candidate;
     for(const mesh of root.children){
-      if(!mesh.visible)continue;
+      if(!mesh.visible||!mesh.travel?.to)continue;
       for(const path of lines[mesh.userData.action]){
         let a=project(mesh,path[0]);
         for(let i=1;i<path.length;i++){
@@ -164,72 +243,204 @@ export function createLeafHandles(THREE,context) {
         }
       }
     }
-    if(!candidate)return;
+    if(!candidate || window.NomadSceneTools?.toolAt?.(x,y))return;
     const picked=pick(candidate.u,candidate.v);
-    if(picked)return {corner:picked.hit.object.userData.corner,action:picked.action};
+    if(picked?.hit.object.travel?.to && (picked.action==='resize'||picked.action==='rotate'))return {corner:picked.hit.object.userData.corner,action:picked.action};
   }
-  function hoverAt(index) {
-    if(!owner||phase!=='selected'||index===hover)return;
+  function hoverAt(index,turn=false) {
+    if(!owner||phase!=='selected'||(index===hover&&turn===outward))return;
     hover=index;
-    showGuide();
+    outward=turn;
+    draw();
     invalidate();
   }
+  // Test the destination before the bracket begins to slide. It is still
+  // hidden behind its own sheet at the start and cannot be picked there.
+  function exposed(index){
+    const m=brackets[index],visible=m.visible;
+    const r=viewport.getBoundingClientRect(),q=corners[index];
+    m.visible=true;place(m,index,1);
+    const first=pick(r.left+q.x,r.top+q.y);
+    m.visible=visible;place(m,index,m.travel?.at??0);
+    return first?.hit.object===m;
+  }
+  // Use the same projection and depth test as pointerdown. The visible
+  // bracket can sit outside the DOM paper, above another draggable object.
+  function cursor(target,near=false) {
+    // Approach describes the gap to the arc, not a new pick target.
+    if(near)viewport.dataset.paperApproach='';
+    else delete viewport.dataset.paperApproach;
+    let kind;
+    if(target){
+      const index=names.indexOf(target.corner);
+      const p=corners[index],opposite=corners[(index+2)%4];
+      kind=target.action==='rotate'?'rotate':
+        (p.x-opposite.x)*(p.y-opposite.y)>0?'nwse':'nesw';
+    }
+    if(kind===viewport.dataset.paperCursor)return;
+    if(kind)viewport.dataset.paperCursor=kind;
+    else delete viewport.dataset.paperCursor;
+  }
+  // Unselected sheets only borrow the rig on a mouse approach. A corner
+  // press still goes through the ordinary depth-tested selection path.
+  const approachRadius=()=>Math.max(16,Math.SQRT2*gap*(camera.pose.zoom||1)+9);
+  function approach(e,p) {
+    if(!papers || !['mouse','pen'].includes(e.pointerType) || window.NomadSceneTools?.overTopic?.(e.clientX,e.clientY))return;
+    let best=approachRadius(),entry;
+    for(const sheet of papers.values()){
+      const s=sheet.snapshot;
+      if(!s?.habitat || s.carrying || !s.ink || s.progress<1 || s.curl || s.rotating || !sheet.root.visible)continue;
+      for(const dx of [-1,1])for(const dy of [-1,1]){
+        const x=dx<0?-gap:sheet.width+gap,y=dy<0?gap:-sheet.height-gap;
+        point.set(x,y,plane).applyMatrix4(sheet.spread.matrixWorld);
+        const q=camera.toScreen({x:point.x,y:-point.y},point.z);
+        const d=Math.hypot(q.x-p.x,q.y-p.y);
+        if(d<best){entry=sheet;best=d;}
+      }
+    }
+    if(entry&&entry!==owner) update(entry,entry.snapshot,true);
+  }
   function move(e) {
-    if(!owner||phase!=='selected'||e.pointerType==='touch'||e.buttons)return;
+    if(e.pointerType==='touch'||e.buttons)return;
+    if(phase!=='selected'||e.target.closest?.('dialog,.glass-panel,.terrain-editor,[data-panel-toggle],#table-toolbox'))return leave();
     const r=viewport.getBoundingClientRect();
     const p={x:e.clientX-r.left,y:e.clientY-r.top};
-    const outer=nearestCorner(corners,p,true);
-    const index=outer>=0?outer:nearestCorner(corners,p,false);
-    if(index>=0&&index!==hover) {
-      const q=corners[index];
-      if(!hit(r.left+q.x,r.top+q.y,'mouse'))return hoverAt(-1);
+    if(!owner)approach(e,p);
+    if(!owner)return;
+    // At high magnification a fixed-radius hover circle would hide the arc
+    // halfway to it. Keep it available along the approach to the actual grip.
+    let index=-1,best=approachRadius()+1;
+    corners.forEach(({x,y,turn},i)=>{
+      const dx=turn.x-x,dy=turn.y-y;
+      const t=Math.min(1,Math.max(0,((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy||1)));
+      const d=Math.hypot(p.x-x-t*dx,p.y-y-t*dy);
+      if(d<best){best=d;index=i;}
+    });
+    const actual=hit(e.clientX,e.clientY,e.pointerType);
+    if(index<0)index=names.indexOf(actual?.corner);
+    if(index<0 && (ink.previewHabitatHandle||owner.snapshot.localGrips)){
+      // A jump straight onto a second sheet must switch the shared rig in
+      // this very event, even when the old grip is still sliding back.
+      const prior=owner;
+      approach(e,p);
+      if(owner!==prior)return move(e);
+      return leave();
     }
-    hoverAt(index);
+    if(index>=0&&index!==hover) {
+      // Crossing a row must not summon a rotation arrow over the next tab.
+      if(window.NomadSceneTools?.overTopic?.(e.clientX,e.clientY)||!exposed(index))return leave();
+    }
+    pointer={x:e.clientX,y:e.clientY};
+    // Stop just inside the paper for the grip alone. Continuing to its
+    // outside edge reveals the turn arc, with hysteresis on the way back.
+    const q=corners[index];
+    const turn=!!q && ((hover===index&&outward) ||
+      (p.x-q.x)*(q.turn.x-q.x)+(p.y-q.y)*(q.turn.y-q.y)>=-1);
+    hoverAt(index,turn);
+    cursor(actual,index>=0);
   }
-  const leave=()=>hoverAt(-1);
+  function leave(){
+    pointer=undefined;
+    if(!owner)return;
+    hoverAt(-1);cursor();
+    if(ink.previewHabitatHandle&&!running)cancelPreview();
+  }
+  function cancelPreview(){
+    if(ink?.previewHabitatHandle){drop(owner);invalidate();}
+    else if(owner&&phase==='selected'){pointer=undefined;hoverAt(-1);cursor();}
+  }
+  function interrupt(e){
+    if(e.type==='pointerdown' && hover>=0)return;
+    if(e.type==='keydown' && e.key!=='Escape')return;
+    cancelPreview();
+  }
+  function focus(){if(owner){draw();invalidate();}}
+  function changeInput(){
+    if(!owner)return;
+    hover=-1;outward=false;pointer=undefined;cursor();
+    if(ink.previewHabitatHandle)drop(owner);
+    else update(owner,owner.snapshot);
+    invalidate();
+  }
+  // Only tuck the collapsed ruler tab away if it occupies a visible touch
+  // grip. Never redirect a click from a visible UI control onto the paper.
+  let rulerTab;
+  function clearRuler(){
+    rulerTab?.removeAttribute('data-paper-grip');
+    rulerTab=undefined;
+  }
+  function avoidRuler(){
+    const tab=owner&&touch&&document.querySelector?.('.zoom-ruler.is-panel-collapsed .zoom-handle');
+    if(!tab)return clearRuler();
+    const r=tab.getBoundingClientRect(),box=viewport.getBoundingClientRect();
+    const intersects=({x,y})=>x+box.left>=r.left-12&&x+box.left<=r.right+12&&y+box.top>=r.top-12&&y+box.top<=r.bottom+12;
+    if(!corners.some(c=>intersects(c)||intersects(c.turn)))return clearRuler();
+    if(tab!==rulerTab){rulerTab=tab;tab.setAttribute('data-paper-grip','');}
+  }
+  window.addEventListener('nomad:paper-input',changeInput);
+  viewport.addEventListener('focusin',focus);
+  viewport.addEventListener('focusout',focus);
   viewport.addEventListener('pointermove',move,{capture:true,passive:true});
   viewport.addEventListener('pointerleave',leave);
+  viewport.addEventListener('pointercancel',cancelPreview);
+  window.addEventListener('blur',cancelPreview);
+  window.addEventListener('pointerdown',interrupt,true);
+  window.addEventListener('keydown',interrupt,true);
   function drop(entry) {
     if(!owner || owner!==entry)return;
-    if(ink.pickHabitatHandle===hit)delete ink.pickHabitatHandle;
+    if(ink.pickHabitatHandle===hit){delete ink.pickHabitatHandle;delete ink.previewHabitatHandle;}
+    cursor();
+    clearRuler();
     root.removeFromParent();
     owner=ink=lastPose=undefined;
-    hover=-1;
+    hover=-1;phase='selected';pointer=undefined;
+    outward=running=false;
+    for(const m of root.children){m.travel=null;m.visible=false;}
   }
-  function update(entry,snapshot) {
+  function update(entry,snapshot,preview=false) {
     const {selected,curl,progress,rotating}=snapshot;
-    if(!selected||progress<1||curl?.amount>0||curl?.close>0)return drop(entry);
+    if(!selected&&owner===entry&&ink?.previewHabitatHandle&&lastPose===camera.pose)preview=true;
+    if(snapshot.carrying||(!selected&&!preview)||progress<1||curl?.amount>0||curl?.close>0)return drop(entry);
     if(owner!==entry||ink!==snapshot.ink) {
       drop(owner);
       owner=entry; ink=snapshot.ink; ink.pickHabitatHandle=hit;
       entry.spread.add(root);
     }
-    phase=rotating?'rotate':curl?.armed?'minimum':curl?'scale':'selected';
-    if(phase!=='selected')hover=-1;
+    if(preview)ink.previewHabitatHandle=true;
+    else delete ink.previewHabitatHandle;
+    const wasActive=phase!=='selected';
+    phase=rotating?'rotate':curl?.ready?'minimum':curl?'scale':'selected';
+    if(phase!=='selected'){hover=-1;pointer=undefined;outward=false;}
     active=phase==='selected'?-1:names.indexOf(curl?.corner??ink.parentElement?.dataset.habitatHandle);
-    for(const {solid,glow} of Object.values(forms)){
-      solid.paint(colors[phase]);
-      glow.paint(colors[phase]);
-    }
+    for(const form of Object.values(forms))form.paint(colors[phase]);
+    if((wasActive||lastPose!==camera.pose) && phase==='selected')cursor();
     lastPose=camera.pose;
-    touch=document.documentElement.hasAttribute('data-touch-input');
+    touch=touchInput();
     root.updateWorldMatrix(true,false);
-    corners=frame(entry.width,entry.height,screen);
-    corners.forEach(({lx,ly,dx,dy},index)=>{
-      const mesh=brackets[index];
-      mesh.position.set(entry.width/2+lx,-entry.height/2-ly,.8);
-      mesh.scale.set(dx/21,-dy/21,1);
-      mesh.geometry=forms[index===active?'active':'resize'].solid.g;
-    });
-    showGuide();
+    corners=paperCorners(entry.width,entry.height,screen);
+    avoidRuler();
+    draw();
+    if(active>=0 && !touch)cursor({corner:names[active],action:rotating?'rotate':'resize'});
   }
   return {update,drop,refresh(){
-    if(owner&&(lastPose!==camera.pose||touch!==document.documentElement.hasAttribute('data-touch-input')))update(owner,owner.snapshot);
+    if(owner&&(lastPose!==camera.pose||touch!==touchInput()))update(owner,owner.snapshot);
+    if(owner&&running){
+      draw();
+      if(pointer&&phase==='selected')cursor(hit(pointer.x,pointer.y,'mouse'),hover>=0);
+    }
+    if(!running&&hover<0&&ink?.previewHabitatHandle)drop(owner);
   },dispose(){
+    window.removeEventListener('nomad:paper-input',changeInput);
+    viewport.removeEventListener('focusin',focus);
+    viewport.removeEventListener('focusout',focus);
     viewport.removeEventListener('pointermove',move,true);
     viewport.removeEventListener('pointerleave',leave);
+    viewport.removeEventListener('pointercancel',cancelPreview);
+    window.removeEventListener('blur',cancelPreview);
+    window.removeEventListener('pointerdown',interrupt,true);
+    window.removeEventListener('keydown',interrupt,true);
     drop(owner);
-    for(const {solid,glow} of Object.values(forms)){solid.g.dispose();glow.g.dispose();}
-    body.dispose();light.dispose();
+    for(const form of Object.values(forms))form.geometry.dispose();
+    body.dispose();
   }};
 }

@@ -37,7 +37,15 @@
       !['bootstrap','module','renderer','scene','book'].includes(phase)) return;
     firstFallback = reason;
     firstPhase = phase;
+    updateBootReason();
   };
+  function updateBootReason() {
+    if(!firstFallback || firstFallback==='requested' || !hud?.dataset)return;
+    const translate=window.NomadLocale?.t;
+    const previous=startup()==='webgl' && firstFallback!=='book-mesh';
+    hud.dataset.bootError=[previous && translate?.('boot.previous'),translate?.('boot.'+firstFallback),
+      firstFallback,firstPhase!==firstFallback&&firstPhase].filter(Boolean).join(' · ');
+  }
   const graphicsMode = () => startup() === 'webgl' && document.getElementById('table-viewport')?.dataset.renderer === 'webgpu' ? 'webgpu' : startup();
   const exportInfo = () => ({
     packageId:window.NOMAD_BUILD?.packageId,
@@ -291,6 +299,7 @@
   }
 
   function createMeter() {
+    updateBootReason();
     const journal=createJournal();
     const cells=Array.from({length:6},()=>document.createElement('span'));
     hud.replaceChildren(...cells);
@@ -331,7 +340,7 @@
       const report = 'Nomad101 '+(window.NOMAD_BUILD?.version ?? window.NOMAD_CONTENT.version)+' · '+mode+' · '+idle+fps+' FPS\n'+
         'p95 '+p95+' '+t[14]+' · '+t[7]+' '+worst+' '+t[14]+'\n'+t[8]+' >50 / >100 '+t[14]+' — '+over50+' / '+over100+
         '\n'+t[9]+' — '+losses+' · '+t[13]+' — '+frames;
-      $('fps-details').textContent = report;
+      $('fps-details').textContent = report+(hud.dataset?.bootError?'\n'+hud.dataset.bootError:'');
       $('fps-incidents').textContent = journal.summary();
       refreshed = performance.now();
       return report;
@@ -405,6 +414,7 @@
       paint();
     }
     function transition() {
+      updateBootReason();
       journal.mark(document.hidden?'hidden':'resume');
       stop();
       if (startup()!=='webgl') lost=false;
@@ -413,6 +423,7 @@
     return {graphicsEvent:lifecycleEvent,journal,request,present,flat,context,reset,stop,paint,transition};
   }
   function translate() {
+    updateBootReason();
     const t=language();
     toggle.nextElementSibling.textContent=t[0];
     const historyLink=$('fps-history');

@@ -25,8 +25,7 @@
 
   function region(article) {
     if (!article.region) return '';
-    const isAmed = article.locality?.startsWith('amed') || article.id === 'coconut';
-    const heading = article.regionTitle || ui(isAmed ? 'amed' : 'regionalExample');
+    const heading = article.regionTitle || ui('regionalExample');
     const count = article.localSample?.records;
     const sample = Number.isInteger(count) ? `<p>${escape(ui('localRecords', {count}))}</p>` : '';
     return section(heading, paragraph(article.region) + sample, 'reader-region');
@@ -35,7 +34,7 @@
   function species(article, selectedDepth) {
     const bird = article.type === 'bird';
     const lawn = window.NOMAD_CONTENT?.groups?.some((group) => group.id === 'lawn' && group.articleIds.includes(article.id));
-    const useTitle = ui(bird ? 'lifestyle' : lawn ? 'observation' : 'plantUses');
+    const useTitle = window.NOMAD_ARTICLE_LANGUAGES?.extras?.[article.id]?.overview?.[contentLanguage(article)]?.usesLabel || ui(bird ? 'lifestyle' : lawn ? 'observation' : article.id==='coconut' ? 'palmUses' : 'plantUses');
     const range = window.NOMAD_PLANT_RANGES?.species?.[article.id];
     const map = Object.values(range?.layers ?? {}).some((areas) => areas.length) ? `
       <button type="button" class="reader-action" data-show-range="${escape(article.id)}">${ui('onMap')}</button>` : '';
@@ -84,15 +83,15 @@
 
   function technology(article, inside, base) {
     const salt = extra('sea-salt');
-    const heading = article.id === 'sea-salt' ? salt?.reader?.stages ?? 'Как получают соль в Амеде' : ui('stages');
+    const heading = article.id === 'sea-salt' ? salt?.reader?.stages ?? 'Как получают соль' : ui('stages');
     const ponds = article.id === 'sea-salt' ? section(salt?.reader?.ponds ?? 'Солнечные соляные пруды', `
-      <p>${escape(salt?.reader?.pondsBody ?? 'В прудах рассол постепенно сгущается и соль осаждается. В Амеде используют грунт и деревянные лотки.')}</p>
+      <p>${escape(salt?.reader?.pondsBody ?? 'В прудах рассол постепенно сгущается и соль осаждается.')}</p>
       <p class="article-links"><a href="${base}expedition/table/?scene=sea-salt">${escape(salt?.foldout.sceneLink ?? 'Пруды на столе')}</a> ·
       <a href="${base}${window.NOMAD_CONTENT?.articles.some(entry => entry.id === 'sodium-chloride')
         ? 'expedition/table/?card=sodium-chloride&amp;article=1' : 'chemistry/index.html#sodium-chloride'}">${escape(salt?.reader.saltLink ?? 'Соль · NaCl')}</a></p>`) : '';
     return section(ui('principle'), paragraph(article.explanation) + facts(article.principle))
       + ponds
-      + section(heading, paragraph(article.region) + stages(article, inside), 'reader-region')
+      + section(heading, (article.region ? paragraph(article.region) : '') + stages(article, inside), 'reader-region')
       + section(ui('materials'), facts(article.materials));
   }
 
@@ -104,7 +103,11 @@
     const selectedDepth = beginner ? depth.selected(article.id) : undefined;
     const locale = window.NomadLocale;
     const isAnimal = article.type === 'animal';
-    const content = article.type === 'technology' ? technology(article, options.inside, options.base ?? '../') :
+    const edition=article.atomicNumber && window.NOMAD_ARTICLE_LANGUAGES?.extras?.[article.id]?.overview?.[contentLanguage(article)];
+    const content = article.atomicNumber ?
+      (edition?.facts??article.levels[0].sections[0].paragraphs).map(paragraph).join('')+
+      (edition?.topics??[]).map(topic=>section(topic.title,topic.paragraphs.map(paragraph).join(''))).join('') :
+      article.type === 'technology' ? technology(article, options.inside, options.base ?? '../') :
       isAnimal ? animal(article) : species(article, selectedDepth);
     const names = [
       article.scientific && `<i lang="la">${escape(article.scientific)}</i>`,
@@ -119,12 +122,12 @@
       </div>
       <article class="reader-spread${card ? ' has-card' : ''}" lang="${contentLanguage(article)}" aria-labelledby="reader-title">
         <header class="reader-heading">
-          <p class="reader-category">${escape(isAnimal ? locale.t('category.animals') : ui(`category.${article.type}`))}</p>
+          <p class="reader-category">${escape(article.atomicNumber?ui('elementSheet'):isAnimal ? locale.t('category.animals') : ui(`category.${article.type}`))}</p>
           <h2 id="reader-title" tabindex="-1">${escape(article.title)}</h2>
           ${names ? `<p class="reader-names">${names}</p>` : ''}
           ${beginner ? `<p class="plant-depth-label">${ui('levelZero')}</p>
             <p class="reader-summary">${escape(beginner)}</p><div data-board-interactive>${depth.controls(selectedDepth)}</div>` :
-            article.summary ? `<p class="reader-summary">${escape(article.summary)}</p>` : ''}
+            article.summary ? `<p class="reader-summary">${escape(edition?.full??edition?.summary??article.summary)}</p>` : ''}
         </header>
         ${card}
         <div class="reader-copy">

@@ -71,13 +71,13 @@
   border-inline-start: 0;
   padding-inline: 0;
   width: 100%;
-  max-width: 396px;
+  max-width: 440px;
   align-self: center;
   gap: 0;
   flex: none;
 }
-#table-toolbox[data-context-layout] #dock-navigation:has(#undo-placement:not([hidden])) {
-  max-width: 440px;
+#table-toolbox[data-context-layout] #undo-placement:disabled {
+  opacity:.36; cursor:default; background:transparent;
 }
 #table-toolbox[data-context-layout] .dock-d03-rail { display: contents; }
 #table-toolbox[data-context-layout] #dock-navigation button:not([hidden]) {
@@ -186,11 +186,6 @@
   border-inline-start: 1px solid var(--glass-line);
 }
 #table-toolbox[data-context-layout] .dock-map-row button:not([hidden]) { min-width: 44px; }
-#table-toolbox[data-context-layout] .dock-map-row :is([data-layer], [data-modeled-toggle]) i {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-}
 #table-toolbox[data-context-layout] .table-dock-status:not(:empty) {
   margin: 0;
   padding: 4px 8px;
@@ -218,15 +213,6 @@
   #table-toolbox[data-context-layout] #selection-actions:not([hidden]) { flex: 0 1 auto; overflow-x: auto; }
 }
 @media (min-width: 360px) {
-  #table-toolbox[data-context-layout] .dock-map-row #range-options button[data-dock-short] {
-    gap: 4px;
-    padding-inline: 5px;
-  }
-  #table-toolbox[data-context-layout] .dock-map-row button[data-dock-short]::before {
-    content: attr(data-dock-short);
-    order: 1;
-    font: 600 .68rem/1 system-ui, sans-serif;
-  }
 }
 
 /* D04. Exclude every non-owner, independent of module specificity. */
@@ -269,9 +255,6 @@
 }
 #table-toolbox[data-context-layout] .dock-map-row #range-options button:not([hidden]) {
   gap:4px; padding:0 5px;
-}
-#table-toolbox[data-context-layout] .dock-map-row #range-options button[data-dock-short]::before {
-  content:attr(data-dock-short); order:1; font:600 .71rem/1 system-ui,sans-serif;
 }
 #table-toolbox[data-context-layout] .dock-map-commands .tool-caption {display:none}
 #table-toolbox[data-context-layout] .dock-paper-actions {
@@ -626,4 +609,20 @@
 }
 @media(prefers-reduced-motion:reduce){
   #table-toolbox[data-context-layout][data-terrain-dock], #table-toolbox #terrain-dock button {transition:none;}
+}
+
+#table-toolbox[data-context-layout] #map-tools:empty,
+#table-toolbox[data-context-layout] .dock-map-layers:has(#range-options[hidden]) { display:none; }
+
+/* The plant prompt is announced here and displayed in the existing hint line. */
+#table-toolbox[data-context-layout] #plant-context:not([hidden]) {
+  position:absolute; width:1px; height:1px; overflow:hidden; padding:0; clip-path:inset(50%);
+}
+#table-toolbox[data-context-layout] #selection-bar [data-plant-finish] {flex:none; min-width:44px;}
+@media (max-width:375px) {
+  #table-toolbox[data-context=plant] .dock-d03-hint {font-size:11px;}
+}
+
+@media (max-width:660px), (any-pointer:coarse) and (max-height:500px) {
+  .zoom-ruler[data-kinship].is-panel-collapsed .zoom-handle { top:-51px; }
 }

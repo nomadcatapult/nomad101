@@ -22,6 +22,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 #table-viewport { --table-safe-top: env(safe-area-inset-top, 0px); position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; isolation: isolate; outline: none; cursor: grab; touch-action: none; }
 #table-viewport.is-panning { cursor: grabbing; }
+/* The cord and arc show the action. Keep a normal arrow across the gap
+   between them, including while the captured grip moves over the desk. */
+#table-viewport:is([data-paper-approach],[data-paper-cursor]),
+#table-viewport[data-paper-cursor] *:not(input, textarea, [contenteditable=true]),
+#table-viewport[data-paper-approach] :is(.board-card,.table-paper) { cursor:default !important; }
 #table-viewport .card-occlusion-outline {
   position: absolute;
   z-index: 1;
@@ -202,8 +207,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .range-buttons { grid-column: 2 / -1; display: flex; align-items: stretch; gap: 6px; }
 .range-buttons button { min-height: 34px; padding-inline: 8px; border: 1px solid #b1996b68; font-size: .76rem; }
 .range-buttons button i { display: inline-block; flex: 0 0 12px; width: 12px; height: 12px; border: 1px solid #d8c49b; }
-.range-buttons [data-layer='native'] i { background: repeating-linear-gradient(45deg, transparent 0 2px, #3e603e 2px 3px), repeating-linear-gradient(-45deg, #adb99b 0 3px, #3e603e 3px 4px); }
-.range-buttons [data-layer='introduced'] i { background: repeating-linear-gradient(-45deg, #d8bc80 0 3px, #8c532b 3px 4px); }
 .range-buttons [aria-pressed='false'] i { background: transparent; border-style: dashed; }
 .range-buttons button:disabled { opacity: .58; cursor: default; background: transparent; }
 

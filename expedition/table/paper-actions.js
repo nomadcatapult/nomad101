@@ -3,7 +3,7 @@
  */
 export function paperActions(paper) {
   const selectors = {
-    close:'[data-paper-close]', reference:'[data-paper-control="reference"]',
+    close:'[data-paper-close]',
     lower:'[data-foldout-lower-toggle]', ponds:'[data-foldout-ponds]',
     insert:'.foldout-insert-tab', map:'[data-paper-map]',
   };

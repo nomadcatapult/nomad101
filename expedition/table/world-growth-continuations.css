@@ -369,13 +369,25 @@
 .table-paper--module-overview .paper-flow .table-paper-map { box-sizing:border-box; max-width:none; }
 .table-paper--module-overview .paper-flow .table-paper-map figcaption { flex-wrap:wrap; }
 .table-paper--module-overview .paper-flow .sheet-height-facts { padding:2px 0 2px 10px; }
-.table-paper--module-overview .paper-flow .table-paper-relatives { margin:0; padding:2px 0; }
-.table-paper--module-overview .paper-flow .table-paper-relatives h3 { margin:0 0 5px; font-size:18px; }
-.table-paper--module-overview .paper-flow .table-paper-relatives ul {
-  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:6px;
+.table-paper .paper-crosslinks { margin: 0; padding: 2px 0; line-height: 1.3; }
+.table-paper .table-paper-relatives.paper-crosslinks [data-paper-article] {
+  height: auto;
+  display: inline-block;
+  width: auto;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: #305947;
+  font: 600 17px/1.2 Georgia, serif;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
 }
-.table-paper--module-overview .paper-flow .table-paper-relatives li { padding:0; }
-.table-paper--module-overview .paper-flow .table-paper-relatives button { padding:4px 7px; }
+.table-paper .paper-crosslinks [data-paper-article]:hover { color: #823e23; }
 .table-paper--module-overview .paper-flow .module-citations { line-height:1.25; }
 .table-paper--module-overview .paper-flow .reader-heading { padding-block:0; }
 .table-paper--module-overview .paper-flow .reader-summary:last-child { margin-bottom:0; }
@@ -513,7 +525,9 @@
   right:50%;top:auto;bottom:calc(100% + 7px);translate:50% 0;
 }
 
-#table-viewport .snap-relative {
+/* A family outline belongs to the explicit group gesture. During single
+   sheet motion, keep the actual alignment guides, not see-through borders. */
+#table-viewport[data-family-tug] .snap-relative {
   outline:var(--family-stroke,1.5px) solid rgba(68,103,83,.85) !important;
   outline-offset:0;
 }
@@ -898,13 +912,14 @@
   position:absolute; border:0; cursor:grab; touch-action:none;
   font:400 14px/1.05 Georgia,serif; color:#322412;
   background:#f6cc7b url('../../assets/design/card-3d/studio-stock.webp') center/480px;
-  background-blend-mode:multiply; padding:2px 5px; white-space:nowrap;
-  border-radius:0 0 5px 5px; text-overflow:ellipsis; overflow:hidden;
+  background-blend-mode:multiply; padding:2px 17px 2px 8px; white-space:nowrap;
+  border-radius:0; clip-path:polygon(0 0,100% 0,calc(100% - 9px) 100%,0 100%);
+  box-shadow:inset 0 0 0 1px #98572873;
 }
 .paper-file-tabs > [aria-pressed=true] {background-color:#ebc17b;color:#674b2a}
 .paper-file-tabs > button:focus-visible {box-shadow:inset 0 0 0 4px #365340}
 @media (prefers-reduced-motion:no-preference){
-  html:not([data-scene-topics]) .paper-file-tabs > button {transition:left .18s ease-out,width .18s ease-out}
+  html:not([data-scene-topics]) .paper-file-tabs > button {transition:left .18s ease-out}
 }
 html[data-scene-topics] #paper-layer .paper-file-tabs,
 html[data-scene-topics] #paper-layer .paper-file-tabs > button {opacity:0;pointer-events:none}
@@ -927,11 +942,11 @@ html[data-scene-topics] #paper-layer .paper-file-tabs > button {opacity:0;pointe
 .world-growth-page[data-habitat] .module-sheet-content [hidden] {display:none}
 .world-growth-page[data-habitat] .habitat-corner {
   position:absolute; z-index:8; width:45px; height:45px; margin:0; padding:0; background:transparent;
-  border:0; outline-offset:-2px; box-shadow:none; pointer-events:auto; touch-action:none; cursor:nwse-resize;
+  border:0; outline-offset:-2px; box-shadow:none; pointer-events:auto; touch-action:none; cursor:default;
 }
 .world-growth-page[data-habitat] [data-corner=nw] {inset:0 auto auto 0}
-.world-growth-page[data-habitat] [data-corner=ne] {inset:0 0 auto auto;cursor:nesw-resize}
-.world-growth-page[data-habitat] [data-corner=sw] {inset:auto auto 0 0;cursor:nesw-resize}
+.world-growth-page[data-habitat] [data-corner=ne] {inset:0 0 auto auto;cursor:default}
+.world-growth-page[data-habitat] [data-corner=sw] {inset:auto auto 0 0;cursor:default}
 .world-growth-page[data-habitat] [data-corner=se] {inset:auto 0 0 auto}
 .world-growth-page[data-habitat][data-habitat-selected]:not(.has-webgl-paper) .habitat-corner:before {
   content:'↘';font:18px Georgia,serif;color:#564b34;display:block;
@@ -940,8 +955,17 @@ html[data-scene-topics] #paper-layer .paper-file-tabs > button {opacity:0;pointe
 .world-growth-page[data-habitat]:not(.has-webgl-paper) [data-corner=sw]:before {transform:rotate(90deg)}
 .world-growth-page[data-habitat]:not(.has-webgl-paper) [data-corner=ne]:before {transform:rotate(-90deg)}
 
+/* In the 3D view the visible cord owns fine-pointer hits. Keep the larger
+   physical touch targets and the same keyboard buttons in both views. */
+html:is([data-paper-pointer=mouse],[data-paper-pointer=pen],:not([data-touch-input],[data-paper-pointer])) #paper-layer [data-habitat] .habitat-corner {
+  width:16px;height:16px;
+}
+html:is([data-paper-pointer=mouse],[data-paper-pointer=pen],:not([data-touch-input],[data-paper-pointer])) #paper-layer [data-habitat].has-webgl-paper .habitat-corner {
+  pointer-events:none;
+}
+
 .world-growth-page[data-habitat] .habitat-level {
-  position:absolute; right:15px; top:5px; font:italic 13px/15px Georgia,serif;
+  position:absolute; right:30px; top:4px; font:600 11px/13px monospace;
   color:#6c5647; pointer-events:none;
 }
 .world-growth-page[data-habitat] .habitat-level[hidden] { display:none; }
@@ -951,3 +975,29 @@ html[data-scene-topics] #paper-layer .paper-file-tabs > button {opacity:0;pointe
 .module-data-table table {width:100%;border-collapse:collapse;font:15px/1.2 Georgia,serif}
 .module-data-table caption {text-align:left;font-weight:bold;padding:3px 0}
 .module-data-table :is(th,td) {text-align:start;overflow-wrap:anywhere;padding:3px;border-bottom:1px solid #74533055}
+
+/* A nutrient value and its unit are a single measurement. On narrow
+   paper the first column wraps before any number is split. */
+.world-growth-page[data-paper-card="maize"] .module-data-table td {
+  white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:normal;
+}
+.world-growth-page[data-paper-card="maize"] .module-data-table {container: maize-composition / inline-size}
+.world-growth-page[data-paper-card="maize"] .module-data-table th {overflow-wrap:normal;word-break:normal;hyphens:none}
+.world-growth-page[data-paper-card="maize"] .module-data-table table {table-layout:auto}
+.world-growth-page[data-paper-card="maize"] .module-data-table thead th:not(:first-child) {width:23%}
+.world-growth-page[data-paper-card="maize"] .module-data-table tr[hidden] {display:none}
+@container maize-composition (max-width: 279px) {
+  .world-growth-page[data-paper-card="maize"] .module-data-table :is(table,caption,thead,tbody) {display:block}
+  .world-growth-page[data-paper-card="maize"] .module-data-table tr:not([hidden]) {
+    display:grid;
+    grid-template-columns:44% 56%;
+  }
+  .world-growth-page[data-paper-card="maize"] .module-data-table th:first-child {
+    grid-column:1 / -1;
+    border-bottom:0;
+    padding-bottom:0;
+  }
+  .world-growth-page[data-paper-card="maize"] .module-data-table thead th:not(:first-child) {width:auto}
+}

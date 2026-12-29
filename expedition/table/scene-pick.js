@@ -11,9 +11,14 @@ export function createToolPicker({THREE,root,view,scene,viewport}) {
     const material=materialOf(hit);
     return material?.visible && material.opacity>0 && material.depthWrite;
   };
-  return (x,y)=>{
+  return (x,y,surface)=>{
     targets.length=0;
-    root.traverseVisible(obj=>{if(obj.isMesh && obj.layers.test(view.layers) && obj.userData.action!=null)targets.push(obj)});
+    // The narrow approach band is on the paper itself. It must pass the
+    // same depth test as the projecting lip before a touch can use it.
+    if(surface){
+      for(let p=surface;p;p=p.parent)if(!p.visible)return;
+      targets.push(surface);
+    }else root.traverseVisible(obj=>{if(obj.isMesh && obj.layers.test(view.layers) && obj.userData.action!=null)targets.push(obj)});
     if(!targets.length)return;
     const r=viewport.getBoundingClientRect();
     ndc.set(2*(x-r.left)/r.width-1,1-2*(y-r.top)/r.height);
@@ -26,7 +31,7 @@ export function createToolPicker({THREE,root,view,scene,viewport}) {
     const hit=ray.intersectObjects(targets,false).find(h=>{const m=materialOf(h);return m?.visible && m.opacity>0;});
     if(!hit)return;
     let part=hit.object;
-    while(part.parent!==root) part=part.parent;
+    if(!surface)while(part.parent!==root) part=part.parent;
     ray.far=hit.distance-.01;
     let blocked=false;
     scene.traverseVisible(obj=>{

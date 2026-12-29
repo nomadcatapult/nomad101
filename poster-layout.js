@@ -79,6 +79,17 @@
       };
     }
     if (article.atomicNumber) {
+      const edition = window.NOMAD_ARTICLE_LANGUAGES?.extras?.[article.id]?.overview?.[language?.contentLanguage?.(article) ?? 'ru'];
+      if (edition?.topics?.length && edition.facts?.length) {
+        return {
+          accent:'#734a3e',
+          summary:edition.full ?? edition.summary,
+          section:label('overview','Обзор'),
+          facts:edition.facts.map(body => ({label:'',body})),
+          context:{label:'',body:''},
+          caption:article.imageAlt,
+        };
+      }
       const {title, paragraphs} = article.levels[0].sections[0];
       return {
         accent:'#734a3e',
@@ -115,7 +126,7 @@
       accent: '#89502d',
       section: language?.extra('sea-salt')?.reader.stages ?? 'Как получают соль',
       facts: article.principle,
-      context: { label: label('amed','Амед, Бали'), body: article.steps?.at(-2)?.action },
+      context: { label: label('stages','Этапы'), body: article.steps?.at(-2)?.action },
       caption: label('illustration','Учебная иллюстрация'),
       caution: label('saltCaution','Фильтрация и испарение сами по себе не подтверждают пищевую безопасность соли.'),
     };
@@ -144,7 +155,7 @@
     const title = block(input.primary.name, width, 66, 74, { face: serif, weight: 700 });
     const alternateNames = input.secondary.map(entry => `${entry.code.toUpperCase()} ${entry.name}`);
     const identifier = input.article.formula || input.article.scientific;
-    if (identifier) alternateNames.push(identifier);
+    if (identifier && !copy.summary?.startsWith(identifier + ' ')) alternateNames.push(identifier);
     const names = block(alternateNames.join('   ·   '), width, 22, 30, { color: muted });
     const titleY = 97;
     const namesY = titleY + title.height + 8;
@@ -155,7 +166,7 @@
     const caption = block(copy.caption, artWidth, 20, 25, { color: muted, weight: 500 });
     const captionY = top + artHeight + 11;
     const artEnd = captionY + caption.height;
-    const summary = block(input.article.summary, columnWidth, portrait ? 30 : 29, portrait ? 42 : 39, {
+    const summary = block(copy.summary ?? input.article.summary, columnWidth, portrait ? 30 : 29, portrait ? 42 : 39, {
       face: serif,
       weight: 400,
     });
@@ -166,7 +177,7 @@
     const contextEnd = contextBody.height ? contextY + contextHead.height + 4 + contextBody.height : 0;
 
     const section = block(copy.section, portrait ? width : columnWidth, 30, 36, { face: serif, weight: 700 });
-    const sectionY = portrait ? Math.max(artEnd, contextEnd) + 35 : top + summary.height + 32;
+    const sectionY = portrait ? Math.max(artEnd, contextEnd, top + summary.height) + 35 : top + summary.height + 32;
     const factY = sectionY + section.height + 11;
     const facts = factsData.map(({ label, body }) => ({
       label: block(label, factWidth, 22, 28, { color: copy.accent, weight: 700 }),

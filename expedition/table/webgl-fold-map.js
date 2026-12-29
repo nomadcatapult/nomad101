@@ -375,7 +375,7 @@ export async function createFoldMap(THREE, {
 
   let printRevision;
   function inkMap() {
-    const revision = `${map.overviewRevision}/${map.markerVisible}`;
+    const revision = `${map.overviewRevision}/${map.legend.revision}`;
     if (printRevision === revision) return;
     printRevision = revision;
     const { width, height } = canvas;
@@ -383,12 +383,11 @@ export async function createFoldMap(THREE, {
     context.drawImage(map.print, 0, 0, width, height);
     context.drawImage(map.ink, 0, 0, width, height);
     context.drawImage(map.lettering.canvas, 0, 0, width, height);
-    if (map.markerVisible) {
+    if (map.legend.visible) {
       const sx = width / mapRect.width;
       const sy = height / mapRect.height;
-      const note = map.note;
-      context.drawImage(note.canvas, (map.amedWorld.x - mapRect.x + note.x)*sx,
-        (map.amedWorld.y - mapRect.y + note.y)*sy, note.width*sx, note.height*sy);
+      const note = map.legend;
+      context.drawImage(note.canvas, note.x*sx, note.y*sy, note.width*sx, note.height*sy);
     }
     texture.needsUpdate = true;
   }

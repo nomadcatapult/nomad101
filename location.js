@@ -41,9 +41,6 @@
     VIE: 'Вьетнам',
     WAU: 'Западная Австралия',
   };
-  const baliCode = data.bali[0];
-  const amed = {id: 'amed', label: 'Амед, Бали', kind: 'local', code: baliCode};
-  const bali = {id: 'bali', label: 'Бали', kind: 'island', code: baliCode};
   const zones = Object.entries(data.regions).map(([code, [name, parent]]) => ({
     id: `wgsrpd:${code}`,
     label: aliases[code] || name,
@@ -52,7 +49,7 @@
     name,
     parent,
   })).sort((a, b) => a.label.localeCompare(b.label, 'ru'));
-  const choices = new Map([amed, bali, ...zones].map(zone => [zone.id, zone]));
+  const choices = new Map(zones.map(zone => [zone.id, zone]));
   let selected = null;
   try {
     selected = choices.get(localStorage.getItem(storageKey)) || null;
@@ -66,10 +63,7 @@
 
   function match(article) {
     if (!selected) return null;
-    const amedSource = (article.type === 'resource' && article.locality === 'amed') ||
-      (article.type === 'bird' && article.locality === 'amed-birds');
-    if (amedSource && selected.kind !== 'regional') return 'local';
-    if (selected.kind === 'local' || article.type !== 'resource') return null;
+    if (article.type !== 'resource') return null;
     const layers = atlas?.species[article.id]?.layers;
     return layers && Object.values(layers).some(codes => codes.includes(selected.code))
       ? 'regional'
@@ -78,16 +72,12 @@
 
   function mapView(article) {
     if (!match(article) || article.type !== 'resource') return;
-    if (selected.kind === 'island') {
-      return {id: selected.id, label: selected.label, viewBox: '113.8 7.75 3.65 1.495'};
-    }
-    const local = selected.kind === 'local';
-    const [west, south, east, north] = local ? data.amed : data.regions[selected.code][2];
+    const [west, south, east, north] = data.regions[selected.code][2];
     const width = east - west;
     const height = north - south;
     // Widely separated parts beyond this window are clearer on the world map.
     if (width > 150 || height > 98) return;
-    const span = Math.max(width, height * 1.8, local ? .75 : 2) * 1.24;
+    const span = Math.max(width, height * 1.8, 2) * 1.24;
     const viewHeight = Math.max(height * 1.24, span / 2.1);
     const viewBox = [(east + west - span) / 2, -(north + south + viewHeight) / 2, span, viewHeight]
       .map(value => Number(value.toFixed(3))).join(' ');
@@ -100,13 +90,11 @@
 
   function locate(latitude, longitude) {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
-    if (contains(data.amed, longitude, latitude)) return amed;
     const context = document.createElement('canvas').getContext('2d');
     if (!context || typeof Path2D !== 'function') return null;
     function inPath(path) {
       return path && context.isPointInPath(new Path2D(path), longitude, -latitude, 'evenodd');
     }
-    if (contains(data.bali[1], longitude, latitude) && inPath(atlas?.bali)) return bali;
     const candidates = Object.entries(data.regions).filter(([, [, , bounds]]) =>
       contains(bounds, longitude, latitude));
     // A compact polygon is the more specific match at shared borders.
@@ -133,7 +121,7 @@
       </div>
       <p>Выберите место для подборки «Вокруг меня» и местного вида карты.</p>
       <label for="location-search">Поиск по району</label>
-      <input type="search" id="location-search" placeholder="Например, Бали или France" autocomplete="off">
+      <input type="search" id="location-search" placeholder="Например, Alberta" autocomplete="off">
       <label for="location-select">Район</label>
       <select id="location-select"></select>
       <button type="button" id="location-geo" class="outline">Определить по геопозиции</button>

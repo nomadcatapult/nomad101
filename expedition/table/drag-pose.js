@@ -125,5 +125,44 @@
     return {...load,height:load.height*(1-u)**2*(1+2*u)};
   }
 
-  window.NomadTableDragPose = { create, holdFlex, releaseFlex, sampleFlex };
+  // Use the input clock, not the render loop. Weight each millisecond of
+  // motion equally, including a partial interval across the window boundary.
+  function releaseVelocity(trail, point, time, toWorld) {
+    const end=trail?.at(-1);
+    const windowMs=56;
+    if (!end || !Number.isFinite(time) || time < end.time || time-end.time >= windowMs) return;
+    // A release can carry the final movement, particularly on touch screens.
+    // Ignore subpixel changes from rounding the pointerup coordinates.
+    const moved=point && Math.hypot(point.x-end.x,point.y-end.y)>1;
+    const last=moved ? {x:point.x,y:point.y,time} : end;
+    const from=Math.max(trail[0].time, time-windowMs);
+    let first=last;
+    for (let i=trail.length-1; i>=0; i--) {
+      const prev=trail[i];
+      if (prev.time>=first.time) continue;
+      // Never launch along the outbound stroke after a deliberate reversal.
+      const dx=last.x-first.x,dy=last.y-first.y;
+      if (Math.hypot(dx,dy)>=6 && dx*(first.x-prev.x)+dy*(first.y-prev.y)<0) break;
+      if (prev.time<=from) {
+        const t=(from-prev.time)/(first.time-prev.time);
+        first={x:prev.x+(first.x-prev.x)*t, y:prev.y+(first.y-prev.y)*t, time:from};
+        break;
+      }
+      first=prev;
+    }
+    const dt=Math.max(12,time-first.time);
+    const speed=Math.hypot(last.x-first.x,last.y-first.y)/dt;
+    if (!(speed>.28)) return;
+    const a=toWorld(first),b=toWorld(last);
+    const x=b.x-a.x,y=b.y-a.y,length=Math.hypot(x,y);
+    if (!(length>0)) return;
+    // Ease into a throw, limiting both table travel and apparent travel at
+    // high magnification. The contact solver still owns braking and impact.
+    const t=clamp((speed-.28)/.29,0,1);
+    const limit=Math.min(.86,1.1*length/(speed*dt));
+    const gain=t*t*(3-2*t)*limit*Math.tanh(.58*length/(dt*limit))/length;
+    return {x:x*gain,y:y*gain};
+  }
+
+  window.NomadTableDragPose = { create, holdFlex, releaseFlex, sampleFlex, releaseVelocity };
 })();

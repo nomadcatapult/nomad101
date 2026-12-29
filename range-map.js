@@ -9,7 +9,6 @@
   const toggles = new Map();
   const views = new Map();
   const worldView = '-188 -86 376 154';
-  const baliView = '113.8 7.75 3.65 1.495';
   const esc = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
 
   function regionalView(view) {
@@ -41,12 +40,8 @@
     if (!plant || !window.NOMAD_WORLD_LAND) return '';
     const present = Object.entries(plant.layers).filter(([, codes]) => codes.length);
     if (!present.length) return '';
-    const hasAmed = window.NOMAD_CONTENT?.groups?.some(group => group.id === 'amed');
-    const baliLink = hasAmed && atlas.bali ? `<a class="range-bali" href="#amed" aria-label="${ui('baliLink')}"><title>${ui('amedPlants')}</title><path d="${atlas.bali}"/></a>` : '';
     const location = regionalView(localView);
     const choices = [];
-    const bali = window.NomadArticleLanguage.primary() === 'ru' ? 'Бали' : 'Bali';
-    if (baliLink && location?.viewBox !== baliView) choices.push({key:'bali', label:ui('zoomPlace',{place:bali}), place:bali, viewBox:baliView});
     if (location) choices.push({key:'location', label:ui('zoomPlace',{place:location.label}), place:location.label, viewBox:location.viewBox});
     const locationId = location?.id ?? '';
     const remembered = views.get(id);
@@ -65,7 +60,7 @@
     </button>`).join('');
     const printLegend = present.map(([layer]) => `<span><i class="range-key ${layer}" aria-hidden="true"></i>${ui(layers[layer])}</span>`).join('');
     return `<figure class="range-map" data-range="${id}" data-range-location="${esc(locationId)}">
-      <svg id="world-range" class="range-globe${transform?' range-local':''}" viewBox="${viewBox}" role="${baliLink?'group':'img'}" aria-labelledby="world-range-title" aria-describedby="range-summary">
+      <svg id="world-range" class="range-globe${transform?' range-local':''}" viewBox="${viewBox}" role="img" aria-labelledby="world-range-title" aria-describedby="range-summary">
         <title id="world-range-title">${ui('botanicalRangeDescription')}</title>
         <defs>
           <pattern id="range-native" patternUnits="userSpaceOnUse" width="2.8" height="2.8"${patternAttr}>
@@ -80,14 +75,12 @@
         <path class="range-land" d="${window.NOMAD_WORLD_LAND}"/>
         ${svgLayers}
         <path class="range-equator" d="M-180 0H180"/>
-        ${baliLink}
       </svg>
       <div class="range-controls" role="group" aria-label="${ui('mapControls')}">${buttons}${zoomButtons}</div>
       <div class="range-print">${printLegend}</div>
       <figcaption>
         <p class="range-view-place"${choice?'':' hidden'}>${ui('mapScale')} · <strong>${esc(choice?.place ?? '')}</strong></p>
         <p id="range-summary">${ui('botanicalSummary')}</p>
-        ${baliLink?`<p class="range-related">${ui('baliNote')} <a href="#amed">${ui('amedPlants')} →</a></p>`:''}
         <p class="range-credit">${ui('mapData')} · <a href="https://doi.org/10.34885/egs6-cp24" target="_blank" rel="noopener noreferrer">Kew WCVP v16</a> (CC BY 3.0). ${ui('mapBoundaries')} · <a href="https://github.com/floracodex/wgsrpd-geojson/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Flora Codex / TDWG</a> (CC BY 4.0), ${ui('simplifiedGeometry')}. ${ui('mapBase')} · Natural Earth. <a href="credits.html">${ui('attribution')}</a>.</p>
       </figcaption>
     </figure>`;

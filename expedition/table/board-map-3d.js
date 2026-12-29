@@ -27,7 +27,7 @@ function halfSize(source) {
   return canvas;
 }
 
-export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, note, amedWorld}, invalidate, compactStart = false) {
+export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering, tiles, legend}, invalidate, compactStart = false) {
   const group = new THREE.Group();
   const colorGuard=createMapColorGuard(renderer,invalidate);
   let texture = new THREE.Texture(print);
@@ -157,18 +157,17 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
     reduced = next;
   }
 
-  const pinTexture = new THREE.CanvasTexture(note.canvas);
-  pinTexture.colorSpace = THREE.SRGBColorSpace;
-  pinTexture.anisotropy = 4;
-  const pin = new THREE.Group();
-  pin.position.set(amedWorld.x - rect.x - rect.width / 2, rect.y + rect.height / 2 - amedWorld.y, rect.elevation + .032);
-  const label = new THREE.Mesh(new THREE.PlaneGeometry(note.width, note.height),
-    new THREE.MeshBasicMaterial({map:pinTexture, transparent:true, depthWrite:false, toneMapped:false}));
-  label.position.set(note.x + note.width / 2, -note.y - note.height / 2, 0);
+  const legendTexture = new THREE.CanvasTexture(legend.canvas);
+  legendTexture.colorSpace = THREE.SRGBColorSpace;
+  legendTexture.anisotropy = 4;
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(legend.width, legend.height),
+    new THREE.MeshBasicMaterial({map:legendTexture, transparent:true, depthWrite:false, toneMapped:false}));
+  label.name = 'map-range-legend';
+  label.position.set(legend.x + legend.width/2 - rect.width/2, rect.height/2 - legend.y - legend.height/2, rect.elevation + .032);
   label.renderOrder = 3;
-  pin.add(label);
-  pin.visible = false;
-  group.add(pin);
+  label.visible = false;
+  group.add(label);
+  let legendRevision = -1;
 
   const shadowGeometry = new THREE.BufferGeometry();
   shadowGeometry.setAttribute('position', mapGeometry.getAttribute('position'));
@@ -301,7 +300,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       if (next !== gripProgress) { gripProgress = next; applyCurl(); }
       invalidate();
     },
-    update({visible, groundVisible, detailed, overviewRevision, closeRevision, blend, shadows, noteScale, inkReveal,
+    update({visible, groundVisible, overviewRevision, closeRevision, blend, shadows, inkReveal,
       camera, compact, projectedWidth, settled}) {
       setPrintScale(useMapOverview(reduced, compact, projectedWidth, settled, visible));
       group.visible = visible && ready;
@@ -311,8 +310,11 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       detail.visible = blend > 0;
       overview.material.opacity = 1 - blend;
       detail.material.opacity = blend;
-      pin.visible = detailed;
-      pin.scale.setScalar(noteScale);
+      label.visible = legend.visible;
+      if (legendRevision !== legend.revision) {
+        legendRevision = legend.revision;
+        legendTexture.needsUpdate = true;
+      }
       shadow.visible = shadows;
       if (overviewRevision !== currentOverview) {
         currentOverview = overviewRevision;
@@ -343,7 +345,7 @@ export function createMapPaper(renderer, rect, {print, ink, closeInk, lettering,
       contactShade.geometry.dispose();
       contactShade.material.map.dispose();
       contactShade.material.dispose();
-      pinTexture.dispose();
+      legendTexture.dispose();
       for (const [key, mesh] of tileMeshes) removeTile(key, mesh);
       face.dispose();
       side.dispose();

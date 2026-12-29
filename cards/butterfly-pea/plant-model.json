@@ -30,9 +30,9 @@
         "value": 2,
         "unit": "m",
         "context": {
-          "ru": "По опоре поднимается на 2 м и выше. Без опоры стелется.",
-          "en": "Can climb to 2 m or more with support. Trails without it.",
-          "id": "Dapat merambat hingga 2 m atau lebih dengan penopang. Menjalar di tanah tanpa penopang."
+          "ru": "Может подняться на 2 м и выше. Без опоры стелется по земле.",
+          "en": "Can climb to 2 m or more. Without support it trails along the ground.",
+          "id": "Dapat memanjat hingga 2 m atau lebih. Tanpa penopang, batang menjalar di tanah."
         },
         "sourceIds": [
           "nybg"

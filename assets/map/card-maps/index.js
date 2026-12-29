@@ -49,15 +49,6 @@
       "version": "2.35",
       "accessed": "2026-12-04",
       "changes": "Nomad101 simplified geometry at 0.04° and rounded to 0.001°. Passer montanus instead uses a global 1° grid to honor a regional geoprivacy rule."
-    },
-    "amed-geonames": {
-      "credit": "GeoNames, Amed (1651507).",
-      "url": "https://www.geonames.org/1651507/amed.html",
-      "license": "CC-BY-4.0",
-      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
-      "licenseEvidence": "https://www.geonames.org/",
-      "accessed": "2026-12-04",
-      "changes": "Nomad101 added the map marker, localized label and collection link."
     }
   },
   "entries": {
@@ -289,38 +280,6 @@
           "sourceUrl": "https://inaturalist-open-data.s3.us-east-1.amazonaws.com/geomodel/geojsons/2.35/339633.geojson",
           "asset": "birds/freckle-breasted-woodpecker.json",
           "defaultVisible": true
-        }
-      ]
-    },
-    "amed": {
-      "id": "amed",
-      "cardType": "landmark",
-      "category": "locality",
-      "title": {
-        "en": "Amed",
-        "id": "Amed",
-        "es": "Amed",
-        "ru": "Амед"
-      },
-      "layers": [
-        {
-          "id": "location",
-          "kind": "place",
-          "style": "pin",
-          "label": "place.location",
-          "defaultVisible": true,
-          "source": "amed-geonames",
-          "geometry": {
-            "type": "Point",
-            "coordinates": [
-              115.64183,
-              -8.33418
-            ]
-          },
-          "target": {
-            "kind": "collection",
-            "id": "amed"
-          }
         }
       ]
     }

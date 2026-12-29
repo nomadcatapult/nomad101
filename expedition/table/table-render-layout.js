@@ -4,7 +4,7 @@ const tabDepth = 2.41;
 // Screen projections and picking share one raycaster per renderer. Keep the
 // current viewport and late-loaded scene objects live across resize and restore.
 export function createRenderLayout({
-  THREE, scene, view, camera, cards, boards, tabs, salt, cardSurfaceAngles,
+  THREE, scene, view, camera, cards, boards, tabs, salt, cardSurfaceAngles,viewport,invalidate,
   mapRect, mapPose, getMapPose, frame, markShadowsDirty, pullStock,
 }) {
   const paperTabs = tabs ? new THREE.Group() : null;
@@ -26,6 +26,7 @@ export function createRenderLayout({
   }
 
   function showTabs(visible) {
+    if(!visible)clearTabHover();
     if (paperTabs.visible !== visible) markShadowsDirty();
     paperTabs.visible = visible;
     tabs.classList.toggle('has-webgl-tabs', visible);
@@ -83,8 +84,9 @@ export function createRenderLayout({
 
     const slots = state.slots;
     const kind = entry.snapshot.category;
-    const shape = `${kind}/${slots.map(({action, disabled}) => `${action}:${disabled}`).join('|')}`;
+    const shape = `${kind}/${slots.map(({action, disabled,side}) => `${action}:${disabled}:${side}`).join('|')}`;
     if (shape !== tabStock) {
+      clearTabHover();
       clearGlint();
       tabStock = '';
       paperTabs.clear();
@@ -127,6 +129,7 @@ export function createRenderLayout({
       }else if(!entry.pivot?.visible)tab.visible=false;
     });
     showTabs(true);
+    if(!state.expanded||hovered&&!hovered.mesh.visible)clearTabHover();
     const lit = state.id === 'nomad101' && state.expanded && !state.articleBusy &&
       tabs.querySelector('[data-tab="article"].intro-glint');
     return sweep(lit ? paperTabs.children.find(mesh=>mesh.userData.action==='article') : undefined, now);
@@ -155,7 +158,57 @@ export function createRenderLayout({
     for (const {pivot, model} of cards.values()) if (pivot?.visible) blockers.push(model.board);
     const front = tabRay.intersectObjects(blockers, false)[0];
     if (front && front.distance < distance) return undefined;
+    // Use the same depth-writing surfaces as the main draw, including
+    // paper and objects that do not belong to the card collection.
+    let covered=false;
+    const far=tabRay.far;
+    tabRay.far=distance-.01;
+    scene.traverseVisible(object=>{
+      if(covered||!object.isMesh||object.parent===paperTabs||!object.layers.test(view.layers))return;
+      covered=tabRay.intersectObject(object,false).some(intersection=>{
+        const m=Array.isArray(object.material)?object.material[intersection.face?.materialIndex]:object.material;
+        return m?.visible && m.opacity>0 && m.depthWrite;
+      });
+    });
+    tabRay.far=far;
+    if(covered)return;
     return action;
+  }
+
+  let hovered;
+  function clearTabHover(){
+    if(!hovered)return;
+    const {face,tone,hint,label,cursor}=hovered;
+    face.emissive.copy(tone);
+    if(hint?.textContent===label)hint.textContent='';
+    if(viewport.style.cursor==='pointer')viewport.style.cursor=cursor;
+    hovered=undefined;
+    invalidate();
+  }
+  function hoverTab(e){
+    if(e.buttons||e.pointerType!=='mouse'||e.target.closest?.('dialog,.glass-panel,#table-toolbox,.terrain-editor'))return clearTabHover();
+    const r=viewport.getBoundingClientRect();
+    const action=pickTab({x:e.clientX-r.left,y:e.clientY-r.top});
+    if(hovered?.action===action)return;
+    clearTabHover();
+    if(!action)return;
+    const mesh=paperTabs.children.find(m=>m.userData.action===action);
+    const face=mesh?.material[0];
+    if(!face?.emissive||glint?.mesh===mesh)return;
+    const label=tabs.querySelector('[data-tab="'+action+'"]')?.getAttribute('aria-label');
+    const hint=tabs.ownerDocument.querySelector('.dock-d03-hint');
+    hovered={mesh,action,face,tone:face.emissive.clone(),cursor:viewport.style.cursor,hint,label};
+    face.emissive.setHex(0x3e341c);
+    viewport.style.cursor='pointer';
+    if(hint&&label)hint.textContent=label;
+    invalidate();
+  }
+  viewport?.addEventListener('pointermove',hoverTab,{passive:true});
+  for(const name of ['pointerleave','pointerdown','pointercancel','wheel'])viewport?.addEventListener(name,clearTabHover,{passive:true});
+  function disposeTabHover(){
+    clearTabHover();
+    viewport?.removeEventListener('pointermove',hoverTab);
+    for(const name of ['pointerleave','pointerdown','pointercancel','wheel'])viewport?.removeEventListener(name,clearTabHover);
   }
 
   function pickPlant(point) {
@@ -212,5 +265,5 @@ export function createRenderLayout({
     return {x,y,width:Math.max(...points.map(point=>point.x))-x,height:Math.max(...points.map(point=>point.y))-y};
   }
 
-  return {paperTabs, layoutTabs, clearGlint, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming};
+  return {paperTabs, layoutTabs, clearGlint, pickTab, pickPlant, pickSalt, mapCornerCovered, mapFraming,disposeTabHover};
 }

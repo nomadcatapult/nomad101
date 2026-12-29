@@ -335,6 +335,9 @@
       ...supportPart(layout, 'back-leaves', [2.85, 137.15, -96, 96, 4.32, 11.4 + edge]),
       ...supportPart(layout, 'back-sleeves', [12, 135, -69, 86, 11.4, 12.42]),
       ...supportPart(layout, 'front-cover', [-141, 0, -100, 100, .8, 4.18], pose),
+      // The raised cloth and its stitch sit proud of the front cover when
+      // closed. Carry their support with the hinge, including the turn-ins.
+      ...supportPart(layout, 'front-shoulder', [-15.5, 0, -100.4, 100.4, -.20, 4.7], pose),
       ...supportPart(layout, 'front-leaves', [-137.15, -2.85, -96, 96, 4.32, 11.4 + edge], pose),
       ...supportPart(layout, 'front-sleeves', [-135, -12, -69, 86, 11.4, 12.42], pose),
       ...tapeSurfaces(layout, 'binding', ribbonSegments(tape).filter(p => p.top > bookLift + .8)),

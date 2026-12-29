@@ -27,29 +27,133 @@
       contact:clamp((lo+hi)/2-(near+far)/2,-(far-near)*.44,(far-near)*.44)};
   }
   const duration = ({length,span}) => Math.round(clamp(318+.46*length+.083*span,420,890));
-  // The lower edge follows the finger in desk units. The back edge stays
-  // tucked under the selected tab until the last strip of stock clears it.
-  // Only after release do we steer the sheet towards its free resting slot.
+  // Work in the owner's coordinates until the entire rear edge is free.
+  // The visible material is constrained by the cover, not by the final
+  // layout slot. Never change the size of the printed glyphs or the tab.
+  function settleAngle(from,to=0,progress){
+    const delta=to-from;
+    return progress===1?to:from+Math.atan2(Math.sin(delta),Math.cos(delta))*progress;
+  }
   function extract(root,tab,final,draw,land,reduced=false) {
     const {width,height}=final;
-    const mouth=root.y+root.height+tab.tip-8;
-    const x=root.x+tab.x-width/2;
-    const out=height*clamp(draw);
-    const home=smooth(land);
+    const angle=root.rotation||0,c=Math.cos(angle),s=Math.sin(angle);
+    const margin=Math.min(7,root.width/6);
+    const span=Math.min(width,root.width-2*margin);
+    // With an ordinary left/right tab keep its full glue line on the
+    // emerging sheet. A partially fanned overhang needs only a firm bite.
+    const clearance=Math.min(tab.x-margin,root.width-margin-tab.x);
+    const overlap=Math.min(span/2,tab.w/2,Math.max(18,clearance));
+    const glue=clamp(tab.x,margin+overlap,root.width-margin-overlap);
+    const start=clamp((root.width-span)*tab.x/root.width,
+      Math.max(margin,glue+overlap-span),Math.min(root.width-margin-span,glue-overlap));
+    // A tab fanned outside the cover first slides back to its mouth.
+    // The same reversible parameter drives a cancelled drag.
+    const distance=Math.abs(glue-tab.x);
+    const align=Math.min(.24,distance/(height+distance));
+    const aligned=align?smooth(draw/align):1;
+    const out=height*clamp((draw-align)/(1-align));
+    const cut=height-out;
+    const home=cut>1e-6?0:smooth(land);
+    const trim=(width-span)/2*(1-home);
+    const u=start+span/2-root.width/2,v=root.height/2+out-height/2;
+    const cx=root.x+root.width/2+u*c-v*s;
+    const cy=root.y+root.height/2+u*s+v*c;
+    const x=(cx-width/2-final.x)*(1-home),y=(cy-height/2-final.y)*(1-home);
+    const rotation=settleAngle(Math.atan2(s,c),final.rotation,home);
+    const attach=tab.x+(glue-tab.x)*aligned-start-span/2;
     const over=smooth((land-.68)/.32);
-    const lip=Math.max(.75,root.elevation-1.2);
-    const top=mouth-height+out+(final.y-mouth)*home;
-    const cut=clamp(mouth-top,0,height);
-    // A shallow pitch lifts the leading edge. The same plane is used by
-    // the ink compositor and the physical sheet. Settle without a Z snap.
-    const free=smooth((top-mouth)/Math.max(8,Math.min(24,final.y-mouth)));
-    const slope=reduced?0:Math.min(.048,17/height)*(1-home);
-    const lift=reduced?0:Math.sin(Math.PI*land)*12;
-    return {
-      x:(x-final.x)*(1-home),y:top-final.y,cut,
-      elevation:lip+((final.elevation-lip)*home+lift)*free-cut*slope,
-      slopeX:(final.slopeX||0)*over,slopeY:slope+(final.slopeY||0)*over,
+    // The visible index can rest on a neighbouring leaf. Keep the emerging
+    // paper on that same support, still below the face of its own cover.
+    const lip=Math.max(.85,root.elevation-.64,Math.min(root.elevation-.12,tab.seat??0));
+    const lift=reduced?0:Math.sin(Math.PI*home)*12;
+    // Give the leading edge clearance over an already laid neighbouring
+    // sheet. Rotate the slope into desk axes around the fixed mouth.
+    const pitch=reduced?0:Math.min(.06,16/height)*(1-home);
+    const slopeX=-s*pitch+(final.slopeX||0)*over;
+    const slopeY=c*pitch+(final.slopeY||0)*over;
+    const elevation=lip+(final.elevation-lip)*home+lift
+      +pitch*(height/2-cut+(s*width-c*height)/2);
+    return {x,y,cut,trim,rotation,attach,elevation,slopeX,slopeY};
+  }
+
+  // Translate the tucked sheet in its owner's plane. Both the stock and
+  // its print stay behind the cover, so an oblique pull can expose two
+  // edges at once and a reversal naturally hides them again.
+  function pullSheet(root,tab,final,du,dv,land=0,reduced=false){
+    const {width,height}=final;
+    const tucked=extract(root,tab,final,0,0,true);
+    const a=tucked.rotation,c=Math.cos(a),s=Math.sin(a);
+    const span=width-2*tucked.trim;
+    const u=tab.x-tucked.attach-root.width/2;
+    const vx=du*c-dv*s,vy=du*s+dv*c;
+    // How much of the actual pointer vector clears the nearest edge?
+    const margin=(root.width-span)/2-(du<0?-u:u);
+    const xEnd=margin+span+tucked.trim+6;
+    const yEnd=dv<0?root.height+tab.tip+6:height+6;
+    const travel=Math.max(Math.abs(du)/xEnd,Math.abs(dv)/yEnd);
+    // The tucked stock can be longer or wider than its cover. Unfold the
+    // excess as the free edge emerges rather than cropping the released
+    // heading until pointerup. A downward pull feeds the excess 1:1 under
+    // the cover. On a lateral pull the printed heading follows the top rim.
+    const side=Math.max(0,Math.abs(du)-margin)/span;
+    const unfold=smooth(Math.max(side,-dv/root.height)/.48);
+    const cut=Math.max(0,height-root.height+6-Math.max(0,dv))*(1-unfold);
+    const trim=tucked.trim*(1-smooth(Math.max(side/.72,-dv/(root.height*.72),(dv-height)/6)));
+    const inkTop=cut*smooth(Math.max(Math.abs(du)/Math.max(1,margin),-dv/6));
+    // Use the current free edge, not the furthest point of a previous move.
+    // A centred tab can travel quite far while the stock is still hidden.
+    const visible=clamp(Math.max((Math.abs(du)-margin+tucked.trim-trim)/(width-2*trim),
+      dv/height,(height-root.height-dv-cut)/height));
+    const home=travel>=1-1e-6?smooth(land):0;
+    const q=1-home;
+    const x=(tucked.x+vx)*q,y=(tucked.y+vy)*q;
+    const lift=reduced?0:Math.sin(Math.PI*home)*12;
+    return {x,y,cut:cut*q,trim:trim*q,inkTop:inkTop*q,rotation:settleAngle(a,final.rotation,home),attach:tucked.attach,
+      elevation:tucked.elevation*q+final.elevation*home+lift,
+      slopeX:(final.slopeX||0)*home,slopeY:(final.slopeY||0)*home,travel,visible,held:true};
+  }
+
+  // Move a released leaf, never the camera. Solve on the projected corners
+  // because pitch, zoom and yaw can all change the effective clearance.
+  function fitRelease(world){
+    const frame=world.gripFrame?.(),rails=world.gripObstacles?.()||[];
+    if(!frame || !world.toWorld || !world.toScreen)return rect=>rect;
+    const left=14,right=frame.cx*2-14,top=frame.top,bottom=frame.bottom;
+    const shift=(lo,hi,min,max)=>hi-lo>max-min?min-lo:clamp(0,min-lo,max-hi);
+    return source=>{
+      const box={...source};
+      for(let i=0;i<4;i++){
+        const {x,y,width:w,height:h,elevation:z,slopeX=0,slopeY=0}=box;
+        const ps=[[0,0],[w,0],[0,h],[w,h]].map(([u,v])=>
+          world.toScreen({x:x+u,y:y+v},z+u*slopeX+v*slopeY));
+        if(ps.some(p=>!p || !Number.isFinite(p.x+p.y)))break;
+        const xs=ps.map(p=>p.x),ys=ps.map(p=>p.y);
+        const b=Math.max(...ys),t=Math.min(...ys);
+        const dy=shift(t,b,top,bottom);
+        let limit=right;
+        for(const rail of rails)if(rail.right>rail.left && rail.bottom>rail.top &&
+          t+dy<rail.bottom+16 && b+dy>rail.top-16)limit=Math.min(limit,rail.left-16);
+        const dx=shift(Math.min(...xs),Math.max(...xs),left,limit);
+        if(Math.abs(dx)+Math.abs(dy)<.3)break;
+        const at=world.toWorld({clientX:ps[0].x+dx,clientY:ps[0].y+dy},z);
+        if(!at || !Number.isFinite(at.x+at.y))break;
+        box.x=at.x;box.y=at.y;
+      }
+      return box;
     };
+  }
+
+  function tabPose(final,slide,tab,land){
+    const {width,height}=final;
+    const {rotation:angle,attach,slopeX,slopeY}=slide;
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const tuck=smooth((land-.74)/.26);
+    const inset=tab.h-tab.tip+(tab.tip+4)*tuck;
+    const v=height/2+tab.h/2-inset;
+    const dx=width/2+attach*c-v*s,dy=height/2+attach*s+v*c;
+    const top=slide.elevation+slopeX*(dx+s*tab.h/2)+slopeY*(dy-c*tab.h/2);
+    const z=top-(slide.held?.17:.4)-Math.abs(c*slopeX+s*slopeY)*tab.w/2;
+    return {x:final.x+slide.x+dx,y:final.y+slide.y+dy,z,w:tab.w,angle};
   }
   function card(snapshot) {
     if (!snapshot?.feed || snapshot.progress<=0 || snapshot.progress>=1) return;
@@ -253,17 +357,18 @@
         sheet.geometry=out;
       }
       const {flat,out}=entry.stroke;
-      const cut=snapshot.fileSlide.cut,y=feed.h/2-cut;
+      const {cut,trim=0}=snapshot.fileSlide,y=feed.h/2-cut,half=feed.w/2-trim;
       const src=flat.attributes.position,dst=out.attributes.position;
       const srcUV=flat.attributes.uv,dstUV=out.attributes.uv;
       for(let k=0;k<src.count;k++){
         const at=src.getY(k),next=Math.min(y,at);
-        dst.setY(k,next);
+        const oldX=src.getX(k),x=clamp(oldX,-half,half);
+        dst.setXY(k,x,next);
         // Preserve the grain's physical pitch on the exposed stock.
-        dstUV.setY(k,srcUV.getY(k)+(next-at)/490);
+        dstUV.setXY(k,srcUV.getX(k)+(x-oldX)/490,srcUV.getY(k)+(next-at)/490);
       }
       dst.needsUpdate=dstUV.needsUpdate=true;
-      out.computeBoundingSphere();
+      out.computeBoundingBox();out.computeBoundingSphere();
       if(entry.shadow)entry.shadow.visible=false;
       if(entry.turn){
         const turn=entry.turn;
@@ -299,5 +404,5 @@
       turn.position.copy(saved.position);
     }
   }
-  window.NomadLeafMotion={join,duration,card,apply,reset,extract};
+  window.NomadLeafMotion={join,duration,card,apply,reset,extract,pullSheet,tabPose,fitRelease};
 })();

@@ -253,18 +253,22 @@
   position:absolute;display:grid;touch-action:none;width:48px;height:48px;transform:translate(-50%,-50%);
   background:none;padding:0
 }
+html:is([data-paper-pointer=mouse],[data-paper-pointer=pen],:not([data-touch-input],[data-paper-pointer])) .notes-card.is-selected:not(.is-editing) .notes-resize {
+  min-width:0;width:22px;height:22px;
+}
+.notes-card.is-lifted :is(.notes-resize,[data-turn-corner]) { visibility:hidden }
 .notes-card .notes-resize::before {
   content:'';width:15px;height:15px;border:solid #285448;border-width:3px 0 0 3px;border-radius:3px 0 0;transform:rotate(var(--corner));
   filter:drop-shadow(0 1px 0 #fff9d5)
 }
-.notes-card [data-corner=nw] {--corner:0deg;left:0;top:0;cursor:nwse-resize}
-.notes-card [data-corner=ne] {--corner:90deg;left:100%;top:0;cursor:nesw-resize}
-.notes-card [data-corner=sw] {--corner:-90deg;left:0;top:100%;cursor:nesw-resize}
-.notes-card [data-corner=se] {--corner:180deg;left:100%;top:100%;cursor:nwse-resize}
+.notes-card [data-corner=nw] {--corner:0deg;left:0;top:0;cursor:default}
+.notes-card [data-corner=ne] {--corner:90deg;left:100%;top:0;cursor:default}
+.notes-card [data-corner=sw] {--corner:-90deg;left:0;top:100%;cursor:default}
+.notes-card [data-corner=se] {--corner:180deg;left:100%;top:100%;cursor:default}
 /* Keep the resize target on the corner and turn from outside it. */
 .notes-card.is-selected:not(.is-editing) [data-turn-corner] {
   position:absolute;display:grid;width:44px;min-width:44px;height:44px;padding:0;
-  background:none;touch-action:none;cursor:grab;transform:rotate(var(--angle));
+  background:none;touch-action:none;cursor:default;transform:rotate(var(--angle));
   border-radius:50%;clip-path:polygon(0 0,100% 0,100% 60%,60% 60%,60% 100%,0 100%)
 }
 .notes-card [data-turn-corner^=n] {bottom:calc(100% + 8px)}

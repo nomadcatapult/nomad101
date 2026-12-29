@@ -1,8 +1,8 @@
-import {createTopics} from './scene-topics.js?v=140b';
+import {createTopics} from './scene-topics.js?v=158a';
 import {createPatch} from './scene-patch.js?v=130d';
-import {createToolPicker} from './scene-pick.js?v=130d';
+import {createToolPicker} from './scene-pick.js?v=155a';
 
-export function createSceneTools({THREE,scene,view,camera,viewport,cards,toolSupports,invalidate,nextFrame,getPapers,syncInk,resumeToolTouch}) {
+export function createSceneTools({THREE,scene,view,camera,viewport,cards,toolSupports,invalidate,nextFrame,getPapers,sheetMesh,syncInk,resumeToolTouch}) {
   const getSheet=source=>getPapers().find(sheet=>sheet.ink?.contains(source) ||
     sheet.ink?.parentElement===source || source.closest?.('.table-paper,.world-growth-page')===sheet.ink?.parentElement);
   function anchor(source) {
@@ -45,7 +45,7 @@ export function createSceneTools({THREE,scene,view,camera,viewport,cards,toolSup
     const group=new THREE.Group();
     group.name=key;
     root.add(group);
-    parts[key]=create({THREE,group,viewport,camera,invalidate,anchor,syncInk,getSheet,supportHeight});
+    parts[key]=create({THREE,group,viewport,camera,invalidate,anchor,syncInk,getSheet,getPapers,sheetMesh,supportHeight});
   }
   const pick=createToolPicker({THREE,root,scene,view,viewport});
   let held, suppress, animating=false;
@@ -58,7 +58,9 @@ export function createSceneTools({THREE,scene,view,camera,viewport,cards,toolSup
     hoverFrame=0;
     if(!pointer || held)return;
     const {x,y}=pointer;
-    parts.topics.hover(parts.topics.near(x,y)?pick(x,y)?.hit:undefined);
+    const row=parts.topics.near(x,y);
+    const target=row && (pick(x,y) || parts.topics.edgeAt(x,y,pick));
+    parts.topics.hover(target?.hit,row,x,y);
   }
   viewport.addEventListener('pointerleave',clearHover);
   function stop(event) {
@@ -102,7 +104,7 @@ export function createSceneTools({THREE,scene,view,camera,viewport,cards,toolSup
       }
       if(event.button!==0 || event.altKey || !event.isPrimary || camera.terrainSurface ||
          !viewport.contains(event.target) || event.target.closest('.glass-panel,.terrain-editor,[data-panel-toggle],dialog'))return;
-      const target=pick(x,y);
+      const target=pick(x,y) || (event.pointerType==='touch' && parts.topics.edgeAt(x,y,pick));
       if(event.pointerType==='touch' || target?.key!=='topics')clearHover();
       if(target) {
         held={...target,x,y,id};
@@ -131,13 +133,16 @@ export function createSceneTools({THREE,scene,view,camera,viewport,cards,toolSup
     if(type!=='pointerup'){start.pull?.cancel();return;}
     suppress={x,y,until:performance.now()+450};
     if(start.cancel){start.pull?.cancel();return;}
-    const end=pick(x,y);
+    const end=pick(x,y) || (start.touch && start.edge && parts.topics.edgeAt(x,y,pick));
     if(!start.touch)parts.topics.hover(end?.hit);
     if(start.pull){start.pull.finish(event,end?.hit.object===start.hit.object);return;}
     if(end?.key===start.key && end?.hit.object===start.hit.object && end.action===start.action)
       parts[start.key].activate(end.hit,event);
   }
-  const api={...parts,input};
+  const api={...parts,input,toolAt:(x,y)=>pick(x,y)?.key,overTopic(x,y){
+    const row=parts.topics.near(x,y);
+    return !!row && (row.hovered || pick(x,y)?.key==='topics');
+  }};
   if(window.NOMAD_BUILD?.channel==='preview' && new URLSearchParams(location.search).get('renderStats')==='1')
     Object.assign(api,{pick,root,view});
   window.NomadSceneTools=api;

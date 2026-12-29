@@ -20,7 +20,9 @@
   }
 
   function flatDiagram() {
-    const plate = node('div', 'nacl-diagram');
+    const plate = node('button', 'nacl-diagram');
+    plate.type = 'button';
+    plate.tabIndex = -1;
     plate.dataset.naclDiagram = '';
     const layout = [2, 1];
     const dots = Array.from({ length: 16 }, (_, i) => {
@@ -42,7 +44,7 @@
     return plate;
   }
 
-  function create({ article, onLift, onPeriodic, webgl = false }) {
+  function create({ onLift, webgl = false }) {
     const paper = node('div', 'nacl-sheet');
     paper.dataset.naclSheet = '';
     paper.dataset.articleBlock = 'overview.ionic-lattice';
@@ -57,6 +59,7 @@
     });
     const modelStatus = node('span', 'nacl-model-status', label('printed','Печатная схема'));
     modelStatus.setAttribute('role', 'status');
+    diagram.addEventListener('click', () => lift.click());
     controls.append(modelStatus, lift);
     figure.append(diagram, controls);
 
@@ -68,6 +71,8 @@
       paper.dataset.naclLifted = String(lifted);
       lift.setAttribute('aria-pressed', String(lifted));
       lift.textContent = lifted ? label('lower','Опустить 3D') : label('lift','Поднять 3D');
+      diagram.setAttribute('aria-label', lift.textContent);
+      diagram.setAttribute('aria-pressed', String(lifted));
       modelStatus.textContent = lifted ? label('lifted','Поднятая решётка') : label('printed','Печатная схема');
     }
 
@@ -75,24 +80,16 @@
       webgl = Boolean(enabled);
       paper.dataset.naclWebgl = String(webgl);
       lift.hidden = !webgl;
+      diagram.disabled = !webgl;
       if (!webgl) setLifted(false);
     }
 
-    const footer = node('nav', 'nacl-navigation');
-    footer.setAttribute('aria-label', label('footer','Связи и инструменты NaCl'));
-    const tableButton = button(window.NomadLocale.t('periodicAction'), 'periodic', () => {
-      if (lifted) {
-        setLifted(false);
-        onLift?.(false);
-      }
-      onPeriodic?.(article.elements);
-    });
-    footer.append(tableButton);
+    const footer = node('div','nacl-navigation');
+    footer.append(node('span','nacl-neighbours',label('layerVolume','Четыре соседа в слое, шесть в объёме.')));
     paper.append(figure, footer);
-    modelStatus.title = label('layerVolume','Четыре соседа в слое, шесть в объёме.');
     setLifted(false);
     setWebGL(webgl);
-    return { element: paper, diagram, setWebGL, setLifted };
+    return { element: paper, diagram, setWebGL, setLifted, setRise(rise) { diagram.style.opacity = String(Math.max(0,1-3*rise)); } };
   }
 
   window.NomadNaclSheet = { create };

@@ -4,12 +4,51 @@ const sodiumSectionIds = [
   ['shaker', 'table-salt'], ['elements', 'sources-of-salt'],
   ['formula-and-charges', 'layer-and-lattice'], ['ion-ratio', 'product-standard'], ['crystallography'],
 ];
+// Tabs describe reading order only. Source IDs, offsets, translated headings
+// and illustrations remain attached to the original printable sections.
+const readingGroups = {
+  'maize': [
+    [['botany'], ['Растение','Plant','Tanaman','Planta']],
+    [['observation'], ['Сорго и кукуруза','Sorghum and maize','Sorgum dan jagung','Sorgo y maíz']],
+    [['composition'], ['Состав зерна','Kernel composition','Komposisi biji','Composición del grano']],
+    [['uses'], ['Применение','Uses','Kegunaan','Usos']],
+  ],
+  'sodium-chloride': [
+    [['shaker','table-salt','sources-of-salt','product-standard'], ['Пищевая соль','Food salt','Garam pangan','Sal alimentaria']],
+    [['elements','formula-and-charges','ion-ratio'], ['Ионы','Ions','Ion','Iones']],
+    [['layer-and-lattice','crystallography'], ['Кристалл','Crystal','Kristal','Cristal']],
+  ],
+  'sea-salt': [
+    [['process-context','solar-ponds'], ['Принцип','Principle','Prinsip','Principio']],
+    [['steps-1-3','materials'], ['Подготовка','Preparation','Persiapan','Preparación']],
+    [['steps-4-6'], ['Лотки','Troughs','Palung','Canales']],
+    [['warning'], ['Безопасность','Safety','Keamanan','Seguridad']],
+  ],
+};
+
+export function readingTabs(articleId,locale,sections) {
+  // Keep the old standalone warning addressable by saved ranges. A desk
+  // with only an old observation already has that same notice attached.
+  const attached=articleId==='maize' && sections.find(s=>s.id==='observation')?.notice;
+  const rows=sections.slice(1).filter(s=>s.paragraphs.join('').trim() &&
+    !(attached && s.id==='warning' && s.paragraphs.length===1 && s.paragraphs[0]===attached));
+  const tabs=readingGroups[articleId];
+  const result=[];
+  for(const [members,names] of tabs??[]){
+    const ids=members.filter(id=>rows.some(s=>s.id===id));
+    if(ids.length)result.push({id:ids[0],ids,title:names[growthLocales.indexOf(locale)]??names[0]});
+  }
+  for(const {id,title} of rows){
+    if(!result.some(tab=>tab.ids?.includes(id)))result.push({id,title});
+  }
+  return result;
+}
 const animalSectionIds = ['identification', 'habitat', 'regional-example'];
 const maizeSectionIds = ['botany', 'observation', 'composition'];
 const directions = ['right', 'down', 'right', 'left'];
 const russianPonds = {
   ponds: 'Солнечные соляные пруды',
-  pondsBody: 'В прудах рассол постепенно сгущается и соль осаждается. В Амеде используют грунт и деревянные лотки.',
+  pondsBody: 'В прудах рассол постепенно сгущается и соль осаждается.',
 };
 const present = value => typeof value === 'string' && value.trim().length > 0;
 const sourceLine = ({ label, body }) => `${/[.!?…:]$/u.test(label.trim()) ? label : `${label}.`} ${body}`;
@@ -34,14 +73,14 @@ function complete(base, copy) {
         section.paragraphs.every(present)));
   }
   if (base.type === 'technology') {
-    return [copy.region, copy.explanation, copy.warning].every(present) &&
+    return [copy.explanation, copy.warning].every(present) &&
       matchesRows(base.steps, copy.steps, ['title', 'action', 'why']) &&
       matchesRows(base.principle, copy.principle, ['label', 'body']) &&
       matchesRows(base.materials, copy.materials, ['label', 'body']);
   }
   return matchesRows(base.features, copy.features, ['label', 'body']) && (base.type === 'animal' ?
     copy.features.length === animalSectionIds.length :
-    [copy.compare, copy.habitat, copy.region, copy.warning].every(present) &&
+    [copy.compare, copy.habitat, copy.warning].every(present) &&
     matchesRows(base.uses, copy.uses, ['label', 'body']));
 }
 
@@ -58,17 +97,22 @@ export function maizeFromReader(reader) {
     });
     // Preserve the canonical text offsets for existing extracted sheets.
     // Structured data accompanies, rather than replaces, those saved ranges.
-    const references=[...block.querySelectorAll('.plant-depth-sources a[href]')].map(a=>({label:a.textContent.trim(),url:a.href}));
+    const references=[...block.querySelectorAll('.plant-depth-sources a[href],.reader-sources a[href]')].map(a=>({label:a.textContent.trim(),url:a.href}));
     const table=block.querySelector('table');
     const overviewParagraphs=[];
+    const region=[],universal=[],headings=[],terms=[];
     for(const [i,node] of nodes.entries()){
-      if(node.closest('.reader-region')||!present(lines[i]))continue;
+      if(!present(lines[i]))continue;
+      if(node.closest('.reader-region')){region.push(lines[i]);continue;}
+      universal.push(lines[i]);
+      if(node.tagName==='H3'||node.tagName==='DT')headings.push(lines[i]);
       if(node.tagName==='DD' && nodes[i-1]?.tagName==='DT' && overviewParagraphs.length){
+        terms.push({name:lines[i-1],value:lines[i]});
         overviewParagraphs[overviewParagraphs.length-1]+=' — '+lines[i];
       }else overviewParagraphs.push(lines[i]);
     }
     return { title: heading?.textContent.trim(), paragraphs: lines.filter(present), references,
-      overviewParagraphs,
+      overviewParagraphs,region,universal,headings,terms,
       ...(table ? {table:{caption:table.caption?.textContent.trim(),rows:[...table.rows].map(row=>[...row.cells].map(c=>c.textContent.trim()))}}:{}) };
   });
   return { beginner, levels };
@@ -82,7 +126,7 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     if (!complete(article, copy)) return false;
     if (article.id === 'sea-salt' && language !== 'ru') {
       const reader = languageData?.extras?.[article.id]?.[language]?.reader;
-      if (![reader?.ponds, reader?.pondsBody, reader?.stages].every(present)) return false;
+      if (![reader?.ponds, reader?.pondsBody].every(present)) return false;
     }
     if (article.id !== 'maize') return true;
     const depth = maizeForLocale?.(language);
@@ -98,17 +142,36 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     return title;
   };
   const maize = article.id === 'maize' ? maizeForLocale(locale) : null;
-  const coconut = article.id === 'coconut' ? languageData?.extras?.coconut?.overview?.[locale] : null;
+  const edition = languageData?.extras?.[article.id]?.overview?.[locale];
+  const formula = article.atomicNumber && edition?.summary.startsWith(article.formula+' ') ? undefined : article.formula;
   const overview = {
     id: 'overview', kind: 'overview', stage: 0, directionHint: 'root', artwork: Boolean(article.images?.[0]),
-    title: copy.displayTitle || coconut?.heading || copy.title,
-    paragraphs: [maize?.beginner || coconut?.summary || copy.summary, ...(article.atomicNumber ? copy.levels[0].sections[0].paragraphs : [])],
-    ...(article.scientific || article.formula ? { eyebrow: article.scientific || article.formula } : {}),
+    title: copy.displayTitle || edition?.heading || copy.title,
+    paragraphs: [edition?.summary || maize?.beginner || copy.summary, ...(article.atomicNumber && !edition ? copy.levels[0].sections[0].paragraphs : [])],
+    ...(present(edition?.full) ? {introduction:{short:edition.summary,full:edition.full}} : {}),
+    ...(Array.isArray(edition?.facts) ? {facts:edition.facts.filter(present)} : {}),
+    ...(article.scientific || formula ? { eyebrow: article.scientific || formula } : {}),
   };
   const sections = [overview];
+  // Keep the original paragraph offsets used in saved ranges. The synthetic
+  // full stop after a field name is a storage separator, not a sentence.
+  const prints=new Map();
+  const labelled=({label,body})=>{
+    const raw=sourceLine({label,body});
+    const join=/[.!?…:]$/u.test(label.trim()) ? ' ' : ' — ';
+    prints.set(raw,label+join+body);
+    return raw;
+  };
   function add(id, kind, title, paragraphs, stage = sections.length) {
     if (!present(title) || !paragraphs.length || !paragraphs.every(present)) throw new TypeError(`Incomplete article section: ${article.id}/${id}/${locale}`);
-    sections.push({ id, kind, title, paragraphs, stage, directionHint: directions[(sections.length - 1) % directions.length] });
+    const print={};
+    for(const line of paragraphs){
+      const prefix=line.match(/^\d+\. /u)?.[0]??'';
+      const display=prints.get(line.slice(prefix.length));
+      if(display)print[line]=prefix+display;
+    }
+    sections.push({ id, kind, title, paragraphs, stage, directionHint: directions[(sections.length - 1) % directions.length],
+      ...(Object.keys(print).length && {print}), ...(kind==='applications' && copy.warning && {warning:copy.warning}) });
   }
   const extra = languageData?.extras?.[article.id]?.[locale];
   if (article.id === 'nomad101') {
@@ -117,51 +180,105 @@ export function articleGrowthSections(article, requestedLanguage = 'ru', { langu
     copy.topics.forEach(({label,body},i) => add('intro-'+i,'explanation',label,[body]));
   } else if (maize) {
     maize.levels.forEach((level, index) => {
-      add(maizeSectionIds[index], 'study-level', level.title, level.paragraphs, index + 1);
+      add(maizeSectionIds[index], 'study-level', level.title, level.universal??level.paragraphs, index + 1);
       const section=sections.at(-1);
+      section.startAtMinimum=true;
+      if(level.terms?.length)section.terms=level.terms;
+      if(section.id==='observation' && present(copy.warning))section.notice=copy.warning;
+      if(level.region?.length)section.legacyParagraphs=level.paragraphs;
+      if(level.headings)section.headings=level.headings;
       if(level.references?.length){
         section.references=level.references;
-        section.referenceEnd=level.paragraphs.join('\n').length;
+        section.referenceEnd=section.paragraphs.join('\n').length;
       }
-      if(level.table)section.table=level.table;
+      if(level.table){
+        section.table=level.table;
+        // Show the first two rows with the caption. Dietary fibre is
+        // included in total carbohydrate and follows it immediately.
+        section.tableGroups=[2,1,2,3];
+        section.tableNote=extra?.levels?.[index]?.minerals;
+      }
       if(level.overviewParagraphs)section.overviewParagraphs=level.overviewParagraphs;
     });
+    // The printed article groups material by reading depth. At the desk
+    // each sheet should answer one question and remain useful on its own.
+    const [plant,observation]=maize.levels;
+    if(extra?.levels && plant.terms?.length && observation.references?.length){
+      const [plantText,grainText]=extra.levels;
+      const [botany,comparison]=sections.slice(1);
+      const names=plant.terms.filter(t=>Object.values(article.taxonomy).includes(t.value));
+      const facts=names.map(t=>t.name+' — '+t.value).join(' · ');
+      const endOfSection=(s,paragraphs,refs)=>{
+        s.legacyParagraphs=s.paragraphs;
+        s.paragraphs=paragraphs;
+        s.references=refs;
+        s.referenceEnd=paragraphs.join('\n').length;
+        s.overviewParagraphs=paragraphs;
+      };
+      // Reader links place the illustrated kernel reference before the
+      // bibliography for the whole plant. Keep all of them on the desk.
+      const [kernel,...general]=observation.references;
+      endOfSection(botany,[
+        ...copy.features.flatMap(f=>[f.label,f.body]),
+        plantText.heading,...plantText.paragraphs,
+        grainText.heading,...grainText.paragraphs,
+        ...(facts?[facts]:[]),
+      ],[...plant.references,kernel]);
+      botany.headings=[...copy.features.map(f=>f.label),plantText.heading,grainText.heading];
+      endOfSection(comparison,[copy.compare],general);
+      if(extra.briefComparison)comparison.introduction={short:extra.briefComparison,full:copy.compare};
+      if(copy.habitat)overview.facts=[...(overview.facts??[]),copy.habitat];
+      add('uses','study-level',label('plantUses'),copy.uses.map(labelled));
+      sections.at(-1).startAtMinimum=true;
+    }
+    const region=maize.levels.find(level=>level.region?.length)?.region;
+    if(region?.length>1)add('regional-example','context',region[0],region.slice(1));
+    if(present(copy.warning))add('warning','warning',label('warning'),[copy.warning]);
   } else if (article.atomicNumber) {
-    return {locale, requestedLocale, sections};
+    // The card owns the sample illustration. Only authored topics become
+    // separate sheets; the standard-state line stays in the overview.
+    for(const topic of edition?.topics??[]){
+      add(topic.id,'study-level',topic.title,topic.paragraphs);
+      sections.at(-1).startAtMinimum=true;
+      if(topic.introduction)sections.at(-1).introduction=topic.introduction;
+    }
   } else if (article.type === 'substance') {
     if(article.id==='sodium-chloride')overview.tool='ionic-lattice';
     for (const [stage, level] of copy.levels.entries()) for (const [slot, section] of level.sections.entries()) {
       const id=sodiumSectionIds[stage][slot];
       add(id, 'study-level', section.title, section.paragraphs, stage);
-      const image = id==='shaker' ? article.images?.[0] : id==='layer-and-lattice' ? article.images?.[1] : null;
+      if(section.introduction)sections.at(-1).introduction={short:section.introduction,full:section.paragraphs[0]};
+      // The root owns the working lattice. Its static plate remains in the
+      // print source without appearing a second time on the extracted leaf.
+      const image = id==='shaker' ? article.images?.[0] : null;
       if(image) sections.at(-1).illustrations=[{src:image,alt:section.title}];
     }
   } else if (article.type === 'technology') {
     const middle = Math.ceil(copy.steps.length / 2);
     for (const [start, end] of [[0, middle], [middle, copy.steps.length]]) {
       add(`steps-${start + 1}-${end}`, 'procedure', `${label('stages')} ${start + 1}–${end}`,
-        copy.steps.slice(start, end).flatMap((row, index) => [`${start + index + 1}. ${sourceLine({ label: row.title, body: row.action })}`, row.why]));
+        copy.steps.slice(start, end).flatMap((row, index) => [`${start + index + 1}. ${labelled({ label: row.title, body: row.action })}`, row.why]));
       sections.at(-1).illustrations=article.steps.slice(start,end).flatMap((step,index)=>step.image ?
         [{src:step.image,alt:copy.steps[start+index].title}] : []);
     }
-    add('process-context', 'explanation', label('principle'), [copy.explanation, ...copy.principle.map(sourceLine)]);
+    add('process-context', 'explanation', label('principle'), [copy.explanation, ...copy.principle.map(labelled)]);
     const ponds = locale === 'ru' ? russianPonds : extra.reader;
     add('solar-ponds', 'context', ponds.ponds, [ponds.pondsBody]);
-    add('materials', 'materials', label('materials'), copy.materials.map(sourceLine));
-    add('regional-example', 'context', extra?.reader?.stages || label('amed'), [copy.region]);
+    add('materials', 'materials', label('materials'), copy.materials.map(labelled));
     add('warning', 'warning', label('warning'), [copy.warning]);
     sections.at(-1).referenceEnd=copy.warning.length;
     sections.at(-1).references=article.sources.map((source,i)=>({...source,label:copy.sources?.[i]?.label ?? source.label}));
   } else if (article.format==='atlas-levels-v1') {
-    add('identification','identification',label('identify'),[...copy.features.map(sourceLine),copy.compare].filter(present));
-    add('habitat','context',label('plantRange'),[copy.habitat]);
+    add('identification','identification',label('identify'),[...copy.features.map(labelled),copy.compare].filter(present));
+    add('habitat','context',label('plantRange'),copy.habitat.split(/\n\s*\n/u).map(line=>line.trim()).filter(Boolean));
     if(present(copy.warning))add('warning','warning',label('warning'),[copy.warning]);
   } else if (article.type === 'animal') {
     copy.features.forEach((feature, index) => add(animalSectionIds[index], 'observations', feature.label, [feature.body]));
   } else {
-    add('identification', 'identification', label('identify'), [...copy.features.map(sourceLine), copy.compare]);
-    add('habitat', 'context', label(article.type === 'bird' ? 'birdRange' : 'plantRange'), [copy.habitat, copy.region]);
-    add('uses', 'applications', label(article.type === 'bird' ? 'lifestyle' : 'plantUses'), [...copy.uses.map(sourceLine), copy.warning]);
+    add('identification', 'identification', label('identify'), [...copy.features.map(labelled), copy.compare]);
+    add('habitat', 'context', label(article.type === 'bird' ? 'birdRange' : 'plantRange'), copy.habitat.split(/\n\s*\n/u).map(line=>line.trim()).filter(Boolean));
+    add('uses', 'applications', edition?.usesLabel || label(article.type === 'bird' ? 'lifestyle' : article.id==='coconut' && languageData?.labels?.palmUses ? 'palmUses' : 'plantUses'), [...copy.uses.map(labelled), copy.warning]);
+    if(present(copy.region))add('regional-example','context',copy.regionTitle||label('regionalExample'),[copy.region]);
   }
   return { locale, requestedLocale, sections };
 }

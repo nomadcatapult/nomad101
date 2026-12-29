@@ -1,5 +1,5 @@
-import { makeMeasure } from './paper-measure.js?v=140b';
-import { moduleChoices } from './module-paper-content.js?v=91';
+import { makeMeasure } from './paper-measure.js?v=142f';
+import { moduleChoices } from './module-paper-content.js?v=144';
 import { moduleSeam, outsideRuns } from './module-paper-grid.js?v=compact-release1';
 
 // The same rule runs for preview, pointer release and saved sheet recovery.
@@ -273,19 +273,171 @@ export function createModulePlacement({
 
   // A section is always measured at the primary sheet. The neighbours can
   // change its landing, never its source, reading range, or the tab order.
-  function rootTopic(range,stage,gap){
+  function fitSection(page,makeLeaf,width,target,saved){
+    const measure=makeLeaf(page,layoutById);
+    const paper=document.createElement('section');
+    paper.className='table-paper world-growth-page';
+    paper.dataset.paperCard=articleId;
+    paper.lang=locale;
+    paper.toggleAttribute('data-compact-stock',stockUnit!==38);
+    for(const key of ['a08','moduleGrid','habitat'])paper.dataset[key]='';
+    const surface=document.createElement('div');
+    surface.className='table-paper-surface';
+    surface.append(measure.leaf);
+    paper.append(surface);
+    layer.append(paper);
+    try{
+      // A committed gesture may end just past the last paragraph after a
+      // line reflows. Keep that margin while still fitting the current text.
+      const height=saved?.exact ? Math.max(measure.minHeight(width),Math.min(900,target))
+        :measure.sectionHeight(width,target,!!saved);
+      page.width=width;
+      page.height=height;
+      page.leafSize={w:width,h:height,...(saved?.rotation && {rotation:saved.rotation}),...(saved?.exact && {exact:true})};
+      return measure.reachableHeight(width);
+    }finally{paper.remove();}
+  }
+
+  function rootTopic(range,stage,gap,manual=false,bundle=[range],makeLeaf,remainingWidth=0){
     const anchor={id:'root',rect:root};
     const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
     let variants;
     try{
       variants=moduleChoices({anchor,side:'down',rows:[anchor],sections,locale,stage,
-        available:available(),bundle:[range],unit:stockUnit,measure:probe.measureModule});
+        available:available(),bundle,unit:stockUnit,measure:probe.measureModule});
     }finally{probe.remove();}
-    const page=variants.find(v=>v.page.width>=10*stockUnit-4 && v.page.width<=13*stockUnit)?.page
+    const frame=!manual && a08.gripFrame?.();
+    const narrow=frame && frame.cx<250 && frame.cy>frame.cx;
+    // Portrait sheets share one column. Otherwise a wider third page may
+    // collide with the book on the left and fall below the bottom tools.
+    const column=10*stockUnit-4;
+    const page=(narrow?variants.find(v=>v.page.width===column)?.page:undefined)
+      ??variants.find(v=>v.page.width>=column && v.page.width<=13*stockUnit &&
+        v.page.flow!=='pair')?.page
       ??variants[0]?.page;
     if(!page)return;
+    const previous=bundle.map(r=>a08.readingSize?.(r.sourceId)).find(Boolean);
+    // A stock rectangle budgets the initial reading, not the visible paper.
+    // Never leave a second column empty when just the first thought is visible.
+    page.flow=bundle.length>1?'stack':'one';
+    const width=previous?.w??(narrow?column:page.height>620?16*stockUnit-4:page.width);
+    const budget=page.blocks[0].introduction || page.blocks[0].startAtMinimum ? 0 :
+      bundle.length>1 ? 620 : Math.min(620,page.height);
+    const fullHeight=fitSection(page,makeLeaf,width,previous?.h??budget,previous);
+    if(!manual && previous?.pose){
+      const rect={...natural(page),...previous.pose,width,height:page.height};
+      // Keep the chosen XY, but resolve supports again: a card may have
+      // moved onto that part of the desk while the section was stowed.
+      const support=a08.rest(model.body(rect),'growth/'+articleId+'/'+page.id,true,rect.beneath??{},rect.elevation);
+      Object.assign(rect,support);
+      const placement=restoreLanding(page,{rect,manual:true,docked:false,parent:'root',side:'down',
+        sourceParent:'root',reserves:[],recalled:true});
+      if(placement)return {page,placement};
+    }
     const obstacles=[card,...activeRows().map(row=>row.rect),...(readOccupied?.()||[]).filter(hardObstacle)].filter(Boolean);
     const start={...natural(page),x:root.x+(root.width-page.width)/2,y:root.y+root.height+gap};
+    // The remaining tabs slide towards the left once the selected one
+    // detaches. Reserve their new footprint, including a rotated owner.
+    let index;
+    if(!manual && remainingWidth){
+      const angle=root.rotation||0,c=Math.cos(angle),s=Math.sin(angle);
+      const dx=(remainingWidth-root.width)/2,dy=root.height/2+16;
+      const x=root.x+root.width/2+c*dx-s*dy,y=root.y+root.height/2+s*dx+c*dy;
+      const w=Math.abs(c)*remainingWidth/2+Math.abs(s)*16+10;
+      const h=Math.abs(s)*remainingWidth/2+Math.abs(c)*16+10;
+      index={x:x-w,y:y-h,width:w*2,height:h*2};
+      obstacles.push(index);
+    }
+    // A click has no release point. Prefer a fully visible page below the
+    // index, then a free side or the space above. A pointer drag chooses
+    // its own landing later and must not inherit this automatic direction.
+    if(!manual && a08.gripFrame && window.NomadLeafMotion?.fitRelease){
+      const fit=window.NomadLeafMotion.fitRelease(a08);
+      const c=Math.abs(Math.cos(root.rotation||0)),s=Math.abs(Math.sin(root.rotation||0));
+      const cx=root.x+root.width/2,cy=root.y+root.height/2;
+      const w=(root.width*c+root.height*s)/2,h=(root.width*s+root.height*c)/2;
+      const cover={x:cx-w,y:cy-h,width:2*w,height:2*h};
+      const center=cy-page.height/2;
+      const slots=[['down',start.x,cy+h+gap],['left',cx-w-page.width-16,center],
+        ['right',cx+w+16,center],['top',start.x,cy-h-page.height-16]];
+      // A raised owner can hide the heading or the last lines of its
+      // neighbour in projection even if the world rectangles are clear.
+      // On a phone prefer a free strip above it and reveal the whole page.
+      if(narrow && !previous && root.elevation>30){
+        const upper=cy-h-page.height-16-root.elevation;
+        const x=fit({...start,y:upper,elevation:model.depth}).x;
+        const candidates=[x,start.x,...obstacles.flatMap(o=>[o.x-page.width-12,o.x+o.width+12])];
+        for(const left of [...new Set(candidates)].sort((a,b)=>Math.abs(a-x)-Math.abs(b-x))){
+          if(Math.abs(left-x)>page.width*1.5)continue;
+          const sheet={...start,x:left,y:upper};
+          if(obstacles.some(o=>overlaps(o,sheet)))continue;
+          const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,root);
+          if(!support.blocked)return {page,placement:{...support,docked:false,parent:'root',side:'top',
+            revealWhole:true,sourceParent:'root',reserves:[],reserveOrigin:{parent:root,sheet}}};
+        }
+      }
+      // A new short reading may grow several paragraphs downwards. Try the
+      // whole footprint first, keeping the printed sheet at its real size.
+      // No reservation is recorded or applied to an existing desk.
+      if(!previous && page.blocks[0].startAtMinimum && fullHeight>page.height){
+        for(const [side,x,y] of slots){
+          const room=fit({...start,x,y:side==='top'?cy-h-fullHeight-16:y,height:fullHeight});
+          if((side==='down' && room.y<cy+h+gap-1) || overlaps(room,cover) ||
+            obstacles.some(o=>overlaps(o,room)))continue;
+          const sheet={...room,height:page.height};
+          const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,root);
+          if(!support.blocked)return {page,placement:{...support,docked:false,parent:'root',side,
+            sourceParent:'root',reserves:[],reserveOrigin:{parent:root,sheet}}};
+        }
+      }
+      for(const [side,x,y] of slots){
+        const sheet=fit({...start,x,y});
+        if((side==='down' && sheet.y<cy+h+gap-1) || overlaps(sheet,cover) ||
+            obstacles.some(o=>overlaps(o,sheet)))continue;
+        const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,root);
+        if(!support.blocked)return {page,placement:{...support,docked:false,parent:'root',side,
+          sourceParent:'root',reserves:[],reserveOrigin:{parent:root,sheet}}};
+      }
+      // A second topic may have no vacant visible slot. Lay it on top of
+      // existing paper rather than sending its final paragraphs off-screen.
+      // Prefer the least overlap and leave access to the remaining tabs.
+      const members=activeRows();
+      const rows=members.map(r=>r.rect);
+      // Stagger a stack by the title band so the previous leaf can still
+      // be picked up. Never move that leaf, even if the user placed it.
+      const headers=members.filter(r=>r.id!=='root').map(({rect})=>({...rect,height:Math.min(64,rect.height)}));
+      const solid=(readOccupied?.()||[]).filter(o=>hardObstacle(o)&&!o.stackableSheet);
+      const area=(a,b)=>Math.max(0,Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x))*
+        Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));
+      const choices=[];
+      for(const [side,x,y] of [...slots,
+        ...headers.map(r=>['top',r.x,r.y+r.height+4]),
+        ['top',cx-w-page.width-16,cy-h-page.height-16],
+        ['top',cx+w+16,cy-h-page.height-16],
+        ['left',cx-w-page.width-16,cy+h+gap],
+        ['right',cx+w+16,cy+h+gap]]){
+        const sheet=fit({...start,x,y});
+        // Prefer keeping the whole page on screen. If the screen is too
+        // small, move the paper just past the nearest edge of the tabs.
+        const free=index && overlaps(sheet,index)?[
+          {...sheet,x:index.x-sheet.width},{...sheet,x:index.x+index.width},
+          {...sheet,y:index.y-sheet.height},{...sheet,y:index.y+index.height}
+        ]:[sheet];
+        for(const candidate of free){
+          if(solid.some(o=>overlaps(o,candidate)))continue;
+          const drift=Math.abs(candidate.x-sheet.x)+Math.abs(candidate.y-sheet.y);
+          const cost=rows.reduce((n,o)=>n+area(o,candidate),0)+
+            headers.reduce((n,o)=>n+area(o,candidate)*7,0)+
+            (card?area(card,candidate)*2:0)+area(cover,candidate)+drift*1000;
+          choices.push({sheet:candidate,side,cost,drift});
+        }
+      }
+      for(const {sheet,side} of choices.sort((a,b)=>Number(!!a.drift)-Number(!!b.drift)||a.cost-b.cost)){
+        const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,root);
+        if(!support.blocked)return {page,placement:{...support,docked:false,parent:'root',side,
+          stacked:true,manual:true,screenStack:true,sourceParent:'root',reserves:[],reserveOrigin:{parent:root,sheet}}};
+      }
+    }
     const near=[start.x,...obstacles.flatMap(o=>[o.x-page.width-16,o.x+o.width+16])]
       .sort((a,b)=>Math.abs(a-start.x)-Math.abs(b-start.x));
     const ys=[start.y,...obstacles.map(o=>o.y+o.height+16).filter(y=>y>start.y)].sort((a,b)=>a-b);
@@ -299,5 +451,5 @@ export function createModulePlacement({
     }
   }
 
-  return {restoreLanding, proposeModule, slideProposal, rootTopic};
+  return {restoreLanding, proposeModule, slideProposal, rootTopic, fitSection};
 }

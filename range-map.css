@@ -21,22 +21,17 @@
 .range-credit{font-size:11px;margin-top:6px}
 .range-related a{display:inline-flex;min-height:32px;align-items:center;font-weight:650}
 .range-controls .range-zoom{color:var(--forest);text-decoration:underline;text-underline-offset:3px}
-.range-bali{cursor:pointer}
-.range-bali path{fill:none;stroke:#484241;stroke-width:1.2px;stroke-dasharray:3px 2px;vector-effect:non-scaling-stroke;pointer-events:all}
-.range-bali:is(:hover,:focus-visible) path{stroke-width:2px}
 .range-print{display:none}
-#region-bali{scroll-margin-top:18px}
 
 @media screen{
   .range-layer[data-hidden="true"]{display:none}
-  [data-theme='dark'] .range-bali path{stroke:#f0ede4}
 }
 
 @media print{
   .habitat{break-inside:avoid}
   .range-map{margin:3mm 0 0;break-inside:avoid}
   .range-globe{max-width:145mm;border-radius:1mm}
-  .range-controls,.range-related,.range-bali,.range-view-place{display:none}
+  .range-controls,.range-related,.range-view-place{display:none}
   .range-print{display:flex;flex-wrap:wrap;gap:2mm 4mm;margin-top:2mm}
   .range-print span{font-size:8pt;gap:1.5mm}
   .range-key{width:3.9mm;height:2.8mm}

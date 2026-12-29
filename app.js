@@ -155,7 +155,7 @@ function start(data){
  }
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const image=(src,alt,cls='')=>'<img class="'+cls+'" src="'+esc(src)+'" alt="'+esc(alt)+'">';
- const category=a=>a.type==='substance'?locale.t('category.substances'):
+ const category=a=>a.atomicNumber?ui('elementSheet'):a.type==='substance'?locale.t('category.substances'):
    a.type==='animal'?locale.t('category.animals'):ui('category.'+a.type);
  const hasLesson=a=>a?.format!=='atlas-levels-v1'&&a?.type!=='animal'&&!a?.atomicNumber;
  const isSpecies=a=>a.type==='resource'||a.type==='bird'||a.type==='animal';
@@ -172,7 +172,6 @@ function start(data){
    return name?'<a class="scientific-name" href="https://en.wikipedia.org/wiki/'+encodeURIComponent(name.replaceAll(' ','_'))+'" target="_blank" rel="noreferrer noopener" title="Википедия"><i lang="la">'+esc(name)+'</i> <span aria-hidden="true">↗</span></a>':'';
  };
  const familyRoute=family=>'family-'+family.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-');
- const isAmed=a=>a.locality==='amed'||a.id==='coconut';
  function collectionFor(id){
    if(id==='catalog')return {id,title:'Коллекция',entries:catalogEntries};
    if(taxonTree?.size&&(id==='taxonomy'||id.startsWith('taxonomy/'))){
@@ -184,18 +183,11 @@ function start(data){
      const entries=location?['local','regional'].flatMap(kind=>catalogEntries.filter(a=>locations.match(a)===kind)):[];
      return {id,title:'Вокруг меня',entries,location};
    }
-   if(id==='amed-birds'||id==='lawn'){
+   if(id==='lawn'){
      const group=groups.get(id);
      if(!group)return null;
      const entries=group.articleIds.map(articleId=>byId.get(articleId)).filter(Boolean);
-     if(id==='amed-birds')entries.sort((a,b)=>(a.localSample?.rank??Infinity)-(b.localSample?.rank??Infinity));
      return {id,title:group.title,entries};
-   }
-   if(id==='amed'){
-     const group=groups.get(id);
-     const entries=all.filter(a=>a.type==='resource'&&a.id!=='coconut'&&
-       (group?group.articleIds.includes(a.id):isAmed(a)));
-     return {id,title:group?.title||'Амед, Бали',entries,examples:all.filter(a=>a.id==='coconut'||a.id==='sea-salt')};
    }
    if(!id.startsWith('family-'))return null;
    const entries=all.filter(a=>{
@@ -212,8 +204,7 @@ function start(data){
  }
  function nav(){
    const pinned=state.collection?[]:all.filter(a=>a.id==='coconut'||a.id==='sea-salt');
-   const shortcuts=[['catalog','catalogue'],['nearby','nearby'],['amed','amedPlants']];
-   if(groups.has('amed-birds'))shortcuts.push(['amed-birds','amedBirds']);
+   const shortcuts=[['catalog','catalogue'],['nearby','nearby']];
    if(groups.has('lawn'))shortcuts.push(['lawn','lawnPlants']);
    if(taxonTree?.size)shortcuts.push(['taxonomy','taxonomyTree']);
    const links=shortcuts.map(([id,key])=>
@@ -270,13 +261,6 @@ function start(data){
  }
  function selectFromHash(event){
    const id=location.hash.slice(1)||'catalog';
-   if(id==='region-bali'||id==='range-region-amed'){
-     const sectionId='range-region-amed';
-     const oldBaliLink=id==='region-bali'&&state.id!=='coconut';
-     if(oldBaliLink||state.collection||state.mode!=='read'||!document.getElementById(sectionId))showPage('coconut',null,{sectionId});
-     else focusPage({sectionId});
-     return;
-   }
    const collection=collectionFor(id);
    const lessonId=id.startsWith('learn/')&&id.slice('learn/'.length);
    if(lessonId&&byId.has(lessonId)){
@@ -304,7 +288,6 @@ function start(data){
    }).join('')+'</ul>';
  }
  function locationNote(a){
-   if(locations.match(a)==='local')return a.type==='bird'?'Наблюдения в Амеде':'Местный пример · Амед';
    return 'Запись по ботаническому району';
  }
   function mapNotice(target){
@@ -319,15 +302,14 @@ function start(data){
    const title=collection.family?'Семейство '+collection.title:collection.title;
    const related=collection.examples?.length
      ?'<section class="section"><h2>Связанные статьи</h2>'+collectionTiles(collection.examples)+'</section>':'';
-   const showSample=collection.id==='amed-birds';
    const nearby=collection.id==='nearby';
-   let note=showSample?'<p class="lead collection-intro">От чаще к реже отмеченным в местной выборке iNaturalist. Повторы одного автора за день объединены. На порядок влияют сезон, маршрут и усилие наблюдателей.</p>':'';
+   let note='';
     if(collection.id==='lawn')note='<p class="lead collection-intro">Виды, которые можно искать на лужайках и по краям садов. Присутствие в конкретном месте уточняют по наблюдениям.</p>';
     const locationPending=nearby&&deferredMapScripts&&!locations;
     if(nearby&&!locationPending) {
      const region=collection.location;
      const description=region
-       ?'<strong>'+esc(region.label)+'</strong>. Местные примеры и записи по ботаническому району подписаны на карточках. Район может включать несколько островов или территорий.'
+       ?'<strong>'+esc(region.label)+'</strong>. На карточках указан ботанический район. Район может включать несколько островов или территорий.'
        :'Выбери место, чтобы увидеть связанные с ним материалы.';
      note='<p class="lead collection-intro">'+description+'</p>';
    }
@@ -340,6 +322,7 @@ function start(data){
    return '<article class="article collection'+treeClass+'"><header class="article-head">'+back+'<h1 tabindex="-1">'+esc(title)+'</h1>'+note+desk+'</header>'+
      '<div class="article-body">'+content+related+'</div></article>';
  }
+ const overviewEdition=a=>window.NOMAD_ARTICLE_LANGUAGES?.extras?.[a.id]?.overview?.[contentLanguage(a)];
  function header(a,inTree=false,depth=null){
    const primary=readerName(a);
    const scientific=a.formula?'':scientificName(a);
@@ -347,10 +330,12 @@ function start(data){
    const parentRoute=parent?.id==='taxonomy'&&parent.selected?'taxonomy/'+encodeURIComponent(parent.selected):parent?.id;
    const back=parent&&!inTree?backLink('#'+parentRoute,parent.id==='catalog'?ui('catalogue'):parent.title):'';
    const label=formatTaken(a)?category(a):ui('draft');
-   const lead=depth!==null?'<p class="plant-depth-label">'+ui('levelZero')+'</p><p class="lead">'+esc(plantDepth.summary(a.id))+'</p>'+plantDepth.controls(depth)
-     :a.summary?'<p class="lead">'+esc(a.summary)+'</p>':'';
+   const edition=overviewEdition(a);
+   const brief=edition?.summary ?? (depth!==null?plantDepth.summary(a.id):a.summary);
+   const lead=(depth!==null?'<p class="plant-depth-label">'+ui('levelZero')+'</p>':'')+
+     (brief?'<p class="lead">'+esc(edition?.full??brief)+'</p>':'')+(depth!==null?plantDepth.controls(depth):'');
    return '<header class="article-head">'+back+'<div class="eyebrow"><span>'+label+'</span>'+langTag(primary)+'</div><h1 tabindex="-1" lang="'+primary.code+'">'+esc(primary.name)+'</h1>'+
-       (a.formula?'<p class="substance-formula">'+scientificName(a)+'</p>':'')+
+       (a.formula && !(a.atomicNumber && (edition?.full??brief)?.startsWith(a.formula+' '))?'<p class="substance-formula">'+scientificName(a)+'</p>':'')+
        (scientific?'<div class="subnames">'+scientific+'</div>':'')+readerLanguage(a)+lead+'</header>';
  }
  const useCards=items=>items.map(x=>'<div class="use"><h3>'+esc(x.label)+'</h3><p>'+esc(x.body)+'</p></div>').join('');
@@ -386,21 +371,15 @@ function start(data){
  function resourceUses(a){
    if(!a.uses?.length)return '';
     const lawn=groups.get('lawn')?.articleIds.includes(a.id);
-    const title=ui(a.type==='bird'?'lifestyle':lawn?'observation':'plantUses');
+    const title=esc(overviewEdition(a)?.usesLabel)||ui(a.type==='bird'?'lifestyle':lawn?'observation':a.id==='coconut'?'palmUses':'plantUses');
    const uses=a.uses.map(x=>'<div><dt>'+esc(x.label)+'</dt><dd>'+esc(x.body)+'</dd></div>').join('');
    return '<section class="section"><h2>'+title+'</h2><dl class="resource-uses">'+uses+'</dl></section>';
  }
  function resourceRegion(a){
    if(!a.region)return '';
-   const amed=isAmed(a)||a.locality==='amed-birds';
-   const title=a.regionTitle||ui(amed?'amed':'regionalExample');
-   const id=amed?' id="range-region-amed"':'';
-   const amedLink=a.locality==='amed-birds'?'<a href="#amed-birds">'+ui('amedBirds')+' →</a>'
-     :amed?'<a href="#amed">'+ui('amedPlants')+' →</a>':'';
-   const saltLink=a.id==='coconut'?'<a href="#sea-salt">'+esc(locale.name(byId.get('sea-salt')).name)+' →</a>':'';
-   const links=amedLink||saltLink?'<p class="article-links">'+amedLink+saltLink+'</p>':'';
+   const title=a.regionTitle||ui('regionalExample');
    const sample=a.localSample?'<p class="bird-sample">'+esc(ui('localRecords',{count:a.localSample.records}))+'</p>':'';
-   return '<section class="region"'+id+'><h2>'+esc(title)+'</h2><p>'+esc(a.region)+'</p>'+sample+links+'</section>';
+   return '<section class="region"><h2>'+esc(title)+'</h2><p>'+esc(a.region)+'</p>'+sample+'</section>';
  }
  function resourceRelations(a,inTree){
    const related=all.filter(other=>isSpecies(other)&&other.id!==a.id&&a.relatedIds?.includes(other.id));
@@ -443,6 +422,30 @@ function start(data){
     deckViews.delete('nearby');
     refreshMapView();
   }
+ function printOverview(a){
+   const lang=contentLanguage(a);
+   const edition=overviewEdition(a);
+   if(!edition)return '';
+   const facts=[...new Set(edition.facts??[])].filter(t=>t && t!==(edition.full??edition.summary));
+   const sizes=window.NOMAD_TABLE_PLANT_MODELS?.[a.id]?.facts;
+   const number=new Intl.NumberFormat(lang);
+   const readings=sizes?.measurements??[];
+   const print=readings.map(m=>{
+     const context=m.context?.[lang]??articleLanguage.heightContext(a.id,m.id);
+     if(m.form==='can_reach_or_exceed' && context)return esc(context.replace(/\.$/u,''));
+     const label=ui(m.kind==='stem_length'?'shootLength':'height');
+     const value=Number.isFinite(m.min) ? number.format(m.min)+'–'+number.format(m.max) :
+       ui(m.form==='exceptional_upper'?'exceptionalHeight':'upTo')+' '+number.format(m.value);
+     if(m.form==='exceptional_upper' && !context && readings.some(row=>row.kind===m.kind && row!==m)){
+       return value[0].toLocaleUpperCase(lang)+value.slice(1)+'&nbsp;'+ui('heightUnit');
+     }
+     return esc(context??label)+' — '+(m.approximate?'≈ ':'')+value+'&nbsp;'+ui('heightUnit');
+   });
+   const sources=(sizes?.sources??[]).filter(s=>readings.some(row=>row.sourceIds.includes(s.id))&&s.url.startsWith('https://'))
+     .map(s=>'<a href="'+esc(s.url)+'">'+esc(s.title.split(',')[0])+'</a>');
+   return '<section class="print-overview"><p>'+facts.map(esc).join(' ')+'</p>'+
+     (print.length?'<p>'+print.join('. ')+'. '+sources.join(' · ')+'</p>':'')+'</section>';
+ }
  function resource(a,inTree=false){
    const art=resourceArt(a);
    const features=a.features.map((x,i)=>'<div class="feature"><span class="badge" aria-hidden="true">'+String(i+1).padStart(2,'0')+'</span><div><h3>'+esc(x.label)+'</h3><p>'+esc(x.body)+'</p></div></div>').join('');
@@ -452,16 +455,20 @@ function start(data){
      (a.type==='resource'?'<div data-article-range>'+rangeMarkup(a)+'</div>':'')+'</section>':'';
    const depth=plantDepth?.summary(a.id)?plantDepth.selected(a.id):null;
    const treeLink=!inTree&&taxonTree?.contains(a.id)?'<p class="taxon-entry-link"><a href="#taxonomy/'+encodeURIComponent(a.id)+'">'+ui('plantTree')+' →</a>'+(a.id==='maize'?' · <a href="expedition/table/?card=maize">'+ui('onDesk')+' →</a>':'')+'</p>':'';
-   const context=taxonomyMarkup(a)+(depth===null?treeLink:'')+resourceUses(a);
+   const uses=resourceUses(a),warning=warnings(a);
+   // A depth reader hides the botany section at its lowest setting. Keep
+   // its screen warning independent, but print it next to the uses.
+   const inlineNotice=depth===null?warning:warning?'<div class="depth-print-notice">'+warning+'</div>':'';
+   const applications=uses && warning?'<div class="application-notice">'+uses+inlineNotice+'</div>':uses+inlineNotice;
+   const context=taxonomyMarkup(a)+(depth===null?treeLink:'')+applications;
    const fieldNotes=habitat+resourceRegion(a)+resourceRelations(a,inTree);
    const lesson=banner(a,inTree);
    const sources=readSources(a);
-   const warning=warnings(a);
    const body=depth===null
-     ?'<div class="resource-hero'+(art?'':' text-only')+'">'+art+'<section><h2>'+ui('identify')+'</h2>'+featureList+comparison+lesson+'</section></div>'+context+fieldNotes+warning+sources
-     :'<div class="plant-depth-overview">'+art+treeLink+'</div>'+plantDepth.markup(depth,{
+     ?'<div class="resource-hero'+(art?'':' text-only')+'">'+art+'<section><h2>'+ui('identify')+'</h2>'+featureList+comparison+lesson+'</section></div>'+printOverview(a)+context+fieldNotes+sources
+     :printOverview(a)+'<div class="plant-depth-overview">'+art+treeLink+'</div>'+plantDepth.markup(depth,{
        botany:{features:featureList,context},observation:{comparison,context:fieldNotes+sources},
-     })+warning+lesson;
+     })+(warning?'<div class="depth-screen-notice">'+warning+'</div>':'')+lesson;
    return '<article class="article">'+header(a,inTree,depth)+'<div class="article-body" lang="'+contentLanguage(a)+'">'+body+'</div></article>';
  }
  function animal(a){
@@ -471,13 +478,18 @@ function start(data){
  }
  function element(a){
    const section=a.levels[0].sections[0];
+   const edition=overviewEdition(a);
+   const paragraphs=edition?.facts??section.paragraphs;
+   const topics=(edition?.topics??[]).map(topic=>
+     '<section class="section"><h2>'+esc(topic.title)+'</h2>'+
+     topic.paragraphs.map(line=>'<p>'+esc(line)+'</p>').join('')+'</section>').join('');
    const world='expedition/table/?card='+encodeURIComponent(a.id)+'&article=1';
    const art=formatTaken(a);
    return '<article class="article substance-article">'+header(a)+'<div class="article-body" lang="'+contentLanguage(a)+'">'+
      '<p class="article-links"><a href="'+world+'">'+ui('onDesk')+' →</a></p>'+
-     '<div class="substance-overview"><figure class="hero-art">'+image(art,a.imageAlt)+'<figcaption>'+esc(a.imageAlt)+'</figcaption></figure>'+
-     '<section class="section"><p class="kicker">'+locale.t('reader.level',{number:0})+'</p><h2>'+esc(section.title)+'</h2>'+
-     section.paragraphs.map(line=>'<p>'+esc(line)+'</p>').join('')+'</section></div>'+readSources(a)+'</div></article>';
+     '<div class="substance-overview'+(topics?' with-topics':'')+'"><figure class="hero-art">'+image(art,a.imageAlt)+(topics?'':'<figcaption>'+esc(a.imageAlt)+'</figcaption>')+'</figure>'+
+     '<section class="section">'+(edition?'':'<p class="kicker">'+locale.t('reader.level',{number:0})+'</p><h2>'+esc(section.title)+'</h2>')+
+     paragraphs.map(line=>'<p>'+esc(line)+'</p>').join('')+'</section></div>'+topics+readSources(a)+'</div></article>';
  }
  function substance(a){
    const world='expedition/table/?card='+encodeURIComponent(a.id);
@@ -496,8 +508,8 @@ function start(data){
    const copy=extra('sea-salt');
    const steps=a.steps.map((x,i)=>'<section class="step-card"><div class="step-photo">'+image(x.image,x.title)+'</div><div class="step-copy"><p class="step-number">'+ui('step',{step:String(i+1).padStart(2,'0')})+'</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.action)+'</p><p class="why"><b>'+ui('why')+':</b> '+esc(x.why)+'</p></div></section>').join('');
    const compoundHref=byId.has('sodium-chloride')?'expedition/table/?card=sodium-chloride':'chemistry/index.html#sodium-chloride';
-   const ponds='<section class="section"><h2>'+esc(copy?.reader.ponds??'Солнечные соляные пруды')+'</h2><p class="intro">'+esc(copy?.reader.pondsBody??'В прудах рассол последовательно сгущается, затем соль кристаллизуется. Ниже разобран отдельный способ из Амеда, где рассол получают с помощью грунта и выпаривают в деревянных лотках.')+'</p><p class="article-links"><a href="expedition/table/?scene=sea-salt">'+esc(copy?.foldout.sceneLink??'Открыть пруды на столе')+' →</a><a href="'+compoundHref+'">'+esc(copy?.reader.saltLink??'Хлорид натрия (NaCl)')+' →</a></p></section>';
-   return '<article class="article">'+header(a)+'<div class="article-body"><h2>'+ui('principle')+'</h2><div class="principle">'+useCards(a.principle)+'</div><p class="intro">'+esc(a.explanation)+'</p>'+banner(a)+ponds+'<section class="section"><p class="kicker">'+ui('regionalMethod')+'</p><h2>'+ui('amed')+'</h2><p class="intro">'+esc(a.region)+'</p><div class="steps">'+steps+'</div></section><section class="section"><h2>'+ui('materials')+'</h2><div class="use-grid">'+useCards(a.materials)+'</div><p class="article-links"><a href="#coconut">'+esc(locale.name(byId.get('coconut')).name)+' →</a><a href="#amed">'+ui('amedPlants')+' →</a></p></section>'+warnings(a)+readSources(a)+'</div></article>';
+   const ponds='<section class="section"><h2>'+esc(copy?.reader.ponds??'Солнечные соляные пруды')+'</h2><p class="intro">'+esc(copy?.reader.pondsBody??'В прудах рассол последовательно сгущается, затем соль кристаллизуется.')+'</p><p class="article-links"><a href="expedition/table/?scene=sea-salt">'+esc(copy?.foldout.sceneLink??'Открыть пруды на столе')+' →</a><a href="'+compoundHref+'">'+esc(copy?.reader.saltLink??'Хлорид натрия (NaCl)')+' →</a></p></section>';
+   return '<article class="article">'+header(a)+'<div class="article-body"><h2>'+ui('principle')+'</h2><div class="principle">'+useCards(a.principle)+'</div><p class="intro">'+esc(a.explanation)+'</p>'+banner(a)+ponds+'<section class="section"><h2>'+esc(copy?.reader.stages??ui('stages'))+'</h2>'+(a.region?'<p class="intro">'+esc(a.region)+'</p>':'')+'<div class="steps">'+steps+'</div></section><section class="section"><h2>'+ui('materials')+'</h2><div class="use-grid">'+useCards(a.materials)+'</div></section>'+warnings(a)+readSources(a)+'</div></article>';
  }
  async function taxonDetails(host,id){
    try{
@@ -530,7 +542,7 @@ function start(data){
    if(state.collection){
       const {id,entries,title}=state.collection;
       const collectionDeck=id==='taxonomy'?null:deck.create({articles:entries,primary:names.primary,progress:cardLevel,
-        showSample:id==='amed-birds',locationNote:id==='nearby'?locationNote:undefined,...deckViews.get(id)});
+        locationNote:id==='nearby'?locationNote:undefined,...deckViews.get(id)});
       document.title=title+' · Nomad101';
       const treeView=id==='taxonomy'?{primary:names.primary,progress:cardLevel,selected:state.collection.selected,details:taxonDetails}:null;
       const markup=collectionDeck?.markup??taxonTree.markup(treeView);
@@ -664,7 +676,7 @@ function start(data){
    if(i===0)return modelBlock();
    if(q)return quizBlock(q);
    const x=a.steps[i-1];
-   return '<div class="lesson-action"><figure class="lesson-art">'+image(x.image,x.title)+'</figure><div class="lesson-copy"><p class="kicker">'+ui('amed')+' · '+ui('step',{step:String(i).padStart(2,'0')})+'</p><h2>'+esc(x.title)+'</h2><p>'+esc(x.action)+'</p><div class="note"><b>'+ui('why')+':</b> '+esc(x.why)+'</div></div></div>';
+   return '<div class="lesson-action"><figure class="lesson-art">'+image(x.image,x.title)+'</figure><div class="lesson-copy"><p class="kicker">'+ui('step',{step:String(i).padStart(2,'0')})+'</p><h2>'+esc(x.title)+'</h2><p>'+esc(x.action)+'</p><div class="note"><b>'+ui('why')+':</b> '+esc(x.why)+'</div></div></div>';
  }
  function renderLesson(focusStep=false){
    const a=current(),n=lessonCount(a),lesson=progress(),i=lesson.step;

@@ -4,6 +4,8 @@ import { makeBoard } from './card-geometry.js?v=2.0.17';
 import { cardArtBounds, cardRibbonBounds, loadStudioStock, makeCardMasks, makeCardPrint } from './card-face.js?v=2037';
 
 const tabStamps = {
+  kinship: 'M9 3h6v5H9zM12 8v4M5 16v-4h14v4M2 16h6v5H2zM16 16h6v5h-6z',
+  periodic: 'M3 17V6h4v5h10V6h4v11zm4-6v6m5-6v6m5-6v6',
   inspect: 'M21 21l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
   'map-return': 'M10 6l-6 6 6 6M4 12h11a5 5 0 0 0 0-10',
   article: 'M3 5c4-2 7-1 9 1v15c-2-2-5-3-9-1V5zm9 1c2-2 5-3 9-1v15c-4-2-7-1-9 1',
@@ -279,6 +281,22 @@ export async function createBoardMaterials(THREE, renderer, options) {
     let revision = 0;
     let removed = false;
 
+    // Keep a ready-to-draw face when a large print leaves the camera. Never
+    // resize the source canvas, which may still belong to another card.
+    function compactPrint(printScale) {
+      if (removed || applied.printScale <= printScale) return false;
+      const previous = print.map;
+      const ctx = surface(Math.round(950 * printScale), Math.round(1520 * printScale));
+      if (!ctx) return false;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(previous.image, 0, 0, ctx.canvas.width, ctx.canvas.height);
+      print.map = texture(THREE, ctx, {anisotropy:previous.anisotropy});
+      revision++;
+      applied = requested = {...applied, printScale};
+      previous.dispose();
+      return true;
+    }
+
     async function update(changes) {
       if (removed) return false;
       const request = ++revision;
@@ -314,7 +332,7 @@ export async function createBoardMaterials(THREE, renderer, options) {
     }
 
     cards.add(dispose);
-    return { board, foil, print, update, dispose, flex };
+    return { board, foil, print, update, compactPrint, dispose, flex };
   }
 
   function dispose() {

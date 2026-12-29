@@ -1,18 +1,23 @@
 // Article ink is DOM above the main canvas. Only repeat opaque instances.
 // A palm yielding to a held card is already blended in the main pass.
-// Reuse the same camera, instanced geometry and graphics context. Copy only
-// the overlap, with the frond texture's real holes, before drawing the desk.
+// Reuse the camera projection, instanced geometry and device. WebGPU must
+// never present a transparent plants-only pass through the desk swap chain.
 export function createCanopy(T, renderer, canvas, viewport, scene) {
   const foreground = new T.Scene();
   const matrix = new T.Matrix4();
   const projection = new T.Matrix4(), previous = new T.Matrix4();
   const bounds = new T.Box3();
-  let context, lastKey, disabled = false;
+  const gpu = renderer.backend?.isWebGPUBackend;
+  let layer, target, crop, context, lastKey, disabled = false;
   function dispose() {
-    if (!context) return;
-    context.canvas.remove();
-    context.canvas.width = context.canvas.height = 0;
-    context = lastKey = undefined;
+    if (!layer) return;
+    layer.remove();
+    if (target) {
+      target.dispose();
+      layer.getContext('webgpu')?.unconfigure();
+    }
+    layer.width = layer.height = 0;
+    layer = target = crop = context = lastKey = undefined;
   }
   function update(view, plants, sheets, cards, width, height) {
     if (disabled || !plants || !sheets.length) return dispose();
@@ -63,29 +68,51 @@ export function createCanopy(T, renderer, canvas, viewport, scene) {
     if (w<=0 || h<=0) return dispose();
     const key = [x,y,w,h,width,height,canvas.width,canvas.height,...meshes.flatMap(m=>[m.id,m.count,m.instanceMatrix.version])].join('/');
     if (lastKey===key && previous.equals(projection)) return;
-    if (!context) {
-      const layer = document.createElement('canvas');
+    if (!layer) {
+      layer = document.createElement('canvas');
       layer.className = 'table-canopy';
       layer.setAttribute('aria-hidden','true');
       layer.style.cssText = 'position:absolute;pointer-events:none;z-index:1';
-      context = layer.getContext('2d');
-      if (!context) { disabled = true; return; }
+      if (gpu) {
+        layer.width = w;
+        layer.height = h;
+        target = new T.CanvasTarget(layer);
+        crop = new T.PerspectiveCamera();
+      } else {
+        context = layer.getContext('2d');
+        if (!context) { disabled = true; return dispose(); }
+      }
       viewport.append(layer);
     }
-    const layer = context.canvas;
     // A borrowed draw list. Never reparent live plants or include shadows,
     // previews, paper, or controls in the transparent layer.
     foreground.children.push(...scene.children.filter(o=>o.isLight), ...meshes);
     const dirty = renderer.shadowMap.needsUpdate;
     try {
       renderer.shadowMap.needsUpdate = false;
-      renderer.render(foreground, view);
-      if (layer.width!==w) layer.width=w;
-      if (layer.height!==h) layer.height=h;
+      if (gpu) {
+        const desk = renderer.getCanvasTarget();
+        try {
+          renderer.setCanvasTarget(target);
+          if (layer.width!==w || layer.height!==h) target.setSize(w,h,false);
+          crop.copy(view, false);
+          crop.setViewOffset(canvas.width,canvas.height,x,y,w,h);
+          // The drawing buffer is rounded down independently on each axis.
+          crop.aspect = view.aspect;
+          crop.updateProjectionMatrix();
+          renderer.render(foreground, crop);
+        } finally {
+          renderer.setCanvasTarget(desk);
+        }
+      } else {
+        renderer.render(foreground, view);
+        if (layer.width!==w) layer.width=w;
+        if (layer.height!==h) layer.height=h;
+        context.globalCompositeOperation = 'copy';
+        context.drawImage(canvas,x,y,w,h,0,0,w,h);
+      }
       Object.assign(layer.style,{left:x*width/canvas.width+'px',top:y*height/canvas.height+'px',
         width:w*width/canvas.width+'px',height:h*height/canvas.height+'px'});
-      context.globalCompositeOperation = 'copy';
-      context.drawImage(canvas,x,y,w,h,0,0,w,h);
       previous.copy(projection);
       lastKey=key;
       const {drawCalls,calls,triangles} = renderer.info.render;

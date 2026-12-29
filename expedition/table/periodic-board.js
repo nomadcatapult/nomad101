@@ -52,6 +52,9 @@
   const crystalRadius = 22;
   const crystalApothem = crystalRadius * Math.sqrt(3) / 2;
   const featureKeys = new Map([[11, 'periodicSodium'], [17, 'periodicChlorine'], [80, 'periodicMercury']]);
+  // Only reviewed compounds, using the atomic numbers from article.elements.
+  // Do not infer membership from a card title, aliases or formula spelling.
+  const compounds = new Map([['sodium-chloride', {members:[11,17], heading:'inSalt'}]]);
 
   const summaries = new Map([
     [11, {
@@ -244,6 +247,8 @@
       ? saved.atomicNumber : undefined;
     let level = current && [1, 2, 3].includes(saved.level) ? saved.level : 1;
     let folded = saved.folded === true;
+    const numberByArticle=new Map(Array.from(articles,([number,id])=>[id,number]));
+    let compound, selectedCard, overview=false;
 
     function saveState() {
       try {
@@ -277,14 +282,14 @@
 
     function showFact() {
       fact.dataset.level = String(level);
-      const data = current && content.get(current);
+      const data = !overview && current && content.get(current);
       controls.hidden = !data;
       const sample = specimens.get(current);
-      bring.hidden = !sample || !canBring?.(sample, data);
-      article.hidden = !articles.has(current);
+      bring.hidden = overview || !sample || !canBring?.(sample, data);
+      article.hidden = overview || !articles.has(current);
       article.textContent = word('article');
       fact.dataset.element = data?.symbol ?? '';
-      const titleText = data ? `${displayName(current)} · ${data.symbol}` : word('heading');
+      const titleText = overview ? word(compound.heading) : data ? `${displayName(current)} · ${data.symbol}` : word('heading');
       if (factTitle.textContent !== titleText) factTitle.textContent = titleText;
       for (const [index, control] of modes.entries()) {
         const checked = index + 1 === level;
@@ -292,6 +297,15 @@
         control.tabIndex = checked ? 0 : -1;
       }
       factBody.replaceChildren();
+      if(overview){
+        for(const z of compound.members){
+          const line=node('p','periodic-board-relation');
+          line.append(node('strong','',displayName(z)), ' · '+localized(summaries.get(z).relation));
+          factBody.append(line);
+        }
+        factBody.scrollTop=0;
+        return;
+      }
       if (!data) {
         factBody.append(node('p', '', word('start')));
         return;
@@ -322,15 +336,50 @@
       factBody.scrollTop = 0;
     }
 
-    function choose(number, moveFocus = false) {
-      const previous = current;
-      current = number;
-      if (previous !== undefined) buttons.get(previous).setAttribute('aria-pressed', 'false');
-      for (const [z, cell] of buttons) cell.tabIndex = z === number ? 0 : -1;
-      const selected = buttons.get(number);
-      selected.setAttribute('aria-pressed', 'true');
-      if (moveFocus) selected.focus({preventScroll: true});
+    function repaintChoice() {
+      const primary=overview ? compound.members[0] : current??1;
+      for (const [z,cell] of buttons){
+        const member=compound?.members.includes(z)??false;
+        cell.toggleAttribute('data-compound-member',member);
+        if(member)cell.setAttribute('aria-description',word(compound.heading));
+        else cell.removeAttribute('aria-description');
+        cell.setAttribute('aria-pressed',String(!overview && z===current));
+        cell.tabIndex=z===primary?0:-1;
+      }
+      if(!foldAnimation)miniature=undefined;
       showFact();
+    }
+
+    function highlightCompound(id,force=false) {
+      // A dock repaint must not undo an explicit click on a single element.
+      if(!force && id===selectedCard)return;
+      selectedCard=id;
+      const single=numberByArticle.get(id);
+      if(single && buttons.has(single)){
+        compound=undefined;
+        choose(single);
+        return;
+      }
+      const next=compounds.get(id);
+      if(next===compound && !force)return;
+      compound=next;
+      overview=!!compound;
+      repaintChoice();
+    }
+
+    function leaveCompound() {
+      // Keep selectedCard so normal dock updates don't reapply a dismissed context.
+      if(!compound)return;
+      compound=undefined;
+      overview=false;
+      repaintChoice();
+    }
+
+    function choose(number, moveFocus = false) {
+      overview=false;
+      current=number;
+      repaintChoice();
+      if (moveFocus) buttons.get(number).focus({preventScroll:true});
       saveState();
     }
 
@@ -442,7 +491,8 @@
       ink.textAlign = 'center';
       ink.font = `600 ${35*sx}px sans-serif`;
       for (const {number,x,y,width,height} of miniatureCells) {
-        ink.fillStyle = number >= 89 && number <= 103 ? '#eddec5' : number >= 57 && number <= 71 ? '#e2e7cc' : '#fbf0d6';
+        ink.fillStyle = compound?.members.includes(number) ? (number===11?'#efc08e':'#b5d5c4') :
+          number >= 89 && number <= 103 ? '#eddec5' : number >= 57 && number <= 71 ? '#e2e7cc' : '#fbf0d6';
         ink.fillRect(x*sx,y*sy,width*sx,height*sy);
         ink.strokeRect(x*sx,y*sy,width*sx,height*sy);
         ink.fillStyle = '#233c3e';
@@ -456,6 +506,7 @@
       foldAnimation = undefined;
       previous?.cancel();
       miniature?.remove();
+      miniature=undefined;
       delete board.dataset.periodicFoldMotion;
       grid.inert = folded;
       if (focusAfterFold && !folded && board.isConnected) title.focus({preventScroll:true});
@@ -532,6 +583,10 @@
 
     return {
       element: board,
+      highlightCompound,
+      leaveCompound,
+      hasCompound:id=>compounds.has(id),
+      hasElement:id=>numberByArticle.has(id),
       dispose() { focusAfterFold = false; finishFoldMotion(); board.remove(); crystalPrint.remove(); crystalShadow.remove(); },
       get folded() { return folded; },
       stackRect,

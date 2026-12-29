@@ -4,7 +4,7 @@
   const scenes = ['view', 'scene', 'card'];
   const overlay = ['panel', 'q', 'kind', 'group'];
   const fields = [...scenes, ...overlay];
-  const panels = new Set(['search', 'mine', 'amed']);
+  const panels = new Set(['search', 'mine']);
 
   function read() {
     const params = new URLSearchParams(location.search);
@@ -20,9 +20,10 @@
     const stateKey = 'nomadTableNavigation';
     const state = () => history.state?.[stateKey];
 
-    function write(method, next, record) {
+    function write(method, next, record, clearArticle = false) {
       // Local files can replace history at the same pathname. Browser settings may deny it.
       const url = new URL(location.href);
+      if (clearArticle) url.searchParams.delete('article');
       for (const key of fields) {
         if (next[key]) url.searchParams.set(key, next[key]);
         else url.searchParams.delete(key);
@@ -33,10 +34,16 @@
       } catch { return false; }
     }
 
-    function persist() {
+    function persist({returnedCard,closedArticle} = {}) {
       if (protectedRestore()) return;
       const scene = captureScene();
-      write('replaceState', route, { parent: state()?.parent ?? false, scene });
+      // Commit only the finished return flight. Leave direct map links and browser
+      // history traversal alone. A folded article must not reopen on reload.
+      const landed = Boolean(returnedCard && route.view === 'map' && !route.panel &&
+        scene.view === 'free' && scene.selected === returnedCard);
+      if (landed) route = withScene({card:returnedCard});
+      const closed = Boolean(closedArticle && route.card === closedArticle);
+      write('replaceState', route, { parent: state()?.parent ?? false, scene }, landed || closed);
       onPersist?.(scene);
     }
 
@@ -51,7 +58,10 @@
     function move(next, method, parent, changeScene = false, preserveBookPose = false) {
       const snapshot = protectedRestore() ? undefined : captureScene();
       if (method === 'pushState') persist();
-      const written = write(method, next, {parent, scene: changeScene ? undefined : snapshot});
+      // article=1 requests this article on initial entry. Do not transfer
+      // that instruction to a different card or the map's history entry.
+      const clearArticle = changeScene && (next.card !== route.card || next.view === 'map');
+      const written = write(method, next, {parent, scene: changeScene ? undefined : snapshot}, clearArticle);
       transition(next, undefined, changeScene, preserveBookPose);
       return written;
     }
@@ -102,12 +112,19 @@
         route = {...route, ...filters};
         persist();
       },
+      get canReturnPeriodic() {
+        return route.view === 'periodic' && !route.panel && Boolean(state()?.parent);
+      },
+      returnPeriodic() {
+        if (this.canReturnPeriodic) history.back();
+      },
       go(destination) {
         if (destination.view === 'book' && route.view === 'book' && !route.panel) {
           showScene(route);
           return;
         }
-        return move(withScene(destination), 'pushState', destination.view === 'book', true);
+        const parent=destination.view==='book' || (destination.view==='periodic' && destination.returnToReading===true);
+        return move(withScene(destination), 'pushState', parent, true);
       },
       closeBook() {
         if (route.view !== 'book' || route.panel) return false;

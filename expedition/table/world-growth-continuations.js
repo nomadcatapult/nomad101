@@ -1,17 +1,23 @@
-import { resizeSnap, habitatPage, habitatContent, attachHabitat } from './habitat-resize.js?v=139f';
-import {contentFor,moduleContent,makeMeasure} from './paper-measure.js?v=140b';
+import { resizeSnap, attachHabitat } from './habitat-resize.js?v=158b';
+import {contentFor,moduleContent,makeMeasure} from './paper-measure.js?v=142f';
 export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
-export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=140b';
-export { paperActions } from './paper-actions.js?v=140b';
-export { overviewFormat } from './module-paper-content.js?v=91';
-import { availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=91';
+import { readingTabs } from './article-growth-adapter.js?v=154a';
+export { articleGrowthSections, maizeFromReader } from './article-growth-adapter.js?v=154a';
+export { paperActions } from './paper-actions.js?v=145b';
+export { overviewFormat } from './module-paper-content.js?v=144';
+import { restoreEdition, availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=144';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
-import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=140b';
+import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=157c';
 import {createSnapGuides} from './snap-guides.js?v=121b';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=134b';
-import { makeTopicPicker,tabPoint } from './growth-split-topics.js?v=140b';
+import { makeTopicPicker } from './growth-split-topics.js?v=155b';
 export {attachHabitat};
+
+// Only old saves used a dedicated size key for this leaf. All new
+// pages share the article's text, size limits and storage format.
+const oldHabitatPage=page=>page?.ranges?.length===1 &&
+  page.ranges[0].sourceId==='habitat' && page.ranges[0].from===0;
 
 const labels = {
   ru: ['Развернуть дальше', 'Сложить последнюю створку', 'Нет места для следующего листа'],
@@ -22,68 +28,8 @@ const labels = {
 const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
 const stowTime = 125;
 
-// Reuse the editorial DOM (including links, pictures and references) at the
-// original type size. Only whole units of the existing text are folded away.
-function sectionLeaf(panel,layoutById){
-  const leaf=moduleContent(panel.blocks,panel.flow,layoutById);
-  const level=document.createElement('span');
-  level.className='habitat-level';
-  level.hidden=true;
-  leaf.append(level);
-  const blocks=[...leaf.querySelectorAll('.module-content-block')];
-  const items=[...leaf.querySelectorAll('.module-citations,figure,.module-prose p')].map(node=>{
-    const block=node.closest('.module-content-block');
-    const keep=node.matches('p') && (/warning|safety|danger|caution|risk/i.test(block.dataset.moduleSection) ||
-      /^(важно|внимание|осторожно|warning|safety|caution|perhatian|importante)/i.test(block.querySelector('h3')?.textContent));
-    const lines=node.matches('p') && !node.children.length ? node.textContent.split(/(?<=[.!?])\s+/u) : null;
-    return {node,lines,keep};
-  });
-  let last='',measuredWidth,minimum;
-  const protectedText=items.some(item=>item.keep);
-  function minHeight(width){
-    if(!protectedText)return 178;
-    if(width===measuredWidth)return minimum;
-    const old=leaf.style.width,flow=leaf.dataset.moduleFlow;
-    const prior=items.map(({node})=>node.hidden);
-    leaf.style.width=width+'px';
-    leaf.dataset.moduleFlow=width<438?'stack':panel.flow;
-    items.forEach(({node,keep})=>node.hidden=!keep);
-    minimum=Math.max(178,Math.min(900,leaf.offsetHeight+2));
-    measuredWidth=width;
-    items.forEach(({node},i)=>node.hidden=prior[i]);
-    leaf.dataset.moduleFlow=flow;
-    leaf.style.width=old;
-    return minimum;
-  }
-  function fit(width,height){
-    if(last===width+'/'+height || !leaf.offsetWidth)return;
-    last=width+'/'+height;
-    leaf.dataset.moduleFlow=width<438?'stack':panel.flow;
-    for(const {node,lines} of items){
-      node.hidden=false;
-      if(lines?.length>1)node.textContent=lines.join(' ');
-    }
-    for(const block of blocks)block.hidden=false;
-    const tooTall=()=>leaf.offsetHeight>height;
-    for(const {node,lines,keep} of [...items].reverse()){
-      if(!tooTall())break;
-      if(keep)continue;
-      if(lines?.length>1){
-        let count=lines.length;
-        while(count>1 && tooTall())node.textContent=lines.slice(0,--count).join(' ');
-      }
-      if(tooTall()){
-        node.hidden=true;
-        const section=node.closest('.module-content-block');
-        if(section!==blocks[0] && !section.querySelector('.module-prose p:not([hidden]),figure:not([hidden])'))section.hidden=true;
-      }
-    }
-    // A safety notice is never shortened or replaced by unrelated text.
-    leaf.parentElement.style.overflowY=tooTall()?'auto':'hidden';
-    level.textContent='L'+Math.min(10,items.reduce((n,{node,lines})=>n+(node.hidden?0:lines?node.textContent.split(/(?<=[.!?])\s+/u).length:1),0));
-  }
-  return {leaf,level,fit,minHeight,generic:true};
-}
+import { sectionLeaf } from './paper-levels.js?v=154a';
+export { rootLevels } from './paper-levels.js?v=154a';
 
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
@@ -236,7 +182,7 @@ export function createWorldGrowth({
     refresh();
   }
 
-  const {restoreLanding, proposeModule, rootTopic} = createModulePlacement({
+  const {restoreLanding, proposeModule, rootTopic, fitSection} = createModulePlacement({
     layer, locale, model, stockUnit, layoutById, sections, articleId, root, card, a08,
     entries, activeRows, anchorFor, natural, worldBounds, readOccupied, canPlace, available, readPlan,
   });
@@ -260,17 +206,21 @@ export function createWorldGrowth({
 
   function openTopic(item,which,immediate=false,pull){
     if(disposed || !rootReady || !controlsReady || animating)return false;
-    const range=available().find(r=>r.sourceId===item.sourceId && r.from===item.from && r.to===item.to);
+    const remaining=available();
+    const range=remaining.find(r=>r.sourceId===item.sourceId && r.from===item.from && r.to===item.to);
     if(!range)return false;
     onCancelOpen?.();
-    const proposal=rootTopic(range,plan.stages+1,picker.depth+22);
+    const subject=picker.subjects.find(s=>s.id===range.sourceId || s.ids?.includes(range.sourceId));
+    const bundle=subject.ids?.map(id=>remaining.find(r=>r.sourceId===id)).filter(Boolean)??[range];
+    const others=picker.subjects.filter(s=>s!==subject && !s.open);
+    const width=others.length ? Math.min(root.width,26+others.reduce((n,s)=>n+s.width+2,0)) : 0;
+    const proposal=rootTopic(bundle[0],plan.stages+1,picker.depth+22,!!pull,bundle,sectionLeaf,width);
     if(!proposal)return false;
-    const subject=picker.subjects.find(s=>s.id===range.sourceId);
-    const mouth=tabPoint(root,subject.rect.x,0);
+    const {x,w,h,tip}=subject.rect;
     return change(1,{focus:!immediate,animate:!immediate,which:'root',side:'down',
-      pullGesture:{proposal,file:{pull,subject,w:subject.rect.w,x:mouth.x-root.x,tip:mouth.y-root.y-root.height+8}}});
+      pullGesture:{proposal,file:{pull,subject,x,w,h,tip,seat:picker.seat}}});
   }
-  const picker=modules ? makeTopicPicker({rootElement,root,locale,sections,available,a08,onBlocked,open:openTopic,
+  const picker=modules ? makeTopicPicker({rootElement,root,locale,subjects:readingTabs(articleId,locale,sections),available,a08,onBlocked,open:openTopic,
     opened(id,focus,keyboard){
       const page=plan.panels.findLast(page=>page.ranges?.some(range=>range.sourceId===id));
       const entry=page && entries.get(page.id);
@@ -281,6 +231,10 @@ export function createWorldGrowth({
       return Boolean(entry);
     },
   }) : undefined;
+  function rememberLeaf(page,size,rect=entries.get(page.id)?.beforeResize??worldBounds(page)){
+    if(page.ranges?.length===1 || picker?.subjects.some(s=>s.ids?.includes(page.sourceId) &&
+       page.ranges.every(r=>s.ids.includes(r.sourceId))))a08.rememberSize?.(page.sourceId,size,rect);
+  }
   function rail(element,read,which) {
     if(modules)return {cancelPull(){},dispose(){},focus(){picker.subjects[0]?.button.focus({preventScroll:true});}};
     const enabled=()=>!disposed && rootReady && controlsReady && !animating && hasNext() &&
@@ -307,8 +261,7 @@ export function createWorldGrowth({
     element.lang = locale;
     const surface = document.createElement('div');
     surface.className = 'table-paper-surface';
-    const habitat=modules ? (habitatPage(articleId,locale,panel) ? habitatContent(locale,panel.blocks[0].title)
-      : sectionLeaf(panel,layoutById)) : null;
+    const habitat=modules ? sectionLeaf(panel,layoutById) : null;
     element.toggleAttribute('data-habitat',!!habitat);
     surface.append(habitat ? habitat.leaf : modules ? moduleContent(panel.blocks,panel.flow,layoutById) : contentFor(panel.spec));
     const headings=[...surface.querySelectorAll('h3')];
@@ -458,13 +411,16 @@ export function createWorldGrowth({
         entry.beforeResize=undefined;
         entry.manual=true;
         entry.reserves=[];entry.reserveOrigin=undefined;
-        panel[sizeKey]={w:rect.width,h:rect.height,...(rect.rotation && {rotation:rect.rotation})};
+        panel[sizeKey]={w:rect.width,h:rect.height,exact:true,...(rect.rotation && {rotation:rect.rotation})};
+        rememberLeaf(panel,panel[sizeKey],rect);
         const rest=a08.rest(model.body(rect),'growth/'+articleId+'/'+panel.id,true);
         place({...rect,...rest});
         reconnect();refresh();
         a08.rememberSheet?.(entry,()=>{
           if(disposed||!entries.has(panel.id))return;
-          before=old;restore();onCursor?.(cursorSource());
+          before=old;restore();
+          rememberLeaf(panel,{w:old.rect.width,h:old.rect.height});
+          onCursor?.(cursorSource());
         });
         onCursor?.(cursorSource());
       },
@@ -521,13 +477,19 @@ export function createWorldGrowth({
     const progress = entry.progress*familyProgress;
     const rect=worldBounds(panel);
     const { x, y, width, height, elevation:restElevation } = rect;
-    const {slopeX=0,slopeY=0}=entry.fileSlide || rect;
-    const elevation=entry.fileSlide?.elevation ?? entry.loose?.displayElevation ?? restElevation;
-    const rotation=entry.position?.rotation || 0;
+    const carry=entry.loose?.carry;
+    const {slopeX=0,slopeY=0}=entry.fileSlide || carry || rect;
+    const elevation=entry.fileSlide?.elevation ?? entry.loose?.displayElevation ?? (restElevation+(carry?.rise??0));
+    const rotation=entry.fileSlide?.rotation ?? entry.position?.rotation ?? 0;
     // The printed body caches the first layout by size. It must measure a
     // real paper box, even when its first visible pose waits for the mesh.
     Object.assign(element.style,{width:width+'px',height:height+'px'});
+    const slide=entry.fileSlide;
     function placeInk(){
+      // The surface already owns the occlusion mask for nearby objects.
+      // Clip its parent at the same material edges as the moving 3D stock.
+      if(slide)element.style.clipPath='inset('+slide.cut+'px '+slide.trim+'px 0)';
+      else if(element.style.clipPath)element.style.removeProperty('clip-path');
       element.style.transformOrigin=rotation || slopeX || slopeY ? '0 0' : '';
       element.style.transform=slopeX || slopeY ?
         `matrix3d(1,0,${slopeX},0,0,1,${slopeY},0,0,0,1,0,0,0,${elevation},1)` : '';
@@ -538,7 +500,18 @@ export function createWorldGrowth({
     }
     const sliding=Boolean(entry.fileSlide || entry.landing);
     if(!graphics || !sliding)placeInk();
-    entry.habitat?.fit(width,height);
+    if(entry.habitat){
+      const {leaf}=entry.habitat;
+      const top=slide?.inkTop||0,trim=slide?.held?slide.trim:0;
+      if(top || trim || entry.inkInset){
+        // Set the printed area inside the unfolding rim. Measure complete
+        // paragraphs at the original font size, exactly as during a resize.
+        leaf.style.translate=top||trim?trim+'px '+top+'px':'';
+        leaf.style.width=trim?width-2*trim+'px':'';
+        entry.inkInset=!!(top||trim);
+      }
+      entry.habitat.fit(width-2*trim,height-top);
+    }
     function publish() {
       // Publish the active sheet with its mesh, even if pointermove ran
       // after this frame's world render. Keep the same captured progress.
@@ -566,7 +539,7 @@ export function createWorldGrowth({
     const sheetBounds = { x, y, width, height, slopeX, slopeY };
     const feed=window.NomadLeafMotion.join(sheetBounds,anchorFor(entry.parent)?.rect ?? root,entry.side ?? panel.direction);
     return {id:`growth/${articleId}/${panel.id}`, mode:'article-growth', compact, feed, habitat:!!entry.habitat,curl:entry.curl,rotation,rotating:!!entry.rotating,selected:!!entry.selected,
-      fileSlide:entry.fileSlide,growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
+      carrying:!!carry,localGrips:true,fileSlide:entry.fileSlide,growthDirection:model ? undefined : panel.direction, sheetBounds, entryBounds:sheetBounds, elevation, progress, moving, dynamic:entry.dynamic,
       restElevation, beneath:entry.position?.beneath, looseLeaf:Boolean(model), leafBody:entry.loose, ink:entry.surface, controls:[], paint:publish};
   }
 
@@ -594,7 +567,7 @@ export function createWorldGrowth({
       return false;
     }
     const {page,placement}=proposal;
-    if(chosen) {
+    if(chosen && !placement.recalled) {
       // A second input may have printed one of these ranges since preview.
       if(!modulePage(sections,locale,page,plan.stages+1,available(),stockUnit))return false;
       const {sheet,parent:anchor}=placement.reserveOrigin;
@@ -603,12 +576,17 @@ export function createWorldGrowth({
         ? readOccupied().some(box=>hardObstacle(box) && !(placement.stacked && box.stackableSheet) && overlaps(sheet,box))
         : canPlace && !canPlace([sheet]);
       if(!sameRect(parent.rect,anchor) || (!placement.stacked && activeRows().some(row=>overlaps(sheet,row.rect))) ||
-          card && overlaps(sheet,card) || support.blocked || occupied ||
+          !placement.screenStack && card && overlaps(sheet,card) || support.blocked || occupied ||
           Math.abs(support.rect.elevation-placement.rect.elevation)>.1) {
         a08.blocked([sheet]);
         return false;
       }
       Object.assign(placement,support,{docked:!pullGesture.file && !placement.manual && support.docked});
+      if(placement.screenStack){
+        focus=false;
+        for(const {rect} of activeRows())if(overlaps(rect,sheet))
+          placement.rect.elevation=Math.max(placement.rect.elevation,rect.elevation+model.depth);
+      }
     }
     // Publish a new stage only after all its controllers have mounted.
     let entry;
@@ -626,6 +604,7 @@ export function createWorldGrowth({
       return false;
     }
     const file=pullGesture?.file;
+    let completingPull=false;
     const draft=file?.pull ? publicState.position : undefined;
     plan.panels.push(page);
     cursor=plan.stages=page.stage;
@@ -640,7 +619,8 @@ export function createWorldGrowth({
       animating=false;
       refresh();
       if(persist) onCursor?.(cursorSource());
-      if(focus && (!animate || motion.matches)) entry.habitat ? onFocus?.(worldBounds(page),260,true) : onFocus?.(frameForStage(page.stage));
+      if(completingPull)onFocus?.(worldBounds(page),260,true,false,true);
+      else if(focus && (!animate || motion.matches)) entry.habitat ? onFocus?.(worldBounds(page),260,true,placement.recalled || placement.revealWhole) : onFocus?.(frameForStage(page.stage));
       if(keyboard) {
         if(hasNext()) entry.rail.focus(freeSides(page.id)[0]);
         else entry.fold.element.focus({preventScroll:true});
@@ -652,23 +632,92 @@ export function createWorldGrowth({
       movingStage=page.stage;
       animating=true;
       const final={...worldBounds(page)},duration=window.NomadLeafMotion.duration({length:final.height,span:final.width});
-      let drawn=0;
-      function reveal(p,land=0){
-        if(disposed || openingEntry!==entry)return;
-        drawn=p;
-        entry.progress=Math.min(.998,p);
-        entry.fileSlide=entry.offset=window.NomadLeafMotion.extract(root,file,final,p,land,motion.matches);
-        if(file.subject){
-          const at=entry.fileSlide;
-          const tuck=Math.min(1,Math.max(0,(land-.74)/.26));
-          // Match the very same tongue to the moving edge during extraction.
-          const {h,tip}=file.subject.rect;
-          const inset=h-tip+(tip+4)*tuck;
-          file.subject.flight={x:final.x+at.x+final.width/2,y:final.y+at.y+final.height+h/2-inset,
-            z:at.elevation+at.slopeY*(final.height-inset)-Math.abs(at.slopeX)*file.w/2-.45,
-            w:file.w,angle:(root.rotation||0)*(1-land)};
+      // Travel directly out of the chosen free edge on automatic side
+      // placements instead of passing through the toolbar on the way there.
+      let auto;
+      if(!file.pull && placement.side && placement.side!=='down'){
+        const dir={left:[-1,0],right:[1,0],top:[0,-1]}[placement.side];
+        if(dir){
+          const unit=window.NomadLeafMotion.pullSheet(root,file,final,...dir);
+          auto={u:dir[0]/unit.travel,v:dir[1]/unit.travel};
         }
+      }
+      let drawn=0,hand;
+      function reveal(p,land=0,delta){
+        if(disposed || openingEntry!==entry)return;
+        const motionApi=window.NomadLeafMotion;
+        if(auto)delta={u:auto.u*p,v:auto.v*p};
+        entry.fileSlide=entry.offset=delta
+          ?motionApi.pullSheet(root,file,final,delta.u,delta.v,land,motion.matches)
+          :motionApi.extract(root,file,final,p,land,motion.matches);
+        drawn=delta?Math.min(1,entry.fileSlide.travel):p;
+        if(file.pull && drawn>=1){
+          const slide=entry.fileSlide;
+          const floor=a08.closedCoverFloor?.({...final,x:final.x+slide.x,y:final.y+slide.y,rotation:slide.rotation});
+          if(floor)slide.elevation=Math.max(slide.elevation,floor);
+        }
+        entry.progress=Math.min(.998,Math.max(.002,drawn));
+        if(file.subject)file.subject.flight=window.NomadLeafMotion.tabPose(final,entry.fileSlide,file,land);
         refresh();
+      }
+      // Prefer the actual release point. If a short pull still overlaps the
+      // owner, finish it on the same ray. Slide along that edge if occupied.
+      function placeByHand(delta){
+        const pose=window.NomadLeafMotion.pullSheet(root,file,final,delta.u,delta.v);
+        const target={...final,x:final.x+pose.x,y:final.y+pose.y,rotation:pose.rotation};
+        // Once fully detached, the hand has supplied both the location and
+        // the angle. Settle vertically without fitting the page to the camera.
+        const id='growth/'+articleId+'/'+page.id;
+        if(drawn>=1 || a08.closedCoverFloor?.(target)){
+          const support=a08.place(target,id,root,true);
+          if(!support.blocked){
+            if(drawn>=1){landByHand(support.rect);return;}
+            // Complete a short pull on the same support, within reach.
+            const near=window.NomadLeafMotion.fitRelease(a08)(support.rect);
+            const rest=a08.place(near,id,root,true);
+            // The owner itself can be the top layer above this cover.
+            // A valid stack is then higher than the bare journal surface.
+            if(!rest.blocked && a08.closedCoverFloor?.(near)){landByHand(rest.rect);return;}
+          }
+        }
+        const {width:w,height:h}=target;
+        const angle=root.rotation||0,c=Math.cos(angle),s=Math.sin(angle);
+        const vx=c*delta.u-s*delta.v,vy=s*delta.u+c*delta.v;
+        const alongX=Math.abs(vx)>Math.abs(vy);
+        const axis=alongX?'x':'y',cross=alongX?'y':'x',sign=(alongX?vx:vy)<0?-1:1;
+        const size=alongX?w:h;
+        const cx=root.x+root.width/2,cy=root.y+root.height/2;
+        const spanX=Math.abs(c)*root.width+Math.abs(s)*root.height;
+        const spanY=Math.abs(c)*root.height+Math.abs(s)*root.width;
+        const edge=(alongX?cx:cy)+sign*((alongX?spanX:spanY)/2+picker.depth+8);
+        target[axis]=sign>0?Math.max(target[axis],edge):Math.min(target[axis],edge-size);
+        const obstacles=[card,...activeRows().filter(r=>r.id!==page.id && r.id!=='root').map(r=>r.rect),
+          ...(readOccupied?.()??[]).filter(hardObstacle)].filter(Boolean);
+        const fit=window.NomadLeafMotion.fitRelease(a08);
+        const checked=new Set();
+        for(let depth=0;depth<=3;depth++)for(let i=0;i<=36;i++){
+          const sheet=fit({...target,[axis]:target[axis]+sign*depth*stockUnit*3,
+            [cross]:target[cross]+(i%2?1:-1)*Math.ceil(i/2)*stockUnit});
+          const key=Math.round(sheet.x)+'/'+Math.round(sheet.y);
+          if(checked.has(key))continue;
+          checked.add(key);
+          if(obstacles.some(box=>overlaps(sheet,box)))continue;
+          const support=a08.place(sheet,id,root);
+          if(support.blocked)continue;
+          // Where the viewport cannot fit the two sheets side by side, the
+          // released sheet comes to rest on top of the cover.
+          if(overlaps(root,sheet))support.rect.elevation=Math.max(support.rect.elevation,root.elevation+model.depth);
+          landByHand(support.rect);
+          return;
+        }
+      }
+      function landByHand(rect){
+        Object.assign(final,rect);
+        entry.position={...final};
+        if(page.leafSize)page.leafSize={...page.leafSize,rotation:rect.rotation||0,exact:true};
+        entry.manual=true;
+        entry.reserves=[];entry.reserveOrigin=undefined;
+        entry.loose?.setDock(undefined);
       }
       function complete(commit){
         if(disposed || openingEntry!==entry)return;
@@ -687,9 +736,12 @@ export function createWorldGrowth({
       function run(commit){
         if(disposed || openingEntry!==entry)return;
         const from=drawn;
+        const ratio=hand && commit ? 1/Math.max(1e-6,from):0;
+        completingPull=!!hand && commit && from<1;
+        if(hand && commit)placeByHand({u:hand.u*ratio,v:hand.v*ratio});
         const start=performance.now();
-        const ms=motion.matches?0:commit?duration*(1-.5*from):165;
-        let elapsed=0,last=start,follow=commit && focus;
+        const ms=motion.matches?0:commit?duration*(1-.5*from):200+100*from;
+        let elapsed=0,last=start,follow=commit && focus && !hand;
         if(commit)entry.draft=undefined;
         function advance(now){
           if(disposed || openingEntry!==entry)return;
@@ -697,12 +749,14 @@ export function createWorldGrowth({
           last=now;
           const t=ms?Math.min(1,elapsed/ms):1;
           if(t===1 || motion.matches){complete(commit);return;}
-          const u=commit?Math.min(1,t/.79):t;
-          const land=commit?Math.max(0,(t-.28)/.72):0;
-          reveal(from+(Number(commit)-from)*u*u*(3-2*u),land);
-          if(follow && t>=.28){
+          const u=commit?Math.min(1,t/.64):t;
+          const land=commit?Math.max(0,(t-.64)/.36):0;
+          const k=u*u*(3-2*u);
+          const factor=1+(ratio-1)*k;
+          reveal(from+(Number(commit)-from)*k,land,hand&&{u:hand.u*factor,v:hand.v*factor});
+          if(follow && t>=.56){
             follow=false;
-            onFocus?.(final,ms*(1-t),true);
+            onFocus?.(final,ms*(1-t),true,placement.recalled || placement.revealWhole);
           }
           frame=requestAnimationFrame(advance);
         }
@@ -711,10 +765,12 @@ export function createWorldGrowth({
       entry.cancelFile=()=>complete(false);
       if(file.pull){
         reveal(0);
-        file.pull.move=distance=>reveal(Math.min(1,distance/final.height));
+        file.pull.move=(u,v)=>{hand={u,v};reveal(0,0,hand);};
         file.pull.finish=commit=>{
           file.pull.move=file.pull.finish=undefined;
-          run(commit);
+          const accepted=commit && entry.fileSlide.visible>=.19;
+          run(accepted);
+          return accepted;
         };
       }else run(true);
     }
@@ -754,6 +810,10 @@ export function createWorldGrowth({
     }).filter(({entry,ancestors})=>!id || entry===selected || (!single && ancestors.has(id)))
       .sort((a,b)=>b.ancestors.size-a.ancestors.size || b.distance-a.distance || b.entry.panel.stage-a.entry.panel.stage);
     if(!branch.length) return false;
+    for(const {entry} of branch){
+      const page=entry.panel;
+      rememberLeaf(page,page.leafSize??page.habitat);
+    }
     const focusParent=selected?.parent;
     let index=0;
     closingModules=true;
@@ -1022,9 +1082,10 @@ export function createWorldGrowth({
     restore(position,offset) {
       if(modules) {
         if(!(position?.layout===moduleLayout || moduleLayout==='fibonacci-2' && position?.layout==='fibonacci-1') || !Array.isArray(position.pages)) return false;
+        position=restoreEdition(position,sections);
         if(position.locale!==locale){
           // Full topic runs have stable IDs but character offsets depend on language.
-          if(articleId!=='butterfly-pea' || !position.pages.some(page=>habitatPage(articleId,locale,page)))return false;
+          if(articleId!=='butterfly-pea' || !position.pages.some(oldHabitatPage))return false;
           const used=new Set(), pages=[];
           for(const page of position.pages){
             const ranges=[];
@@ -1068,20 +1129,16 @@ export function createWorldGrowth({
           const page=modulePage(sections,locale,info,cursor+1,available(),stockUnit);
           if(!page) return false;
           // Saved ranges are editorial boundaries. Keep the old width and
-          // never shrink an existing leaf, even when a new caption is taller.
-          const sizeKey=habitatPage(articleId,locale,page)?'habitat':'leafSize';
-          const custom=info[sizeKey];
+          // retain manual proportions inside the current text limits.
+          const sizeKey='leafSize';
+          const custom=info.leafSize ?? (articleId==='butterfly-pea' && oldHabitatPage(page) ? info.habitat : undefined);
           if(custom){
-            if(!Number.isFinite(custom.w)||!Number.isFinite(custom.h)||custom.w<230||custom.h<178||custom.w>1080||custom.h>900)return false;
+            if(!Number.isFinite(custom.w)||!Number.isFinite(custom.h)||custom.w<230||custom.h<(info.leafSize?124:178)||custom.w>1080||custom.h>900)return false;
             if(custom.rotation!==undefined && (!Number.isFinite(custom.rotation)||Math.abs(custom.rotation)>Math.PI))return false;
             page[sizeKey]={w:custom.w,h:custom.h,...(custom.rotation && {rotation:custom.rotation})}; page.width=custom.w;page.height=custom.h;
           }
           const savedHeight=page.height;
-          const probe=makeMeasure(layer,locale,model,stockUnit,layoutById);
-          try {
-            const ink=probe.measureModule(page.blocks,page.width,page.flow);
-            if(!custom&&ink>page.height)page.height=ink+8;
-          } finally { probe.remove(); }
+          fitSection(page,sectionLeaf,page.width,page.height,custom);
           const row=position.sheets?.[page.id];
           if(!row || ![row.x,row.y,row.elevation].every(Number.isFinite) || !model.sides.includes(row.side)
               || Math.max(Math.abs(row.x-root.x),Math.abs(row.y-root.y))>20000 || row.elevation<0 || row.elevation>300) return false;
@@ -1213,6 +1270,11 @@ export function createWorldGrowth({
     footprints: () => snapshots.filter(sheet => !sheet.moving && !sheet.dynamic && sheet.progress >= .999)
       .map(sheet => ({ ...sheet.sheetBounds, ...(sheet.rotation && {angle:sheet.rotation*180/Math.PI}), elevation:sheet.restElevation,growthOwner:model?sheet.id:undefined,
         ...(model?{depth:model.depth,bottom:sheet.restElevation-model.depth,beneath:sheet.beneath,leafBody:sheet.leafBody}:{}) })),
+    rememberLeaves(){
+      for(const {panel,dynamic} of entries.values())if(!dynamic && panel.leafSize)
+        rememberLeaf(panel,panel.leafSize);
+    },
+    selectRoot(selected){picker?.select(selected);},
     get tabDepth(){return picker?.depth ?? 0;},
     get firstEdgeBounds() {
       return model ? {x:root.x-45,y:root.y-45,width:root.width+90,height:root.height+90} : markerBounds(forward.element);

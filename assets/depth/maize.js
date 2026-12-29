@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const beginner = 'У кукурузы высокий стебель и длинные листья. Сверху растёт пушистая верхушка. Сбоку, под зелёными листочками, прячется початок с рядами зёрен.';
+  const beginner = 'У кукурузы метёлка растёт на верхушке стебля, а початки с рядами зёрен — сбоку, под зелёной обёрткой.';
   const choices = ['Коротко', 'Ботаника', 'Наблюдение', 'Состав'];
   const translation = () => window.NomadArticleLanguage?.extra('maize');
   const selection = new Map();
@@ -10,7 +10,7 @@
     ['Углеводы всего', '18,70 г', '18,70%'],
     ['Белок', '3,27 г', '3,27%'],
     ['Жиры', '1,35 г', '1,35%'],
-    ['Пищевые волокна', '2,0 г', '2,0%'],
+    ['Из них пищевые волокна', '2,0 г', '2,0%'],
     ['Калий (K)', '270 мг', '0,270%'],
     ['Фосфор (P)', '89 мг', '0,089%'],
     ['Магний (Mg)', '37 мг', '0,037%'],
@@ -38,11 +38,14 @@
   function sampleTable() {
     const table = translation()?.table;
     const language = window.NomadArticleLanguage?.primary() ?? 'ru';
-    const amount = value => language === 'ru' ? value : value.replace('мг','mg').replace('г','g').replace(',',language === 'en' || language === 'id' ? '.' : ',');
+    const amount = value => (language === 'ru' ? value : value.replace('мг','mg').replace('г','g').replace(',',language === 'en' ? '.' : ',')).replace(' ','\u00a0');
     return `<table class="plant-depth-table">
-      <caption>${escape(table?.caption ?? 'Состав 100 г сырых зёрен жёлтой сахарной кукурузы')}</caption>
+      <caption>${escape(table?.caption ?? 'Состав 100 г сырых зёрен жёлтой сахарной кукурузы')}</caption>
       <thead><tr>${(table?.columns ?? ['Показатель','Масса','Доля массы']).map(label => `<th scope="col">${escape(label)}</th>`).join('')}</tr></thead>
-      <tbody>${nutrients.map(([name, quantity, share],i) => `<tr><th scope="row">${escape(table?.nutrients[i] ?? name)}</th><td>${escape(amount(quantity))}</td><td>${escape(amount(share))}</td></tr>`).join('')}</tbody>
+      <tbody>${[0,1,4,2,3,5,6,7].map(i=>{
+        const [name,quantity,share]=nutrients[i];
+        return `<tr><th scope="row">${escape(table?.nutrients[i] ?? name)}</th><td>${escape(amount(quantity))}</td><td>${escape(amount(share))}</td></tr>`;
+      }).join('')}</tbody>
     </table>`;
   }
 
@@ -66,35 +69,18 @@
   }
 
   function maizeLevels(selected, {botany, observation}) {
-    const translated = translation()?.levels;
-    if (translated) {
-      const [botanyText, observationText, composition] = translated;
-      const heading = item => `<h3>${escape(item.heading)}</h3>`;
-      const p = value => `<p>${escape(value)}</p>`;
-      return `<div class="plant-depth" id="plant-depth">
-        ${level(1,botanyText.title,`${botany.features}${heading(botanyText)}${botanyText.paragraphs.map(p).join('')}${sourceLinks('pollination')}${botany.context}`,selected)}
-        ${level(2,observationText.title,`${observation.comparison}${heading(observationText)}${observationText.paragraphs.map(p).join('')}${sourceLinks('kernel')}${observation.context}`,selected)}
-        ${level(3,composition.title,`${p(composition.paragraphs[0])}${sampleTable()}${p(composition.paragraphs[1])}${heading(composition)}
-          ${p(composition.paragraphs[2])}${sourceLinks('fdc','report','bran')}`,selected)}
-      </div>`;
-    }
-    return `<div class="plant-depth" id="plant-depth">
-      ${level(1, 'Строение и опыление', `${botany.features}
-      <h3>Как появляется зерно</h3>
-      <p>Каждая нить, которая выглядывает из початка, тянется от отдельного женского цветка. Когда на нить попадает пыльца, из пыльцевого зерна может вырасти пыльцевая трубка. Она проходит вдоль нити к семязачатку. После оплодотворения завязь начинает превращаться в зерновку.</p>
-      ${sourceLinks('pollination')}${botany.context}`, selected)}
-      ${level(2, 'Наблюдение и сравнение', `${observation.comparison}
-      <h3>Что внутри зерновки</h3>
-      <p>На разрезе зерновки можно различить тонкую наружную оболочку плода, зародыш и эндосперм. Зародыш даёт начало новому растению. Эндосперм занимает большую часть зерновки и содержит запас веществ, в том числе крахмал.</p>
-      <p>На рисунке из ботанического исследования можно проследить, какие части видны сбоку и на продольном разрезе.</p>
-      ${sourceLinks('kernel')}${observation.context}`, selected)}
-      ${level(3, 'Химический состав', `<p>Данные USDA относятся к съедобной части: сырым зёрнам жёлтой сахарной кукурузы. Масса указана вместе с водой. Стебель, листья, стержень початка и белая кукуруза из амедского примера требуют отдельных измерений.</p>
-      ${sampleTable()}
-      <p>Общие углеводы рассчитаны по разности и включают пищевые волокна. Калий, фосфор и магний приведены как масса химических элементов в составе веществ.</p>
-      <h3>Что входит в пищевые волокна</h3>
-      <p>Клеточные стенки зёрен содержат целлюлозу и гемицеллюлозы. Арабиноксиланы относятся к гемицеллюлозам. Их выделяли и исследовали отдельно в кукурузных отрубях. Для сырой сахарной кукурузы USDA приводит суммарные пищевые волокна. Доли этих соединений в конкретном образце по этой таблице определить нельзя.</p>
-      ${sourceLinks('fdc', 'report', 'bran')}`, selected)}
-    </div>`;
+    const translated = translation()?.levels ?? window.NomadArticleLanguage?.extra('maize','ru')?.levels;
+    if(!translated)return '';
+    const [plant,observationText,composition]=translated;
+    const heading = item => '<h3>'+escape(item.heading)+'</h3>';
+    const p = value => '<p>'+escape(value)+'</p>';
+    const botanyText=botany.features+heading(plant)+plant.paragraphs.map(p).join('')+sourceLinks('pollination')+botany.context;
+    const comparison=observation.comparison+heading(observationText)+observationText.paragraphs.map(p).join('')+sourceLinks('kernel')+observation.context;
+    const measurements=composition.paragraphs.slice(0,2).map(p).join('')+sampleTable()+
+      (composition.minerals?p(composition.minerals):'')+heading(composition)+
+      composition.paragraphs.slice(2).map(p).join('')+sourceLinks('fdc','report','bran');
+    return '<div class="plant-depth" id="plant-depth">'+level(1,plant.title,botanyText,selected)+
+      level(2,observationText.title,comparison,selected)+level(3,composition.title,measurements,selected)+'</div>';
   }
 
   function bind(scope, id) {

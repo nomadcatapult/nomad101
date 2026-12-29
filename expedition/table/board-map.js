@@ -31,12 +31,6 @@
       'Nomad101 menyederhanakan geometri sumber pada 0,04° dan membulatkan koordinat hingga 0,001°.',
       'Nomad101 simplificó la geometría con un umbral de 0,04° y redondeó las coordenadas a 0,001°.',
     ],
-    'map.changedPlace': [
-      'Nomad101 добавил условный знак, название и ссылку на подборку.',
-      'Nomad101 added the marker, label and collection link.',
-      'Nomad101 menambahkan penanda, label, dan tautan koleksi.',
-      'Nomad101 añadió el símbolo, el rótulo y el enlace a la colección.',
-    ],
   };
   const languageIndex = () => Math.max(0, ['ru','en','id','es'].indexOf(locale.current().primary));
   const mapText = key => (mapData?.messages[key] ?? attributionTexts[key])?.[languageIndex()] ?? locale.t(key);
@@ -116,7 +110,7 @@
       const details = [attribution];
       if (layer.note) details.push(paragraph(mapText(layer.note)));
       if (layer.precisionNote) details.push(paragraph(mapText(layer.precisionNote)));
-      else details.push(paragraph(mapText(layer.kind === 'place' ? 'map.changedPlace' : 'map.changedModel')));
+      else details.push(paragraph(mapText('map.changedModel')));
       body.replaceChildren(...details);
       dialog.showModal();
     };
@@ -141,13 +135,8 @@
     return context.createPattern(tile, 'repeat');
   }
 
-  function mount(element, {onAmed, onUpdate} = {}) {
-    const {x, y, width, height, bottom, elevation, stockInset, printWidth, printHeight, originX, originY, xScale, yScale, frame, amed} = layout;
-    const [longitude, latitude] = mapEntry('amed')?.layers[0].geometry.coordinates ?? [amed.x, -amed.y];
-    const point = {x:originX + longitude * xScale, y:originY - latitude * yScale};
-    const worldX = width / printWidth;
-    const worldY = height / printHeight;
-    const amedWorld = {x:x + width * point.x / printWidth, y:y + height * point.y / printHeight};
+  function mount(element, {onUpdate} = {}) {
+    const {x, y, width, height, bottom, elevation, stockInset, printWidth, printHeight, originX, originY, xScale, yScale, frame} = layout;
     element.dataset.detail = 'false';
     element.dataset.tiles = '0';
     Object.assign(element.style, {left:`${x}px`, top:`${y}px`, width:`${width}px`, height:`${height}px`,
@@ -181,35 +170,13 @@
     closeInk.height = Math.round(detailWidth * printHeight / printWidth);
     closeInk.hidden = true;
     const tiles = window.NomadMapTiles.create(layout, onUpdate);
-    const pin = document.createElement('button');
-    pin.className = 'board-map-pin';
-    pin.type = 'button';
-    pin.hidden = true;
-    pin.dataset.boardInteractive = '';
-    pin.style.left = `${point.x / printWidth * 100}%`;
-    pin.style.top = `${point.y / printHeight * 100}%`;
-    pin.setAttribute('aria-label', locale.t('map.amedAction'));
-    pin.addEventListener('click', onAmed);
-    const note = createAmedMark(worldX, worldY);
-    note.canvas.style.left = pin.style.left;
-    note.canvas.style.top = pin.style.top;
-    note.canvas.hidden = true;
+    const legend = createLegend(element, height);
     // Keep the GPU source at its intrinsic size. The CSS-sized DOM print
     // otherwise makes Three request too many mip levels in Firefox.
-    element.replaceChildren(edges, print.cloneNode(false), tiles.element, ink, closeInk, lettering.canvas, note.canvas, pin);
+    element.replaceChildren(edges, print.cloneNode(false), tiles.element, ink, closeInk, lettering.canvas, legend.canvas);
     const patterns = Object.fromEntries(layerKeys.map(layer => [layer, markHatch(closeInk.getContext('2d'), inks[layer], layer === 'native')]));
-    const layers = {native:true, introduced:true, modeled:true};
     const regions = new Map();
     const rangeControls = document.getElementById('range-options');
-    const plantButtons = [...rangeControls.querySelectorAll('[data-layer]')];
-    const modeled = legendButton('', 'board-map-modeled');
-    modeled.dataset.modeledToggle = '';
-    modeled.setAttribute('aria-describedby','board-map-modeled-status');
-    const swatch = document.createElement('i');
-    swatch.setAttribute('aria-hidden','true');
-    const modeLabel = document.createElement('span');
-    modeLabel.textContent = mapText('range.modeled');
-    modeled.append(swatch, modeLabel);
     const attribution = makeAttribution();
     const makeSourceButton = () => {
       const button = legendButton('ⓘ', 'board-map-sources');
@@ -219,16 +186,13 @@
       return button;
     };
     const modeledSource = makeSourceButton();
-    const amedSource = makeSourceButton();
     const status = document.createElement('span');
     status.className = 'board-map-layer-status';
     status.id = 'board-map-modeled-status';
     status.setAttribute('role','status');
     const retry = legendButton(mapText('map.retry'), 'board-map-layer-retry');
     retry.addEventListener('click', requestModel);
-    modeled.addEventListener('click', () => setLayer('modeled', !layers.modeled));
-    rangeControls.append(modeled, modeledSource, status, retry);
-    document.getElementById('map-tools').append(amedSource);
+    rangeControls.append(modeledSource, status, retry);
     let articleId;
     let legendVisible;
     let loadState = 'idle';
@@ -241,7 +205,6 @@
     let closeRevision = 0;
     let blend = 0;
     let wantsTiles = false;
-    let noteScale = 1;
     const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
     let revealRequested = false;
     let revealUntil = 0;
@@ -272,38 +235,23 @@
       revealUntil = performance.now() + revealWaitMs;
     }
 
-    function updateMarker() {
-      const visible = detailed || articleId === 'amed';
-      pin.hidden = !visible;
-      note.canvas.hidden = !visible;
-    }
-
     function updateLegend(visible) {
       if (visible !== undefined) {
         if (visible === legendVisible) return;
         legendVisible = visible;
       }
       const isModel = mapEntry(articleId)?.cardType === 'bird';
-      const plant = atlas?.species[articleId];
-      rangeControls.hidden = !legendVisible || !hasRange(articleId);
-      for (const button of plantButtons) {
-        const layer = button.dataset.layer;
-        button.hidden = isModel;
-        button.disabled = !plant?.layers?.[layer]?.length;
-        button.setAttribute('aria-pressed', String(!button.disabled && layers[layer]));
-      }
-      modeled.hidden = modeledSource.hidden = !isModel;
-      modeled.setAttribute('aria-pressed', String(layers.modeled));
-      amedSource.hidden = !legendVisible || articleId !== 'amed';
+      rangeControls.hidden = !legendVisible || !isModel;
+      modeledSource.hidden = !isModel;
       const message = loadState === 'loading' ? 'map.loading' : loadState === 'error' ? 'map.loadError' : '';
       status.textContent = message ? mapText(message) : '';
-      status.hidden = !isModel || !message || !layers.modeled;
-      retry.hidden = !isModel || loadState !== 'error' || !layers.modeled;
+      status.hidden = !isModel || !message;
+      retry.hidden = !isModel || loadState !== 'error';
     }
 
     async function requestModel() {
       const id = articleId;
-      if (mapEntry(id)?.cardType !== 'bird' || regions.has(id) || loadState === 'loading' || !layers.modeled) return;
+      if (mapEntry(id)?.cardType !== 'bird' || regions.has(id) || loadState === 'loading') return;
       const selection = loadSelection;
       loadState = 'loading';
       updateLegend();
@@ -336,9 +284,8 @@
 
       const shown = [];
       for (const layer of layerKeys) {
-        if (!layers[layer]) continue;
         const codes = atlas?.species[articleId]?.layers?.[layer] ?? [];
-        if (!codes.length) continue;
+        if (!codes.some(code => atlas.areas[code])) continue;
         shown.push(layer);
         const region = new Path2D();
         const matrix = new DOMMatrix([xScale, 0, 0, yScale, originX, originY]);
@@ -360,7 +307,7 @@
         context.stroke(region);
       }
 
-      const model = layers.modeled && regions.get(articleId);
+      const model = regions.get(articleId);
       if (model) {
         shown.push('modeled');
         context.fillStyle = detailed ? inks.modeled.fill : '#356f9eab';
@@ -370,15 +317,9 @@
         context.stroke(model);
       }
 
-      if (detailed && atlas?.bali) {
-        const coast = new Path2D();
-        coast.addPath(new Path2D(atlas.bali), new DOMMatrix([xScale, 0, 0, yScale, originX, originY]));
-        context.strokeStyle = '#7a3d3078';
-        context.lineWidth = .12;
-        context.stroke(coast);
-      }
       context.restore();
       element.dataset.range = shown.join(' ');
+      legend.set(shown);
     }
 
     function updateInk() {
@@ -425,34 +366,14 @@
         if (!close) tiles.update();
       }
       const next = zoom >= (detailed ? .39 : .43);
-      if (next) {
-        const scale = Math.min(1, .91 / zoom);
-        if (scale !== noteScale) {
-          noteScale = scale;
-          note.canvas.style.transform = `translate(${note.x}px, ${note.y}px) scale(${scale})`;
-          pin.style.transform = `translate(-44%, -43%) scale(${Math.min(1, .75 / zoom)})`;
-        }
-      }
       if (next === detailed) return false;
       detailed = next;
       element.dataset.detail = String(detailed);
-      updateMarker();
       return true;
     }
 
     const hasRange = id => mapEntry(id)?.cardType === 'bird' || layerKeys.some(layer => atlas?.species[id]?.layers?.[layer]?.length > 0);
     const hasEntry = id => Boolean(mapEntry(id) || hasRange(id));
-
-    function setLayer(layer, visible) {
-      if (!Object.hasOwn(layers, layer) || layers[layer] === visible) return;
-      revealRequested = false;
-      finishReveal();
-      layers[layer] = visible;
-      if (layer === 'modeled' && visible) requestModel();
-      dirtyOverview = dirtyClose = true;
-      updateInk();
-      updateLegend();
-    }
 
     element.dataset.mapLanguage = locale.current().primary;
     element.setAttribute('aria-label', locale.t('map.world'));
@@ -460,11 +381,9 @@
     updateLegend(false);
 
     return {
-      print, ink, closeInk, lettering, tiles, note, amedWorld, setZoom, hasRange, hasEntry, updateLegend, setLayer, inkReveal,
+      print, ink, closeInk, lettering, tiles, legend, setZoom, hasRange, hasEntry, updateLegend, inkReveal,
       get detailed() { return detailed; },
-      get markerVisible() { return detailed || articleId === 'amed'; },
       get wantsTiles() { return wantsTiles; },
-      get noteScale() { return noteScale; },
       get overviewRevision() { return overviewRevision; },
       get closeRevision() { return closeRevision; },
       get blend() { return blend; },
@@ -481,7 +400,6 @@
         const name = article ? locale.name(article)?.name : entry?.title[locale.current().primary];
         element.setAttribute('aria-label', name && hasRange(id)
           ? locale.t('map.speciesRange', {name}) : name || locale.t('map.world'));
-        updateMarker();
         onUpdate?.();
         dirtyOverview = dirtyClose = true;
         updateInk();
@@ -544,27 +462,74 @@
     return {canvas, patches};
   }
 
-  function createAmedMark(worldX, worldY) {
-    const x = -1.2, y = -1.2, width = 2.4, height = 2.4;
-    const pixelsPerUnit = 28;
+  // Printed in map coordinates. The same artwork is used for the folded sheet.
+  function createLegend(element, mapHeight) {
+    // Choose a print size at mount. The lettering then follows the map at every zoom.
+    const scale = Math.max(1, Math.min(2.15, 850 / innerWidth));
+    const w = 480, h = 110, width = w*scale, height = h*scale;
+    const x = 88, y = mapHeight - height - 25;
     const canvas = document.createElement('canvas');
+    canvas.width = w * 2;
+    canvas.height = h * 2;
     canvas.className = 'board-map-note';
     canvas.setAttribute('aria-hidden', 'true');
-    canvas.width = width * pixelsPerUnit;
-    canvas.height = height * pixelsPerUnit;
-    const context = canvas.getContext('2d');
-    context.setTransform(pixelsPerUnit, 0, 0, pixelsPerUnit, -x * pixelsPerUnit, -y * pixelsPerUnit);
-    context.beginPath();
-    context.arc(0, 0, .81, 0, Math.PI * 2);
-    context.fillStyle = '#94422e';
-    context.fill();
-    context.strokeStyle = '#f3e9c7';
-    context.lineWidth = .22;
-    context.stroke();
-    Object.assign(canvas.style, {width:`${width * worldX}px`, height:`${height * worldY}px`,
-      transform:`translate(${x * worldX}px, ${y * worldY}px)`,
-      transformOrigin:`${-x * worldX}px ${-y * worldY}px`});
-    return {canvas, x:x * worldX, y:y * worldY, width:width * worldX, height:height * worldY};
+    Object.assign(canvas.style, {left:x+'px', top:y+'px', width:width+'px', height:height+'px'});
+    const ctx = canvas.getContext('2d');
+    ctx.scale(2, 2);
+    const descriptions = {
+      native:locale.t('map.nativeRange'), introduced:locale.t('map.introducedRange'),
+      modeled:locale.t('map.modeledRange'),
+    };
+    const colors = {native:'#407650', introduced:'#b06a30', modeled:'#356f9e'};
+    let previous;
+    return {canvas, x, y, width, height, revision:0, visible:false, set(keys) {
+      const signature = keys.join(' ');
+      if (previous === signature) return;
+      previous = signature;
+      this.revision++;
+      this.visible = keys.length > 0;
+      canvas.hidden = !this.visible;
+      ctx.clearRect(0, 0, w, h);
+      if (!this.visible) {
+        element.removeAttribute('aria-description');
+        return;
+      }
+      element.setAttribute('aria-description', keys.map(key => descriptions[key]).join('. '));
+      const top = h - (keys.length * 46 + 16);
+      ctx.font = 'bold 35px Arial, sans-serif';
+      ctx.textBaseline = 'middle';
+      const right = Math.min(w-2, 92 + Math.max(...keys.map(key => ctx.measureText(descriptions[key]).width)));
+      ctx.fillStyle = '#fff1cfee';
+      ctx.fillRect(2, top, right-2, h-top-2);
+      ctx.strokeStyle = '#927852';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(3, top+1, right-4, h-top-4);
+      keys.forEach((key,i) => {
+        const mid = top + 31 + i*46;
+        ctx.fillStyle = colors[key];
+        ctx.fillRect(20, mid-14, 38, 28);
+        if (key !== 'modeled') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(20, mid-14, 38, 28);
+          ctx.clip();
+          ctx.strokeStyle = '#fff6d997';
+          ctx.beginPath();
+          for (let j=-8; j<60; j+=12) {
+            ctx.moveTo(j,mid+14);
+            ctx.lineTo(j+28,mid-14);
+            if (key === 'native') {
+              ctx.moveTo(j,mid-14);
+              ctx.lineTo(j+28,mid+14);
+            }
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.fillStyle = '#362d1d';
+        ctx.fillText(descriptions[key], 74, mid+1, right-92);
+      });
+    }};
   }
 
   window.NomadTableMap = {mount};

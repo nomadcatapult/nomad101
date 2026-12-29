@@ -27,7 +27,15 @@ function moduleContent(blocks,flow,layoutById) {
     const prose=document.createElement('div');
     prose.className='module-prose';
     for(const child of [...contentFor(block).children]) {
+      if(child.matches('p') && block.print?.[child.textContent])child.textContent=block.print[child.textContent];
+      if(child.matches('p') && block.warning===child.textContent)child.dataset.warning='';
       (child.matches('.world-growth-eyebrow,h3') ? section : prose).append(child);
+    }
+    if(block.notice){
+      const warning=document.createElement('p');
+      warning.dataset.warning='';
+      warning.textContent=block.notice;
+      prose.append(warning);
     }
     // A complete table becomes one indivisible unit. Imported partial
     // ranges continue to print the exact text they originally contained.
@@ -72,6 +80,9 @@ function moduleContent(blocks,flow,layoutById) {
     slot.append(...prose.childNodes);
     add(bodyId,'text',{text:block.paragraphs.join('\n')});
     mountBlocks(prose,descriptors,{locale:lang,layoutById,slots:new Map([[bodyId,{element:slot,min:194}]])});
+    for(const caption of prose.querySelectorAll('figure figcaption')){
+      if(caption.textContent.trim()===block.title.trim())caption.remove();
+    }
     section.append(prose);
     if(block.references?.length && block.to===block.referenceEnd) {
       const refs=document.createElement('div');

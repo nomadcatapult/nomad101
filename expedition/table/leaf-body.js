@@ -77,6 +77,27 @@
   }
   a08.familyLimiter=familyLimiter;
 
+  // Transient draw pose only. The anchor, support and saved rectangle stay
+  // horizontal. Damp near alignment, and never oscillate under a still hand.
+  a08.carryTilt=(r,grasp,point,aligned,reduced)=>{
+    if(aligned||reduced)return {slopeX:0,slopeY:0,rise:0};
+    const dx=point.x-grasp.x,dy=point.y-grasp.y;
+    const gain=Math.min(1,Math.hypot(dx,dy)/52);
+    const sx=(grasp.x-r.x-r.width/2)/r.width+Math.tanh(dx/120)*.21;
+    const sy=(grasp.y-r.y-r.height/2)/r.height+Math.tanh(dy/120)*.21;
+    const scale=gain*6/Math.max(.55,Math.abs(sx)+Math.abs(sy));
+    const slopeX=sx*scale/r.width,slopeY=sy*scale/r.height;
+    return {slopeX,slopeY,rise:gain*3.6-(slopeX*r.width+slopeY*r.height)/2};
+  };
+  // Only a short, automatically completed pull may need a camera correction.
+  // A fully detached sheet stays at the chosen world coordinates.
+  a08.dockClearance=(box,dock,handle,top)=>{
+    const intersects=r=>r && r.width>0 && r.height>0 && box.right>r.left && box.left<r.right &&
+      box.bottom>r.top && box.top<r.bottom;
+    if(!intersects(dock)&&!intersects(handle))return 0;
+    const limit=Math.min(dock.top,handle?.height?handle.top:Infinity)-10;
+    return Math.min(0,Math.max(top-box.top,limit-box.bottom));
+  };
   function attach({element,layer,id,locale,read,update,anchors,world,onGrip,dock,grid,findJoin,onFree,
     snapGuides,panelId,canAlign,onMoveStart,motion,repaint,canGrab,links}) {
     const constrain=rect=>links?familyLimiter(rect,links()):p=>p;
@@ -100,6 +121,7 @@
     layer.insertBefore(preview,element);
 
     let drag, frame, flight, pending;
+    const reduced=motion??globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
     let magnet=dock;
     const pushed=new Set();
     const physical=a08.body;
@@ -274,6 +296,7 @@
         const {x,y,width,height,elevation}=drag.preview.pose;
         Object.assign(preview.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,transform:`translateZ(${elevation+.3}px)`});
       }
+      drag.carry=a08.carryTilt(drag.before,drag.start,original,alignment||drag.preview,reduced?.matches);
       place({...(alignment?.pose ?? pose),elevation:ground+3},true);
     }
     grip.addEventListener('pointermove',move);
@@ -337,6 +360,7 @@
     }
     return {paint,
       get displayElevation(){return displayElevation;},
+      get carry(){return drag?.carry;},
       get movable(){return !magnet && !drag && !flight;},
       setDock(join) { if (!drag && !flight) magnet=join; },
       detachFrom(parent) {

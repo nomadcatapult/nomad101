@@ -291,6 +291,27 @@ export function createCardLayer({
       || Number(!!b.job)-Number(!!a.job) || a.distance-b.distance);
     const ahead = queue.find(entry => entry.rank === 3 && !entry.model);
     const reserve = !waiting && ahead ? 950*1520*4*ahead.detail**2 : 0;
+    // At Retina density a single close-up can consume nearly the whole
+    // standby allowance. Keep recent meshes drawable on a reverse zoom.
+    // Only shrink idle, unique offscreen prints, within the existing budget.
+    if (reserveRecent && pressure !== 'normal') {
+      const compactScale = .25;
+      const compactBytes = Math.round(950*compactScale)*1520*compactScale*4;
+      const recent = cold.slice(0, Math.floor(coldBudget/compactBytes));
+      let demand = recent.reduce((sum, entry) => sum + entry.bytes, 0);
+      let remaining = slots;
+      for (const entry of recent.sort((a,b) => b.bytes - a.bytes)) {
+        if (demand <= coldBudget || !remaining || entry.bytes <= compactBytes) break;
+        if (entry.job || entry.face?.users !== 1 || entry.snapshot.pocketPrint ||
+            !entry.model.compactPrint?.(compactScale)) continue;
+        forgetFace(entry);
+        demand -= entry.bytes - compactBytes;
+        bytes -= entry.bytes - compactBytes;
+        entry.scale = compactScale;
+        entry.bytes = compactBytes;
+        remaining--;
+      }
+    }
     let cached = 0;
     for (const entry of cold) {
       const reserved = entry.rank === 4 && reserve <= coldBudget ? reserve : 0;

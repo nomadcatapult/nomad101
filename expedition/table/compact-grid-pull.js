@@ -19,6 +19,8 @@
   function rectangle(face, size, side, along, distance) {
     const {width,height} = size;
     const inset = cardSpace+distance*unit;
+    if(side==='up')return {x:face.left+snap((face.right-face.left-width)/2)+along*unit,
+      y:face.top-inset-height-unit-8,width,height};
     if(side==='down')return {x:face.left+snap((face.right-face.left-width)/2)+along*unit,
       y:face.bottom+inset,width,height};
     return {x:side==='right'?face.right+inset:face.left-inset-width,
@@ -36,13 +38,15 @@
     ];
   }
 
-  function plan({face,size,bodies,fixed,preferred='right',along=0,distance=0,push=false}) {
+  function plan({face,size,bodies,fixed,preferred='right',along=0,distance=0,push=false,accept,allowAbove=false}) {
     const {overlaps,slideStation}=window.NomadTableContact;
     const sides=[...new Set([preferred,'right','left','down'])];
+    if(allowAbove&&!push)sides.push('up');
     const owner={x:face.left,y:face.top,width:face.right-face.left,height:face.bottom-face.top};
     const flatFixed=[...fixed,owner].map(toBody);
     const collides=(rect,body)=>overlaps(toBody(rect),body);
     function place(rect,side,displace) {
+      if(accept && !accept(rect,side))return;
       const footprint=rect;
       if(fixed.some(obstacle=>!separated(footprint,obstacle)))return;
       const nr=[...nextSlots(rect,side)].filter(slot=>[...fixed,owner].every(obstacle=>separated(slot,obstacle)));

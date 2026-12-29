@@ -20,6 +20,12 @@
 .contribute-main { width: min(100% - 40px, var(--contribute-width)); margin: 40px auto 60px; }
 .contribute-intro h1 { font: 700 clamp(32px, 6vw, 54px)/1.05 var(--serif); margin: 0 0 12px; }
 .contribute-intro > p { max-width: 55ch; margin: 0 0 14px; }
+.author-review {max-width:72ch;margin:16px 0;border-block:1px solid var(--line);line-height:1.55}
+.author-review summary {padding:14px 0;color:var(--forest2);font-weight:700;cursor:pointer}
+.author-review h2 {font:700 clamp(22px,4vw,32px)/1.12 var(--serif);margin:16px 0}
+.author-review h3 {margin:1.3em 0 .5em;font-size:1.16em}
+.author-review p,.author-review li {margin:0 0 .8em}
+.author-review ul,.author-review ol {padding-inline-start:1.5em}
 .contribute-actions, .contribute-more { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 
 .contribute-action, .prompt-heading button {

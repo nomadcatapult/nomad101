@@ -1,5 +1,15 @@
 'use strict';
 
+function openReview() {
+  if (location.hash !== '#review') return;
+  const review = document.getElementById('review');
+  if (!review) return;
+  review.open = true;
+  review.scrollIntoView({block: 'start'});
+}
+window.addEventListener('hashchange', openReview);
+openReview();
+
 async function copyPrompt(button) {
   const prompt = document.getElementById(button.dataset.copyPrompt);
   if (!prompt) return;

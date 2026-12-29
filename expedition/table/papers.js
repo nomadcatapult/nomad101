@@ -7,7 +7,7 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
     const land = window.NOMAD_WORLD_LAND;
     if (!layers || !land) return showMap ? `<button type="button" data-paper-control="map" data-paper-map>${ui('onMap')} ↗</button>` : '';
 
-    const layerLabels = { native: ui('nativeRange'), introduced: ui('introducedRange') };
+    const layerLabels = { native: t('map.nativeRange'), introduced: t('map.introducedRange') };
     const present = Object.entries(layerLabels).filter(([kind]) => layers[kind]?.length);
     if (!present.length) return '';
 
@@ -25,23 +25,15 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
     </figure>`;
   }
 
-  function citationLinks(article) {
-    const links=(article.sources??[]).filter(source=>/^https?:\/\//i.test(source.url))
-      .map(({label,url},i)=>`<a href="${escape(url)}" title="${escape(label)}" aria-label="${escape(label)}" target="_blank" rel="noopener noreferrer">${i+1}</a>`);
-    return links.length ? `<div class="module-citations">${ui('sources')} · ${links.join(' ')}</div>` : '';
-  }
-
   function relatedArticles(article, articles, canOpen) {
     const ids = new Set(article.relatedIds ?? []);
-    if (article.id === 'coconut') ids.add('sea-salt');
-    if (article.id === 'sea-salt') {
-      ids.add('coconut');
-      ids.add('sodium-chloride');
-    }
     const entries = articles.filter(entry => ids.has(entry.id));
-    const label = ui('relatedArticles');
-    return entries.length ? `<section class="reader-section table-paper-relatives"><h3>${label}</h3>
-      <ul>${entries.map(entry => `<li>${speciesLabel(entry, canOpen)}</li>`).join('')}</ul></section>` : '';
+    if (!entries.length) return '';
+    const links = entries.map(entry => {
+      const title = escape(locale.name(entry)?.name ?? entry.title);
+      return canOpen ? `<button type="button" data-paper-article="${escape(entry.id)}">${title}</button>` : title;
+    });
+    return `<nav class="table-paper-relatives paper-crosslinks" aria-label="${escape(ui('relatedArticles'))}">${links.join(' · ')}</nav>`;
   }
 
   function read(article, showMap, articles, canOpen) {
@@ -81,15 +73,30 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
       const range = Number.isFinite(item.min);
       const limit = ui(item.form === 'exceptional_upper' ? 'exceptionalHeight' : 'upTo');
       const context = item.context?.[primary] ?? heightContext(article.id,item.id);
-      if (item.form === 'can_reach_or_exceed' && context) return `<p><strong>${label}</strong> · ${escape(context)}</p>`;
+      if (item.form === 'can_reach_or_exceed' && context) return `<p data-height-row><strong>${label}</strong> · ${escape(context)}</p>`;
+      if(item.form==='exceptional_upper' && !context && facts.measurements.some(row=>row.kind===item.kind && row!==item)){
+        const headline=limit[0].toLocaleUpperCase(primary)+limit.slice(1);
+        return `<p data-height-row><strong>${escape(headline)}</strong> ${number.format(item.value)}&nbsp;${ui('heightUnit')}</p>`;
+      }
       const value = range ? `${number.format(item.min)}–${number.format(item.max)}` : `${limit} ${number.format(item.value)}`;
-      return `<p><strong>${label}</strong> · ${item.approximate ? '≈ ' : ''}${value}&nbsp;${ui('heightUnit')}${context ? `<br><span class="sheet-height-note">${escape(context)}</span>` : ''}</p>`;
+      if(range && facts.measurements.length===2 && facts.measurements[0].id==='tall' && facts.measurements[1].id==='dwarf'){
+        const age=item.ageYears;
+        const [tall,dwarf,atAge]=({
+          ru:['Высокорослые','Карликовые',`к ${age} годам`],
+          en:['Tall varieties','Dwarf varieties',`at ${age} years`],
+          es:['Variedades altas','Variedades enanas',`a los ${age} años`],
+          id:['Kelapa dalam','Kelapa genjah',`pada umur ${age} tahun`],
+        })[primary];
+        return `<p data-height-row><strong>${item.id==='tall'?tall:dwarf}</strong> · ${value}&nbsp;${ui('heightUnit')}${age?' '+atAge:''}</p>`;
+      }
+      return `<p data-height-row><strong>${label}</strong> · ${item.approximate ? '≈ ' : ''}${value}&nbsp;${ui('heightUnit')}${context ? `<br><span class="sheet-height-note">${escape(context)}</span>` : ''}</p>`;
     });
     const sources = facts.sources.filter(source => usedSources.has(source.id) && /^https:\/\//i.test(source.url))
-      .map(source => `<a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">${escape(source.title.split(',')[0])}</a>`).join(' · ');
+      .map(source => `<a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">${escape(source.title.split(',')[0])}</a>`);
+    const origin=sources.length===1?{ru:'Источник',en:'Source',id:'Sumber',es:'Fuente'}[primary]:ui('sources');
     return `<div class="sheet-height-facts" lang="${primary}">
       ${measurements.join('')}
-      ${sources ? `<p class="sheet-height-source">${ui('sources')} · ${sources}</p>` : ''}
+      ${sources.length ? `<p class="sheet-height-source">${origin} · ${sources.join(' · ')}</p>` : ''}
     </div>`;
   }
 
@@ -151,7 +158,7 @@ window.NomadPaperContentBuilders = function ({ locale, t, ui, heightContext, esc
     return canOpen ? `<button type="button" data-paper-control="article-${escape(article.id)}" data-paper-article="${escape(article.id)}">${label}</button>` : `<span>${label}</span>`;
   }
 
-  return { minimap, citationLinks, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch };
+  return { minimap, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch };
 };
 
 ;
@@ -170,7 +177,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     };
     const sample = article.steps?.find(step => step.image === 'assets/salt/05.jpg');
     const regionPhoto = sample?.image && new URL(sample.image, new URL('../../', location.href)).href;
-    const region = article.region?.split(' — ')[0];
+    const region = article.region?.split(' — ')[0] || text?.foldout?.insertTab || 'Лотки';
     const print = paper.querySelector('.table-paper-content');
     print.innerHTML = `<article class="foldout-copy" aria-labelledby="table-paper-heading-${article.id}">
       <header class="foldout-heading">
@@ -381,7 +388,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
   const stockElevation = 2.4;
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
-  const { minimap, citationLinks, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch } =
+  const { minimap, relatedArticles, read, plantHeight, coconutIntroduction, plantBranch } =
     window.NomadPaperContentBuilders({ locale, t, ui, heightContext, escape });
   const hasFoldout = (article, mode) => mode === 'article' && article.id === 'sea-salt';
   const hasMovableGrowth = (article,mode) => mode==='article';
@@ -447,7 +454,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     selectArticle(owner || event.target);
   },true);
   function stationeryFor(paper){
-    const [read,fold]=labels();
+    const [,fold]=labels();
     const close=paper.querySelector('[data-paper-close]');
     close.className='paper-turn';
     close.title=fold;
@@ -458,14 +465,6 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     axis.setAttribute('aria-hidden','true');
     close.replaceChildren(axis);
     paper.append(close);
-    const bookmark=paper.querySelector('[data-paper-control="reference"]');
-    if(bookmark){
-      bookmark.className='paper-bookmark';
-      bookmark.title=read;
-      bookmark.setAttribute('aria-label',read);
-      bookmark.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5V19Q8 17 12 20Q16 17 22 19V5Q16 3 12 6V20"/></svg>';
-      paper.append(bookmark);
-    }
     const lower=paper.querySelector('[data-foldout-lower-toggle]');
     if(lower){
       lower.textContent='';
@@ -484,10 +483,10 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     element.style.setProperty('--turn-shadow',String(.06+.34*value));
   }
 
-  function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, elevation:savedElevation, elevationAt,
+  function open(layer, { article, mode, x, y, compact = false, below = false, sheetPosition, gridPosition, stockUnit = 34, measureOnly = false, preferredWidth, elevation:savedElevation, elevationAt, beneath,
     articles = window.NOMAD_CONTENT?.articles ?? [],
     level=4, layoutById={}, tools={}, growthModule, sourceCard, growthOccupied, growthCanPlace, onGrowthFocus, onGrowthBlocked, onGrowthCursor, onGrowthRequest, onGrowthCancel,onGrowthPlace,a08,rootSize,
-    onOpenArticle, onShowMap, onShowPonds, onShowPeriodic, onInsertChange, onLowerChange, onClose, onLayout, onFocus, onRootMove }) {
+    onOpenArticle, onShowMap, onShowPonds, onInsertChange, onLowerChange, onClose, onLayout, onFocus, onRootMove }) {
     if (mode !== 'article' && mode !== 'tree') return null;
     if (mode === 'tree' && (article.type !== 'resource' || !article.taxonomy)) return null;
 
@@ -525,6 +524,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     let width = branch ? (stackBranch ? compactWidth : branchWidth) : size.width;
     let top = sheetPosition?.y ?? (below ? y + cardHalfHeight + 23 : stackBranch ? y + cardHalfHeight - cardOverlap : y - cardHalfHeight);
     let left = sheetPosition?.x ?? (below || stackBranch ? x - width / 2 : x + cardHalfWidth + (branch ? -cardOverlap : 13));
+    let carry;
     let elevation = Number.isFinite(savedElevation) && savedElevation >= stockElevation ? savedElevation
       : stockElevation + (elevationAt?.({x:left,y:top,width,height:branch ? 515 : size.height}) ?? 0);
     let anchor = stackBranch ? { x, y: top } : { x: left, y: top + cardHalfHeight };
@@ -539,13 +539,13 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     paper.toggleAttribute('data-compact-stock', stockUnit !== 38);
     paper.toggleAttribute('data-hinged',hinged);
     paper.setAttribute('aria-labelledby', `${branch ? 'table-branch' : 'table-paper'}-heading-${article.id}`);
+    if(article.atomicNumber && article.imageAlt)paper.setAttribute('aria-description',article.imageAlt);
     Object.assign(paper.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
     paper.style.setProperty('--paper-elevation', `${elevation}px`);
     paper.innerHTML = `<div class="table-paper-surface">
       <div class="table-paper-toolbar">
         <button type="button" data-paper-control="close" data-paper-close aria-label="${t('reader.close')}"><span aria-hidden="true">←</span> ${t('reader.fold')}</button>
         ${foldout ? `<button type="button" class="foldout-toggle" data-foldout-lower-toggle aria-expanded="true" aria-controls="foldout-lower-${article.id}">${ui('lowerLeaf')} <span aria-hidden="true">↑</span></button>` : ''}
-        ${branch || article.id === 'nomad101' ? '' : `<a data-paper-control="reference" href="../../index.html#${encodeURIComponent(article.id)}">${ui(article.type === 'substance' || article.atomicNumber || article.type === 'animal' ? 'readPrint' : 'lessonPrintPng')} <span aria-hidden="true">↗</span></a>`}
       </div>
       <div class="table-paper-content" lang="${branch ? primary : contentLanguage(article)}"></div>
     </div>`;
@@ -588,28 +588,28 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       const image = article.images?.[0];
       const range = overview.tool ? '' : minimap(article.id,Boolean(onShowMap));
       const summary = overview.paragraphs.map(line => `<p class="reader-summary">${escape(line)}</p>`).join('');
+      const expansion = overview.introduction ? '<p data-overview-full class="reader-summary" hidden>'+escape(overview.introduction.full)+'</p>' : '';
       const illustration = image && !article.atomicNumber ? `<img src="${escape(new URL(image,new URL('../../',location.href)).href)}" alt="${escape(article.imageAlt || ui('illustrationLabel',{title:overview.title}))}">` : '';
-      const elementCaption = article.atomicNumber && image ? `<p data-article-block="overview.caption"><a href="${escape(new URL(image,new URL('../../',location.href)).href)}" target="_blank" rel="noopener noreferrer">${escape(article.imageAlt || overview.title)} ↗</a></p>` : '';
       content.lang = sectionSet.locale;
       content.innerHTML = `<header class="reader-heading" data-article-block="overview.title">
-        <p class="reader-category">${escape(article.start || t({technology:'category.technologies',resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
+        <p class="reader-category">${escape(article.atomicNumber?ui('elementSheet'):article.start || t({technology:'category.technologies',resource:'category.plant',bird:'category.bird',animal:'category.animal',substance:'category.substances'}[article.type]))}</p>
         <h2 id="table-paper-heading-${article.id}" data-paper-heading>${escape(overview.title)}</h2>
         ${overview.eyebrow ? `<p class="reader-names"><i lang="la">${escape(overview.eyebrow)}</i></p>` : ''}
       </header>
       ${moduleOverview ?
-        `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}</div></div>${range}` :
-        `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}</div><div>${illustration}${range}</div></div>`}
-      ${elementCaption}${plantHeight(article)}${moduleOverview ? citationLinks(article) : ''}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;
+        `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}${expansion}</div></div>${range}` :
+        `<div class="growth-root-intro"><div data-article-block="overview.body">${summary}${expansion}</div><div>${illustration}${range}</div></div>`}
+      ${plantHeight(article)}${moduleOverview ? relatedArticles(article,articles,Boolean(onOpenArticle)) : ''}`;
       if (article.id === 'sea-salt' && onShowPonds) {
         const pair = document.createElement('div');
         pair.className = 'salt-explorations';
         pair.dataset.articleBlock = 'overview.ponds';
         const labels = {
-          ru:['Этапы добычи','7 фишек · Амед, Бали','Соляные пруды','3D-модель'],
-          en:['Salt making','7 tokens · Amed, Bali','Salt ponds','3D model'],
-          es:['Producción de sal','7 fichas · Amed, Bali','Salinas','Modelo 3D'],
-          id:['Produksi garam','7 keping · Amed, Bali','Tambak garam','Model 3D'],
-        }[sectionSet.locale] || ['Salt making','7 tokens · Amed, Bali','Salt ponds','3D model'];
+          ru:['Этапы добычи','7 фишек','Соляные пруды','3D-модель'],
+          en:['Salt making','7 tokens','Salt ponds','3D model'],
+          es:['Producción de sal','7 fichas','Salinas','Modelo 3D'],
+          id:['Produksi garam','7 keping','Tambak garam','Model 3D'],
+        }[sectionSet.locale] || ['Salt making','7 tokens','Salt ponds','3D model'];
         pair.innerHTML = `<button type="button" data-salt-process>
           <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 13v8h12"/><circle cx="8" cy="8" r="5"/><circle cx="8" cy="22" r="5"/><circle cx="23" cy="22" r="5"/></svg>
           <span><strong>${labels[0]}</strong><small>${labels[1]}</small></span></button>
@@ -619,7 +619,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         content.querySelector('.growth-root-intro').after(pair);
       }
       if (overview.tool === 'ionic-lattice') {
-        nacl = window.NomadNaclSheet.create({article, onPeriodic:onShowPeriodic,
+        nacl = window.NomadNaclSheet.create({
           onLift(active) {
             if ((!latticeAvailable && active) || lifted === active) return;
             lifted = active;
@@ -629,7 +629,20 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         const technology=content.querySelector('.table-paper-relatives [data-paper-article="sea-salt"]');
         if(technology)technology.dataset.naclAction='sea-salt';
       }
-      if(moduleOverview) growthModule.arrangeReader(content,sectionSet.locale,layoutById);
+      if(moduleOverview){
+        // A dedicated safety section belongs to the first measured edition,
+        // including before the first resize and in the placement probe.
+        const warning=sectionSet.sections.find(section=>section.kind==='warning');
+        if(warning){
+          const notice=document.createElement('p'),title=document.createElement('strong');
+          notice.dataset.warning='';
+          notice.dataset.articleBlock='overview.warning';
+          title.textContent=warning.title;
+          notice.append(title,document.createTextNode(' · '+warning.paragraphs.join(' ')));
+          content.querySelector('.growth-root-intro').after(notice);
+        }
+        growthModule.arrangeReader(content,sectionSet.locale,layoutById);
+      }
     } else if (coconut && primary !== 'ru') {
       paper.style.setProperty('--sheet-height', `${size.height}px`);
       content.append(coconutIntroduction(article, coconut, Boolean(onShowMap)));
@@ -687,25 +700,107 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       foldoutHalf=Math.max(foldoutHalf,lowerInk.offsetHeight+9);
       paper.style.setProperty('--foldout-half',`${foldoutHalf}px`);
     }
+    // The overview owns its facts. The first print remains compact and the
+    // geographic plate comes after the prose, independent of the topic tabs.
+    const extraRows=[];
+    if(moduleOverview && !typed && (resizable || measureOnly)){
+      const map=content.querySelector('.table-paper-map');
+      const heights=content.querySelector('.sheet-height-facts');
+      const pair=map?.closest('.paper-pair');
+      if(pair && pair.contains(heights))pair.replaceWith(...pair.children);
+      for(const text of sectionSet.sections[0].facts??[]){
+        const paragraph=document.createElement('p');
+        paragraph.className='paper-block overview-fact';
+        paragraph.textContent=text;
+        extraRows.push(paragraph);
+      }
+      if(heights?.parentElement===content && map?.parentElement===content){
+        const plate=document.createElement('div');
+        plate.className='overview-plate';
+        plate.append(heights,map);
+        extraRows.push(plate);
+      }else{
+        if(heights?.parentElement===content)extraRows.push(heights);
+        if(map?.parentElement===content)extraRows.push(map);
+      }
+      content.append(...extraRows);
+      for(const link of content.querySelectorAll(':scope > [data-paper-map], :scope > .table-paper-relatives')){
+        if(link.hasAttribute('data-paper-map'))link.removeAttribute('data-paper-control');
+        content.append(link);
+      }
+    }
+    // Measure the same title grid that will be used after the first reload.
+    let levelMark;
+    if(moduleOverview && (resizable || measureOnly)){
+      levelMark=document.createElement('span');
+      levelMark.className='habitat-level';
+      levelMark.textContent='lvl '+(typed?level:0);
+      content.querySelector('.reader-category')?.after(levelMark);
+    }
+    // Price the full geographic plate, not its smaller first impression,
+    // when choosing between a narrow and a two-column stock.
+    const rangePlate=moduleOverview && content.querySelector('.overview-plate .table-paper-map');
+    if(rangePlate)rangePlate.style.setProperty('--map-ink-height','86px');
     const moduleFormat=moduleOverview && growthModule.overviewFormat(value=>{
       paper.style.width=`${value}px`;
       return paper.querySelector('.table-paper-surface').offsetHeight;
     },stockUnit);
+    if(rangePlate)rangePlate.style.removeProperty('--map-ink-height');
     if (moduleFormat) {
-      width=moduleFormat.width;
+      if(rangePlate && content.querySelectorAll('[data-height-row]').length>1 && moduleFormat.width<540){
+        moduleFormat.id='overview-16';
+        moduleFormat.width=540;
+      }
+      // Measure the pull preview and its fresh landing at the same width.
+      const constrain=Number.isFinite(preferredWidth) && (measureOnly || !rootSize && !Number.isFinite(savedElevation));
+      width=constrain ? Math.min(moduleFormat.width,Math.max(275,Math.floor(preferredWidth))) : moduleFormat.width;
+      const narrowed=width<moduleFormat.width;
+      moduleFormat.width=width;
       paper.dataset.paperFormat=moduleFormat.id;
       paper.setAttribute('data-module-grid','');
+      paper.style.width=width+'px';
+      if(extraRows.length || narrowed){
+        for(const row of extraRows)row.hidden=true;
+        moduleFormat.height=Math.max(178,content.offsetTop+content.scrollHeight+4);
+      }
       paper.style.height=`${moduleFormat.height}px`;
     }
     paper.style.width=`${width}px`;
     const measured = {width,height:foldout ? foldoutHalf*2 : paper.offsetHeight};
+    if(moduleOverview && rootSize?.w>=275 && rootSize.w<=1080 && rootSize.h>=178 && rootSize.h<=900){
+      measured.width=rootSize.w;
+      measured.height=rootSize.h;
+    }
     if (measureOnly) {
       paper.remove();
       return measured;
     }
+    const baseRows=moduleOverview && !typed ? [...content.children].filter(row=>
+      !row.hidden && !row.matches('.reader-heading') && !row.querySelector('.reader-heading')) : [];
     if (gridPosition || (moduleFormat || grid?.enabled && modular) && onGrowthPlace && !Number.isFinite(savedElevation)) {
       const height=measured.height;
-      const position=gridPosition ?? onGrowthPlace({...measured,
+      // Reserve the full printed edition and its tabs only when finding
+      // a fresh automatic landing. Never enlarge the physical sheet, block
+      // manual overlap or displace a restored journal.
+      let landingHeight=height;
+      const tabHeight=!gridPosition && moduleOverview && sectionSet.sections.length>1 ? stockUnit+8 : 0;
+      if(!gridPosition && moduleOverview && !rootSize){
+        const replacement=content.querySelector('[data-overview-full]');
+        if(extraRows.length || replacement){
+          if(replacement){replacement.hidden=false;replacement.previousElementSibling.hidden=true;}
+          for(const fact of extraRows)fact.hidden=false;
+          const plate=content.querySelector('.table-paper-map');
+          plate?.style.setProperty('--map-ink-height','160px');
+          const full=content.offsetTop+content.scrollHeight+4;
+          plate?.style.removeProperty('--map-ink-height');
+          for(const fact of extraRows)fact.hidden=true;
+          if(replacement){replacement.hidden=true;replacement.previousElementSibling.hidden=false;}
+          paper.readingHeight=Math.max(height,Math.min(900,full));
+          landingHeight=Math.max(height,Math.min(900,full+stockUnit));
+        }
+
+      }
+      const position=gridPosition ?? onGrowthPlace({...measured,height:landingHeight+tabHeight,sheetHeight:height,tabHeight,
         savedPosition:Number.isFinite(savedElevation) ? {x:left,y:top} : undefined});
       if (!position && grid?.enabled && !Number.isFinite(savedElevation)) {
         paper.remove();
@@ -716,9 +811,10 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         paper.gridReserve=position.reserve;
       }
       if(position) {
+        beneath=position.beneath;
         left=position.x; top=position.y;
         anchor={x:left,y:top+cardHalfHeight};
-        elevation=stockElevation+(elevationAt?.({x:left,y:top,width,height})??0);
+        elevation=stockElevation+(elevationAt?.({x:left,y:top,width:measured.width,height})??0);
         Object.assign(paper.style,{left:`${left}px`,top:`${top}px`});
         paper.style.setProperty('--paper-elevation',`${elevation}px`);
       }
@@ -731,7 +827,6 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     let snapshot;
     let growth;
     const controlNodes = [...paper.querySelectorAll('[data-paper-control]')]
-      .filter(node=>!node.matches('.paper-bookmark'))
       .filter(node => !domPads || !node.closest('.table-paper-toolbar'));
     const currentHeight = () => foldout && !lowerOpen ? foldoutHalf : height;
     const rootId='growth/'+article.id+'/root';
@@ -788,17 +883,20 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
       }
       if (snapshot) return snapshot;
       let lattice;
-      if (lifted && progress >= .999 && nacl.diagram.offsetWidth) {
+      if (nacl && latticeAvailable && progress >= .999 && !curl?.amount && nacl.diagram.offsetWidth) {
         const diagram = localBox(nacl.diagram, paper);
-        lattice = { ...diagram, x: left + diagram.x, y: top + diagram.y, elevation };
+        lattice = { ...diagram, x: left + diagram.x, y: top + diagram.y, elevation,
+          cx:left+width/2, cy:top+height/2, rotation, lifted, setRise:nacl.setRise };
       }
       const bounds=sheetBounds();
+      if(carry)Object.assign(bounds,{slopeX:carry.slopeX,slopeY:carry.slopeY});
       const upperBounds=foldout && {...bounds,height:foldoutHalf};
       return snapshot = { id: article.id, mode, compact: stackBranch, sheetBounds: bounds, entryBounds: entryBounds(),
         feed:mode==='article' && !foldout ? window.NomadLeafMotion.join(sheetBounds(),{
           x:(sourceCard?.x??x)-cardHalfWidth,y:(sourceCard?.y??y)-cardHalfHeight,width:cardHalfWidth*2,height:cardHalfHeight*2
         }) : undefined,
-        anchor, progress, controls, elevation, lattice, paint, hinged, ink:paper.querySelector('.table-paper-surface'),
+        anchor, progress, controls, elevation:elevation+(carry?.rise??0), lattice, paint, hinged,
+        carrying:!!carry,localGrips:true, ink:paper.querySelector('.table-paper-surface'),
         habitat:resizable,selected,rotation,curl,rotating,
         foldout: foldout ? {height:foldoutHalf,
           upperFeed:window.NomadLeafMotion.join(upperBounds,{x:(sourceCard?.x??x)-cardHalfWidth,
@@ -815,7 +913,9 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     }
 
     function measure() {
-      height = foldout ? foldoutHalf*2 : paper.offsetHeight;
+      // offsetHeight is integral. Once resized, keep the exact world height
+      // through observer updates, zoom changes and subsequent closures.
+      if(!resizable || !paper.hasAttribute('data-root-sized'))height = foldout ? foldoutHalf*2 : paper.offsetHeight;
       measureControls();
       snapshot = undefined;
       return layout();
@@ -933,15 +1033,23 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     if (sectionSet && !typed) mountGrowth();
     // A journal cover remains an independent sheet. Its extensions keep
     // their own poses and reconnect at their new shared edges on release.
-    let body, beforeMove;
+    let body, beforeMove,resizeStart;
     if (!branch && !foldout && a08 && window.NomadA08?.attach) {
-      const read=()=>({...sheetBounds(),elevation});
+      const read=()=>({...sheetBounds(),elevation,beneath});
       const update=(rect,dynamic=false)=>{
         left=rect.x; top=rect.y; elevation=Math.max(stockElevation,rect.elevation);
+        beneath=rect.beneath && Object.keys(rect.beneath).length ? rect.beneath : undefined;
         anchor={x:left,y:top+cardHalfHeight};
         snapshot=undefined;
         Object.assign(paper.style,{left:left+'px',top:top+'px'});
-        paper.style.setProperty('--paper-elevation',elevation+'px');
+        carry=resizable && dynamic ? body?.carry : undefined;
+        if(resizable){
+          const shear=carry ? ' matrix3d(1,0,'+carry.slopeX+',0,0,1,'+carry.slopeY+',0,0,0,1,0,0,0,0,1)' : '';
+          paper.style.transform='translateZ(var(--paper-elevation))'+shear+' rotate('+rotation+'rad)';
+          paper.style.transformOrigin='center';
+        }
+        const centre=carry?carry.rise+(carry.slopeX*width+carry.slopeY*height)/2:0;
+        paper.style.setProperty('--paper-elevation',(elevation+centre)+'px');
         if(!dynamic){
           const old=beforeMove;
           beforeMove=undefined;
@@ -949,7 +1057,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
             a08.initialReserve=undefined;
             a08.rememberSheet?.(body,()=>update(old));
           }
-          onRootMove?.(left,top,elevation);
+          onRootMove?.(left,top,elevation,undefined,beneath);
         }
         if(growth?.moveRoot)growth.moveRoot(read(),dynamic);
         else onLayout?.();
@@ -968,79 +1076,23 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
     }
     if(resizable && body){
       const surface=paper.querySelector('.table-paper-surface');
-      const levelMark=document.createElement('span');
-      levelMark.className='habitat-level';
-      levelMark.hidden=true;
-      surface.append(levelMark);
+      if(!levelMark){
+        levelMark=document.createElement('span');
+        levelMark.className='habitat-level';
+        levelMark.textContent='lvl '+(typed?level:0);
+      }
+      if(!levelMark.parentElement)surface.append(levelMark);
       paper.dataset.habitat='';
-      const read=()=>({...sheetBounds(),elevation,rotation});
-      const baseline={width,height};
-      const paragraphs=[];
-      // Keep local examples on their own explicit tab. Material here comes
-      // from the current translation, without rebuilding links or controls.
-      if(moduleOverview && !typed)for(const section of sectionSet.sections.slice(1)){
-        if(section.id==='regional-example'||section.kind==='applications'||section.kind==='procedure')continue;
-        const lines=section.overviewParagraphs ?? (section.id==='habitat'?section.paragraphs.slice(0,1):section.paragraphs);
-        // The extracted sheet keeps its complete text and source offsets.
-        const lead=sectionSet.sections[0].paragraphs[0]?.trim();
-        const additional=lines.map((text,i)=>!i && lead && text.startsWith(lead)
-          ? text.slice(lead.length).trimStart() : text).filter(Boolean);
-        for(const [i,text] of additional.entries()){
-          const p=document.createElement('p');
-          p.className='root-detail';
-          if(!i){
-            const strong=document.createElement('strong');
-            strong.textContent=section.title;
-            p.append(strong);
-          }
-          p.append(document.createTextNode(text));
-          p.hidden=true;
-          paragraphs.push(p);
-          content.append(p);
-        }
-      }
-      const baseRows=moduleOverview && !typed ? [...content.children].filter(row=>
-        !row.matches('.root-detail,.reader-heading') && !row.querySelector('.reader-heading')) : [];
-      const summary=content.querySelector('.growth-root-intro .reader-summary');
-      const sentences=summary?.textContent.split(/(?<=[.!?])\s+/u)??[];
-      function fit(){
-        let count=0;
-        for(const row of [...baseRows,...paragraphs])row.hidden=true;
-        if(sentences.length>1)summary.textContent=sentences.join(' ');
-        const fits=()=>content.offsetTop+content.scrollHeight<=height-4 && content.scrollWidth<=content.clientWidth+1;
-        paper.removeAttribute('data-root-compact');
-        if(!fits()){
-          paper.dataset.rootCompact='';
-          const title=content.querySelector('.reader-heading h2');
-          if(title){
-            const line=parseFloat(getComputedStyle(title).lineHeight);
-            const lines=Math.max(1,Math.floor((height-content.offsetTop-48)/line));
-            title.style.setProperty('--root-lines',lines);
-          }
-        }
-        for(const row of baseRows){
-          row.hidden=false;
-          if(summary && row.contains(summary)){
-            for(let n=sentences.length-1;n>0 && !fits();n--)summary.textContent=sentences.slice(0,n).join(' ');
-          }
-          if(!fits() && !row.matches('[data-warning],.warning') && !row.querySelector('[data-warning],.warning')){
-            row.hidden=true;
-          }else if(!row.matches('.module-citations,.table-paper-relatives,[data-paper-map]'))count++;
-        }
-        if(width*height>baseline.width*baseline.height){
-          for(const p of paragraphs){
-            p.hidden=false;
-            if(!fits()){p.hidden=true;break;}
-            count++;
-          }
-        }
-        levelMark.textContent='L'+Math.min(10,count);
-        if(!baseRows.length && !paragraphs.length)levelMark.textContent='';
-      }
+      const read=()=>({...sheetBounds(),elevation,rotation,beneath});
+
+      const habitat=growthModule.rootLevels({paper,content,baseRows,facts:extraRows,level:levelMark});
+
       function apply(rect,nextCurl,turn=false,dynamic=true){
+        if(dynamic && resizeStart)rect=a08.resizeSupport(resizeStart,rect,rootId);
+        beneath=rect.beneath;
         const changed=width!==rect.width || height!==rect.height;
         width=rect.width;height=rect.height;
-        left=rect.x;top=rect.y;elevation=rect.elevation;
+        left=rect.x;top=rect.y;elevation=Math.max(stockElevation,rect.elevation);
         rotation=rect.rotation||0;curl=nextCurl;rotating=turn;
         anchor={x:left,y:top+cardHalfHeight};
         if(changed)paper.dataset.rootSized='';
@@ -1048,7 +1100,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
           transformOrigin:'center',transform:'translateZ(var(--paper-elevation)) rotate('+rotation+'rad)'});
         paper.style.setProperty('--paper-elevation',elevation+'px');
         if(changed){
-          fit();
+          habitat.fit(width,height);
           // Publish the reflowed links and their raised 3D pads in the same pose.
           measureControls();
         }
@@ -1056,37 +1108,52 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
         if(growth)growth.moveRoot(read(),dynamic);
         else onLayout?.();
       }
-      function save(rect){
+      function save(rect,initial){
+        resizeStart=undefined;
+        if(initial)rect=a08.resizeSupport(initial,rect,rootId);
         apply(rect,undefined,false,false);
-        onRootMove?.(left,top,elevation,{w:width,h:height,...(rotation?{rotation}:{})});
+        onRootMove?.(left,top,elevation,{w:width,h:height,...(rotation?{rotation}:{})},beneath);
       }
-      resizing=growthModule.attachHabitat({entry:{element:paper,surface,minWidth:275,habitat:{level:levelMark}},
+      resizing=growthModule.attachHabitat({entry:{element:paper,surface,minWidth:275,habitat},
         locale:primary,world:a08,read,
         begin(){
           if(progress<.999 || growth?.animating || paper.hidden)return false;
-          body.freeze();onGrowthCancel?.();
+          body.freeze();resizeStart=read();onGrowthCancel?.();
           return true;
         },
         select(value){
           if(selected===value)return;
           selected=value;paper.toggleAttribute('data-habitat-selected',value);
+          growth?.selectRoot(value);
           snapshot=undefined;onLayout?.();
         },
         clear:()=>growth?.snapGuides?.clear('root'),
         snap:rect=>rect,
         preview:apply,
-        cancel:initial=>apply(initial,undefined,false,false),
+        cancel:initial=>{resizeStart=undefined;apply(initial,undefined,false,false);},
         commit(initial,rect){
-          save(rect);
+          save(rect,initial);
           a08.rememberSheet?.(body,()=>save(initial));
         },
-        close(initial){
-          apply(initial,undefined,false,false);
+        close(initial,curl,rect){
+          apply(rect??initial,{...curl,ready:false,closing:true,toX:sourceCard?.x??x,toY:sourceCard?.y??y},false,false);
           fold();
         }
       });
       if(rootSize && rootSize.w>=230 && rootSize.h>=178 && rootSize.w<=1080 && rootSize.h<=900){
-        apply({...read(),width:Math.max(275,rootSize.w),height:rootSize.h,rotation:rootSize.rotation||0},undefined,false,false);
+        const restoredWidth=Math.max(275,rootSize.w);
+        const restoredHeight=Math.max(habitat.minHeight?.(restoredWidth)??178,
+          Math.min(rootSize.h,rootSize.exact?900:habitat.reachableHeight?.(restoredWidth)??900));
+        const restored={...read(),width:restoredWidth,height:restoredHeight,rotation:rootSize.rotation||0};
+        if(rootSize.pose && !gridPosition){
+          // During mounting this journal is not in the desk registry yet.
+          // Resolve its floor with the actual tabs, including the exposed lip.
+          const support=a08.rest(window.NomadA08.body(restored),rootId,true,rootSize.pose.beneath??{},
+            rootSize.pose.elevation,growth?.tabDepth);
+          restored.elevation=support.elevation;
+          restored.beneath=Object.keys(support.beneath).length?support.beneath:undefined;
+        }
+        apply(restored,undefined,false,false);
       }
     }
     if(cornerControl)requestAnimationFrame(()=>{if(progress===1)cornerControl.settle();});
@@ -1103,6 +1170,15 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
 
     return {
       element: paper,
+      get rootBeneath(){return beneath;},
+      get committedRoot(){return resizable && (resizeStart??{...sheetBounds(),elevation,beneath});},
+      restoreRootCard(card){
+        if(!body)return;
+        beneath={...beneath,[card.id]:[card.x,card.y,card.z]};
+        snapshot=undefined;
+        body.refreshSupport(true,false);
+      },
+      refreshRootSupport(){return beneath && progress>=.999 && !resizing?.active && body?.refreshSupport(false,false);},
       actions:growthModule?.paperActions?.(paper) ?? [],
       get bounds() {
         const cx=sourceCard?.x??x, cy=sourceCard?.y??y;

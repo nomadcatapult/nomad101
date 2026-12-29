@@ -228,6 +228,7 @@
   .zoom-ruler.is-panel-collapsed { transform: translateX(100%); pointer-events: none; }
   .zoom-ruler.is-panel-collapsed .zoom-controls { visibility: hidden; }
   .zoom-ruler.is-panel-collapsed .zoom-handle { pointer-events: auto; }
+  .zoom-ruler.is-panel-collapsed .zoom-handle[data-paper-grip] { visibility:hidden; pointer-events:none; }
   .zoom-ruler.is-panel-collapsed .zoom-handle svg { transform: rotate(180deg); }
 
 @media (max-width: 660px), (any-pointer: coarse) and (max-height: 500px) {

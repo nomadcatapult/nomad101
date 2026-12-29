@@ -1,10 +1,11 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
-import { createHabitatCurl } from './scene-curl.js?v=139h';
-import { createLeafHandles } from './scene-handles.js?v=134b';
+import { createHabitatCurl } from './scene-curl.js?v=158b';
+import { createLeafHandles } from './scene-handles.js?v=159a';
 import { loadStudioStock } from '../card-3d/card-face.js?v=2037';
 
 const stockDepth = 1.7;
-const controlDepth = 1.9;
+// Raised ink stays below a second piece of paper lying on this one.
+const controlDepth = .4;
 const leadingWidth = 10;
 export const paperContactHeight = 2.4;
 
@@ -242,7 +243,7 @@ export async function createWorldPaper(THREE, renderer, context) {
       const c=Math.cos(angle), s=Math.sin(angle);
       spread.rotation.z=-angle;
       spread.position.set(((1-c)*width+s*height)/2, (s*width-(1-c)*height)/2, 0);
-      if (context && snapshot.selected) handles ??= createLeafHandles(THREE, context);
+      if (context) handles ??= createLeafHandles(THREE, context, papers);
       handles?.update(entry,snapshot);
       if (curls.update(entry, snapshot)) return;
     }
@@ -326,5 +327,8 @@ export async function createWorldPaper(THREE, renderer, context) {
     stampGrain?.dispose();
   }
 
-  return { group, layout, dispose, pullStock };
+  function sheetMesh(snapshot) {
+    return papers.get(`${snapshot.id}/${snapshot.mode}`)?.sheet;
+  }
+  return { group, layout, dispose, pullStock, sheetMesh };
 }

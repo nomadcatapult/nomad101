@@ -10,12 +10,7 @@
   const mapLink = navigation?.querySelector('[data-flight="map"]');
   if (!dock || !mapLink || !mapTools || !mapActions || !range || !selection) return;
 
-  const words = {
-    ru: ['К карте', 'Ест.', 'Зан.', 'Ареал'],
-    en: ['Return to map', 'Native', 'Introduced', 'Range'],
-    id: ['Kembali ke peta', 'Asli', 'Introduksi', 'Sebaran'],
-    es: ['Volver al mapa', 'Nativo', 'Introduc.', 'Área'],
-  };
+  const words = {ru:'К карте', en:'Return to map', id:'Kembali ke peta', es:'Volver al mapa'};
   function makeMapLink() {
     const button = document.createElement('button');
     button.type = 'button';
@@ -31,14 +26,11 @@
   const mapLayers = document.createElement('div');
   mapLayers.className = 'dock-map-layers';
   const centerMap = makeMapLink();
-  const cardMap = makeMapLink();
   centerMap.className = 'dock-center-map';
-  cardMap.className = 'dock-card-map';
   dock.insertBefore(mapRow, mapTools);
   mapRow.append(mapCommands, mapLayers);
   mapCommands.append(centerMap, mapActions);
   mapLayers.append(range, mapTools);
-  selection.append(cardMap);
   dock.querySelector('[data-panel-toggle="dock"]')?.setAttribute('aria-controls',
     'book-context salt-context plant-context selection-bar map-object-actions range-options map-tools dock-navigation');
 
@@ -64,7 +56,7 @@
   rail.addEventListener('scroll',measureRail,{passive:true});
   new ResizeObserver(measureRail).observe(rail);
 
-  const tooltipScope = '#dock-navigation button, #selection-bar button, .dock-map-row button';
+  const tooltipScope = 'button';
   function updateHint(button) {
     if (button === mine) {
       const mineLabel = `${mineCaption.textContent.trim()} (${mineCount.textContent.trim()})`;
@@ -78,13 +70,9 @@
   function refreshCopy() {
     const locale = window.NomadLocale;
     const language = locale?.current().primary ?? document.documentElement.lang;
-    const [returnToMap, native, introduced, modeled] = words[language] ?? words.ru;
+    const returnToMap = words[language] ?? words.ru;
     if (locale) settings.setAttribute('aria-label',locale.t('settings.title'));
-    for (const button of [centerMap, cardMap]) button.setAttribute('aria-label', returnToMap);
-    for (const [selector, caption] of [['[data-layer="native"]', native], ['[data-layer="introduced"]', introduced], ['[data-modeled-toggle]', modeled]]) {
-      const button = range.querySelector(selector);
-      if (button) button.dataset.dockShort = caption;
-    }
+    centerMap.setAttribute('aria-label', returnToMap);
     for (const button of dock.querySelectorAll(tooltipScope)) updateHint(button);
   }
 
@@ -93,6 +81,11 @@
       const element = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
       const button = element?.closest(tooltipScope);
       if (button) updateHint(button);
+      for(const child of record.addedNodes) {
+        if(child.nodeType!==Node.ELEMENT_NODE)continue;
+        if(child.matches(tooltipScope))updateHint(child);
+        for(const added of child.querySelectorAll(tooltipScope))updateHint(added);
+      }
     }
   }).observe(dock, {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['aria-label', 'title']});
   refreshCopy();
@@ -105,29 +98,22 @@
   const originalReturn = selection.querySelector('[data-map-return]');
   const undo = document.getElementById('undo-placement');
   const plant = document.getElementById('plant-context');
+  const finish = plant.querySelector('[data-plant-finish]');
+  const plantHint = plant.querySelector('[data-plant-hint]');
+  const finishLabel = document.createElement('span');
+  finishLabel.className='tool-caption';
+  finishLabel.dataset.l10n=finish.dataset.l10n;
+  finishLabel.textContent=finish.textContent;
+  delete finish.dataset.l10n;
+  finish.innerHTML='<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>';
+  finish.append(finishLabel);
+  finish.hidden=true;
+  bar.append(finish);
+  updateHint(finish);
   const salt = document.getElementById('salt-context');
   const memory = document.getElementById('table-memory');
   const status = document.getElementById('table-dock-status');
   const originalMapLabel = () => mapLink.querySelector('.tool-caption').textContent.trim();
-  const group = document.createElement('div');
-  group.className = 'dock-paper-actions';
-  bar.insertBefore(group,bar.querySelector('[data-collapse]'));
-  const reference = document.createElement('a');
-  group.append(reference);
-  dock.bindPaper = sheet => {
-    const actions = sheet?.actions || [];
-    const ref = actions.find(a => a.key === 'reference');
-    const href = ref?.href || sheet?.element.querySelector('[data-paper-control="reference"]')?.href;
-    reference.hidden = !href || Boolean(sheet?.element.querySelector('.paper-bookmark'));
-    if (href && (reference.href !== href || reference.lang !== document.documentElement.lang)) {
-      reference.lang = document.documentElement.lang;
-      reference.href = href;
-      reference.textContent = window.NomadLocale.t('reader.print') + ' ↗';
-      reference.setAttribute('aria-label',ref?.label || window.NomadLocale.t('reader.reference'));
-    }
-    group.hidden = reference.hidden;
-  };
-  dock.bindPaper();
   const returnCard = originalReturn.cloneNode(true);
   returnCard.removeAttribute('data-map-return');
   returnCard.onclick = () => originalReturn.click();
@@ -151,16 +137,17 @@
     const packed = mapActions.dataset.state === 'folded';
     const reading = !bar.hidden && !bar.querySelector('[data-collapse]').hidden;
     const contexts = [
-      ['plant',plant,!plant.hidden],
       ['book',book,book && !book.hidden],
       ['salt',salt,!salt.hidden && (!reading || scene === 'salt')],
       ['map',mapRow,!mapTools.hidden],
       [reading ? 'paper' : 'card',bar,!bar.hidden && !['periodic','map'].includes(scene)]
     ];
-    const [name,active] = contexts.find(c => c[2]) || [scene === 'periodic' ? 'periodic' : 'idle'];
+    const planting=!plant.hidden;
+    if(finish.hidden===planting)finish.hidden=!planting;
+    const [name,active] = planting ? ['plant',bar] : contexts.find(c => c[2]) || [scene === 'periodic' ? 'periodic' : 'idle'];
     if (dock.dataset.context !== name) {
       dock.dataset.context = name;
-      overflowHint.textContent = '';
+      overflowHint.textContent = planting ? plantHint.textContent : '';
     }
     for (const [,node] of contexts) {
       if (!node) continue;
@@ -179,7 +166,8 @@
     returnCard.hidden = originalReturn.hidden || bar.hidden;
     setLabel(returnCard,originalReturn.getAttribute('aria-label'));
     const target = active === bar ? (reading ? bar : selection) : mapCommands;
-    rangeAction.hidden = !cameraAction || cameraAction.hidden || ![bar,mapRow].includes(active);
+    rangeAction.hidden = planting || Boolean(bar.querySelector('[data-kinship-back][aria-description]:not([hidden])')) || !cameraAction || cameraAction.hidden || ![bar,mapRow].includes(active) ||
+      (target === mapCommands && !returnCard.hidden);
     if (target !== rangeAction.parentElement) target.append(rangeAction);
     rangeAction.classList.toggle('is-return',target === mapCommands);
     setLabel(rangeAction,cameraAction?.textContent);
@@ -218,11 +206,18 @@
   else document.addEventListener('DOMContentLoaded',connect,{once:true});
   window.NomadLocale?.subscribe(reconcile);
   navigation.before(overflowHint);
+  const defaultHint=()=>dock.classList.contains('is-panel-collapsed')?'':plant.hidden?dock.dataset.kinshipHint||'':plantHint.textContent;
+  const contextualHint=new MutationObserver(()=>{
+    if(![...dock.querySelectorAll('button[data-dock-hint]:hover, button[data-dock-hint]:focus-visible')].some(button=>button.offsetWidth))
+      overflowHint.textContent=defaultHint();
+  });
+  contextualHint.observe(plantHint,{childList:true});
+  contextualHint.observe(dock,{attributes:true,attributeFilter:['data-kinship-hint']});
   rangeAction.querySelector('svg').insertAdjacentHTML('beforeend','<path class="dock-return-arrow" d="M9 4 2 11l7 7M3 11h12q6 0 6 8"/>');
   const hintTarget = event => event.target.closest('button[data-dock-hint]');
   function show(event) {
     const button = hintTarget(event);
-    if (!button || button.disabled) return;
+    if (!button) return;
     if (event.type === 'focusin') {
       if (!button.matches(':focus-visible')) return;
       button.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -236,7 +231,7 @@
   dock.addEventListener('pointerdown',show);
   function clearHint(event) {
     const button = hintTarget(event);
-    if (button && !button.contains(event.relatedTarget)) overflowHint.textContent = '';
+    if (button && !button.contains(event.relatedTarget)) overflowHint.textContent = defaultHint();
   }
   for (const type of ['pointerout','focusout','pointercancel']) dock.addEventListener(type,clearHint);
   dock.addEventListener('pointerup',event => {

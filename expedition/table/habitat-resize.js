@@ -1,101 +1,59 @@
-/* The butterfly pea sheet uses the original habitat range for restoration.
-   Its short and extended texts cover habitat only. Sources: the habitat and
-   agricultural use paragraphs in cards/butterfly-pea/article.json and Kew POWO
-   urn:lsid:ipni.org:names:486606-1 (seasonally dry tropical biome).
-   More detail: Tropical Forages, Ecology, pp. 2–3
-   https://tropicalforages.info/pdf/clitoria_ternatea.pdf#page=2 */
-const prose={
-  ru:[
-    ['Клитория предпочитает тёплые, светлые места.', 'Она широко распространена в тропиках.', 'По данным Kew, чаще всего она растёт там, где часть года длится сухой сезон.'],
-    ['В садах клиторию выращивают у оград и опор.', 'Местами она расселяется и без помощи человека.'],
-    ['Справочник Tropical Forages отмечает клиторию на лугах, в редколесьях и по берегам рек.', 'Краткое затопление она переносит, но вода не должна надолго застаиваться у корней.'],
-    ['Для роста подходят и песчаные почвы, и тяжёлые глины, если плодородие хотя бы умеренное.', 'Особенно хорошо клитория растёт на щелочных глинистых почвах.'],
-    ['На полях её иногда выращивают как покровную культуру.', 'В районах с частыми заморозками условия для клитории неблагоприятны.'],
-  ],
-  en:[
-    ['Butterfly pea favours warm, sunny sites.', 'It is widespread across the tropics.', 'Kew records it mainly in tropical habitats with a distinct dry season.'],
-    ['Gardeners grow it along fences and on supports.', 'In some places it also spreads on its own.'],
-    ['Tropical Forages lists grasslands, open woodlands and riverbanks among its habitats.', 'It tolerates brief flooding, but struggles if the soil stays waterlogged.'],
-    ['It grows in sandy soils and heavy clays alike, provided the soil is at least moderately fertile.', 'It does especially well on alkaline clays.'],
-    ['On farmland, butterfly pea is sometimes grown as a cover crop.', 'It is poorly suited to areas with frequent frost.'],
-  ],
-  es:[
-    ['La clitoria prefiere lugares cálidos y luminosos.', 'Está muy extendida en los trópicos.', 'Según Kew, crece sobre todo en zonas tropicales con una estación seca.'],
-    ['Se cultiva en jardines, sobre cercas y soportes.', 'En algunos lugares se propaga por sí sola.'],
-    ['Tropical Forages la sitúa en pastizales, bosques abiertos y riberas.', 'Tolera inundaciones breves, pero no el encharcamiento prolongado.'],
-    ['Crece en suelos arenosos o arcillosos de fertilidad al menos moderada.', 'Se adapta especialmente bien a las arcillas alcalinas.'],
-    ['En algunas zonas agrícolas se cultiva para cubrir el suelo.', 'Las heladas frecuentes dificultan su crecimiento.'],
-  ],
-  id:[
-    ['Telang menyukai tempat yang hangat dan terang.', 'Tumbuhan ini tersebar luas di daerah tropis.', 'Menurut Kew, telang terutama tumbuh di daerah tropis yang memiliki musim kemarau.'],
-    ['Di kebun, telang ditanam pada pagar dan penyangga.', 'Di beberapa tempat, telang menyebar sendiri.'],
-    ['Menurut Tropical Forages, telang dapat dijumpai di padang rumput, hutan terbuka, dan tepian sungai.', 'Telang tahan terhadap banjir singkat, tetapi tidak tahan genangan berkepanjangan.'],
-    ['Telang tumbuh di tanah berpasir hingga tanah liat berat dengan tingkat kesuburan setidaknya sedang.', 'Tanaman ini tumbuh sangat baik di tanah liat basa.'],
-    ['Dalam beberapa sistem pertanian, telang digunakan untuk menutupi tanah.', 'Daerah yang sering mengalami embun beku kurang cocok untuk telang.'],
-  ],
-};
 const names={
   ru:['Слева сверху','Справа сверху','Слева снизу','Справа снизу','Размер стрелками, Delete закрывает минимальный лист'],
   en:['Top left','Top right','Bottom left','Bottom right','Arrow keys to resize, Delete to close at minimum size'],
   id:['Kiri atas','Kanan atas','Kiri bawah','Kanan bawah','Ubah ukuran dengan tombol panah, Delete untuk menutup pada ukuran terkecil'],
   es:['Superior izquierda','Superior derecha','Inferior izquierda','Inferior derecha','Ajusta con las flechas y pulsa Supr para cerrar con el tamaño mínimo'],
 };
-export const habitatPage=(articleId,locale,page)=>articleId==='butterfly-pea' && !!prose[locale] &&
-  page.ranges?.length===1 && page.ranges[0].sourceId==='habitat' && page.ranges[0].from===0;
-export function habitatContent(locale,title){
-  const leaf=document.createElement('section');
-  leaf.className='habitat-leaf';
-  leaf.dataset.moduleSection=leaf.dataset.articleBlock='habitat';
-  const heading=document.createElement('h3');
-  heading.textContent=title;
-  const level=document.createElement('span');
-  level.className='habitat-level';
-  level.hidden=true;
-  leaf.append(heading,level);
-  const paragraphs=prose[locale].map(lines=>{
-    const p=document.createElement('p');
-    leaf.append(p);
-    return {p,lines};
-  });
-  // Measure the actual print face, independent of the table camera. Wrapping
-  // here follows the same line boxes as the desktop and touch paper surface.
-  let oldWidth,oldHeight;
-  function fit(width,height){
-    if(width===oldWidth && height===oldHeight)return;
-    oldWidth=width; oldHeight=height;
-    const limit=height-44;
-    let filled=false,shown=0;
-    for(const {p,lines} of paragraphs){
-      p.hidden=false;
-      p.textContent=lines.join(' ');
-    }
-    for(const {p,lines} of paragraphs){
-      if(!filled){
-        let count=lines.length;
-        if(width===W && height===H) {
-          count=1;
-          p.textContent=lines[0];
-          filled=true;
-        }
-        while(count && p.offsetTop+p.offsetHeight-22>limit){
-          filled=true;
-          p.textContent=lines.slice(0,--count).join(' ');
-        }
-        shown+=count;
-      }else p.textContent='';
-      p.hidden=!p.textContent;
-    }
-    level.textContent='L'+Math.max(0,shown-1);
-  }
-  return {leaf,fit,level};
-}
 
 const W=230,H=178,clip=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
-export function resizePose(start,corner,dx,dy,minHeight,minWidth=W){
+// Clip outward motion to the first complete layout on this drag ray.
+// A smaller opposite dimension is an intentional change of aspect ratio.
+// Recompute both dimensions before anchoring the stationary corner.
+export function limitSheetSize(start,width,height,minHeight,maxHeight){
+  if(!maxHeight || height<maxHeight(width))return {width,height};
+  // A tiny movement along the other axis must not unlock empty paper.
+  // Proportions can change while retaining the old area or the ink footprint.
+  const area=start.width*start.height;
+  if(width<start.width)return {width,height:Math.min(height,Math.max(area/width,maxHeight(width)))};
+  if(height<start.height){
+    if(width*height<=area)return {width,height};
+    let lo=area/height,hi=width;
+    for(let i=0;i<11 && hi-lo>.5;i++){
+      const m=(lo+hi)/2;
+      if(height>=maxHeight(m))hi=m;
+      else lo=m;
+    }
+    return {width:height>=maxHeight(lo)?lo:hi,height};
+  }
+  if(start.height>=maxHeight(start.width))return {width:start.width,height:start.height};
+  let lo=0,hi=1;
+  const dw=width-start.width,dh=height-start.height;
+  for(let i=0;i<11 && Math.max(dw,dh)*(hi-lo)>.5;i++){
+    const m=(lo+hi)/2,w=start.width+dw*m,h=start.height+dh*m;
+    if(h>=maxHeight(w))hi=m;
+    else lo=m;
+  }
+  width=start.width+dw*hi;
+  height=Math.max(minHeight?.(width)??H,start.height+dh*hi);
+  return {width,height};
+}
+export function resizePose(start,corner,dx,dy,minHeight,minWidth=W,maxHeight,maxWidth,reachableHeight){
   const left=corner.endsWith('w'),top=corner.startsWith('n');
   const c=Math.cos(start.rotation||0),s=Math.sin(start.rotation||0);
   const rawW=start.width+(left?-1:1)*(c*dx+s*dy),rawH=start.height+(top?-1:1)*(c*dy-s*dx);
-  const width=clip(rawW,minWidth,1080),height=clip(rawH,minHeight?.(width)??H,900);
+  let w=clip(rawW,minWidth,1080);
+  const proposed=clip(rawH,minHeight?.(w)??H,900);
+  if(maxWidth && w>start.width && proposed<maxHeight(w)){
+    w=Math.min(w,Math.max(start.width,maxWidth(proposed,w)));
+  }
+  // A long article may need more than the saved sheet height limit when
+  // narrow. Keep width available, but stop adding blank paper vertically
+  // once even the next complete paragraph cannot fit at this width.
+  let h=clip(rawH,minHeight?.(w)??H,900);
+  if(reachableHeight && h>start.height && maxHeight(w)>900){
+    h=Math.min(h,Math.max(start.height,reachableHeight(w)));
+  }
+  const {width,height}=limitSheetSize(start,w,h,minHeight,maxHeight);
   // Half the local size change moves the centre. The opposite corner stays fixed.
   const hx=(width-start.width)*(left?-1:1)/2,hy=(height-start.height)*(top?-1:1)/2;
   const x=start.x+(start.width-width)/2+c*hx-s*hy,y=start.y+(start.height-height)/2+s*hx+c*hy;
@@ -109,6 +67,88 @@ export function excessAt(prev,now,minH=H,minWidth=W){
   const fraction=(from,to,min)=>from<=min+.0001 ? 0 : clip((from-min)/(from-to),0,1);
   const t=Math.max(fraction(prev.rawW,now.rawW,minWidth),fraction(prev.rawH,now.rawH,minH));
   return {x:prev.x+(now.x-prev.x)*t,y:prev.y+(now.y-prev.y)*t};
+}
+// Sheet units, shared with the mesh. A shorter sheet has a shorter throw
+// at any camera angle and zoom. Both thresholds refer to the same anchor.
+export function curlLimit({width,height}){
+  return Math.min(width,height)*.15;
+}
+// Only the stroke beyond the measured lower edge belongs to the fold.
+// A whole paragraph can disappear long before the remaining ink fits snugly.
+export function foldGesture(prev,now,anchor,resizeAt){
+  const folding=!!anchor;
+  if(!anchor){
+    if(!now.low)return;
+    anchor=prev;
+    if(!prev.low){
+      if(now.rawH>=now.minH || prev.rawH<=now.rawH || prev.rawW<=now.rawW)return;
+      let t=clip((prev.rawH-now.minH)/(prev.rawH-now.rawH),0,1);
+      const at=key=>prev[key]+(now[key]-prev[key])*t;
+      const sample=()=>resizeAt?.(at('rawW'),at('rawH'))??now;
+      let boundary=sample();
+      if(resizeAt && prev.minH!==now.minH && !boundary.low){
+        // Rewrapping can move the floor inside one coarse pointer event.
+        // Find its first contact on the drag segment, preserving the
+        // opposite corner instead of locking the final overshot width.
+        let lo=0,hi=1;
+        const span=Math.max(prev.rawW-now.rawW,prev.rawH-now.rawH);
+        for(let n=0;n<13 && (hi-lo)*span>.1;n++){
+          t=(lo+hi)/2;
+          if(at('rawH')<=sample().minH)hi=t;else lo=t;
+        }
+        t=hi;
+        boundary=sample();
+      }
+      if(!boundary.low)return;
+      anchor={x:at('x'),y:at('y'),rawW:at('rawW'),rawH:at('rawH'),rect:boundary.rect};
+    }
+  }
+  const dx=anchor.rawW-now.rawW,dy=anchor.rawH-now.rawH;
+  // A nearly axial stroke changes proportions. Once the corner is lifted,
+  // steering it towards either edge should not discard the original anchor.
+  if(Math.min(dx,dy)<=(folding?0:Math.max(dx,dy)*.22))return;
+  const travel=Math.hypot(dx,dy),limit=curlLimit(anchor.rect);
+  const ratio=Math.min(1,limit/travel);
+  return {anchor,amount:Math.min(1,travel/limit),ready:travel+1e-6>=limit*11/15,
+    autoClose:travel+1e-6>=limit,dx:dx*ratio,dy:dy*ratio,ratio};
+}
+// Track the same material point on the rounded corner. The fingertip need
+// not have landed precisely on the rim. Preserve its initial screen offset
+// and intersect the camera ray with the *lifted* face of the folded paper.
+export function foldedCorner(world,corner,rect,bend,now){
+  const ax=corner.endsWith('w')?1:-1,ay=corner.startsWith('n')?1:-1;
+  const fallback={dx:ax*bend.dx,dy:ay*bend.dy};
+  if(!world.toScreen)return fallback;
+  const {x,y,width,height,rotation=0,elevation,slopeX=0,slopeY=0}=rect;
+  const c=Math.cos(rotation),s=Math.sin(rotation);
+  const u=ax*(1.76-width/2),v=ay*(1.76-height/2);
+  const px=width/2+c*u-s*v,py=height/2+s*u+c*v;
+  const from={x:x+px,y:y+py};
+  const screen=world.toScreen(from,elevation+px*slopeX+py*slopeY);
+  if(!screen)return fallback;
+  const ratio=bend.ratio??1;
+  const goal={clientX:screen.x+(now.x-bend.anchor.x)*ratio,clientY:screen.y+(now.y-bend.anchor.y)*ratio};
+  // At grazing angles a high cylinder can project past the finger. Lower
+  // it until the fold still points into the sheet on both local axes.
+  let radius=Math.min(7,Math.hypot(bend.dx,bend.dy)*.13);
+  for(let i=0;i<6;i++,radius*=.5){
+    const to=onPlane(world,goal,{...rect,elevation:elevation+2*radius});
+    if(!to)break;
+    const mx=to.x-from.x,my=to.y-from.y;
+    const dx=c*mx+s*my,dy=c*my-s*mx;
+    const travel=Math.hypot(dx,dy);
+    if(dx*ax>0 && dy*ay>0 && radius<=travel*.30){
+      const scale=Math.min(1,curlLimit(rect)/travel);
+      return {dx:dx*scale,dy:dy*scale,radius};
+    }
+  }
+  return {...fallback,radius:0};
+}
+function atMinimum(habitat,rect,minWidth){
+  const {width,height}=rect;
+  const minH=habitat.minHeight?.(width)??H;
+  const low=height<=minH+.01 && (!!habitat.minHeight || habitat.steps===0 || width<=minWidth+.01);
+  return {low,minH};
 }
 export function turnPose(rect,from,to){
   const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
@@ -156,22 +196,183 @@ function onPlane(world,event,rect){
   }
   return point;
 }
+// Keep a dragged corner reachable beside the camera ruler. Only the
+// transverse component is constrained. Unwind the restriction gradually
+// above and below the ruler so that passing its end cannot snap the sheet.
+export function guardResize(world,rails,initial,corner,rect,resize){
+  if(!rails?.length || !world.toScreen)return rect;
+  const c=Math.cos(initial.rotation||0),s=Math.sin(initial.rotation||0);
+  const ax=corner.endsWith('e')?1:-1,ay=corner.startsWith('s')?1:-1;
+  function tip(r){
+    const u=ax*r.width/2,v=ay*r.height/2;
+    const x=r.width/2+u*c-v*s,y=r.height/2+u*s+v*c;
+    const point={x:x+r.x,y:y+r.y};
+    return {...point,screen:world.toScreen(point,r.elevation+x*(r.slopeX||0)+y*(r.slopeY||0))};
+  }
+  const origin=tip(initial),end=tip(rect);
+  if(!origin.screen || !end.screen)return rect;
+  const {x,y}=end.screen;
+  // Project the entire turn arrow in the same plane as scene-handles.
+  // The bracket sits 7.5 units outside both edges. The arrow is centred
+  // another 21 along the diagonal. Its stroke and tips fit the oriented
+  // box [13,23] × [-15,15] around the bracket, including cord thickness.
+  const u=ax*(rect.width/2+7.5),v=ay*(rect.height/2+7.5);
+  const len=Math.hypot(u,v),nx=(u*c-v*s)/len,ny=(u*s+v*c)/len;
+  const bx=end.x+7.5*(ax*c-ay*s),by=end.y+7.5*(ax*s+ay*c);
+  let right=22,above=14,below=14;
+  for(const along of [13,23])for(const across of [-15,15]){
+    const px=bx+along*nx-across*ny,py=by+along*ny+across*nx;
+    const z=rect.elevation+(px-rect.x)*(rect.slopeX||0)+(py-rect.y)*(rect.slopeY||0);
+    const at=world.toScreen({x:px,y:py},z+.08);
+    if(!at)continue;
+    right=Math.max(right,at.x-x+7);
+    above=Math.max(above,y-at.y+7);
+    below=Math.max(below,at.y-y+7);
+  }
+  let target=x;
+  for(const rail of rails){
+    if(rail.right<=rail.left || rail.bottom<=rail.top)continue;
+    const cap=rail.left-right;
+    if(x<=cap)continue;
+    const d=clip(Math.max(rail.top-y-below,y-rail.bottom-above)/138,0,1);
+    const free=d*d*(3-2*d);
+    // An old saved layout can already be under the ruler. Never jump on
+    // pointerdown or fight the user when bringing that grip back in view.
+    const start=origin.screen;
+    const maxShift=Math.hypot(x-start.x,y-start.y);
+    target=Math.min(target,x-Math.min(maxShift,(x-cap)*(1-free)));
+  }
+  if(target>=x-.01)return rect;
+  const safe=onPlane(world,{clientX:target,clientY:y},initial);
+  if(!safe)return rect;
+  return resize(safe.x-origin.x,safe.y-origin.y);
+}
+const closeHint={
+  ru:'Дважды нажмите заголовок, чтобы закрыть лист',
+  en:'Double-click the title to close this sheet',
+  id:'Ketuk dua kali judul untuk menutup lembar',
+  es:'Pulsa dos veces en el título para cerrar la hoja',
+};
+const articleCloseHint={
+  ru:'Двойное нажатие свернёт статью со всеми листами',
+  en:'Double-click to fold the article and all its sheets',
+  id:'Ketuk dua kali untuk melipat artikel beserta semua lembarnya',
+  es:'Pulsa dos veces para plegar el artículo con todas sus hojas',
+};
+// Listen alongside normal paper movement. Neither the first tap nor a drag
+// is consumed. The second tap must hit the very same visible heading.
+function quickClose(sheet,locale,world,signal,run){
+  if(!sheet.querySelector)return;
+  const title=sheet.querySelector('[data-paper-heading],.reader-heading h2,.habitat-leaf > h3,.module-content-block h3');
+  if(!title)return;
+  const hints=sheet.classList.contains('table-paper--article')?articleCloseHint:closeHint;
+  const hint=hints[locale]??hints.en;
+  const opts={signal,capture:true};
+  let tap,prior;
+  const clearHint=()=>{
+    const line=document.querySelector('.dock-d03-hint');
+    if(line && line.textContent===hint)line.textContent='';
+  };
+  const allowed=e=>!sheet.inert && !sheet.hidden && !world.covered(e) &&
+    !e.target.closest('a,button,input,textarea,select,[contenteditable]');
+  title.addEventListener('pointerenter',e=>{
+    if(e.pointerType!=='mouse'||e.buttons||!allowed(e))return;
+    const line=document.querySelector('.dock-d03-hint');
+    if(line)line.textContent=hint;
+  },opts);
+  title.addEventListener('pointerleave',clearHint,opts);
+  signal.addEventListener('abort',clearHint,{once:true});
+  const reset=()=>{tap=prior=undefined;};
+  sheet.addEventListener('pointerdown',e=>{
+    clearHint();
+    if(!e.isPrimary || e.button || !title.contains(e.target) || !allowed(e) ||
+       e.altKey || e.ctrlKey || e.metaKey || e.shiftKey){reset();return;}
+    tap={id:e.pointerId,x:e.clientX,y:e.clientY,kind:e.pointerType,time:e.timeStamp};
+  },opts);
+  const moved=(a,e)=>Math.hypot(e.clientX-a.x,e.clientY-a.y)>(a.kind==='touch'?9:5);
+  sheet.addEventListener('pointermove',e=>{if(tap && tap.id===e.pointerId && moved(tap,e))reset();},opts);
+  sheet.addEventListener('pointercancel',reset,opts);
+  sheet.addEventListener('pointerup',e=>{
+    if(!tap || tap.id!==e.pointerId)return;
+    if(moved(tap,e) || e.timeStamp-tap.time>340 || !allowed(e) || sheet.hasAttribute('data-sheet-held')){
+      reset();return;
+    }
+    const twice=prior && prior.kind===e.pointerType && !moved(prior,e) && e.timeStamp-prior.time<350;
+    prior=tap; tap=undefined;
+    if(twice){
+      reset();
+      queueMicrotask(()=>{if(!signal.aborted && !sheet.inert && sheet.isConnected)run();});
+    }
+  },opts);
+}
 export function attachHabitat({entry,locale,world,read,begin,preview,cancel,commit,close,snap,clear,select}){
   const sheet=entry.element;
   const minWidth=entry.minWidth||W;
   const lifetime=new AbortController(), opts={signal:lifetime.signal};
-  let drag;
+  let drag,settling;
+  quickClose(sheet,locale,world,lifetime.signal,()=>{
+    if(drag || entry.dynamic || !begin())return;
+    const pose=read();
+    close(pose,{corner:'ne',amount:0,ready:false,armed:false,dx:1,dy:1,close:0},pose);
+  });
+  function finishReturn(){
+    if(!settling)return;
+    const {frame,initial,rect}=settling;
+    settling=undefined;
+    cancelAnimationFrame(frame);
+    delete sheet.dataset.habitatPhase;
+    commit(initial,rect);
+  }
+  function straighten(initial,rect,curl){
+    const start=performance.now();
+    sheet.dataset.habitatPhase='return';
+    function tick(now){
+      const t=clip((now-start)/180,0,1);
+      if(t===1)return finishReturn();
+      const k=1-t*t*(3-2*t);
+      preview(rect,{...curl,armed:false,ready:false,amount:curl.amount*k,
+        dx:curl.dx*k,dy:curl.dy*k,radius:(curl.radius??0)*k});
+      settling.frame=requestAnimationFrame(tick);
+    }
+    settling={initial,rect};
+    tick(start);
+  }
   function stop(restore){
     if(!drag)return;
     const old=drag;
     drag=undefined;
+    clearTimeout(old.autoTimer);
+    if(old.touch)window.NomadSheetTouch?.end(old.id);
     clear();
     if(old.button.hasPointerCapture(old.id))old.button.releasePointerCapture(old.id);
     delete sheet.dataset.habitatPhase;
     delete sheet.dataset.habitatHandle;
-    entry.habitat.level.hidden=true;
     if(restore)cancel(old.initial);
     world.motion(false);
+  }
+  // A fast move can cross both thresholds in one sample. Leave time to
+  // reverse after the red cue. Holding just the red cue never starts a timer.
+  function watchFold(bend){
+    if(!drag.touch)return;
+    if(!bend?.ready)drag.redAt=undefined;
+    else drag.redAt??=performance.now();
+    if(!bend?.autoClose || !bend.ready){
+      clearTimeout(drag.autoTimer);
+      drag.autoTimer=undefined;
+      return;
+    }
+    if(drag.autoTimer!==undefined)return;
+    const stroke=drag;
+    const finish=()=>{
+      if(drag!==stroke)return;
+      const {id,initial,curl,rect}=stroke;
+      stop(false);
+      window.NomadSheetTouch?.swallow(id);
+      close(initial,curl,rect);
+    };
+    const left=110-(performance.now()-stroke.redAt);
+    if(left<=0)finish();
+    else stroke.autoTimer=setTimeout(finish,left);
   }
   const buttons=['nw','ne','sw','se'].map((corner,index)=>{
     const button=document.createElement('button');
@@ -181,23 +382,31 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
     button.setAttribute('aria-label',names[locale][index]+' · '+names[locale][4]);
     function start(e,rotating=false,external=false){
       if(e.button!==0 || !e.isPrimary || drag || (!external && world.covered(e)) || sheet.inert || entry.dynamic)return;
+      finishReturn();
       const initial=read(),origin=onPlane(world,e,initial);
       if(!origin || !begin())return;
       e.preventDefault();e.stopPropagation();
       select(true);
       world.stopCamera();world.motion(true);
       button.setPointerCapture(e.pointerId);
-      const prev={...world.point(e),rawW:initial.width,rawH:initial.height};
-      const axis=external && !rotating;
-      drag={corner,id:e.pointerId,button,origin,initial,prev,rotating,axis,press:world.point(e),touch:e.pointerType==='touch'};
+      const prev={...world.point(e),rawW:initial.width,rawH:initial.height,rect:initial,
+        ...atMinimum(entry.habitat,initial,minWidth)};
+      // Visible handles already identify the action. Pulling a wide leaf
+      // vertically at a resize corner is not a request to rotate it.
+      drag={corner,id:e.pointerId,button,origin,initial,prev,first:prev,rotating,press:world.point(e),touch:e.pointerType==='touch',
+        rails:rotating?undefined:world.gripObstacles?.()};
+      if(drag.touch)window.NomadSheetTouch?.begin(e,()=>stop(true));
       sheet.dataset.habitatHandle=corner;
-      sheet.dataset.habitatPhase=rotating?'rotate':axis?'axis':'resize';
-      entry.habitat.level.hidden=rotating||axis;
+      sheet.dataset.habitatPhase=rotating?'rotate':'resize';
       if(rotating)preview(initial,undefined,true);
-      else if(!axis)preview(initial,{corner,amount:0,armed:false,close:0,dx:0,dy:0});
+      else preview(initial,{corner,amount:0,armed:false,close:0,dx:0,dy:0});
       return true;
     }
-    button.addEventListener('pointerdown',e=>start(e),opts);
+    button.addEventListener('focus',()=>{if(button.matches(':focus-visible'))select(true);},opts);
+    button.addEventListener('pointerdown',e=>{
+      if(e.pointerType!=='touch' && sheet.classList?.contains('has-webgl-paper'))return;
+      start(e);
+    },opts);
     button.startHandle=start;
     const move=e=>{
       if(!drag || e.pointerId!==drag.id)return;
@@ -206,56 +415,62 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       const point=onPlane(world,e,initial);
       if(!point)return;
       const dx=point.x-origin.x,dy=point.y-origin.y;
-      if(drag.axis){
-        const center=world.toScreen({x:initial.x+initial.width/2,y:initial.y+initial.height/2},initial.elevation);
-        const mode=window.NomadWorldObjectTools.handles.dragAxis(drag.press,center,world.point(e));
-        if(!mode)return;
-        drag.axis=false;
-        drag.rotating=mode==='rotate';
-        entry.habitat.level.hidden=drag.rotating;
-        sheet.dataset.habitatPhase=drag.rotating?'rotate':'resize';
-      }
       if(drag.rotating){
         drag.rect=turnPose(initial,origin,point);
         preview(drag.rect,undefined,true);
         return;
       }
-      const minHeight=entry.habitat.minHeight;
-      let {rect,rawW,rawH}=resizePose(initial,corner,dx,dy,minHeight,minWidth);
-      const minH=minHeight?.(rect.width)??H;
-      const now={...world.point(e),rawW,rawH};
-      const armed=excessAt(prev,now,minH,minWidth);
-      if(!armed && Math.hypot(now.x-drag.press.x,now.y-drag.press.y)>2){
+      const {minHeight,maxHeight,maxWidth,reachableHeight}=entry.habitat;
+      let {rect,rawW,rawH}=resizePose(initial,corner,dx,dy,minHeight,minWidth,maxHeight,maxWidth,reachableHeight);
+      const now={...world.point(e),rawW,rawH,rect,...atMinimum(entry.habitat,rect,minWidth)};
+      // An outward drag from lvl 0 may pass through the entire first level
+      // on its way back. Returning to the original corner is always safe.
+      // Only the surplus *past* that corner can begin a closing gesture.
+      const returning=drag.first.low && (prev.rawW>initial.width || prev.rawH>initial.height);
+      const canFold=!drag.first.low || (rawW<initial.width && rawH<initial.height);
+      const bend=canFold && foldGesture(returning?drag.first:prev,now,drag.anchor,(w,h)=>{
+        const c=Math.cos(initial.rotation||0),s=Math.sin(initial.rotation||0);
+        const u=(w-initial.width)*(corner.endsWith('w')?-1:1);
+        const v=(h-initial.height)*(corner.startsWith('n')?-1:1);
+        const {rect}=resizePose(initial,corner,u*c-v*s,u*s+v*c,minHeight,minWidth,maxHeight,maxWidth,reachableHeight);
+        return {rect,...atMinimum(entry.habitat,rect,minWidth)};
+      });
+      if(!bend && Math.hypot(now.x-drag.press.x,now.y-drag.press.y)>2){
         const aligned=snap(rect,corner,drag.touch);
-        if(aligned.width>=minWidth && aligned.height>=(minHeight?.(aligned.width)??H))rect=aligned;
+        // A nearby edge must not take away a paragraph that already fits
+        // under the pointer. A few pixels of width may wrap its last line.
+        const {levelAt}=entry.habitat;
+        if(aligned===rect || (!now.low && aligned.width>=minWidth &&
+          (!levelAt || levelAt(aligned.width,aligned.height)===levelAt(rect.width,rect.height)) &&
+          aligned.height>=(minHeight?.(aligned.width)??H) &&
+          (!maxHeight || aligned.height<=(reachableHeight??maxHeight)(aligned.width))))rect=aligned;
         else clear();
+        const guarded=guardResize(world,drag.rails,initial,corner,rect,(x,y)=>
+          resizePose(initial,corner,x,y,minHeight,minWidth,maxHeight,maxWidth,reachableHeight).rect);
+        if(guarded!==rect){rect=guarded;clear();}
       }
       else clear();
+      if(bend)rect=bend.anchor.rect;
+      else if(rect!==now.rect)Object.assign(now,{rect},atMinimum(entry.habitat,rect,minWidth));
       drag.prev=now;
-      if(!armed)drag.anchor=undefined;
-      else if(!drag.anchor)drag.anchor=armed;
-      const surplusX=armed?now.x-drag.anchor.x:0,surplusY=armed?now.y-drag.anchor.y:0;
-      const ax=corner.endsWith('w')?1:-1,ay=corner.startsWith('n')?1:-1;
-      const a=world.toScreen({x:rect.x,y:rect.y},rect.elevation);
-      const c=Math.cos(initial.rotation||0),s=Math.sin(initial.rotation||0);
-      const b=world.toScreen({x:rect.x+(c*ax-s*ay)*50,y:rect.y+(s*ax+c*ay)*50},rect.elevation);
-      const len=Math.hypot(b.x-a.x,b.y-a.y)||1;
-      const excess=clip((surplusX*(b.x-a.x)+surplusY*(b.y-a.y))/len,0,65);
-      const amount=clip((excess-12)/53,0,1),ready=amount>=1;
-      const curl={corner,armed:!!armed,amount,ready,close:0,dx:ax*Math.max(1,minWidth-rawW),dy:ay*Math.max(1,minH-rawH)};
-      sheet.dataset.habitatPhase=ready?'ready':amount?'curl':armed?'min':'resize';
+      drag.anchor=bend?.anchor;
+      const {amount=0,ready=false}=bend??{};
+      const tip=bend?foldedCorner(world,corner,rect,bend,now):{dx:0,dy:0};
+      const curl={corner,armed:!!bend,amount,ready,close:0,...tip};
+      sheet.dataset.habitatPhase=ready?'ready':amount?'curl':now.low?'min':'resize';
       drag.ready=ready;drag.rect=rect;drag.curl=curl;
       preview(rect,curl);
+      watchFold(bend);
     };
     button.addEventListener('pointermove',move,opts);
     button.addEventListener('pointerup',e=>{
       if(!drag||drag.id!==e.pointerId)return;
-      // Lifting a finger cannot create a new closing gesture.
-      const readyBefore=drag.ready;
-      move(e);
+      // Release must commit exactly the cue displayed by the latest move.
+      // A stylus or lifted touch can report an unrelated final coordinate.
       const {initial,ready,curl,rect}=drag;
       stop(false);
-      if(readyBefore && ready)close(initial,curl);
+      if(ready)close(initial,curl,rect);
+      else if(curl?.amount && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)straighten(initial,rect,curl);
       else if(rect)commit(initial,rect);
       else cancel(initial);
     },opts);
@@ -266,6 +481,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
     button.addEventListener('keydown',e=>{
       const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
       if(drag || !(arrows[e.key] || e.key==='Delete'))return;
+      finishReturn();
       e.stopPropagation();e.preventDefault();
       const initial=read();
       if(e.key==='Delete' && (e.repeat || initial.width>minWidth || initial.height>(entry.habitat.minHeight?.(initial.width)??H)))return;
@@ -274,7 +490,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       else{
         const [x,y]=arrows[e.key],step=e.shiftKey?32:8;
         if(e.altKey)commit(initial,{...initial,rotation:Math.atan2(Math.sin((initial.rotation||0)+(x+y)*Math.PI/36),Math.cos((initial.rotation||0)+(x+y)*Math.PI/36))});
-        else commit(initial,resizePose(initial,corner,x*step,y*step,entry.habitat.minHeight,minWidth).rect);
+        else commit(initial,resizePose(initial,corner,x*step,y*step,entry.habitat.minHeight,minWidth,entry.habitat.maxHeight,entry.habitat.maxWidth,entry.habitat.reachableHeight).rect);
       }
     },opts);
     sheet.append(button);
@@ -283,7 +499,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
   const pick=e=>{
     if(drag || !e.isPrimary || e.button!==0 || sheet.hidden || sheet.inert)return;
     const ui=e.target.closest?.('dialog,.glass-panel,[data-panel-toggle],#table-toolbox');
-    if(!ui && sheet.hasAttribute('data-habitat-selected')){
+    if(!ui && (sheet.hasAttribute('data-habitat-selected') || (e.pointerType!=='touch' && entry.surface?.previewHabitatHandle))){
       const hit=entry.surface.pickHabitatHandle?.(e.clientX,e.clientY,e.pointerType);
       const button=hit && buttons.find(b=>b.dataset.corner===hit.corner);
       if(button?.startHandle(e,hit.action==='rotate',true)){
@@ -294,11 +510,18 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
     select(!ui && sheet.contains(e.target));
   };
   window.addEventListener('nomad-habitat-press',event=>pick(event.detail),opts);
+  window.addEventListener('nomad:topics-grab',e=>{if(!drag)select(e.detail===sheet);},opts);
   window.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&drag){e.stopImmediatePropagation();e.preventDefault();stop(true);}
   },{...opts,capture:true});
   window.addEventListener('blur',()=>stop(true),opts);
   window.addEventListener('pagehide',()=>stop(true),{...opts,capture:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop(true)},opts);
-  return {buttons,get active(){return !!drag;},dispose(){stop(false);lifetime.abort();}};
+  window.addEventListener('pointerdown',finishReturn,{...opts,capture:true});
+  window.addEventListener('pagehide',finishReturn,{...opts,capture:true});
+  return {buttons,get active(){return !!drag||!!settling;},dispose(){
+    stop(false);
+    if(settling){cancelAnimationFrame(settling.frame);settling=undefined;}
+    lifetime.abort();
+  }};
 }

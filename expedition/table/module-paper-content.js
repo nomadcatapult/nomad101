@@ -44,20 +44,71 @@ export function availableModuleRanges(sections, pages) {
   });
 }
 
+// Old saves store offsets into the previous edition. A whole topic still
+// identifies the same sheet after editing. Keep partial runs distinct and
+// retire a removed regional insert without losing later pages or their poses.
+export function restoreEdition(position,sections){
+  const byId=new Map(sections.map(section=>[section.id,section]));
+  const partial=new Set();
+  for(const page of position.pages){
+    if(!Array.isArray(page?.ranges))continue;
+    for(const span of page.ranges)if(span?.from>0)partial.add(span.sourceId);
+  }
+  const aliases=new Map(),pages=[];
+  const key=span=>span.sourceId+'-'+span.from;
+  for(const page of position.pages){
+    if(!page?.ranges?.length || !Array.isArray(page.ranges) || page.ranges.some(span=>!span)){
+      pages.push(page);continue;
+    }
+    const ranges=page.ranges.filter(span=>span.sourceId!=='regional-example'||byId.has(span.sourceId)).map(span=>{
+      const section=byId.get(span.sourceId);
+      if(!section || span.from!==0 || !Number.isSafeInteger(span.to) || span.to<=0 || partial.has(span.sourceId))return span;
+      return {...span,to:section.paragraphs.join('\n').length};
+    });
+    const old=key(page.ranges[0]);
+    if(!ranges.length){aliases.set(old,'root');continue;}
+    if(old!==key(ranges[0]))aliases.set(old,key(ranges[0]));
+    pages.push({...page,ranges,flow:ranges.length===1 && page.ranges.length>1?'one':page.flow});
+  }
+  if(!aliases.size)return {...position,pages};
+  const sheets={};
+  for(const [id,row] of Object.entries(position.sheets??{})){
+    if(aliases.get(id)==='root'||!row)continue;
+    const next={...row};
+    for(const field of ['parent','branchParent','sourceParent']){
+      if(!aliases.has(row[field]))continue;
+      next[field]=aliases.get(row[field]);
+      if(next[field]==='root')next.docked=false;
+    }
+    sheets[aliases.get(id)??id]=next;
+  }
+  return {...position,pages,sheets};
+}
+
 export function modulePage(sections,locale,info,stage,available,unit=moduleUnit) {
   if(!info) return;
   const {sourceId,from,to,format:formatId,extraHeight=0,flow='one'}=info;
   const ranges=info.ranges ?? [{sourceId,from,to}];
   const format=formatId==='whole' ? longFormat(unit) : stockFor(unit).find(row=>row.id===formatId);
-  if(!format || !Number.isInteger(extraHeight) || extraHeight < -maxExtra(format) || extraHeight>(formatId==='whole' ? 20000 : Math.max(maxExtra(format),Math.floor(unit*.8))) || !['one','split','pair','stack'].includes(flow) || !Array.isArray(ranges)
+  if(!format || !Number.isInteger(extraHeight) || extraHeight < Math.min(-maxExtra(format),178-format.height) || extraHeight>(formatId==='whole' ? 20000 : Math.max(maxExtra(format),Math.floor(unit*.8))) || !['one','split','pair','stack'].includes(flow) || !Array.isArray(ranges)
       || (flow==='stack' ? ranges.length<2 || ranges.length>=sections.length : ranges.length!==(flow==='pair' ? 2 : 1))
       || (['split','pair'].includes(flow) && format.width<13*unit-4)
       || new Set(ranges.map(range=>range?.sourceId)).size!==ranges.length) return;
   const blocks=[];
   for(const range of ranges) {
     if(!range || !Number.isInteger(range.from) || !Number.isInteger(range.to) || range.to<=range.from) return;
-    const section=sections.find(row=>row.id===range.sourceId);
-    if(!section || !available.some(row=>row.sourceId===range.sourceId && row.from<=range.from && row.to>=range.to)) return;
+    let section=sections.find(row=>row.id===range.sourceId);
+    if(!section)return;
+    const end=section.paragraphs.join('\n').length;
+    // Only a pre-split saved range may extend past the universal text.
+    // Preserve its old offsets and print without offering it on new pulls.
+    if(range.to>end && section.legacyParagraphs){
+      const length=section.legacyParagraphs.join('\n').length;
+      if(range.to>length)return;
+      section={...section,paragraphs:section.legacyParagraphs,referenceEnd:length};
+    }
+    if(!available.some(row=>row.sourceId===range.sourceId && row.from<=range.from &&
+      (row.to>=range.to || (section.paragraphs===section.legacyParagraphs && row.to===end)))) return;
     const spec=paperContent(section,range.from,range.to,locale);
     if(!spec.paragraphs.length) return;
     blocks.push(spec);
@@ -96,12 +147,14 @@ export function moduleChoices({anchor,side,rows,sections,available,locale,stage,
         const ink=Math.ceil(measure(blocks,width,mode))+8;
         const sizes=stock.filter(f=>f.width===width && ink<=f.height+maxExtra(f)).sort(areaOrder);
         if(!sizes.length)return [];
-        // Short text can fit square stock at every narrow width. Keep the
-        // smallest portrait alternative for rotation, plus the original fit.
-        const heightOf=f=>Math.max(ink,f.height-maxExtra(f));
-        const portrait=orientation==='tall' && sizes.find(f=>heightOf(f)>width);
-        const choices=portrait && portrait!==sizes[0] ? [portrait,sizes[0]] : [sizes[0]];
-        return choices.map(format=>({format,width,ink,flow:mode,height:heightOf(format)}));
+        // Keep the saved stock ID and trim unused paper below the last line.
+        const fits=[{format:sizes[0],width,ink,flow:mode,height:Math.max(178,ink)}];
+        // A deliberately rotated bundle can request portrait stock as well.
+        if(orientation==='tall' && blocks.length>1 && ink<=width){
+          const format=sizes.find(f=>f.height>width);
+          if(format)fits.push({format,width,ink,flow:mode,height:Math.max(width+1,format.height-maxExtra(format))});
+        }
+        return fits;
       });
     });
     const format=longFormat(unit);
