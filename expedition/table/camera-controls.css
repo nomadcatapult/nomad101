@@ -292,3 +292,10 @@
   .zoom-ruler:not(:hover,:has(:focus-visible),.is-panel-collapsed) .zoom-handle {opacity:0}
 }
 @media (prefers-reduced-motion:reduce) { .zoom-ruler .zoom-handle {transition:none} }
+
+.zoom-ruler [data-stack-hold] {display:none;touch-action:none;user-select:none;-webkit-touch-callout:none}
+@media (any-pointer:coarse) {
+  .zoom-ruler [data-stack-hold] {display:grid}
+}
+:root[data-touch-input] .zoom-ruler [data-stack-hold] {display:grid}
+.zoom-ruler button[data-stack-hold]:not(:disabled)[aria-pressed=true] {color:#fff4d8;background:#475b39}

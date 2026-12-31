@@ -1,6 +1,6 @@
 import {makeBoard,updateBoardNormals} from '../card-3d/card-geometry.js';
 import {loadStudioStock} from '../card-3d/card-face.js?v=2037';
-import {topicPickers,tabPoint,topicOwner,topicFont,topicCut} from './growth-split-topics.js?v=175';
+import {topicPickers,tabPoint,topicOwner,topicFont,topicCut} from './growth-split-topics.js?v=192';
 
 // Trim the physical right edge and keep the UVs in print coordinates.
 // The two left corners remain square and the face is never rescaled.
@@ -209,10 +209,9 @@ export function createTopics({THREE,group,invalidate,syncInk,viewport,camera,get
       clip(length);
       face.color.setHex(picker.focus===i?0xffdc96:0xffffff);
       const {x,y}=flight??tabPoint(a,r.x,r.y);
-      // The withdrawn label sits in front of the compressed prefix so its
-      // ink stays visible even where a preceding piece still overlaps it.
-      const hoverLayer=picker.raised===i?-.035:layer;
-      const z=flight?.z??(a.elevation-hoverLayer),angle=flight?.angle??a.rotation??0;
+      // Fanning slides the tabs in their original layers. Only a physical
+      // extraction can carry the tab away from the stack.
+      const z=flight?.z??(a.elevation-layer),angle=flight?.angle??a.rotation??0;
       mesh.position.set(x,-y,z-thickness/2);mesh.rotation.z=-angle;
       const c=Math.cos(angle),s=Math.sin(angle);
       const points=[[-1,h/2-length],[1,h/2-length],[1,h/2],[-1,h/2]].map(([u,v])=>({

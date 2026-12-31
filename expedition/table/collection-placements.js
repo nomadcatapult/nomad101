@@ -306,15 +306,23 @@
 
     function returnToDeck(id, lastPoint, {position = 'top'} = {}) {
       if (position !== 'top' && position !== 'bottom') return false;
-      const current = readLatest();
-      const slot = current.assigned.get(id);
-      if (!checkDesk(current,id,slot,false).ok || !isPoint(lastPoint)) return false;
-      const next = new Map(current.placements);
-      next.set(id,pocket(slot,lastPoint));
-      const order = (current.deckOrder ?? []).filter(card => card !== id);
-      const deckOrder = position === 'top' ? [id,...order] : [...order,id];
-      write({...current, placements:next, deckOrder});
-      sceneDesk.delete(id);
+      return returnGroupToDeck([{id,lastPoint}],position);
+    }
+
+    function returnGroupToDeck(entries,position='bottom'){
+      const current=readLatest(), next=new Map(current.placements);
+      const ids=new Set();
+      for(const {id,lastPoint} of entries){
+        const slot=current.assigned.get(id);
+        if(ids.has(id) || !checkDesk(current,id,slot,false).ok || !isPoint(lastPoint))return false;
+        ids.add(id);
+        next.set(id,pocket(slot,lastPoint));
+      }
+      if(!ids.size)return false;
+      const order=(current.deckOrder ?? []).filter(id=>!ids.has(id));
+      const deckOrder=position==='top' ? [...ids,...order] : [...order,...ids];
+      write({...current,placements:next,deckOrder});
+      for(const id of ids)sceneDesk.delete(id);
       return true;
     }
 
@@ -476,7 +484,7 @@
     }
 
     return {trackHistory, moveFamily, rememberSheet,forgetSheet,get sheetLast(){return !!history.at(-1)?.restore;},undo, snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
-      initializeDeck, deckOrder:() => state.deckOrder ?? [], inDeck:id => state.deckOrder?.includes(id) ?? false, rotateDeck, returnToDeck,
+      initializeDeck, deckOrder:() => state.deckOrder ?? [], inDeck:id => state.deckOrder?.includes(id) ?? false, rotateDeck, returnToDeck, returnGroupToDeck,
       batchSnapshot, prepareBatch, commitBatch};
   }
 

@@ -1,6 +1,6 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
 import { createHabitatCurl } from './scene-curl.js?v=174';
-import { createLeafHandles } from './scene-handles.js?v=166a';
+import { createLeafHandles } from './scene-handles.js?v=191';
 import { loadStudioStock } from '../card-3d/card-face.js?v=2037';
 import { createToolPicker } from './scene-pick.js';
 
@@ -286,6 +286,30 @@ export async function createWorldPaper(THREE, renderer, context) {
     entry.pencil=null;
   }
 
+  // In sheet coordinates the printed face is at +.5 and the underside at -.5.
+  // Keep the root of the leather under the paper. Limit every vertex by the
+  // same sloping plane so even triangles straddling the edge stay tucked in.
+  function seatPencil(tab,width){
+    const pos=tab.geometry.attributes.position;
+    const stock=pos.array.slice();
+    let lastX;
+    tab.userData.seat=()=>{
+      if(lastX===tab.position.x)return;
+      tab.userData.releaseBend?.();
+      lastX=tab.position.x;
+      const scale=tab.scale.z;
+      for(let i=0;i<pos.count;i++){
+        const outside=-width/2-lastX-pos.getX(i);
+        const depth=Math.min(scale,.76+.024*outside);
+        pos.setZ(i,(stock[3*i+2]+.5)*depth/scale-.5);
+      }
+      pos.needsUpdate=true;
+      tab.geometry.computeVertexNormals();
+      tab.geometry.computeBoundingSphere();
+      tab.geometry.computeBoundingBox();
+    };
+  }
+
   function updatePencil(entry,now,updated){
     const {snapshot,width,height}=entry;
     const {personalOwner:owner,personalSection:section}=snapshot;
@@ -302,6 +326,7 @@ export async function createWorldPaper(THREE, renderer, context) {
       });
       tools.update(true,false);
       const tab=anchor.getObjectByName('personal-tool/edit');
+      seatPencil(tab,width);
       tab.userData.readingOwner=owner;
       tab.userData.readingSection=section;
       pencil=entry.pencil={anchor,tools,tab,amount:0,time:now,show};
@@ -330,6 +355,7 @@ export async function createWorldPaper(THREE, renderer, context) {
     tab.userData.action=show?'personal-tool:edit:'+owner:null;
     const eased=pencil.amount*pencil.amount*(3-2*pencil.amount);
     tab.position.x=tab.userData.extendedX+(1-eased)*(tab.userData.travel+6);
+    tab.userData.seat();
     entry.sheet.updateWorldMatrix(true,false);
     anchor.matrix.copy(entry.sheet.matrixWorld);
     anchor.matrixWorldNeedsUpdate=true;

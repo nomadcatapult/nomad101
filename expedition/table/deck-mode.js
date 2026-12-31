@@ -1,4 +1,4 @@
-import {acrossHatch,fitsHatch,hatchFall,HATCH_OFFSET,HATCH_WIDTH,HATCH_LENGTH} from './deck-drive.js?v=177';
+import {acrossHatch,fitsHatch,hatchFall,HATCH_OFFSET,HATCH_WIDTH,HATCH_LENGTH} from './deck-drive.js?v=195';
 
 // The placement record owns card identity and the persistent order.
 export function createDeck(ctx, {preview = false} = {}) {
@@ -13,7 +13,7 @@ export function createDeck(ctx, {preview = false} = {}) {
     ];
     const order=preview ? spare.slice(0,stackOffsets.length) : undefined;
     const available=()=>(order ?? placements.deckOrder()).filter(id=>
-      placements.location(id)?.kind==='pocket' && !cards.some(c=>c.id===id));
+      id!==intake?.id && !intake?.batch?.has(id) && placements.location(id)?.kind==='pocket' && !cards.some(c=>c.id===id));
     const layers = ids => ids.slice(0, preview ? stackOffsets.length : 6);
     const base = preview ? 0 : 2;
     const platform = count => base + (preview ? 0 : Math.max(0,9-count)*cardDepth);
@@ -25,7 +25,7 @@ export function createDeck(ctx, {preview = false} = {}) {
       ...ctx.plantedLayout.map(plantBounds),...space.blocks().map(window.NomadSpace.blockRect)].filter(Boolean);
     const clear=(p,rects)=>!cards.some(c=>physics.overlaps({...p,angle:0},c)) && !rects.some(r=>physics.overlapsRect({...p,angle:0},r));
     const rects=obstacles();
-    let home=preview ? undefined : ctx.home,active,animating=false,stackLift;
+    let home=preview ? undefined : ctx.home,active,intake,animating=false,stackLift;
     const deskDraws=new Set();
     let reportedTop,reportedCount;
     for(let i=0;preview && i<12 && !home;i++) {
@@ -58,7 +58,7 @@ export function createDeck(ctx, {preview = false} = {}) {
     function liftedStack() {
       if(!stackLift)return;
       const {from,to}=stackLift;
-      const amount=stackLift.hatch ? active.settle : stackLift.amount;
+      const amount=stackLift.amount;
       const lift=from.lift+(to.lift-from.lift)*amount;
       const poses=new Map();
       for(const id of new Set([...from.poses.keys(),...to.poses.keys()])) {
@@ -129,17 +129,45 @@ export function createDeck(ctx, {preview = false} = {}) {
       const ids=available();
       if(!visible() || (!ids.length && !base))return [];
       const current=active?.fromLayers ?? ids;
-      const next=active?.nextLayers;
-      const held=active && layers(current)[0]===active.id && (active.hidden ||
-        Math.hypot(active.x-home.x,active.y-home.y)>10);
+      const held=active && layers(current)[0]===active.id && Math.hypot(active.x-home.x,active.y-home.y)>10;
       const currentHeight=height(current)-(held ? cardDepth : 0);
       const lifted=liftedStack();
       const elevation=lifted ? Math.max(stackTop(lifted),active && !held ? active.z : 0)
-        : next ? currentHeight+(height(next)-currentHeight)*active.settle : currentHeight;
+        : currentHeight;
       const supports=[{...bounds(home),deck:true,elevation,bottom:0}];
       if(!preview && drive()) supports.push({x:chute.x-hatchHalfWidth,y:chute.y-hatchHalfLength,
         width:2*hatchHalfWidth,height:2*hatchHalfLength,deck:true,elevation:hatchTop,bottom:0});
       return supports;
+    }
+    // Re-evaluate the whole load after contact resolution, irrespective of
+    // which card was moved. Never mutate the desk while it is being drawn.
+    let checkingLoad=false;
+    function settledLoad(){
+      if(!ctx.receiveLoad || active || intake || controller.signal.aborted || !visible())return;
+      const group=[];
+      for(const c of cards){
+        if(!acrossHatch(home,{x:c.x,y:c.y,angle:c.angle,halfX:95,halfY:152}))continue;
+        if(!fitsHatch(c,chute) || !ctx.canReturn(c) || !ctx.resting(c))return;
+        group.push(c);
+      }
+      if(!group.length || ctx.hatchBlocked(new Set(group)))return;
+      return group.sort((a,b)=>b.z-a.z);
+    }
+    function updateMechanism(mechanism,count,highlighted,lift){
+      let blocked=Boolean(ctx.hatchBlocked?.());
+      if(blocked && !mechanism.state?.owner && settledLoad()){
+        blocked=false;
+        if(!checkingLoad){
+          checkingLoad=true;
+          queueMicrotask(()=>{
+            try{
+              const group=settledLoad();
+              if(group)ctx.receiveLoad(group);
+            }finally{checkingLoad=false;}
+          });
+        }
+      }
+      mechanism.stack(home,count,highlighted,blocked,lift);
     }
     function render(models) {
       if(!visible())return;
@@ -153,37 +181,31 @@ export function createDeck(ctx, {preview = false} = {}) {
       const ids=layers(current);
       const highlighted=ctx.dropTarget?.() || false;
       const mechanism=!preview && drive();
-      const next=active?.nextLayers;
       const lifted=liftedStack();
-      const lift=lifted?.lift ?? platform(current.length)+(next ? (platform(next.length)-platform(current.length))*active.settle : 0);
-      if(mechanism) mechanism.stack(home,all.length,highlighted,Boolean(ctx.hatchBlocked?.()),lift);
+      const lift=lifted?.lift ?? platform(current.length);
+      if(mechanism) updateMechanism(mechanism,all.length,highlighted,lift);
       else if (base) models.push({id:'nomad-deck-base',title:ctx.title(),category:'material',
         x:home.x,y:home.y,angle:0,depth:lift,elevation:lift,scale:1.09,
         deckBase:true,dropTarget:highlighted==='top',selected:false});
-      const nextIds=next && layers(next);
-      const transitioning=new Set(lifted
-        ? [...(active && !active.hidden ? [active.id] : []),...lifted.poses.keys()]
-        : [...(active ? [active.id] : []),...ids,...(nextIds ?? [])]);
+      const transitioning=new Set([...(active ? [active.id] : []),...(lifted ? lifted.poses.keys() : ids)]);
+      if(intake && !intake.hidden) {
+        const {id,x,y,z,angle,tiltX,tiltY}=intake;
+        if(intake.batch)for(const [key,offset] of intake.batch){
+          const level=z+offset.z;
+          models.push({id:key,...cardPrintData(key),x:x+offset.x,y:y+offset.y,angle:angle+offset.angle,
+            tiltX,tiltY,depth:cardDepth,bottom:level-cardDepth,elevation:level,scale:1,held:true,dynamic:true,
+            selected:false,deckShaft:level<hatchTop,dim:false});
+        }
+        models.push({id,...cardPrintData(id),x,y,angle,tiltX,tiltY,depth:cardDepth,bottom:z-cardDepth,
+          elevation:z,scale:1,held:true,dynamic:true,selected:false,deckShaft:z<hatchTop,dim:false});
+      }
       let first=true;
       transitioning.forEach(id=>{
         const held=active?.id===id;
-        if(!lifted && held && active.hidden && (!nextIds?.includes(id) || active.settle===0)) return;
-        const index=ids.indexOf(id);
-        const currentLevel=index>=0 && !(held && active.hidden) ? ids.length-index-1 : -1;
-        let pose=held && !active.hidden ? active : lifted?.poses.get(id) ?? layerPose(id,currentLevel,current.length);
-        if(!lifted && next && (!held || active.hidden)) {
-          const nextLevel=nextIds.includes(id) ? nextIds.length-nextIds.indexOf(id)-1 : -1;
-          if(currentLevel<0 && nextLevel<0)return;
-          if(currentLevel<0)pose={...pose,z:0};
-          const target=layerPose(id,nextLevel,next.length);
-          if(nextLevel<0)target.z=0;
-          pose=mixPose(pose,target,active.settle);
-          if(pose.z<=0 || (currentLevel<0 && pose.z<=lift))return;
-        }
+        const pose=held ? active : lifted?.poses.get(id) ?? layerPose(id,ids.length-ids.indexOf(id)-1,current.length);
         models.push({id,...cardPrintData(id),x:pose.x,y:pose.y,angle:pose.angle,
           tiltX:pose.tiltX,tiltY:pose.tiltY,depth:cardDepth,bottom:pose.z-cardDepth,elevation:pose.z,
-          scale:1,held:held && !active.hidden,dynamic:held || Boolean(lifted || next && active.settle),selected:false,
-          deckShaft:held && !active.hidden && active.inHatch && pose.z<hatchTop,
+          scale:1,held,dynamic:held || Boolean(lifted),selected:false,
           dropTarget:highlighted==='top' && first,dim:false});
         first=false;
       });
@@ -268,7 +290,7 @@ export function createDeck(ctx, {preview = false} = {}) {
     function glide(a,end,ms,then,ease=u=>u*u*(3-2*u)) {
       const begin=performance.now(),from={...a};
       function tick(now){
-        if(active!==a)return;
+        if(active!==a && intake!==a)return;
         const u=motion.matches?1:Math.min(1,(now-begin)/ms);
         const progress=ease(u);
         for(const k of Object.keys(end))a[k]=from[k]+(end[k]-from[k])*progress;
@@ -278,21 +300,29 @@ export function createDeck(ctx, {preview = false} = {}) {
       requestAnimationFrame(tick);
     }
     function beginHatch() {
+      if(intake)return false;
       if(preview)return true;
       const mechanism=drive();
       return !mechanism || mechanism.begin('card');
     }
-    function throughHatch(a,next,commit) {
-      Object.assign(a,{open:0,push:0,settle:0,inHatch:true,mechanism:!preview && drive()});
+    function throughHatch(a) {
+      // The chute owns its card independently. Never finish a later pointer gesture here.
+      intake=a;
+      active=undefined;
+      animating=false;
+      Object.assign(a,{open:0,push:0,mechanism:!preview && drive()});
       const {x,y}=a.landing ?? a;
+      settleLift(available());
+      drawCards();
       const lift=()=>{
         a.hidden=true;
-        a.nextLayers=next;
-        if(stackLift)stackLift={from:liftedStack(),to:restingStack(next),hatch:true};
-        glide(a,{push:1,settle:1},290,()=>{
-          stackLift=undefined;
-          commit();
-          finish();
+        glide(a,{push:1},290,()=>{
+          const from=liftedStack() ?? restingStack(available());
+          intake=undefined;
+          if(!active)settleLift(available(),from);
+          a.mechanism?.end('card');
+          drawCards();
+          ctx.changed?.(available());
         });
       };
       const close=()=>glide(a,{open:0},180,lift);
@@ -302,16 +332,33 @@ export function createDeck(ctx, {preview = false} = {}) {
         return u;
       });
       const open=()=>glide(a,{open:1},160,fall,u=>u**4);
-      glide(a,{x,y,z:hatchTop+cardDepth,tiltX:0,tiltY:0},145,()=>glide(a,{},500,open));
+      const landed=()=>{
+        a.mechanism?.landed?.();
+        glide(a,{},500,open);
+      };
+      if(a.resting)landed();
+      else glide(a,{x,y,z:hatchTop+cardDepth,tiltX:0,tiltY:0},145,landed);
+    }
+    function acceptGroup(group,point,store){
+      if(preview || active || intake || !visible() || !group.length)return false;
+      const baseCard=group.at(-1);
+      const landing=point ? camera.toWorld(point,hatchTop+cardDepth) : {x:baseCard.x,y:baseCard.y};
+      const {x,y,angle,id}=baseCard;
+      const batch=new Map();
+      for(const [i,c] of group.entries()){
+        if(!fitsHatch({x:landing.x+c.x-x,y:landing.y+c.y-y,angle:c.angle},chute))return false;
+        if(c!==baseCard)batch.set(c.id,{x:c.x-x,y:c.y-y,angle:c.angle-angle,z:cardDepth*(group.length-1-i)});
+      }
+      if(ctx.hatchBlocked?.(new Set(group)) || !beginHatch())return false;
+      if(!store()){drive()?.end('card');return false;}
+      throughHatch({id,x,y,angle,z:point ? baseCard.landing.elevation : hatchTop+cardDepth,tiltX:0,tiltY:0,landing,batch,resting:!point});
+      return true;
     }
     function animateReturn(id,from,position='top') {
       const ids=available();
       if(active)return;
       if(position==='bottom' && ids.at(-1)===id) {
-        const fromLayers=ids.slice(0,-1);
-        const a=active={...from,id,fromLayers};
-        animating=true;
-        throughHatch(a,ids,()=>{});
+        throughHatch({...from,id});
         return;
       }
       if (ids[0]!==id || motion.matches) return;
@@ -338,10 +385,8 @@ export function createDeck(ctx, {preview = false} = {}) {
       requestAnimationFrame(tick);
     }
     function finish(){
-      const mechanism=active?.mechanism;
       active=undefined;
       animating=false;
-      mechanism?.end('card');
       drawCards();
       ctx.changed?.(available());
     }
@@ -363,11 +408,9 @@ export function createDeck(ctx, {preview = false} = {}) {
       if(take && fitsHatch(landing,chute) && !ctx.hatchBlocked?.() &&
           (!point || exposed(point,hatchTop)) && beginHatch()) {
         a.landing=landing;
-        const next=[...ids.slice(1),a.id];
-        throughHatch(a,next,()=>{
-          if(preview)order.push(order.splice(order.indexOf(a.id),1)[0]);
-          else placements.rotateDeck(a.id);
-        });
+        if(preview)order.push(order.splice(order.indexOf(a.id),1)[0]);
+        else placements.rotateDeck(a.id);
+        throughHatch(a);
         return;
       }
       if(take && !(a.command && a.dx<0) &&
@@ -454,7 +497,7 @@ export function createDeck(ctx, {preview = false} = {}) {
     },capture);
     const raf=preview ? requestAnimationFrame(focus) : undefined;
     ctx.changed?.(available());
-    return {render,surfaces,canReceive,beginHatch,animateReturn,focus,command,dispose(){
+    return {render,surfaces,acceptGroup,canReceive,beginHatch,animateReturn,focus,command,dispose(){
       if(raf!==undefined)cancelAnimationFrame(raf);
       controller.abort();
       hint(false);
@@ -462,7 +505,8 @@ export function createDeck(ctx, {preview = false} = {}) {
       active=undefined;
       stackLift=undefined;
       deskDraws.clear();
-      held?.mechanism?.end('card');
+      intake?.mechanism?.end('card');
+      intake=undefined;
       if (held?.pointer != null && viewport.hasPointerCapture(held.pointer)) viewport.releasePointerCapture(held.pointer);
     }};
   }

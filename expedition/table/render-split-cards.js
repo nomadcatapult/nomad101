@@ -155,7 +155,12 @@ export function createCardLayer({
     // Defer the largest face until the camera has stopped.
     const entering = mobile && gpu && !entry.model && !grabbed && frame.presented &&
       (camera.flying || entry.rank === 3 || now < frame.detailAfter);
-    entry.detail = Math.min(entering ? .5 : Infinity, textureDetail(zoom, mobile, gpu));
+    // A replacement and its previous print coexist during upload. Under
+    // critical pressure keep the live face, but still allow content changes,
+    // downsampling and first prints. Reclassify when the budget recovers.
+    const critical=mobile && gpu && budget.signal.pressure==='critical';
+    const ceiling=critical ? (entry.model && entry.scale || .5) : entering ? .5 : Infinity;
+    entry.detail = Math.min(ceiling, textureDetail(zoom, mobile, gpu));
     entry.distant = (mobile && zoom <= (entry.detail === .125 ? .215 : .32)) ||
       (budget?.signal.pressure === 'critical' && textureDetail(zoom*1.25,mobile,gpu) === entry.detail);
   }

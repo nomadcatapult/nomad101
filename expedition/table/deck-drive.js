@@ -42,8 +42,8 @@ export function fitsHatch(card,chute) {
     const [nextX,nextY]=footprint[(index+1)%footprint.length];
     return area+x*nextY-y*nextX;
   },0);
-  // Up to a tenth of the card may rest on the lip when the door opens.
-  return twiceArea>=.9*8*w*h-1e-7;
+  // Up to 14 percent of the card may rest on the lip when the door opens.
+  return twiceArea>=.86*8*w*h-1e-7;
 }
 
 // The rim supports the underside at the edge, not at the centre of the card.
@@ -108,7 +108,7 @@ export function hatchFall(landing,chute,depth,rim=9) {
 }
 
 export function createDeckDrive(invalidate){
-  const state={home:null,count:0,platformZ:2,highlight:false,owner:null,open:0,push:0,jam:0,blocked:false};
+  const state={home:null,count:0,platformZ:2,highlight:false,owner:null,open:0,push:0,jam:0,blocked:false,accepted:false};
   let cycle=0;
   const clamp=v=>Number.isFinite(v)?Math.min(1,Math.max(0,v)):0;
   function stack(home,count,highlight,blocked,platformZ=2+Math.max(0,9-count)*(globalThis.NomadCardStock?.depth??2.38)){
@@ -139,8 +139,11 @@ export function createDeckDrive(invalidate){
   }
   function end(owner){
     if(state.owner!==owner)return;
-    phase(0);state.owner=null;
+    state.accepted=false;state.owner=null;state.open=state.push=state.jam=0;invalidate();
   }
-  return {state,stack,begin,phase,end,acrossHatch};
+  function landed(){
+    if(state.owner==='card'){state.accepted=true;invalidate();}
+  }
+  return {state,stack,begin,phase,end,landed,acrossHatch};
 }
 

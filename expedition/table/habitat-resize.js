@@ -465,6 +465,36 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       }
     }
   }
+  // Interpolate the paper only. The handle keeps the raw gesture in the
+  // local frame of the sheet, including when the opposite corner is rotated.
+  function follow(d,curl){
+    const {rect,initial,corner}=d;
+    const now=performance.now();
+    if(d.frame)cancelAnimationFrame(d.frame);
+    const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if(d.step!==d.nextStep){
+      d.start=now;d.from=d.visible??initial;d.step=d.nextStep;
+    }
+    function tick(){
+      const t=reduced||!d.from?1:clip((performance.now()-d.start)/155,0,1);
+      const r={...rect};
+      if(t<1){
+        for(const key of ['x','y','width','height','elevation'])
+          r[key]+=(d.from[key]-rect[key])*(1-t)**3;
+        d.frame=requestAnimationFrame(tick);
+      }else d.from=undefined;
+      d.visible=r;
+      // Beyond the last useful size the grip yields a little, then resists.
+      // Keep this separate from the unbounded sample used by the fold gesture.
+      const end=rect.height+.01>=entry.habitat.reachableHeight(rect.width);
+      const travel=(raw,limit)=>end && raw>limit ? limit+14*Math.tanh((raw-limit)/14) : raw;
+      const x=(corner.endsWith('w')?-1:1)*(travel(d.prev.rawW,rect.width)-r.width);
+      const y=(corner.startsWith('n')?-1:1)*(travel(d.prev.rawH,rect.height)-r.height);
+      d.trail={x,y,end};
+      preview(r,{...curl,trail:d.trail});
+    }
+    tick();
+  }
   function finishReturn(){
     if(!settling)return;
     const {frame,initial,rect}=settling;
@@ -493,6 +523,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
   function stop(restore){
     if(!drag)return;
     const old=drag;
+    if(old.frame)cancelAnimationFrame(old.frame);
     drag=undefined;
     target.hidden=true;
     if(old.touch)window.NomadSheetTouch?.end(old.id);
@@ -524,6 +555,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       // vertically at a resize corner is not a request to rotate it.
       drag={corner,id:e.pointerId,button,origin,initial,prev,first:prev,rotating,press:world.point(e),touch:e.pointerType==='touch',
         rails:rotating?undefined:world.gripObstacles?.()};
+      drag.step=entry.habitat.levelAt?.(initial.width,initial.height);
       if(drag.touch)window.NomadSheetTouch?.begin(e,()=>stop(true));
       sheet.dataset.habitatHandle=corner;
       sheet.dataset.habitatPhase=rotating?'rotate':'resize';
@@ -555,7 +587,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       // its exact width. Under perspective a vertical stroke changes both axes.
       const home=distance<=3 && settleHeight;
       let {rect,rawW,rawH}=home ? {rect:initial,rawW:initial.width,rawH:initial.height} :
-        resizePose(initial,corner,dx,dy,minHeight,minWidth,maxHeight,maxWidth,reachableHeight,settleHeight);
+        resizePose(initial,corner,dx,dy,minHeight,minWidth,maxHeight,maxWidth,reachableHeight,entry.habitat.readingHeight?undefined:settleHeight);
       rect=constrain(initial,rect);
       const now={...world.point(e),rawW,rawH,rect,...atMinimum(entry.habitat,rect,minWidth)};
       // An outward drag from lvl 0 may pass through the entire first level
@@ -614,18 +646,54 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       const tip=bend?foldedCorner(world,corner,rect,bend,now):{dx:0,dy:0};
       const curl={corner,armed:!!bend,amount,ready,close:0,label:foldLabels[locale]??foldLabels.en,...tip};
       sheet.dataset.habitatPhase=ready?'ready':amount?'curl':now.low?'min':'resize';
+      const {readingHeight,levelAt}=entry.habitat;
+      const track=readingHeight && !home && !bend && !now.low && distance>3;
+      if(track){
+        drag.nextStep=levelAt(rect.width,rect.height);
+        const held=drag.rect??initial;
+        // A diagonal pull through a paragraph gap moves the cord alone.
+        // Keep intentional horizontal reflow and a continuously growing map.
+        if(drag.step===drag.nextStep && rect.width>=held.width && rawH>held.height+4 &&
+          readingHeight(rect.width,rect.height)<rect.height-.01)rect=held;
+        const height=readingHeight(rect.width,rect.height);
+        // Re-anchor the shortened sheet without reapplying edge snapping.
+        const delta=(height-rect.height)/2, sign=corner.startsWith('n')?-1:1;
+        const x=-Math.sin(rect.rotation||0)*delta*sign;
+        const y=delta*(Math.cos(rect.rotation||0)*sign-1);
+        rect={...rect,height,x:rect.x+x,y:rect.y+y,
+          elevation:rect.elevation+x*(initial.slopeX||0)+y*(initial.slopeY||0)};
+      }
       drag.rect=rect;drag.curl=curl;
-      preview(rect,curl);
+      if(track)follow(drag,curl);
+      else{
+        if(drag.frame)cancelAnimationFrame(drag.frame);
+        drag.from=drag.trail=undefined;drag.visible=rect;drag.step=levelAt?.(rect.width,rect.height);
+        preview(rect,curl);
+      }
       paintFlatMark(rect,curl);
     };
     button.addEventListener('pointermove',move,opts);
     button.addEventListener('pointerup',e=>{
       if(!drag||drag.id!==e.pointerId)return;
-      const {initial,curl,rect}=drag;
+      const {initial,curl,rect,visible,from,trail}=drag;
       const hit=curl?.armed && !world.covered(e) && hitsFoldTarget(world,e,rect,corner);
       stop(false);
       if(hit)close(initial,curl,rect);
       else if(curl?.amount && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)straighten(initial,rect,curl);
+      else if(trail && (from || Math.hypot(trail.x,trail.y)>2) && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){
+        const start=performance.now();
+        function finishStep(now){
+          const t=clip((now-start)/100,0,1);
+          if(t===1)return finishReturn();
+          const r={...rect};
+          for(const key of ['x','y','width','height','elevation'])
+            r[key]+=(visible[key]-rect[key])*(1-t)**3;
+          const k=(1-t)**3;
+          preview(r,{...curl,trail:{x:trail.x*k,y:trail.y*k,end:trail.end}});
+          settling.frame=requestAnimationFrame(finishStep);
+        }
+        settling={initial,rect,frame:requestAnimationFrame(finishStep)};
+      }
       else if(rect)commit(initial,rect);
       else cancel(initial);
     },opts);

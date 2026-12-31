@@ -128,7 +128,15 @@
       }
     }catch{}
   }
+  // The renderer samples at most once every two seconds. Save the latest
+  // sanitised frame outside the draw callback even after a mid-session opt-in.
+  let checkpointTimer;
+  function cancelCheckpoint(){
+    clearTimeout(checkpointTimer);
+    checkpointTimer=undefined;
+  }
   function snapshot(){
+    cancelCheckpoint();
     if(!accepted())return;
     if(localOnly && ring.length)try{
       const data={version:build.version,platform,browser,events:ring.slice(-12)};
@@ -144,11 +152,14 @@
     const now=performance.now();
     const row=sanitize({ ...metrics,kind,ms:now });
     if(!row)return;
-    if(kind==='pagehide'){forgetTab();return;}
+    if(kind==='pagehide'){cancelCheckpoint();forgetTab();return;}
     if(kind==='boot')startTrace();
     ring.push(row);
     if(ring.length>20)ring.shift();
-    if(checkpoint.has(kind)||(localOnly&&journal.incident(row)))snapshot();
+    if(checkpoint.has(kind)||journal.incident(row))snapshot();
+    else if(kind==='frame' && checkpointTimer===undefined){
+      checkpointTimer=setTimeout(snapshot,0);
+    }
     if(!journal.incident(row)||!accepted())return;
     // Coalesce repeated errors, keeping a real graphics fallback even after an earlier JS error.
     if(alarms>=6||now-lastAlarm<3000&&!['gpu-fallback','device-lost','recovery'].includes(kind))return;
@@ -164,6 +175,7 @@
     }catch{}
   }
   function stop(){
+    cancelCheckpoint();
     clearTimeout(timer);timer=undefined;
     request?.abort();request=null;
     epoch='';ring=[];sent=false;pending=retry=alarms=0;lastAlarm=-Infinity;

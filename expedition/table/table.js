@@ -3491,7 +3491,7 @@ window.NomadDockMenu=(()=>{
       index=Math.min((root()?sheet:openLeaf(part)).readingLevel??0,part.levels.length-1+Number(root()));
       draw();
       if(globalThis.NomadPersonalCard.compactPaperTools().matches)showSection();
-      if(renderer)import('./growth-split-topics.js?v=175').then(module=>{
+      if(renderer)import('./growth-split-topics.js?v=192').then(module=>{
         if(builder===panel){makeTopicPicker=module.makeTopicPicker;updateTopics();}
       }).catch(error=>console.warn('Article index unavailable',error));
     }
@@ -5465,6 +5465,13 @@ window.createDeskPrints = function ({
   let artworkInFlight = 0;
   let flatPrintFrame = 0;
   let flatPrintInFlight = 0;
+  let flatZoom;
+  let flatZoomSettlesAt = 0;
+  let flatZoomTimer;
+
+  function flatScale(zoom) {
+    return zoom <= .2 ? .125 : zoom <= .4 ? .25 : zoom >= 1.2 ? 1 : .5;
+  }
 
   function thumb(id) { if (byId.get(id)?.thumbnail) return artworkUrl(byId.get(id).thumbnail); return `../../assets/thumbs/${id}.jpg`; }
 
@@ -5528,8 +5535,16 @@ window.createDeskPrints = function ({
   function refreshFlatPrints() {
     flatPrintFrame = 0;
     const zoom = desk.camera.pose.zoom;
+    const now = performance.now();
+    if (flatZoom !== zoom) {
+      if (flatZoom !== undefined) flatZoomSettlesAt = now + 220;
+      flatZoom = zoom;
+    }
+    clearTimeout(flatZoomTimer);
     // A 190px card at 20% needs 114 physical pixels at DPR 3.
-    const printScale = zoom <= .2 ? .125 : zoom <= .4 ? .25 : zoom >= 1.2 ? 1 : .5;
+    const targetScale = flatScale(zoom);
+    const settling = now < flatZoomSettlesAt;
+    let deferred = false;
     const pending = [];
     for (const {id,bookPull,bookGrow} of cards) {
       if (desk.tableRenderer && (!failedFaces.has(id) || readyMeshes.has(id))) continue;
@@ -5542,18 +5557,30 @@ window.createDeskPrints = function ({
         presentCardPrint(node, undefined);
         continue;
       }
+      const previous = flatPrints.get(node);
+      const interimScale = previous?.scale ?? .5;
+      const delayUpgrade = settling && targetScale > interimScale;
+      deferred ||= delayUpgrade;
+      if (delayUpgrade && previous) continue;
+      const printScale = delayUpgrade ? interimScale : targetScale;
       const data = cardPrintData(id);
       const key = [data.illustration, data.level, printScale].join('|');
-      if (flatPrints.get(node) !== key) pending.push({id,node,data,key});
+      if (previous?.key !== key) pending.push({id,node,data,key,scale:printScale});
     }
+    if (deferred) flatZoomTimer = setTimeout(scheduleFlatPrints, Math.ceil(flatZoomSettlesAt - now));
     pending.sort((a,b) => Number(b.id === desk.selected?.id) - Number(a.id === desk.selected?.id));
-    for (const {id,node,data,key} of pending.slice(0,Math.max(0,2 - flatPrintInFlight))) {
-      flatPrints.set(node, key);
+    for (const job of pending.slice(0,Math.max(0,2 - flatPrintInFlight))) {
+      const {id,node,data,scale:printScale} = job;
+      flatPrints.set(node, job);
       flatPrintInFlight++;
       window.NomadCardPrint.render({...data, printScale, strongPrint:true}).then(canvas => {
-        if (nodes.get(id) === node && !node.hasAttribute('data-pocket-transfer') && flatPrints.get(node) === key
+        if (flatPrints.get(node) !== job) return;
+        if (nodes.get(id) === node && !node.hasAttribute('data-pocket-transfer')
+          && flatScale(desk.camera.pose.zoom) === targetScale
           && !(desk.tableRenderer && readyMeshes.has(id))) {
           presentCardPrint(node, canvas, 'flat');
+        } else {
+          flatPrints.delete(node);
         }
       }).catch(() => {
         // The name in the neutral paper frame remains readable if painting fails.
@@ -7083,6 +7110,178 @@ window.installDeskPointerRelease = function ({
       },
     });
 
+  let cardSweep;
+  let sweepClick;
+
+  function sweepCardPose(card) {
+    return cardSweep?.poses.get(card);
+  }
+
+  // Clip the pointer segment to the projected top face, including its corners.
+  function sweepFaceEntry(from, to, face) {
+    const winding = face.reduce((area, a, i) => {
+      const b = face[(i + 1) % face.length];
+      return area + a.x * b.y - a.y * b.x;
+    }, 0);
+    if (!Number.isFinite(winding) || Math.abs(winding) < .01) return;
+    const sign = Math.sign(winding);
+    let entry = 0, exit = 1;
+    for (const [i, a] of face.entries()) {
+      const b = face[(i + 1) % face.length];
+      const side = p => sign * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+      const start = side(from), end = side(to);
+      if (start < 0 && end < 0) return;
+      if (start < 0) entry = Math.max(entry, start / (start - end));
+      if (end < 0) exit = Math.min(exit, start / (start - end));
+      if (entry > exit) return;
+    }
+    return entry;
+  }
+
+  function updateCardSweep(point, now) {
+    const sweep = cardSweep;
+    if (!sweep.moved && Math.hypot(point.x - sweep.from.x, point.y - sweep.from.y) < 4) return;
+    sweep.moved = true;
+    const contacts = [];
+    for (const card of cards) {
+      if (sweep.poses.has(card) || card.bookPull || card.bookGrow || bookBlock(card) ||
+          placements.location(card.id)?.kind !== 'desk') continue;
+      const pose = displayedPose(card);
+      const surface = cardRest.face(card, pose);
+      const face = surface.points.map(vertex => camera.toScreen(vertex, surface.heightAt(vertex)));
+      const entry = sweepFaceEntry(sweep.from, point, face);
+      if (entry !== undefined) contacts.push({card, pose, entry});
+    }
+    contacts.sort((a, b) => a.entry - b.entry || b.pose.elevation - a.pose.elevation || b.card.z - a.card.z);
+    if (!sweep.poses.size && contacts.length) sweep.heading = contacts[0].card.angle;
+    for (const {card, pose} of contacts) {
+      sweep.poses.set(card, {});
+      sweep.floor = Math.max(sweep.floor, pose.elevation);
+    }
+    const size = sweep.poses.size;
+    let index = 0;
+    for (const [card, pose] of sweep.poses) {
+      const elevation = sweep.floor + (size - index) * cardDepth;
+      const at = camera.toWorld(point, elevation);
+      Object.assign(pose, {x:at.x + (index % 3 - 1) * 2, y:at.y + (index % 5 - 2) * 2,
+        angle:sweep.heading + [0,1.2,-1.6,.5,1.7,-1.3,.9,-.7][index % 8], elevation});
+      index++;
+    }
+    sweep.from = point;
+    sweep.trail.push({...point, time:now});
+    while (sweep.trail.length > 2 && now - sweep.trail[0].time > 105) sweep.trail.shift();
+    if (size) animateBodies();
+  }
+
+  function finishCardSweep(point, now, commit) {
+    const sweep = cardSweep;
+    if (!sweep) return;
+    cardSweep = undefined;
+    sweepClick = {id:sweep.id,time:now};
+    if (viewport.hasPointerCapture(sweep.id)) viewport.releasePointerCapture(sweep.id);
+    if (!sweep.poses.size) return;
+    animateBodies();
+    if (!commit) return;
+
+    const group = [...sweep.poses.keys()].filter(card => cards.includes(card) && !card.bookPull && !bookBlock(card));
+    if (!group.length) return;
+    const first = sweep.trail[0], last = sweep.trail.at(-1);
+    const duration = Math.max(16, last.time - first.time);
+    const screenSpeed = Math.hypot(last.x - first.x, last.y - first.y) / duration;
+    const at = camera.toWorld(point);
+    const start = camera.toWorld(first);
+    const end = camera.toWorld(last);
+    const fast = screenSpeed > .55 && now - last.time < 95;
+    const dx = end.x - start.x, dy = end.y - start.y;
+    const distance = Math.hypot(dx, dy) || 1;
+    const reach = fast ? Math.min(380, distance / duration * 155) : 0;
+    const highestBefore = highest;
+    for (const [index, card] of group.entries()) {
+      const {x,y,angle,elevation} = sweep.poses.get(card);
+      Object.assign(card, {x,y,angle,tiltX:0,tiltY:0,turn:undefined,
+        landing:{elevation,tiltX:0,tiltY:0,start:now}, z:highestBefore + group.length - index});
+    }
+    highest += group.length;
+    if (trySweepHatch(group,point)) {
+      savePositions();
+      return;
+    }
+    for (const [index, card] of group.entries()) {
+      const side = index % 2 ? -1 : 1;
+      const spread = fast ? side * (18 + (index % 5) * 21) : (index % 3 - 1) * 3;
+      const forward = reach * (.7 + (index % 4) * .16);
+      const x = at.x + (dx * forward - dy * spread) / distance + (index % 3 - 1) * 2;
+      const y = at.y + (dy * forward + dx * spread) / distance + (index % 5 - 2) * 3;
+      if (fast) card.angle += spread / 4;
+      if (!motion.matches) landingOffsets.set(card, {x:card.x-x,y:card.y-y,start:now,drop:!fast});
+      Object.assign(card, {x,y});
+      settleAtRoots(card, now);
+    }
+    savePositions();
+  }
+
+  window.addEventListener('pointerdown', event => {
+    if (cardSweep && viewport.contains(event.target)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    sweepClick = undefined;
+    const mouse = event.pointerType === 'mouse' && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+    const touch = event.pointerType === 'touch' && sweepTouchHeld();
+    if (event.button !== 0 || !(mouse || touch) || cardSweep || gesture || pointers.size ||
+        camera.terrainSurface || plantMode || !viewport.contains(event.target) ||
+        event.target.closest('dialog,.glass-panel,.terrain-editor,[data-board-interactive],a,button:not(.board-card)')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    camera.stop();
+    clearStack();
+    const point = scenePoint(event);
+    const now = performance.now();
+    cardSweep = {id:event.pointerId,from:point,trail:[{...point,time:now}],poses:new Map(),
+      floor:liftHeight,heading:0};
+    viewport.setPointerCapture(event.pointerId);
+  }, {capture:true});
+
+  window.addEventListener('pointermove', event => {
+    if (cardSweep?.id !== event.pointerId) return;
+    event.stopImmediatePropagation();
+    if (!(event.buttons & 1)) finishCardSweep(undefined, performance.now(), false);
+    else updateCardSweep(scenePoint(event), performance.now());
+  }, {capture:true});
+
+  for (const name of ['pointerup','pointercancel','lostpointercapture']) window.addEventListener(name,event => {
+    if (cardSweep?.id !== event.pointerId || name === 'lostpointercapture' && event.target !== viewport) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const now = performance.now(), point = scenePoint(event);
+    const commit = name === 'pointerup' && event.button === 0;
+    if (commit) {
+      if (point.x !== cardSweep.from.x || point.y !== cardSweep.from.y) updateCardSweep(point,now);
+    }
+    finishCardSweep(point, now, commit);
+  }, {capture:true});
+
+  window.addEventListener('click', event => {
+    if (!sweepClick || !event.detail || performance.now() - sweepClick.time > 500 ||
+        event.pointerId > 0 && event.pointerId !== sweepClick.id) return;
+    sweepClick = undefined;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, {capture:true});
+  window.addEventListener('contextmenu', event => {
+    if ((cardSweep || sweepClick && performance.now() - sweepClick.time < 500) && event.ctrlKey) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, {capture:true});
+  window.addEventListener('blur', () => finishCardSweep(undefined, performance.now(), false));
+  window.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !cardSweep) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    finishCardSweep(undefined, performance.now(), false);
+  }, {capture:true});
   // The book is created before the editor. Provide the validated rows for
   // restoreBinding without acquiring a second writable copy of the desk.
   function readInitialPockets() {
@@ -8376,7 +8575,7 @@ window.installDeskPointerRelease = function ({
       delete beneath[lifted.id];
       return {...sheet,beneath};
     });
-    const physical = arrangeBoards(order.filter(card => !card.bookPull), now,true,undefined,surfaces);
+    const physical = arrangeBoards(order.filter(card => !card.bookPull && !sweepCardPose(card)), now,true,undefined,surfaces);
     inkCards=inkSheets.some(sheet=>sheet.looseLeaf)
       ? [...physical].map(([card,slot])=>({card,surface:slot.surface,top:slot.top})) : [];
     if (gesture?.mode === 'card') {
@@ -8396,12 +8595,12 @@ window.installDeskPointerRelease = function ({
     order.forEach((card, index) => {
       const node = nodes.get(card.id);
       const active = selected?.id === card.id;
-      const isPeek = stack?.current === card.id;
+      const swept=sweepCardPose(card);
       const pulled = card.bookPull;
-      const held = Boolean(pulled && !pulled.deposit || gesture?.mode === 'card' && gesture.card === card);
+      const held = Boolean(swept || pulled && !pulled.deposit || gesture?.mode === 'card' && gesture.card === card);
       const offset=landingOffset(card,now,held);
-      const drawX=card.x+(offset?.x??0),drawY=card.y+(offset?.y??0);
-      const slot = physical.get(card) ?? {top:pulled.elevation, restingTop:pulled.elevation, depth:cardDepth*pulled.scale, tiltX:0, tiltY:0};
+      const drawX=swept?.x ?? card.x+(offset?.x??0),drawY=swept?.y ?? card.y+(offset?.y??0);
+      const slot = swept ? {top:swept.elevation,restingTop:swept.elevation,depth:cardDepth,tiltX:0,tiltY:0} : physical.get(card) ?? {top:pulled.elevation, restingTop:pulled.elevation, depth:cardDepth*pulled.scale, tiltX:0, tiltY:0};
       let visualScale = pulled?.scale ?? (held ? gesture?.bookScale : undefined) ?? 1;
       if (card.bookGrow) {
         const elapsed = motion.matches ? 1 : clamp((now - card.bookGrow.start) / 145, 0, 1);
@@ -8421,28 +8620,26 @@ window.installDeskPointerRelease = function ({
       // An offscreen card can be stationary before its first GPU upload.
       // Repaint when the mesh arrives or is evicted, even at the same pose.
       const meshReady = readyMeshes.has(card.id);
-      const stable = tableRenderer && !offset && !held && !active && !stack &&
+      const stable = tableRenderer && !offset && !held && !active &&
         !pocketTransfer && !lockTug && !slot.onPaper && !slot.periodicPaper && !slot.landing &&
         !journalOpen && throwFlight?.card !== card;
       const prior = paintedCards.get(node);
-      if (!stable || !prior || prior.meshReady !== meshReady || prior.isPeek !== isPeek || prior.x !== card.x || prior.y !== card.y || prior.angle !== card.angle ||
+      if (!stable || !prior || prior.meshReady !== meshReady || prior.x !== card.x || prior.y !== card.y || prior.angle !== card.angle ||
           prior.index !== index || prior.covered !== slot.covered || prior.dim !== treeFocusActive ||
           prior.resting !== resting || prior.elevation !== elevation || prior.depth !== depth ||
           prior.tiltX !== tiltX || prior.tiltY !== tiltY) {
-        if (stable) paintedCards.set(node,{meshReady,isPeek,x:card.x,y:card.y,angle:card.angle,index,covered:slot.covered,
+        if (stable) paintedCards.set(node,{meshReady,x:card.x,y:card.y,angle:card.angle,index,covered:slot.covered,
           dim:treeFocusActive,resting,elevation,depth,tiltX,tiltY});
         else paintedCards.delete(node);
         node.style.left = `${drawX+(lockTug?.x??0)}px`;
         node.style.top = `${drawY+(lockTug?.y??0)}px`;
-        node.style.setProperty('--card-angle', `${card.angle}deg`);
-        node.style.zIndex = lockTug ? 180 : isPeek ? 150 : 10 + index;
+        node.style.setProperty('--card-angle', `${swept?.angle ?? card.angle}deg`);
+        node.style.zIndex = swept ? 200+Math.round(swept.elevation) : lockTug ? 180 : 10 + index;
         node.dataset.x = String(card.x);
         node.dataset.y = String(card.y);
         if (journalOpen) node.dataset.journal = 'open';
         else delete node.dataset.journal;
         node.classList.toggle('is-selected', active);
-        node.classList.toggle('is-peek', isPeek);
-        node.classList.toggle('in-stack', Boolean(stack?.ids.includes(card.id)));
         node.toggleAttribute('data-book-pull', Boolean(pulled));
         node.toggleAttribute('data-book-insert', Boolean(pulled?.deposit));
         node.toggleAttribute('data-pocket-transfer', pocketTransfer);
@@ -8456,8 +8653,8 @@ window.installDeskPointerRelease = function ({
         node.dataset.restElevation = String(resting);
         node.dataset.depth = String(depth);
         node.dataset.contact = held ? 'held' : throwFlight?.card === card ? 'flying' : slot.landing ? 'landing' : slot.covered ? 'covered' : 'resting';
-        node.classList.toggle('is-lifted', Boolean(pulled) || held && gesture.liftStarted !== undefined);
-        node.classList.toggle('is-raised', Boolean(pulled) || held && elevation > gesture.floor + liftHeight * .5);
+        node.classList.toggle('is-lifted', Boolean(pulled) || held && gesture?.liftStarted !== undefined);
+        node.classList.toggle('is-raised', Boolean(pulled) || held && elevation > gesture?.floor + liftHeight * .5);
         node.classList.toggle('is-held-under', held && heldUnder);
         node.toggleAttribute('data-journal-tugging',Boolean(lockTug));
         node.classList.toggle('is-dim', treeFocusActive && !active);
@@ -8469,7 +8666,7 @@ window.installDeskPointerRelease = function ({
       }
       if (tableRenderer) {
         models.push({
-          id: card.id, x: drawX, y: drawY, angle: card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
+          id: card.id, x: drawX, y: drawY, angle: swept?.angle ?? card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
           scale:visualScale, flex:window.NomadTableDragPose.sampleFlex(card,now,motion.matches,animateBodies) ?? feeding?.get(card.id),
           pocketPrint:card.pocketPrint,
           batchReturn:Boolean(pulled && bookBatch?.plan.kind === 'restore'),
@@ -11285,7 +11482,7 @@ window.installDeskPointerRelease = function ({
   }
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=175').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=192').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -12496,34 +12693,89 @@ window.installDeskPointerRelease = function ({
   }
 
   function stackAt(point) {
-    const worldPoint = camera.toWorld(point);
-    return cards.filter(card => Math.abs(worldPoint.x - card.x) <= 95 && Math.abs(worldPoint.y - card.y) <= 152)
-      .sort((a, b) => b.z - a.z);
+    const hits=[];
+    for(const card of cards){
+      if(card.bookPull || !nodes.has(card.id))continue;
+      const pose=displayedPose(card);
+      const face=cardRest.face(card,pose);
+      const corners=face.points.map(p=>camera.toScreen(p,face.heightAt(p)));
+      let sign=0;
+      if(!corners.every((a,i)=>{
+        const b=corners[(i+1)%corners.length];
+        const side=Math.sign((b.x-a.x)*(point.y-a.y)-(b.y-a.y)*(point.x-a.x));
+        if(!sign)sign=side;
+        return !side || side===sign;
+      }))continue;
+      hits.push({card,z:face.heightAt(camera.toWorld(point,pose.elevation))});
+    }
+    return hits.sort((a,b)=>b.z-a.z || b.card.z-a.card.z).map(hit=>hit.card);
   }
 
-  function showStack(point, change = 0) {
-    const candidates = stackAt(point);
-    if (candidates.length < 2) { clearStack(); return false; }
-    const ids = candidates.map(card => card.id);
-    const previous = stack && stack.ids.join() === ids.join() ? stack.index : 0;
-    const index = (previous + change + ids.length) % ids.length;
-    stack = { ids, index, current: ids[index] };
-    const inspector = $('#stack-inspector');
-    inspector.hidden = false;
-    inspector.innerHTML = `<span>Стопка · ${index + 1} из ${ids.length}</span><strong>${escape(byId.get(stack.current).title)}</strong>`;
-    inspector.style.left = `${clamp(point.x + 18, 10, viewport.clientWidth - 214)}px`;
-    inspector.style.top = `${clamp(point.y + 16, 8, viewport.clientHeight - 78)}px`;
-    drawCards();
+  function showStack(point,change=0) {
+    const ids=stackAt(point).map(card=>card.id);
+    if(!ids.length){clearStack();return false;}
+    const previous=ids.indexOf(stack?.current);
+    const index=((previous<0 ? (change ? 0 : Math.min(1,ids.length-1)) : previous)+change+ids.length)%ids.length;
+    stack={ids,index,current:ids[index],x:point.x,y:point.y};
+    if(tableRenderer)tableRenderer.inspectCard?.(stack);
+    else {
+      const inspector=$('#stack-inspector');
+      inspector.hidden=false;
+      inspector.textContent=displayTitle(byId.get(stack.current));
+      inspector.style.left=clamp(point.x+18,10,viewport.clientWidth-214)+'px';
+      inspector.style.top=clamp(point.y+16,8,viewport.clientHeight-78)+'px';
+    }
     return true;
   }
 
-  function clearStack() {
-    if (!stack) return;
-    stack = undefined;
-    $('#stack-inspector').hidden = true;
-    drawCards();
+  function clearStack(){
+    if(!stack)return;
+    stack=undefined;
+    $('#stack-inspector').hidden=true;
+    tableRenderer?.inspectCard?.(null);
   }
+  window.addEventListener('blur',clearStack);
+  viewport.addEventListener('pointerleave',clearStack);
 
+  let stackHold, peekFinger;
+  function sweepTouchHeld(){return stackHold?.mode==='gather';}
+  function stopStackHold(){
+    if(stackHold)stackHold.button.setAttribute('aria-pressed','false');
+    if(stackHold?.mode==='peek')clearStack();
+    stackHold=peekFinger=undefined;
+  }
+  for(const button of document.querySelectorAll('[data-stack-hold]')){
+    const mode=button.dataset.stackHold;
+    const names={en:['Look through cards','Gather cards'],id:['Lihat kartu','Kumpulkan kartu'],es:['Ver las cartas','Recoger cartas']};
+    button.setAttribute('aria-label',names[locale.current().primary]?.[mode==='peek'?0:1] ?? button.getAttribute('aria-label'));
+    button.addEventListener('pointerdown',e=>{
+      e.preventDefault();e.stopPropagation();
+      if(stackHold || gesture || cardSweep)return;
+      stackHold={mode,button,id:e.pointerId};
+      button.setPointerCapture(e.pointerId);
+      button.setAttribute('aria-pressed','true');
+    });
+    button.addEventListener('contextmenu',e=>e.preventDefault());
+  }
+  for(const name of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']){
+    window.addEventListener(name,e=>{
+      if(!stackHold)return;
+      if(e.pointerId===stackHold.id){
+        if(name!=='pointermove' && name!=='pointerdown')stopStackHold();
+        return;
+      }
+      if(stackHold.mode!=='peek' || e.pointerType!=='touch')return;
+      if(name==='pointerdown' && viewport.contains(e.target)){
+        peekFinger=e.pointerId;
+        viewport.setPointerCapture(e.pointerId);
+      }
+      if(e.pointerId!==peekFinger)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(name==='pointerdown'||name==='pointermove')showStack(scenePoint(e),name==='pointerdown' && stack ? 1 : 0);
+      else peekFinger=undefined;
+    },true);
+  }
+  window.addEventListener('blur',stopStackHold);
   function scenePoint(event) { return { x: event.clientX, y: event.clientY }; }
 
   // Keyboard focus may scroll the clipped DOM scene independently of the shared camera.
@@ -12671,7 +12923,7 @@ window.installDeskPointerRelease = function ({
     if (!event.ctrlKey && !event.shiftKey && scrollableSheet(event.target)) return;
     event.preventDefault();
     pointer = scenePoint(event);
-    if (event.shiftKey && showStack(pointer, event.deltaY >= 0 ? 1 : -1)) return;
+    if (event.shiftKey && showStack(pointer, (event.deltaY || event.deltaX) >= 0 ? 1 : -1)) return;
     clearStack();
     cameraControls.navigate(event, pointer, navigationHeight(event.target), tableRenderer?.invalidate);
   }), { passive: false });
@@ -13422,7 +13674,7 @@ window.installDeskPointerRelease = function ({
 
   async function startDeskDeck(renderer) {
     try {
-      const {createDeck} = await import('./deck-mode.js?v=173');
+      const {createDeck} = await import('./deck-mode.js?v=197');
       if (deck || renderer !== tableRenderer) return;
       if (placements.initializeDeck()) collectionBook.refresh();
       deck = createDeck(Object.assign(Object.create(deckContext()), {
@@ -13433,6 +13685,9 @@ window.installDeskPointerRelease = function ({
           if (pose) landDeckCard(card,pose);
           startThrow(card,velocity,bottom,undefined,performance.now(),true);
         },
+        resting:c=>!cardSweep && !gesture?.card && !c.bookPull && !c.bookGrow && !c.landing && !c.turn &&
+          !landingOffsets.has(c) && !mapTravel && !bookSlide && !bookDrag,
+        receiveLoad:group=>{if(trySweepHatch(group))savePositions();},
         canReturn:deckReturnEligible, dropTarget:deckReturnTarget, hatchBlocked:deskHatchBlocked,
         controls:deckControls,
         ownsInput:(point,event) => (event.pointerType==='touch' && cameraControls.touchOrbit)
@@ -13452,11 +13707,30 @@ window.installDeskPointerRelease = function ({
     if(!test)return false;
     const crosses=body=>body && !body.deck && test(deskDeckHome,body);
     if(tableRenderer.toolSolids?.().some(crosses))return true;
-    if(cards.some(c=>c!==exclude&&c!==gesture?.card&&
+    if(cards.some(c=>c!==exclude && !exclude?.has?.(c) && !sweepCardPose(c) && c!==gesture?.card&&
       crosses({x:c.x,y:c.y,angle:c.angle,halfX:95,halfY:152})))return true;
     return tableSurfaces(paperFootprints()).some(crosses) ||
       woodNotes?.loads?.().some(crosses) || window.NomadPersonal?.loads?.().some(crosses) ||
       plantedLayout.some(p=>crosses(plantBounds(p))) || false;
+  }
+
+  function trySweepHatch(group,point){
+    if(!deck?.acceptGroup(group,point,()=>{
+      const entries=group.map(c=>({id:c.id,lastPoint:[c.x,c.y,c.angle,c.z]}));
+      if(!placements.returnGroupToDeck(entries))return false;
+      clearStack();
+      if(group.includes(selected))select(undefined);
+      for(const card of group){
+        physics.end(card.id);
+        removeDeskCard(card);
+      }
+      return true;
+    }))return false;
+    collectionBook.refresh();
+    refreshBookEligibility();
+    reportDeck();
+    announceStatus();
+    return true;
   }
   function rememberSpread(panel) {
     const owner=panel?.mode==='article'&&cards.find(card=>card.id===panel.id);
@@ -13995,7 +14269,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    const modulePath='./table-render.js?v=175';
+    const modulePath='./table-render.js?v=196';
     const reloadModule=previousFailure==='module'||previousFailure==='startup-timeout';
     import(reloadModule?modulePath+'&retry='+attempt:modulePath).then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;

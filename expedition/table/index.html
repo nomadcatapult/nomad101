@@ -175,7 +175,7 @@
   <link rel="stylesheet" href="scene-fold-handles.css?v=170a">
   <link rel="stylesheet" href="materials.css?v=94">
   <link rel="stylesheet" href="glass-overlay.css?v=unified-dock1">
-  <link rel="stylesheet" href="camera-controls.css?v=158b">
+  <link rel="stylesheet" href="camera-controls.css?v=196">
   <link rel="stylesheet" href="board-map.css?v=144">
   <link rel="stylesheet" href="collection-book.css?v=164d">
   <link rel="stylesheet" href="vegetation.css">
@@ -194,12 +194,12 @@
   <script defer src="compact-grid-pull.js?v=145d"></script>
   <link rel="stylesheet" href="compact-grid-pull.css?v=140b">
   <script defer src="locale-preferences.js?v=169a"></script>
-  <script defer src="../article-language-data.js?v=2.0.95"></script>
+  <script defer src="../article-language-data.js?v=2.0.96"></script>
   <script defer src="../article-language.js?v=154a"></script>
   <link rel="stylesheet" href="build-label.css?v=selection1">
-  <script defer src="../../build-info.js?v=2.0.95"></script>
+  <script defer src="../../build-info.js?v=2.0.96"></script>
   <script defer src="diagnostics.js?v=131" data-recorder></script>
-  <script defer src="basic-reports.js?v=131" data-recorder></script>
+  <script defer src="basic-reports.js?v=193" data-recorder></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       try {
@@ -211,7 +211,7 @@
     }, {once:true});
   </script>
   <script defer src="build-label.js?v=64"></script>
-  <script defer src="../../content.js?v=2.0.95"></script>
+  <script defer src="../../content.js?v=2.0.96"></script>
   <script defer src="intro.js?v=173"></script>
   <script defer src="../../assets/depth/maize.js?v=150d"></script>
   <script defer src="../../cards/sea-salt/scene-data.js"></script>
@@ -231,7 +231,7 @@
   <script defer src="periodic-elements.js?v=educational-data1"></script>
   <script defer src="periodic-board.js?v=154a"></script>
   <script defer src="paper-controls.js?v=133b"></script>
-  <script defer src="leaf-body.js?v=158c"></script>
+  <script defer src="leaf-body.js?v=192"></script>
   <script defer src="papers.js?v=170"></script>
   <script defer src="../contacts/contact.js?v=121b"></script>
   <script defer src="station-poses.js?v=2.0.18"></script>
@@ -250,7 +250,7 @@
   <script defer src="table-light.js?v=collection-light1"></script>
   <script defer src="collection-book-layout.js?v=166a"></script>
   <script defer src="collection-book-tabs.js?v=166a"></script>
-  <script defer src="collection-placements.js?v=170a"></script>
+  <script defer src="collection-placements.js?v=196"></script>
   <script defer src="collection-book.js?v=168f"></script>
   <script defer src="collection-book-controller.js?v=168f"></script>
   <script defer src="../card-3d/card-print.js?v=169b"></script>
@@ -511,6 +511,12 @@
     <output id="zoom-percent" for="table-zoom" aria-hidden="true">100%</output>
     <button type="button" class="zoom-mode" data-camera-mode="auto" aria-label="Вид сверху" aria-pressed="false" title="Выставить вид сверху и сбросить поворот">
       <span class="tool-icon" data-icon="camera-grid" aria-hidden="true"></span>
+    </button>
+    <button type="button" data-stack-hold="peek" aria-pressed="false" aria-label="Просмотреть стопку">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button type="button" data-stack-hold="gather" aria-pressed="false" aria-label="Собрать карты">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M5 6 3 7l2 14 11-1"/></svg>
     </button>
     <button type="button" class="zoom-orbit" data-touch-orbit data-l10n-aria="table.orbit" data-l10n-title="table.orbit" aria-label="Режим камеры: поворот и крен" aria-pressed="false" title="Режим камеры: поворот и крен">
       <span class="tool-icon" data-icon="orbit" aria-hidden="true"></span>

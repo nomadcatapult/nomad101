@@ -146,6 +146,27 @@ export function createLeafHandles(THREE,context,papers) {
     mesh.userData={corner,action:'resize',habitatAction:'resize'};
     return mesh;
   });
+  // Two short pencil strokes in the grip plane. Shared geometry stays out
+  // of the picker, and the depth buffer still hides it behind taller objects.
+  const vertices=[],rgba=[];
+  for(let axis=0;axis<2;axis++)for(let i=0;i<10;i++){
+    const a=arm+3+i*8,b=a+4.6;
+    const r=.82-i*.038;
+    for(const [x,y] of [[a,-r],[b,-r],[a,r],[a,r],[b,-r],[b,r]]){
+      vertices.push(...(axis?[y,-x,0]:[-x,y,0]));
+      rgba.push(.078,.048,.021,.9*(1-i/10));
+    }
+  }
+  const dashGeometry=new THREE.BufferGeometry();
+  dashGeometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  dashGeometry.setAttribute('color',new THREE.Float32BufferAttribute(rgba,4));
+  const dash=new THREE.Mesh(dashGeometry,new THREE.MeshBasicMaterial({
+    vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide
+  }));
+  dash.name='reading-margin';
+  dash.raycast=()=>{};
+  dash.visible=false;
+
   const guide=make('rotate');
   let owner,ink,lastPose,corners=[],hover=-1,active=-1,phase='selected',touch=false;
   const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -211,6 +232,18 @@ export function createLeafHandles(THREE,context,papers) {
       place(mesh,i,f);
       roll=Math.max(roll,4*f*(1-f));
     });
+    const trail=owner.snapshot?.curl?.trail;
+    dash.visible=false;
+    if(trail && active>=0 && phase==='scale'){
+      const grip=brackets[active];
+      grip.position.x+=trail.x;
+      grip.position.y-=trail.y;
+      grip.updateWorldMatrix(false,false);
+      if(dash.parent!==grip)grip.add(dash);
+      dash.material.opacity=Math.min(1,Math.hypot(trail.x,trail.y)/18);
+      dash.visible=!trail.end && dash.material.opacity>.01;
+      dash.updateWorldMatrix(false,false);
+    }
     forms.resize.twist(.52*roll);
     showGuide(now);
     if(running)invalidate();
@@ -469,6 +502,7 @@ export function createLeafHandles(THREE,context,papers) {
     window.removeEventListener('keydown',interrupt,true);
     drop(owner);
     for(const form of Object.values(forms))form.geometry.dispose();
+    dash.geometry.dispose();dash.material.dispose();
     body.dispose();
   }};
 }

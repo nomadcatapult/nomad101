@@ -1,4 +1,4 @@
-import {articleTethers} from './article-tethers.js';
+import {articleTethers} from './article-tethers.js?v=190';
 import {createLeafHandles} from './scene-handles.js?v=166a';
 import {createKinship} from './scene-kinship.js?v=149c';
 import {createSpaceRenderer} from './space-tools-render.js?v=136b';
@@ -14,11 +14,11 @@ import {createBackend} from './table-backend.js?v=127';
 import { createBoardMaterials } from '../card-3d/board-materials.js?v=172';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=188';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=191';
 import { createNaclWorld } from './nacl-world.js?v=149b';
 import { createSaltScene } from './salt-scene.js?v=2037';
-import {createDeckFloor, createDeckMachine} from './deck-machine.js?v=173';
-import {createDeckDrive} from './deck-drive.js?v=173';
+import {createDeckFloor, createDeckMachine} from './deck-machine.js?v=195';
+import {createDeckDrive} from './deck-drive.js?v=195';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
 import { createPaperLinks } from './paper-links.js?v=170a';
 import { createMapPaper } from './board-map-3d.js?v=144';
@@ -27,7 +27,7 @@ import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
 import { createCollectionBookShadow } from './collection-book-shadow.js?v=166a';
 import './surface-orientation.js';
-import { boardHeight, createCardLayer } from './render-split-cards.js?v=173';
+import { boardHeight, createCardLayer } from './render-split-cards.js?v=193';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
 import { createRenderLayout } from './table-render-layout.js?v=149b';
 
@@ -976,6 +976,7 @@ export async function makeTableRenderer({
       trace?.stage('canopy');
       canopyPass = canopy.update(view, plantRenderer, activePapers, cards, width, height);
       trace?.stage('draw');
+      paintInspection(now);
       renderer.render(scene, view);
       if (queueProbe && (window.NomadDiagnostics?.active || localStart!==undefined)) {
         queueProbe.sample(renderer.backend.device.queue);
@@ -1034,7 +1035,7 @@ export async function makeTableRenderer({
       nextLocalSample = now+2000;
       let cardsInFrame=0;
       for (const entry of cards.values()) if (entry.inView && entry.pivot?.visible) cardsInFrame++;
-      window.NomadLocalJournal.frame({...graphicsSample(),view:destination,zoomPct:Math.round(pose.zoom*100),
+      window.NomadLocalJournal.frame({...graphicsSample(),gesture:cameraGesture(),view:destination,zoomPct:Math.round(pose.zoom*100),
         cards:cardsInFrame,durationMs:Math.round(performance.now()-localStart)});
     }
     if (window.NomadSceneFPS) {
@@ -1179,6 +1180,7 @@ export async function makeTableRenderer({
     paper.material.map.dispose();
     if (paper.material.bumpMap !== paper.material.map) paper.material.bumpMap?.dispose();
     floor.geometry.dispose();
+    if(lens){lens.mesh.removeFromParent();lens.alpha.dispose();lens.print.dispose();lens.skip.dispose();}
     deckMachine.dispose();
     bookShadow?.dispose();
     paper.material.dispose();
@@ -1201,6 +1203,63 @@ export async function makeTableRenderer({
     budget.dispose();
     renderer.dispose();
     canvas.width = canvas.height = 0;
+  }
+
+  // Repaint only the target's printed triangles through the depth buffer.
+  // Its transform and UVs stay identical, including under opaque props.
+  let inspection, lens, fadeStart;
+  function inspectCard(target) {
+    if(!inspection && !target)return;
+    if(target)inspection=target;
+    fadeStart=target ? undefined : performance.now();
+    invalidate();
+  }
+  function paintInspection(now){
+    const opacity=fadeStart===undefined ? 1 : Math.max(0,1-Math.max(0,now-fadeStart)/120);
+    if(!opacity){inspection=fadeStart=undefined;}
+    else if(fadeStart!==undefined)invalidate();
+    const board=cards.get(inspection?.current)?.model?.board;
+    if(!board || !board.parent?.parent?.visible){
+      lens?.mesh.removeFromParent();
+      return;
+    }
+    const w=120,h=192;
+    if(!lens){
+      const pixels=new Uint8Array(w*h*4);
+      const alpha=new THREE.DataTexture(pixels,w,h);
+      alpha.minFilter=alpha.magFilter=THREE.LinearFilter;
+      const print=new THREE.MeshBasicMaterial({alphaMap:alpha,transparent:true,depthWrite:false,depthTest:false,toneMapped:false});
+      const skip=new THREE.MeshBasicMaterial({visible:false});
+      const mesh=new THREE.Mesh(board.geometry,[print,skip]);
+      mesh.renderOrder=30000;
+      mesh.name='inspection-print';
+      const grain=Float32Array.from({length:w*h},(_,i)=>Math.sin(i%w*.43)*3+Math.cos(Math.floor(i/w)*.51)*3+Math.random()*7-3.5);
+      lens={mesh,pixels,alpha,print,skip,grain,matrix:new THREE.Matrix4()};
+    }
+    const {mesh,pixels,alpha,print,grain,matrix}=lens;
+    mesh.geometry=board.geometry;
+    if(mesh.parent!==board)board.add(mesh);
+    print.opacity=opacity;
+    print.map=cards.get(inspection.current).model.print.map;
+    board.updateWorldMatrix(true,false);
+    view.updateMatrixWorld();
+    matrix.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse).multiply(board.matrixWorld);
+    const m=matrix.elements,hw=viewport.clientWidth/2,hh=viewport.clientHeight/2;
+    const radius=Math.min(182,hw*.62,hh*.62);
+    for(let j=0,i=0;j<h;j++){
+      const y=((j+.5)/h-.5)*304;
+      for(let k=0;k<w;k++,i++){
+        const x=((k+.5)/w-.5)*190;
+        const z=m[3]*x+m[7]*y+m[11]*.5+m[15];
+        const dx=hw*(1+(m[0]*x+m[4]*y+m[8]*.5+m[12])/z)-inspection.x;
+        const dy=hh*(1-(m[1]*x+m[5]*y+m[9]*.5+m[13])/z)-inspection.y;
+        const t=Math.min(1,Math.max(0,(radius+grain[i]-Math.sqrt(dx*dx+dy*dy))/(radius*.25)));
+        const a=Math.round(255*t*t*(3-2*t));
+        // Keep alpha and green identical across the GPU backends.
+        pixels[4*i]=pixels[4*i+1]=pixels[4*i+2]=pixels[4*i+3]=a;
+      }
+    }
+    alpha.needsUpdate=true;
   }
 
   const kinship=createKinship({THREE,scene,view,viewport,mobile,invalidate});
@@ -1243,7 +1302,7 @@ export async function makeTableRenderer({
     }
     return strongest;
   }
-  return {deckDrive, brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+  return {inspectCard, deckDrive, brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
     pickReadingTool:worldPaper.pickTool,pickPersonalSheet:worldPaper.pickPersonalSheet,pickPaperLink:paperLinks.pick,setPaperLinkBend(id,bend,save){
       paperLinks.setBend(id,bend,save);
       invalidate();

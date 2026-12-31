@@ -71,7 +71,10 @@ export function articleTethers(THREE,scene) {
     const top=tab.userData.tabAxis==='top';
     const side=top?1:Math.sign(tab.position.x),w=top?flat.boundingBox.max.y:flat.boundingBox.max.x;
     for(let i=0;i<pos.count;i++){
-      const d=side*(top?base.getY(i):base.getX(i))+w-7;
+      // The pencil slides beneath the sheet. Only its exposed lip can ride
+      // over a cord, even if the cord crosses the hidden part during travel.
+      const inset=tab.userData.readingOwner ? Math.max(0,tab.position.x-tab.userData.extendedX) : 0;
+      const d=side*(top?base.getY(i):base.getX(i))+w-7-inset;
       pos.setZ(i,base.getZ(i)+amount*Math.min(1,Math.max(0,d/8)));
     }
     pos.needsUpdate=true;

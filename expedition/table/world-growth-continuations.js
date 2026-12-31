@@ -1,4 +1,4 @@
-import { resizeSnap, attachHabitat } from './habitat-resize.js?v=174';
+import { resizeSnap, attachHabitat } from './habitat-resize.js?v=191';
 import {contentFor,moduleContent,makeMeasure} from './paper-measure.js?v=142f';
 export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
@@ -11,7 +11,7 @@ import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, mo
 import { createModulePlacement, sameRect, overlaps, hardObstacle, coversOwner, besideOwner, limitAtOwner, clearExtractingOwner } from './growth-split-placement.js?v=170';
 import {createSnapGuides} from './snap-guides.js?v=121b';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=134b';
-import { makeTopicPicker } from './growth-split-topics.js?v=175';
+import { makeTopicPicker } from './growth-split-topics.js?v=192';
 export {attachHabitat,besideOwner,limitAtOwner};
 
 // Only old saves used a dedicated size key for this leaf. All new
@@ -28,8 +28,8 @@ const labels = {
 const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
 const stowTime = 125;
 
-import { sectionLeaf } from './paper-levels.js?v=166b';
-export { rootLevels } from './paper-levels.js?v=166b';
+import { sectionLeaf } from './paper-levels.js?v=191';
+export { rootLevels } from './paper-levels.js?v=191';
 
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
@@ -607,7 +607,7 @@ export function createWorldGrowth({
       return false;
     }
     const file=pullGesture?.file;
-    let completingPull=false;
+
     const draft=file?.pull ? publicState.position : undefined;
     plan.panels.push(page);
     cursor=plan.stages=page.stage;
@@ -622,8 +622,7 @@ export function createWorldGrowth({
       animating=false;
       refresh();
       if(persist) onCursor?.(cursorSource());
-      if(completingPull)onFocus?.(worldBounds(page),260,true,false,true);
-      else if(focus && (!animate || motion.matches)) entry.habitat ? onFocus?.(worldBounds(page),260,true,placement.recalled || placement.revealWhole) : onFocus?.(frameForStage(page.stage));
+      if(focus && !file?.pull && (!animate || motion.matches)) entry.habitat ? onFocus?.(worldBounds(page),260,true,placement.recalled || placement.revealWhole) : onFocus?.(frameForStage(page.stage));
       if(keyboard) {
         if(hasNext()) entry.rail.focus(freeSides(page.id)[0]);
         else entry.fold.element.focus({preventScroll:true});
@@ -655,65 +654,74 @@ export function createWorldGrowth({
           :motionApi.extract(root,file,final,p,land,motion.matches);
         entry.fileSlide=entry.offset=clearExtractingOwner(final,slide,card,root);
         drawn=delta?Math.min(1,entry.fileSlide.travel):p;
-        if(file.pull && drawn>=1){
-          const slide=entry.fileSlide;
-          const floor=a08.closedCoverFloor?.({...final,x:final.x+slide.x,y:final.y+slide.y,rotation:slide.rotation});
-          if(floor)slide.elevation=Math.max(slide.elevation,floor);
-        }
         entry.progress=Math.min(.998,Math.max(.002,drawn));
         if(file.subject)file.subject.flight=window.NomadLeafMotion.tabPose(final,entry.fileSlide,file,land);
         refresh();
       }
-      // Prefer the actual release point. If a short pull still overlaps the
-      // owner, finish it on the same ray. Slide along that edge if occupied.
-      function placeByHand(delta){
-        const pose=window.NomadLeafMotion.pullSheet(root,file,final,delta.u,delta.v);
+      let grip,held,liftFrame,liftStart,tuck=0;
+      function showHeld(now){
+        if(disposed || openingEntry!==entry)return;
+        const t=motion.matches?1:Math.min(1,Math.max(0,now-liftStart)/130);
+        const slide=entry.fileSlide;
+        const k=tuck=1-(1-t)**3;
+        Object.assign(slide,{x:held.x-final.x,y:held.y-final.y,
+          cut:slide.startCut*(1-k),trim:slide.startTrim*(1-k),inkTop:slide.startInk*(1-k),
+          elevation:slide.startZ+(held.elevation-slide.startZ)*k});
+        entry.progress=.998;
+        if(file.subject)file.subject.flight=window.NomadLeafMotion.tabPose(final,slide,file,k);
+        refresh();
+        if(t<1)liftFrame=requestAnimationFrame(showHeld);
+      }
+      function carry(u,v){
+        if(hand?.u===u && hand.v===v)return;
+        hand={u,v};
+        if(!grip){
+          reveal(0,0,hand);
+          const slide=entry.fileSlide;
+          if(slide.visible<.19)return;
+          file.pull.detached=true;
+          grip=entry.loose.takeFromTab(root,file.pull.touch);
+        }
+        const pose=window.NomadLeafMotion.pullSheet(root,file,final,u,v);
         const target={...final,x:final.x+pose.x,y:final.y+pose.y,rotation:pose.rotation};
-        // Once fully detached, the hand has supplied both the location and
-        // the angle. Settle vertically without fitting the page to the camera.
-        const id='growth/'+articleId+'/'+page.id;
-        if(!coversOwner(target,card) && (drawn>=1 || a08.closedCoverFloor?.(target))){
-          const support=a08.place(target,id,root,true);
-          if(!support.blocked){
-            if(drawn>=1){landByHand(support.rect);return;}
-            // Complete a short pull on the same support, within reach.
-            const near=window.NomadLeafMotion.fitRelease(a08)(support.rect);
-            const rest=a08.place(near,id,root,true);
-            // The owner itself can be the top layer above this cover.
-            // A valid stack is then higher than the bare journal surface.
-            if(!rest.blocked && !coversOwner(near,card) && a08.closedCoverFloor?.(near)){landByHand(rest.rect);return;}
+        held=grip.move(besideOwner(target,card,root));
+        // Alignment becomes live at the acceptance threshold. Do not lift
+        // through the parent while the trailing edge is still tucked under it.
+        const slide=entry.fileSlide;
+        if(liftStart===undefined){
+          if(pose.travel<1 && overlaps(held,root)){
+            Object.assign(slide,pose,{x:held.x-final.x,y:held.y-final.y});
+            drawn=Math.min(1,pose.travel);
+            entry.progress=Math.min(.998,Math.max(.002,drawn));
+            if(file.subject)file.subject.flight=window.NomadLeafMotion.tabPose(final,slide,file,0);
+            refresh();
+            return;
           }
+          liftStart=performance.now();
+          Object.assign(slide,{startCut:pose.cut,startTrim:pose.trim,startInk:pose.inkTop,startZ:pose.elevation});
         }
-        const {width:w,height:h}=target;
-        const angle=root.rotation||0,c=Math.cos(angle),s=Math.sin(angle);
-        const vx=c*delta.u-s*delta.v,vy=s*delta.u+c*delta.v;
-        const alongX=Math.abs(vx)>Math.abs(vy);
-        const axis=alongX?'x':'y',cross=alongX?'y':'x',sign=(alongX?vx:vy)<0?-1:1;
-        const size=alongX?w:h;
-        const cx=root.x+root.width/2,cy=root.y+root.height/2;
-        const spanX=Math.abs(c)*root.width+Math.abs(s)*root.height;
-        const spanY=Math.abs(c)*root.height+Math.abs(s)*root.width;
-        const edge=(alongX?cx:cy)+sign*((alongX?spanX:spanY)/2+picker.depth+8);
-        target[axis]=sign>0?Math.max(target[axis],edge):Math.min(target[axis],edge-size);
-        const obstacles=[card,...activeRows().filter(r=>r.id!==page.id && r.id!=='root').map(r=>r.rect),
-          ...(readOccupied?.()??[]).filter(hardObstacle)].filter(Boolean);
-        const fit=window.NomadLeafMotion.fitRelease(a08);
-        const checked=new Set();
-        for(let depth=0;depth<=3;depth++)for(let i=0;i<=36;i++){
-          const sheet=fit({...target,[axis]:target[axis]+sign*depth*stockUnit*3,
-            [cross]:target[cross]+(i%2?1:-1)*Math.ceil(i/2)*stockUnit});
-          const key=Math.round(sheet.x)+'/'+Math.round(sheet.y);
-          if(checked.has(key))continue;
-          checked.add(key);
-          if(coversOwner(sheet,card) || obstacles.some(box=>overlaps(sheet,box)))continue;
-          const support=a08.place(sheet,id,root);
-          if(support.blocked)continue;
-          // Where the viewport cannot fit the two sheets side by side, the
-          // released sheet comes to rest on top of the cover.
-          if(overlaps(root,sheet))support.rect.elevation=Math.max(support.rect.elevation,root.elevation+model.depth);
-          landByHand(support.rect);
-          return;
+        cancelAnimationFrame(liftFrame);
+        showHeld(performance.now());
+      }
+      function lower(){
+        const slide=entry.fileSlide,start=performance.now();
+        const {elevation,trim,cut,inkTop}=slide;
+        landByHand(grip.finish(held));
+        entry.draft=undefined;
+        slide.x=slide.y=0;
+        function tick(now){
+          if(disposed || openingEntry!==entry)return;
+          const t=motion.matches?1:Math.min(1,Math.max(0,now-start)/140);
+          if(t===1){complete(true);return;}
+          const k=(1-t)**3;
+          Object.assign(slide,{elevation:final.elevation+(elevation-final.elevation)*k,
+            slopeX:(final.slopeX||0)*(1-k),slopeY:(final.slopeY||0)*(1-k),
+            trim:trim*k,cut:cut*k,inkTop:inkTop*k});
+          if(file.subject)file.subject.flight=window.NomadLeafMotion.tabPose(final,slide,file,1-(1-tuck)*k);
+          refresh();
+          frame=requestAnimationFrame(tick);
         }
+        tick(start);
       }
       function landByHand(rect){
         Object.assign(final,rect);
@@ -740,9 +748,7 @@ export function createWorldGrowth({
       function run(commit){
         if(disposed || openingEntry!==entry)return;
         const from=drawn;
-        const ratio=hand && commit ? 1/Math.max(1e-6,from):0;
-        completingPull=!!hand && commit && from<1;
-        if(hand && commit)placeByHand({u:hand.u*ratio,v:hand.v*ratio});
+
         const start=performance.now();
         const ms=motion.matches?0:commit?duration*(1-.5*from):200+100*from;
         let elapsed=0,last=start,follow=commit && focus && !hand;
@@ -756,7 +762,7 @@ export function createWorldGrowth({
           const u=commit?Math.min(1,t/.64):t;
           const land=commit?Math.max(0,(t-.64)/.36):0;
           const k=u*u*(3-2*u);
-          const factor=1+(ratio-1)*k;
+          const factor=1-k;
           reveal(from+(Number(commit)-from)*k,land,hand&&{u:hand.u*factor,v:hand.v*factor});
           if(follow && t>=.56){
             follow=false;
@@ -766,15 +772,21 @@ export function createWorldGrowth({
         }
         advance(start);
       }
-      entry.cancelFile=()=>complete(false);
+      entry.cancelFile=()=>{
+        cancelAnimationFrame(liftFrame);
+        grip?.finish();
+        complete(false);
+      };
       if(file.pull){
         reveal(0);
-        file.pull.move=(u,v)=>{hand={u,v};reveal(0,0,hand);};
+        file.pull.move=carry;
         file.pull.finish=commit=>{
           file.pull.move=file.pull.finish=undefined;
-          const accepted=commit && entry.fileSlide.visible>=.19;
-          run(accepted);
-          return accepted;
+          cancelAnimationFrame(liftFrame);
+          if(commit && grip){lower();return true;}
+          grip?.finish();
+          run(false);
+          return false;
         };
       }else run(true);
     }

@@ -197,7 +197,7 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     if(!value){over=focus=-1;anchor=undefined;}
     spread();
   }
-  let aim=layout.cards,tween,ownerWidth=root.width,raised=-1,anchor;
+  let aim=layout.cards,tween,ownerWidth=root.width,anchor;
   function place(i,x,y){
     const {rect,button}=subjects[i];
     rect.x=x;rect.y=y;
@@ -214,7 +214,6 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     const chosen=left.indexOf(subjects[i]);
     const base=topicLayout(root.width,left.map(s=>s.width),touch);
     const active=expanded?topicSpread(base.cards,chosen,root.width,i===over?anchor:undefined):base.cards;
-    raised=active[chosen]?.x!==base.cards[chosen]?.x?i:-1;
     const next=subjects.map((s,j)=>{
       if(s.open)return {...s.rect,y:-s.rect.h/2-3};
       const r=active[left.indexOf(s)];
@@ -279,7 +278,7 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     const origin=a08.toWorld?.(event,root.elevation);
     const angle=root.rotation||0,c=Math.cos(angle),s=Math.sin(angle);
     let started=false,aborted=false;
-    const pull={};
+    const pull={touch:event.pointerType==='touch'};
     function move(event){
       if(aborted)return;
       const u=event.clientX-x,v=event.clientY-y;
@@ -306,7 +305,7 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     return {move,cancel,finish(event,hit){
       move(event);
       release();
-      if(started)settle(!aborted && Math.hypot(event.clientX-x,event.clientY-y)>threshold);
+      if(started)settle(!aborted && (pull.detached || Math.hypot(event.clientX-x,event.clientY-y)>threshold));
       else if(!aborted && hit)activate(i);
     }};
   }
@@ -342,7 +341,6 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     get visible(){return ready && !disposed && rootElement.isConnected && !rootElement.hidden;},
     get focus(){return focus;},
     get hovered(){return over>=0;},
-    get raised(){return raised;},
     close(){},
     update(visible){
       const initial=!ready,resize=root.width!==ownerWidth;

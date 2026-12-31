@@ -229,7 +229,12 @@ export function measuredLevels({leaf,level,steps,show,measure=()=>leaf.offsetHei
     const wanted=Math.max(0,Math.min(index,steps));
     return levelAt(width,height)===wanted ? Math.max(low,Math.min(900,height)) : thresholds[wanted];
   }
-  return {leaf,level,sectionHeight,authoredHeight,settleHeight,steps:reading(steps),levelAt:(width,height)=>reading(levelAt(width,height)),fit,minHeight:w=>bounds(w).low,maxHeight:w=>bounds(w).high,maxWidth,reachableHeight};
+  // The final map expands continuously once all paragraphs are visible.
+  function readingHeight(width,height){
+    const {thresholds}=bounds(width);
+    return height>=thresholds.at(-1) ? height : thresholds[levelAt(width,height)];
+  }
+  return {leaf,level,readingHeight,sectionHeight,authoredHeight,settleHeight,steps:reading(steps),levelAt:(width,height)=>reading(levelAt(width,height)),fit,minHeight:w=>bounds(w).low,maxHeight:w=>bounds(w).high,maxWidth,reachableHeight};
 }
 
 export function sectionLeaf(panel,layoutById){

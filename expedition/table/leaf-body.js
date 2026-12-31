@@ -236,6 +236,53 @@
       if (velocity) throwLeaf(rect,velocity);
       else { place(grounded); world.save(); }
     }
+    function alignGrip(state,pose,ground){
+      const candidate={...pose,elevation:ground};
+      const relatives=candidate.rotation?[]:anchors().filter(row=>!row.rect.rotation);
+      const snap=candidate.rotation ? {} : snapGuides?.resolve(candidate,relatives,grid,canAlign,state.capture,findJoin);
+      state.candidate=candidate;
+      state.alignment=snap?.alignment;
+      if(snap) state.preview=snap.preview;
+      else if(findJoin) state.preview=findJoin(candidate,relatives);
+      else {
+        const nearby=a08.snap(candidate,relatives,grid);
+        state.preview=nearby && world.canDock(nearby.pose,id) ? nearby : undefined;
+      }
+      const valid=guide=>guide && state.limit(guide.pose)===guide.pose ? guide : undefined;
+      state.preview=valid(state.preview);
+      state.alignment=valid(state.alignment);
+      const alignment=state.alignment ?? valid(snap?.gridGuide);
+      snapGuides?.show(panelId,relatives,alignment,state.scale);
+      preview.hidden=!state.preview;
+      if (state.preview) {
+        const {x,y,width,height,elevation}=state.preview.pose;
+        Object.assign(preview.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,transform:`translateZ(${elevation+.3}px)`});
+      }
+      return alignment;
+    }
+    function gripSettings(before,touch){
+      const scale=world.axis?.(before,'right').scale || 1;
+      const capture=Math.max(grid*.35,Math.min(grid*.85,(touch?9:6)/scale));
+      return {scale,capture,limit:constrain(before)};
+    }
+    // A topic tab keeps pointer capture while the sheet takes over the grip.
+    // Resolve joins, legal supports and guides exactly as on a later drag.
+    function takeFromTab(before,touch){
+      const state=gripSettings(before,touch);
+      return {
+        move(rect){
+          const pose=state.limit(rect,110);
+          const ground=world.rest(physical(pose),id);
+          const aligned=alignGrip(state,pose,ground);
+          return {...(aligned?.pose??pose),elevation:ground+3};
+        },
+        finish(rect){
+          snapGuides?.clear(panelId);
+          preview.hidden=true;
+          if(rect)return {...rect,...world.rest(physical(rect),id,true)};
+        }
+      };
+    }
     function begin(event,fromSheet=false) {
       if(event.button!==0 || drag || (canGrab && !canGrab()) || world.covered(event)) return;
       if (event.pointerType !== 'touch') event.stopPropagation();
@@ -245,10 +292,8 @@
       activeFlight.stop?.();
       if(fallFrame!==undefined){stopFall();repaint();}
       const before=read(), time=performance.now(), elevation=before.elevation;
-      const scale=world.axis?.(before,'right').scale || 1;
-      const capture=Math.max(grid*.35,Math.min(grid*.85,(event.pointerType==='touch'?9:6)/scale));
-      drag={pointer:event.pointerId,before,elevation,magnet,scale,capture,start:world.toWorld(event,elevation),trail:[{...world.point(event),time}]};
-      drag.limit=constrain(before);
+      drag={pointer:event.pointerId,before,elevation,magnet,...gripSettings(before,event.pointerType==='touch'),
+        start:world.toWorld(event,elevation),trail:[{...world.point(event),time}]};
       drag.press=event;
       grip.dataset.dragging='';
       world.motion(true);
@@ -275,27 +320,7 @@
       const ground=world.rest(physical(tentative),id);
       const pose=drag.limit(at(ground+3),110);
       magnet=undefined;
-      const candidate={...pose,elevation:ground};
-      const relatives=candidate.rotation?[]:anchors().filter(row=>!row.rect.rotation);
-      const snap=candidate.rotation ? {} : snapGuides?.resolve(candidate,relatives,grid,canAlign,drag.capture,findJoin);
-      drag.candidate=candidate;
-      drag.alignment=snap?.alignment;
-      if(snap) drag.preview=snap.preview;
-      else if(findJoin) drag.preview=findJoin(candidate,relatives);
-      else {
-        const nearby=a08.snap(candidate,relatives,grid);
-        drag.preview=nearby && world.canDock(nearby.pose,id) ? nearby : undefined;
-      }
-      const valid=guide=>guide && drag.limit(guide.pose)===guide.pose ? guide : undefined;
-      drag.preview=valid(drag.preview);
-      drag.alignment=valid(drag.alignment);
-      const alignment=drag.alignment ?? valid(snap?.gridGuide);
-      snapGuides?.show(panelId,relatives,alignment,drag.scale);
-      preview.hidden=!drag.preview;
-      if (drag.preview) {
-        const {x,y,width,height,elevation}=drag.preview.pose;
-        Object.assign(preview.style,{left:`${x}px`,top:`${y}px`,width:`${width}px`,height:`${height}px`,transform:`translateZ(${elevation+.3}px)`});
-      }
+      const alignment=alignGrip(drag,pose,ground);
       drag.carry=a08.carryTilt(drag.before,drag.start,original,alignment||drag.preview,reduced?.matches);
       place({...(alignment?.pose ?? pose),elevation:ground+3},true);
     }
@@ -358,7 +383,7 @@
     function paint(rect,visible) {
       grip.hidden=!visible;
     }
-    return {paint,
+    return {paint,takeFromTab,
       get displayElevation(){return displayElevation;},
       get carry(){return drag?.carry;},
       get movable(){return !magnet && !drag && !flight;},

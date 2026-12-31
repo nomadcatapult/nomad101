@@ -1,4 +1,4 @@
-import {HATCH_OFFSET as INTAKE_OFFSET, HATCH_WIDTH as INTAKE_WIDTH, HATCH_LENGTH} from './deck-drive.js?v=177';
+import {HATCH_OFFSET as INTAKE_OFFSET, HATCH_WIDTH as INTAKE_WIDTH, HATCH_LENGTH} from './deck-drive.js?v=195';
 
 const SHAFT_WIDTH = 222;
 const BAY_HEIGHT = 334;
@@ -232,6 +232,22 @@ export function createDeckMachine(THREE, scene) {
     for (const y of [-141,141]) screw(x,y,RIM+.03);
   }
 
+  // Inset pilot jewels on the fixed bridge, clear of both moving panels.
+  function pilot(y,glass,light,name) {
+    const x=-126.5;
+    const collar=mesh(new THREE.CylinderGeometry(6.6,7.4,1.4,24),brass,x,y,RIM+.55,root);
+    collar.rotation.x=Math.PI/2;
+    const socket=mesh(new THREE.CylinderGeometry(5.6,5.9,.6,24),boltSlot,x,y,RIM+1.4,root);
+    socket.rotation.x=Math.PI/2;
+    const lens=material({color:glass,roughness:.2,metalness:.12,emissive:light});
+    const jewel=mesh(new THREE.SphereGeometry(5,20,12),lens,x,y,RIM+1.64,root);
+    jewel.scale.z=.58;
+    jewel.name=name;
+    return lens;
+  }
+  const green=pilot(11,0x13432b,0x42ff72,'hatch-ready');
+  const red=pilot(-11,0x651c12,0xff2712,'hatch-blocked');
+
   function rails(x,width,length) {
     for (const y of [-length/2+2.8,length/2-2.8]) {
       bevel(width,4.4,5,inner,x,y,7.4,.9);
@@ -315,10 +331,12 @@ export function createDeckMachine(THREE, scene) {
   for (const y of [-29,29]) screw(0,y,RIM+.05,handle);
   const leftStop = -doorWidth/2;
 
-  function update({home,platformZ,highlight,open,push,jam,blocked}) {
+  function update({home,platformZ,highlight,open,push,jam,blocked,accepted}) {
     root.visible = Boolean(home);
     if (!home) return;
     root.position.set(home.x,-home.y,0);
+    green.emissiveIntensity=accepted && !blocked ? 1.35 : .015;
+    red.emissiveIntensity=blocked ? 1.35 : .015;
     const travel = Math.max(0, Math.min(1, open - .52*push*open*(1-open) - jam*.09));
     const width = doorWidth*(1-travel);
     shutter.visible = width > .6;
