@@ -6,26 +6,8 @@ export function printTexture(THREE, grain, ink, width, height) {
   canvas.width = Math.ceil(width * scale);
   canvas.height = Math.ceil(height * scale);
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (grain) {
-    const tile = grain.image;
-    // Align both edges of each mirrored tile to the same physical pixels.
-    // At fractional sheet scales two antialiased edges leave a pale seam.
-    const px=Math.round(490*canvas.width/width),py=Math.round(490*canvas.height/height);
-    const origin=canvas.height-Math.round(py/2);
-    for(let row=Math.floor(-origin/py);origin+row*py<canvas.height;row++){
-      for(let col=0;col*px<canvas.width;col++){
-        ctx.save();
-        ctx.translate((col+(col&1))*px,origin+(row+(row&1))*py);
-        ctx.scale(col&1?-1:1,row&1?-1:1);
-        ctx.drawImage(tile,0,0,px,py);
-        ctx.restore();
-      }
-    }
-  }
   ctx.scale(canvas.width / width, canvas.height / height);
-  ctx.textBaseline = 'middle';
+  ctx.textBaseline='middle';
   printInk(ctx,ink);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

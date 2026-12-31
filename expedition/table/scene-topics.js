@@ -1,6 +1,6 @@
 import {makeBoard,updateBoardNormals} from '../card-3d/card-geometry.js';
 import {loadStudioStock} from '../card-3d/card-face.js?v=2037';
-import {topicPickers,tabPoint,topicOwner,topicFont,topicCut} from './growth-split-topics.js?v=155b';
+import {topicPickers,tabPoint,topicOwner,topicFont,topicCut} from './growth-split-topics.js?v=175';
 
 // Trim the physical right edge and keep the UVs in print coordinates.
 // The two left corners remain square and the face is never rescaled.
@@ -72,12 +72,19 @@ export function indexSeat(sheet,row,others,end){
 export function createTopics({THREE,group,invalidate,syncInk,viewport,camera,getSheet,getPapers,sheetMesh}){
   const edge=new THREE.MeshStandardMaterial({color:0xc18b49,roughness:.98});
   const bindings=new Map(),events=new WeakMap();
-  let paper,stopped=false,projected=[],hovered;
+  let paper,stopped=false,projected=[],hovered,hoverEntry;
   function hover(hit,within,x,y){
     const next=hit && events.get(hit.object);
     // A sloping cut leaves a narrow physical gap. Crossing it must not
     // collapse the stack under a stationary pointer. Never invent a hit.
-    if(next===hovered && (!next || next.picker.hovered))return;
+    if(next===hovered && (!next || next.picker.hovered)){
+      if(next && Number.isFinite(x))hoverEntry={x,y};
+      return;
+    }
+    // A moving label can expose another tab at the previous mouse point.
+    // The actual ray still decides grabs and picks; only hover waits for motion.
+    if(next && next.picker===hovered?.picker && hoverEntry &&
+      Math.hypot(x-hoverEntry.x,y-hoverEntry.y)<2)return;
     if(!next && hovered && within===hovered.picker && !hit){
       const {picker,index}=hovered;
       const r=picker.subjects[index].rect;
@@ -89,6 +96,7 @@ export function createTopics({THREE,group,invalidate,syncInk,viewport,camera,get
     }
     if(hovered?.picker && hovered.picker!==next?.picker)hovered.picker.hover(-1);
     hovered=next;
+    hoverEntry=next && Number.isFinite(x)?{x,y}:undefined;
     if(next){
       const item=next.picker.subjects[next.index];
       const offset=hit.object.worldToLocal(hit.point.clone()).x;
@@ -201,7 +209,10 @@ export function createTopics({THREE,group,invalidate,syncInk,viewport,camera,get
       clip(length);
       face.color.setHex(picker.focus===i?0xffdc96:0xffffff);
       const {x,y}=flight??tabPoint(a,r.x,r.y);
-      const z=flight?.z??(a.elevation-layer),angle=flight?.angle??a.rotation??0;
+      // The withdrawn label sits in front of the compressed prefix so its
+      // ink stays visible even where a preceding piece still overlaps it.
+      const hoverLayer=picker.raised===i?-.035:layer;
+      const z=flight?.z??(a.elevation-hoverLayer),angle=flight?.angle??a.rotation??0;
       mesh.position.set(x,-y,z-thickness/2);mesh.rotation.z=-angle;
       const c=Math.cos(angle),s=Math.sin(angle);
       const points=[[-1,h/2-length],[1,h/2-length],[1,h/2],[-1,h/2]].map(([u,v])=>({
@@ -231,7 +242,7 @@ export function createTopics({THREE,group,invalidate,syncInk,viewport,camera,get
         changed=true;
       }
       const row=bindings.get(picker);
-      row.sheet=getSheet(picker.rootElement);
+      row.sheet=getSheet(picker.rootElement) ?? picker.draftSheet?.();
       row.owner=topicOwner(row.sheet);
       const running=picker.advance();
       moving ||=running;

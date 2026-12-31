@@ -1,6 +1,65 @@
 'use strict';
 
 (() => {
+  const key = 'nomad101.table.binding.v1';
+  const defaults = {
+    atlas:{spine:'#334c39',strap:'#b37744',offset:0},
+    recipes:{spine:'#245549',strap:'#bb864d',offset:0},
+    diary:{spine:'#713130',strap:'#a36547',offset:37},
+  };
+  const storageKey = id => id === 'atlas' ? key : key+'.'+id;
+  const color = (value, fallback) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
+  function restore(id) {
+    const fallback = defaults[id];
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(storageKey(id))); } catch { /* Private tab or invalid data. */ }
+    return {
+      spine: color(saved?.spine, fallback.spine),
+      strap: color(saved?.strap, fallback.strap),
+      offset: Number.isInteger(saved?.offset) && Math.abs(saved.offset) <= 55 ? saved.offset : fallback.offset,
+    };
+  }
+  let book = 'atlas';
+  let binding = restore(book);
+  const current = (id=book) => id===book ? {...binding} : restore(id);
+  window.NomadBookBinding = Object.freeze({current,select(id) {
+    if (!Object.hasOwn(defaults,id) || id===book) return;
+    book=id;
+    binding=restore(id);
+    sync();
+  }});
+  const panel = document.querySelector('#table-binding');
+  const controls = [...panel.querySelectorAll('[data-binding]')];
+  const output = panel.querySelector('output');
+  function sync() {
+    const n = binding.offset;
+    output.value = window.NomadLocale.t(n > 0 ? 'settings.bindingUp' : n < 0 ? 'settings.bindingDown' : 'settings.bindingCenter', {n:Math.abs(n)});
+    for (const input of controls) {
+      const name = input.dataset.binding;
+      if (input.value !== String(binding[name])) input.value = binding[name];
+      if (name === 'offset') input.setAttribute('aria-valuetext', output.value);
+    }
+  }
+  function apply(next, persist = true) {
+    binding = next;
+    if (persist) {
+      try { localStorage.setItem(storageKey(book), JSON.stringify(binding)); } catch { /* Still apply in this tab. */ }
+    }
+    sync();
+    window.dispatchEvent(new CustomEvent('nomad:binding-change', {detail:current()}));
+  }
+  for (const input of controls) input.addEventListener('input', () => {
+    const name = input.dataset.binding;
+    apply({...binding, [name]:name === 'offset' ? input.valueAsNumber : input.value});
+  });
+  panel.querySelector('[data-binding-reset]').addEventListener('click', () => apply({...defaults[book]}));
+  window.addEventListener('storage', event => {
+    if (event.key === storageKey(book) || event.key === null) apply(restore(book), false);
+  });
+  sync();
+})();
+
+(() => {
   const storageKey = 'nomad101.table.friction.v1';
   const defaults = { table: 19, paper: 10 };
 

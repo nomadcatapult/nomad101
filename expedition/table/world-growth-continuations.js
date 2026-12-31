@@ -1,4 +1,4 @@
-import { resizeSnap, attachHabitat } from './habitat-resize.js?v=161b';
+import { resizeSnap, attachHabitat } from './habitat-resize.js?v=174';
 import {contentFor,moduleContent,makeMeasure} from './paper-measure.js?v=142f';
 export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';
@@ -8,11 +8,11 @@ export { paperActions } from './paper-actions.js?v=145b';
 export { overviewFormat } from './module-paper-content.js?v=165a';
 import { restoreEdition, availableModuleRanges, layoutFor, modulePage } from './module-paper-content.js?v=165a';
 import { moduleSeam, moduleParents, nearestModuleJoin, outsideRuns, stockFor, moduleUnit } from './module-paper-grid.js?v=compact-release1';
-import { createModulePlacement, sameRect, overlaps, hardObstacle } from './growth-split-placement.js?v=165a';
+import { createModulePlacement, sameRect, overlaps, hardObstacle, coversOwner, besideOwner, limitAtOwner, clearExtractingOwner } from './growth-split-placement.js?v=170';
 import {createSnapGuides} from './snap-guides.js?v=121b';
 import { createGrowthLayout, markerBounds } from './world-growth-continuations-layout.js?v=134b';
-import { makeTopicPicker } from './growth-split-topics.js?v=155b';
-export {attachHabitat};
+import { makeTopicPicker } from './growth-split-topics.js?v=175';
+export {attachHabitat,besideOwner,limitAtOwner};
 
 // Only old saves used a dedicated size key for this leaf. All new
 // pages share the article's text, size limits and storage format.
@@ -28,8 +28,8 @@ const labels = {
 const foldLabels = {ru:'Сложить лист',en:'Fold sheet',id:'Lipat lembar',es:'Plegar hoja'};
 const stowTime = 125;
 
-import { sectionLeaf } from './paper-levels.js?v=165b';
-export { rootLevels } from './paper-levels.js?v=165b';
+import { sectionLeaf } from './paper-levels.js?v=166b';
+export { rootLevels } from './paper-levels.js?v=166b';
 
 /** Continue an existing live paper without cloning its controls or rebuilding the reading tree. */
 export function createWorldGrowth({
@@ -105,7 +105,7 @@ export function createWorldGrowth({
   const anchorFor=id=>id==='root' ? rootAnchor : entries.has(id) && {id,rect:worldBounds(entries.get(id).panel)};
   // The saved reading order stays intact. Movement depends on live edges.
   function sheetLinks(id) {
-    return activeRows().filter(row=>row.id!==id).map(row=>({...row.rect})).concat(card?[{...card}]:[]);
+    return activeRows().filter(row=>row.id!==id).map(row=>({...row.rect}));
   }
   function outline(rows=activeRows(),nearby=readOccupied?.() || []){
     return outsideRuns(rows,[card,...nearby.filter(hardObstacle)].filter(Boolean))
@@ -255,6 +255,8 @@ export function createWorldGrowth({
     if (modules) element.setAttribute('data-module-grid','');
     if (panel.format) element.dataset.paperFormat=panel.format;
     element.dataset.paperCard = articleId;
+    const tone=rootElement?.style?.getPropertyValue?.('--sheet-tone');
+    if(tone)element.style.setProperty('--sheet-tone',tone);
     element.toggleAttribute('data-article-selected',Boolean(rootElement?.hasAttribute('data-article-selected')));
     window.NomadTablePapers.crease(element,articleId,panel.id);
     element.dataset.growthStage = String(panel.stage);
@@ -375,6 +377,7 @@ export function createWorldGrowth({
     }
     const read=()=>worldBounds(panel);
     entry.resize=attachHabitat({entry,locale,world:a08,read,
+      constrain:(initial,rect)=>limitAtOwner(initial,rect,card),
       select(value){
         if(Boolean(entry.selected)===value)return;
         entry.selected=value;
@@ -436,7 +439,7 @@ export function createWorldGrowth({
           if(disposed || !entries.has(panel.id))return;
           const t=motion.matches?1:Math.min(1,(now-start)/260);
           if(t<1){
-            entry.curl={...curl,close:t,toX:target.x+target.width/2,toY:target.y+target.height/2};
+            entry.curl={...curl,ready:false,close:t,toX:target.x+target.width/2,toY:target.y+target.height/2};
             refresh();
             frame=requestAnimationFrame(tick);
             return;
@@ -576,7 +579,7 @@ export function createWorldGrowth({
         ? readOccupied().some(box=>hardObstacle(box) && !(placement.stacked && box.stackableSheet) && overlaps(sheet,box))
         : canPlace && !canPlace([sheet]);
       if(!sameRect(parent.rect,anchor) || (!placement.stacked && activeRows().some(row=>overlaps(sheet,row.rect))) ||
-          !placement.screenStack && card && overlaps(sheet,card) || support.blocked || occupied ||
+          coversOwner(sheet,card) || support.blocked || occupied ||
           Math.abs(support.rect.elevation-placement.rect.elevation)>.1) {
         a08.blocked([sheet]);
         return false;
@@ -647,9 +650,10 @@ export function createWorldGrowth({
         if(disposed || openingEntry!==entry)return;
         const motionApi=window.NomadLeafMotion;
         if(auto)delta={u:auto.u*p,v:auto.v*p};
-        entry.fileSlide=entry.offset=delta
+        const slide=delta
           ?motionApi.pullSheet(root,file,final,delta.u,delta.v,land,motion.matches)
           :motionApi.extract(root,file,final,p,land,motion.matches);
+        entry.fileSlide=entry.offset=clearExtractingOwner(final,slide,card,root);
         drawn=delta?Math.min(1,entry.fileSlide.travel):p;
         if(file.pull && drawn>=1){
           const slide=entry.fileSlide;
@@ -668,7 +672,7 @@ export function createWorldGrowth({
         // Once fully detached, the hand has supplied both the location and
         // the angle. Settle vertically without fitting the page to the camera.
         const id='growth/'+articleId+'/'+page.id;
-        if(drawn>=1 || a08.closedCoverFloor?.(target)){
+        if(!coversOwner(target,card) && (drawn>=1 || a08.closedCoverFloor?.(target))){
           const support=a08.place(target,id,root,true);
           if(!support.blocked){
             if(drawn>=1){landByHand(support.rect);return;}
@@ -677,7 +681,7 @@ export function createWorldGrowth({
             const rest=a08.place(near,id,root,true);
             // The owner itself can be the top layer above this cover.
             // A valid stack is then higher than the bare journal surface.
-            if(!rest.blocked && a08.closedCoverFloor?.(near)){landByHand(rest.rect);return;}
+            if(!rest.blocked && !coversOwner(near,card) && a08.closedCoverFloor?.(near)){landByHand(rest.rect);return;}
           }
         }
         const {width:w,height:h}=target;
@@ -701,7 +705,7 @@ export function createWorldGrowth({
           const key=Math.round(sheet.x)+'/'+Math.round(sheet.y);
           if(checked.has(key))continue;
           checked.add(key);
-          if(obstacles.some(box=>overlaps(sheet,box)))continue;
+          if(coversOwner(sheet,card) || obstacles.some(box=>overlaps(sheet,box)))continue;
           const support=a08.place(sheet,id,root);
           if(support.blocked)continue;
           // Where the viewport cannot fit the two sheets side by side, the
@@ -1240,12 +1244,22 @@ export function createWorldGrowth({
       return {
         valid:()=>!disposed && rows.length===entries.size && rows.every(({entry})=>entries.get(entry.panel.id)===entry),
         allowed:(dx,dy)=>rows.every(({rect})=>Math.max(Math.abs(rect.x+dx),Math.abs(rect.y+dy))<=100000),
-        paint(dx,dy) {
+        paint(dx,dy,owner,support,commit) {
           const shift=p=>({...p,x:p.x+dx,y:p.y+dy});
           Object.assign(root,shift(start));
-          for(const {entry,position,reserves,reserveOrigin} of rows){
+          if(owner)root.elevation=owner.elevation;
+          const settled=owner?[owner]:[];
+          for(const {entry,position,reserves,reserveOrigin,rect} of rows){
             // Legacy sheets are relative to the root, move only absolute poses.
             if(position) entry.position=shift(position);
+            if(position && support){
+              const next=shift(rect);
+              const rest=support(next,'growth/'+articleId+'/'+entry.panel.id,commit);
+              for(const lower of settled)if(overlaps(next,lower))
+                rest.elevation=Math.max(rest.elevation,lower.elevation+model.depth);
+              Object.assign(entry.position,rest);
+              settled.push({...next,elevation:rest.elevation});
+            }
             if(reserves)entry.reserves=reserves.map(slot=>slot.rect?{...slot,rect:shift(slot.rect)}:shift(slot));
             if(reserveOrigin)entry.reserveOrigin={sheet:shift(reserveOrigin.sheet),parent:shift(reserveOrigin.parent)};
           }

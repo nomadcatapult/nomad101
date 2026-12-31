@@ -94,19 +94,35 @@ function edgeStock(THREE, stock, anisotropy) {
   };
 }
 
-function leatherPrint(THREE, stamp, { width, height, leftSide, align, tone, disabled }, anisotropy) {
+function leatherPrint(THREE, stamp, { width, height, leftSide, align, tone, disabled, label }, anisotropy) {
   const face = surface(Math.ceil(width * 8), Math.ceil(height * 8));
   const relief = surface(face.canvas.width, face.canvas.height);
   const iconScale = Math.min(21, height * .67, width * .5) / 24;
-  const center = width / 2 + (leftSide ? -1 : 1) * (align === 'center' ? 3 : width * .16);
+  const center = width / 2 + (align==='top'||align==='flat'?0:leftSide ? -1 : 1) * (align === 'center' ? 3 : width * .16);
 
   function prepare(context, color, options) {
     context.scale(context.canvas.width / width, context.canvas.height / height);
     paintTabLeather(context, width, height, color, options);
-    context.translate(center - 12 * iconScale, height / 2 - 12 * iconScale);
+    if (label) {
+      context.font = `bold ${Math.min(9, height * .44)}px sans-serif`;
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      return;
+    }
+    context.translate(center - 12 * iconScale, height / 2 - 12 * iconScale - (align==='top'?3:0));
     context.scale(iconScale, iconScale);
     context.lineCap = 'round';
     context.lineJoin = 'round';
+  }
+
+  function imprint(context, color, dx = 0, dy = 0) {
+    if (label) {
+      context.fillStyle = color;
+      context.fillText(label, width / 2 + dx, height / 2 + dy, width - 5);
+    } else {
+      context.strokeStyle = color;
+      context.stroke(stamp);
+    }
   }
 
   prepare(face, tone.face, { tint: Boolean(tone.tint) });
@@ -115,19 +131,16 @@ function leatherPrint(THREE, stamp, { width, height, leftSide, align, tone, disa
   face.translate(.3, .46);
   const impression = disabled ? .36 : 1;
   face.globalAlpha = (tone.tint ? .66 : 1) * impression;
-  face.strokeStyle = tone.light;
-  face.stroke(stamp);
+  imprint(face, tone.light, .15, .24);
   face.restore();
   face.lineWidth = 1.8;
   face.globalAlpha = impression;
-  face.strokeStyle = tone.dark;
-  face.stroke(stamp);
+  imprint(face, tone.dark);
 
   prepare(relief, '#999', { relief: true });
   relief.lineWidth = 2.25;
   relief.globalAlpha = impression;
-  relief.strokeStyle = '#595959';
-  relief.stroke(stamp);
+  imprint(relief, '#595959');
   return {
     map: texture(THREE, face, { anisotropy }),
     bumpMap: texture(THREE, relief, { color: false, anisotropy }),
@@ -209,23 +222,23 @@ export async function createBoardMaterials(THREE, renderer, options) {
   const cards = new Set();
   let disposed = false;
 
-  function tabMaterials(action, { width = 43, height = 41, leftSide = false, align, kind, disabled = false } = {}) {
-    const stamp = tabStamps[action];
+  function tabMaterials(action, { width = 43, height = 41, leftSide = false, align, kind, disabled = false, glyph, label } = {}) {
+    const stamp = glyph ?? tabStamps[action];
     if (!stamp) throw new RangeError(`Unknown card tab: ${action}`);
     const category = leatherColors.has(tabCategory[kind]) ? tabCategory[kind] : 'leather';
     const tone = leatherColors.get(category);
-    const key = `${action}/${width}/${height}/${leftSide}/${align}/${category}/${disabled}`;
+    const key = JSON.stringify([action, width, height, leftSide, align, category, disabled, glyph, label]);
     if (!tabPrints.has(key)) {
       if (!tabEdges.has(category)) tabEdges.set(category, new THREE.MeshStandardMaterial({ color: tone.edge, roughness: .94 }));
-      const leatherFace = leatherPrint(THREE, new Path2D(stamp), { width, height, leftSide, align, tone, disabled }, anisotropy);
+      const leatherFace = leatherPrint(THREE, new Path2D(stamp), { width, height, leftSide, align, tone, disabled, label }, anisotropy);
       const print = new THREE.MeshStandardMaterial({ ...leatherFace, bumpScale: .24, roughness: .87 });
       tabPrints.set(key, [print, tabEdges.get(category)]);
     }
     return tabPrints.get(key);
   }
 
-  function makeTab(action, { width = 43, height = 41, leftSide = false, align, kind, disabled } = {}) {
-    const materials = tabMaterials(action, { width, height, leftSide, align, kind, disabled });
+  function makeTab(action, { width = 43, height = 41, leftSide = false, align, kind, disabled, glyph, label } = {}) {
+    const materials = tabMaterials(action, { width, height, leftSide, align, kind, disabled, glyph, label });
     const key = `${action}/${width}/${height}`;
     if (!tabShapes.has(key)) {
       const size = Math.min(width, height);

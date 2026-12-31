@@ -37,6 +37,10 @@ export function availableModuleRanges(sections, pages) {
   return sections.slice(1).flatMap((section,order)=>{
     const text=section.paragraphs.join('\n');
     const taken=used.filter(range=>range.sourceId===section.id).sort((a,b)=>a.from-b.from);
+    // An authored sheet still has its heading and level slots without prose.
+    if(section.authoredLevels && !text.trim()){
+      return taken.length ? [] : [{sourceId:section.id,from:0,to:text.length,order}];
+    }
     const available=[];
     let from=0;
     for(const {from:start,to} of taken) {
@@ -100,10 +104,11 @@ export function modulePage(sections,locale,info,stage,available,unit=moduleUnit)
       || new Set(ranges.map(range=>range?.sourceId)).size!==ranges.length) return;
   const blocks=[];
   for(const range of ranges) {
-    if(!range || !Number.isInteger(range.from) || !Number.isInteger(range.to) || range.to<=range.from) return;
+    if(!range || !Number.isInteger(range.from) || !Number.isInteger(range.to) || range.to<range.from) return;
     let section=sections.find(row=>row.id===range.sourceId);
     if(!section)return;
     const end=section.paragraphs.join('\n').length;
+    if(range.to===range.from && !(section.authoredLevels && range.from===0 && end===0))return;
     // Only a pre-split saved range may extend past the universal text.
     // Preserve its old offsets and print without offering it on new pulls.
     if(range.to>end && section.legacyParagraphs){

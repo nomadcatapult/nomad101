@@ -4,7 +4,7 @@
   const geometry = window.NomadCollectionBookLayout;
   const catalogueRoot = new URL('../../',document.currentScript.src);
 
-  function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor, personalBook, onBindingChange,
+  function create({world, dock, origin, placements, articleFor, thumb, titleFor, printFor, personalBook, initialBinding, onBindingChange,
     onOpen, onClose, onActivate, onPocketPointerDown, onSelect, place, withdraw, locate, paint, unproject, station}) {
     const slotsPerSpread = geometry.slotCount;
     const languageFor = () => window.NomadLocale?.current().primary || 'ru';
@@ -28,6 +28,8 @@
     let opened = false;
     let active = false;
     let progress = 0;
+    let binding=initialBinding ?? window.NomadBookBinding?.current();
+    let claspFrame=0;
     let turn = 0;
     let waitTimer = 0;
     let transition;
@@ -69,7 +71,8 @@
     const isPersonal = id => typeof id === 'string' && id.startsWith('personal:');
     let personalVersion = 0;
     function bookSnapshot() {
-      const {pockets, slots = pockets} = placements.snapshot();
+      const {pockets, slots = pockets} = (personalBook?.id ?? 'atlas') !== 'atlas'
+        ? {pockets:[]} : placements.snapshot({includeDeck:false});
       if (!personalBook || batchFlight) return {pockets, slots};
       const rows = personalBook.rows() ?? [];
       if (!rows.length && !personal.size) return {pockets, slots};
@@ -83,11 +86,12 @@
         const slot = homes.length;
         const old = personal.get(key);
         const subtitle = window.NomadPersonalCard?.subtitle?.(row) || '';
-        const changed = !old || old.language !== language || old.subtitle !== subtitle || ['title','body','color','pattern','image','cover']
+        const printKey = window.NomadPersonalCard?.printKey?.(row,language) ?? row.body;
+        const changed = !old || old.language !== language || old.subtitle !== subtitle || old.printKey !== printKey || ['title','color','pattern','image','cover']
           .some(field => old.row[field] !== row[field]);
         if (changed || old.slot !== slot) {
           if (changed) prints.delete(key);
-          personal.set(key,{slot, language, subtitle, row:{...row}});
+          personal.set(key,{slot, language, subtitle, printKey, row:{...row}});
           personalVersion++;
         }
         homes.push(key);
@@ -300,12 +304,10 @@
       },
       onLocate: locate,
       onPocketPointerDown(event, slot, id) {
-        if (isPersonal(id)) return;
         onActivate?.();
         onPocketPointerDown?.(event, slot, id);
       },
       onPocketSelect(slot,id) {
-        if (isPersonal(id)) return takePersonal(id,slot);
         onActivate?.();
         select(slot);
       },
@@ -386,7 +388,7 @@
           focusAfterEdition = null;
         }
         const section = categories.find(item => item.id === category);
-        navigation = {category, categories, title:category === 'all' ? window.NomadCollectionBook.labelsFor(languageFor()).allTitle : section.label,
+        navigation = {category, categories, title:binding?.title || (category === 'all' ? window.NomadCollectionBook.labelsFor(languageFor()).allTitle : section.label),
           count:section.count, page, pageCount, revision, instant:Boolean(batchFlight)};
       }
       if (selected !== null && !visibleSlots.includes(selected)) selected = null;
@@ -415,15 +417,31 @@
       const mesh = webgl || transition?.clock !== 'flat';
       if (snapshot?.open === progress && snapshot.target === opened && snapshot.animating === animating
         && snapshot.mesh === mesh && snapshot.slots === content && snapshot.navigation === navigation) return;
-      snapshot = {...origin,...worldPose, open:progress, target:opened, animating, mesh, slots:content, navigation,
+      snapshot = {...origin,...worldPose, binding, open:progress, target:opened, animating, mesh, slots:content, navigation,
         bounds:footprint(animating || progress > .002 ? inMotion : cover)};
       view.setWorldPose?.(worldPoint(pages),worldPose?.yaw ?? 0);
+      view.setCover?.(binding?.cover,binding?.title,binding?.offset);
       view.setPose(progress, animating);
       paint(snapshot);
     }
 
+    function bindingState() {
+      return {open:opened, category, page, slot:selected};
+    }
+
     function bindingChanged() {
-      onBindingChange?.({open:opened, category, page, slot:selected});
+      onBindingChange?.(bindingState());
+    }
+
+    function changeBook(state, nextBinding) {
+      binding = nextBinding;
+      category = state.category;
+      page = state.page;
+      selected = state.slot;
+      hovered = carrySlot = null;
+      catalogKey = snapshot = undefined;
+      revision++;
+      refresh();
     }
 
     function takePersonal(key,slot) {
@@ -459,7 +477,11 @@
     }
 
     function select(slot) {
-      if (batchFlight || !Number.isInteger(slot)) return;
+      const personalItem=[...personal.values()].find(item=>item.slot===slot);
+      if(personalItem && !batchFlight){
+        selected=slot;bindingChanged();onSelect?.(slot);refresh();return;
+      }
+      if (batchFlight || (personalBook?.id ?? 'atlas') !== 'atlas' || !Number.isInteger(slot)) return;
       const {pockets, slots = pockets} = placements.snapshot();
       if (!slots[slot]) return;
       const type = articleFor(slots[slot])?.type;
@@ -584,8 +606,28 @@
       publish();
     }
 
+    // The hinge is stationary up to .12. Spend only this first part of the
+    // existing motion on the tongue. A successful pull continues from here.
+    function previewClasp({progress:pull=0,highlighted,pulling}) {
+      if(opened || animating)return;
+      if(claspFrame)cancelAnimationFrame(claspFrame);
+      const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const target=reduced ? 0 : pulling ? .026+.09*pull : highlighted ? .026 : 0;
+      const start=progress;
+      if(start===target)return;
+      if(pulling || reduced){progress=target;publish();return;}
+      const clock=performance.now(), ms=target>start?160:start>.026?310:190;
+      function frame(now) {
+        const t=Math.max(0,Math.min(1,(now-clock)/ms));
+        progress=t===1?target:start+(target-start)*t*t*(3-2*t);
+        publish();
+        if(t<1)claspFrame=requestAnimationFrame(frame);
+      }
+      claspFrame=requestAnimationFrame(frame);
+    }
     function setOpen(value, {immediate = false, onSettled} = {}) {
       if (opened === value) return;
+      if(claspFrame)cancelAnimationFrame(claspFrame);
       opened = value;
       if (!opened) {
         focusAfterTurn = undefined;
@@ -641,8 +683,10 @@
       get snapshot() { return snapshot; },
       get surface() { return surface(progress >= 1 ? pages : cover); },
       get frame() { return footprint(openBounds); },
-      refresh, select, showPersonal, clearSelection, setOpen, restoreBinding, setActive, setPage, setCategory, setBatchFlight,
-      officialFace:transferFace, prewarmVisible,
+      refresh, select, showPersonal, clearSelection, setOpen, restoreBinding, bindingState, changeBook, setActive, setPage, setCategory, setBatchFlight,
+      officialFace:transferFace, prewarmVisible, previewClasp,
+      pocketId:slot=>bookSnapshot().pockets[slot],
+      setBinding(next) {binding=next;snapshot=undefined;publish();},
       setWorldPose(next) {
         if (!next || next === worldPose) return;
         worldPose = next;

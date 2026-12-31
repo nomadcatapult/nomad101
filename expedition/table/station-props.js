@@ -1,5 +1,5 @@
 // All dimensions are in table units. The props use the same Z-up world as the paper.
-import {createMapTools,PropPop} from './station-flight.js?v=134b';
+import {createMapTools,PropPop} from './station-flight.js?v=171';
 export function createStationProps(THREE, options) {
   const {mapRect,periodicRect}=options;
   const motion=matchMedia('(prefers-reduced-motion: reduce)');

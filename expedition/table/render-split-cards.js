@@ -82,7 +82,7 @@ export function createCardLayer({
     const cached = faces.get(key);
     return boards.card({signal,
       id: data.id, title: data.title, latin: data.latin, category: data.category, categoryLabel: data.categoryLabel, nameLines: data.nameLines,
-      illustration: data.illustration, alternateArtwork:data.alternateArtwork, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: true,
+      illustration: data.illustration, alternateArtwork:data.alternateArtwork, level: entry.level, printScale: entry.scale, strongPrint: true, requireArtwork: !data.deckBase,
       width: boardWidth, height: boardHeight, initialPrint:data.pocketPrint ?? cached?.source.data,
     }).then(model => {
       if (frame.dead || signal.aborted || cards.get(data.id) !== entry) {
@@ -463,7 +463,8 @@ export function createCardLayer({
     const data = transit ? {...snapshot,...transit} : snapshot;
     const last = entry.painted;
     if (!transit && !data.dynamic && !data.held && !data.flex && !entry.foilTransition &&
-        last && sameProjection(last,data) && last.dim === data.dim && last.lockTugX === data.lockTugX &&
+        last && sameProjection(last,data) && last.dim === data.dim && last.deckShaft === data.deckShaft &&
+        last.dropTarget === data.dropTarget && last.lockTugX === data.lockTugX &&
         last.lockTugY === data.lockTugY && last.lockTugTurn === data.lockTugTurn) return;
     entry.painted = transit || data.held || data.flex || data.dynamic ? undefined : data;
     const visible = !data.dom;
@@ -497,9 +498,16 @@ export function createCardLayer({
     model.board.position.z = -depth / 2;
     model.board.scale.z = depth;
     if (model.flex(reduceMotion.matches ? null : data.flex, depth)) markShadowsDirty();
-    model.print.color.copy(entry.printColor).multiplyScalar(data.dim ? .71 : 1);
+    const shaftDepth = data.deckShaft ? Math.max(0, 9 - elevation) : 0;
+    const shaftLight = 1 / (1 + shaftDepth / 35);
+    model.print.color.copy(entry.printColor).multiplyScalar((data.dim ? .71 : 1) * shaftLight);
+    if (data.dropTarget) {
+      model.print.color.r *= 1.55;
+      model.print.color.g *= .86;
+      model.print.color.b *= .43;
+    } else if (data.deckBase) model.print.color.multiplyScalar(.62);
     model.foil.position.z = .04;
-    updateFoil(entry, data.held && !data.inSleeve && !data.dim, optics, elevation, now);
+    updateFoil(entry, data.held && !data.inSleeve && !data.dim && !data.deckShaft, optics, elevation, now);
 
   }
 

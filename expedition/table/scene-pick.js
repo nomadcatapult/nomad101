@@ -11,15 +11,7 @@ export function createToolPicker({THREE,root,view,scene,viewport}) {
     const material=materialOf(hit);
     return material?.visible && material.opacity>0 && material.depthWrite;
   };
-  return (x,y,surface)=>{
-    targets.length=0;
-    // The narrow approach band is on the paper itself. It must pass the
-    // same depth test as the projecting lip before a touch can use it.
-    if(surface){
-      for(let p=surface;p;p=p.parent)if(!p.visible)return;
-      targets.push(surface);
-    }else root.traverseVisible(obj=>{if(obj.isMesh && obj.layers.test(view.layers) && obj.userData.action!=null)targets.push(obj)});
-    if(!targets.length)return;
+  function aim(x,y){
     const r=viewport.getBoundingClientRect();
     ndc.set(2*(x-r.left)/r.width-1,1-2*(y-r.top)/r.height);
     if(Math.abs(ndc.x)>1||Math.abs(ndc.y)>1)return;
@@ -28,16 +20,40 @@ export function createToolPicker({THREE,root,view,scene,viewport}) {
     const cosine=ray.ray.direction.dot(view.getWorldDirection(forward));
     ray.near=view.near/cosine;
     ray.far=view.far/cosine;
+    return true;
+  }
+  function clear(distance,object,grip){
+    ray.far=distance-.01;
+    let blocked=false;
+    scene.traverseVisible(obj=>{
+      if(blocked||!obj.isMesh||obj===object||obj===grip||!obj.layers.test(view.layers))return;
+      if(ray.intersectObject(obj,false).some(blocks))blocked=true;
+    });
+    return !blocked;
+  }
+  function pick(x,y,surface){
+    targets.length=0;
+    if(surface){
+      for(let p=surface;p;p=p.parent)if(!p.visible)return;
+      targets.push(surface);
+    }else root.traverseVisible(obj=>{if(obj.isMesh && obj.layers.test(view.layers) && obj.userData.action!=null)targets.push(obj)});
+    if(!targets.length||!aim(x,y))return;
     const hit=ray.intersectObjects(targets,false).find(h=>{const m=materialOf(h);return m?.visible && m.opacity>0;});
     if(!hit)return;
     let part=hit.object;
     if(!surface)while(part.parent!==root) part=part.parent;
-    ray.far=hit.distance-.01;
-    let blocked=false;
-    scene.traverseVisible(obj=>{
-      if(blocked||!obj.isMesh||obj===hit.object||!obj.layers.test(view.layers))return;
-      if(ray.intersectObject(obj,false).some(blocks))blocked=true;
-    });
-    if(!blocked)return {key:part.name,hit,action:hit.object.userData.action};
+    if(clear(hit.distance,hit.object))return {key:part.name,hit,action:hit.object.userData.action};
+  }
+  const intersection=new THREE.Vector3();
+  pick.onPlane=(x,y,plane,accept,{surface,grip}={})=>{
+    if(!aim(x,y))return;
+    const stock=surface&&ray.intersectObject(surface,false).find(blocks);
+    const position=stock?.point??ray.ray.intersectPlane(plane,intersection);
+    if(!position)return;
+    const distance=stock?.distance??ray.ray.origin.distanceTo(position);
+    if(distance<ray.near||distance>ray.far)return;
+    const hit=accept(position);
+    if(hit!=null && clear(distance,stock?.object,grip?.(hit)))return hit;
   };
+  return pick;
 }

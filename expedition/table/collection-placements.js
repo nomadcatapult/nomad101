@@ -11,7 +11,7 @@
   const pocket = (slot, lastPoint, userStored = true) => ({kind:'pocket', slot, lastPoint:[...lastPoint], userStored});
   const reject = (reason,id) => id === undefined ? {ok:false, reason} : {ok:false, reason, id};
 
-  function create({storage, positionKey, ids, slotCount = 8,
+  function create({storage, positionKey, ids, slotCount = 8, startInDeck = false,
     slotsPerPage = window.NomadCollectionBookLayout?.slotsPerPage ?? 16}) {
     const validIds = new Set(ids);
     const minimumCapacity = Math.max(validIds.size, slotCount);
@@ -81,13 +81,16 @@
       const mapReturns = Object.fromEntries(Object.entries(isRecord(saved.mapReturns) ? saved.mapReturns : {})
         .filter(([id,anchor]) => validIds.has(id) && isPoint(anchor?.point))
         .map(([id,anchor]) => [id,{point:[...anchor.point],support:anchor.support}]));
-      return {placements, slots, assigned, batch:saved.batch,
+      const deckOrder = Array.isArray(saved.deckOrder)
+        ? [...new Set(saved.deckOrder)].filter(id => placements.get(id)?.kind === 'pocket')
+        : undefined;
+      return {placements, slots, assigned, batch:saved.batch, deckOrder,
         mapReturns:Object.keys(mapReturns).length ? mapReturns : undefined};
     }
 
     function encode(next) {
       return JSON.stringify({version:4, placements:Object.fromEntries(next.placements),
-        slots:next.slots, batch:next.batch, mapReturns:next.mapReturns});
+        slots:next.slots, batch:next.batch, mapReturns:next.mapReturns, deckOrder:next.deckOrder});
     }
 
     // One entry per committed placement transaction, never per animation frame.
@@ -167,7 +170,12 @@
 
     const saved = readVersioned(storageKey, 4);
     let state = saved ? normalize(saved) : migrate();
-    if (!saved) write(state);
+    const newLayout = startInDeck && !state.placements.size && state.deckOrder === undefined && state.batch == null;
+    if (newLayout) {
+      const deckOrder = state.slots.filter(id => id !== null);
+      const placements = new Map(deckOrder.map(id => [id,pocket(state.assigned.get(id),[0,0,0,0],false)]));
+      write({...state, placements, deckOrder});
+    } else if (!saved) write(state);
     const sceneDesk = new Map([...state.placements].flatMap(([id,place]) =>
       place.kind === 'desk' ? [[id,place.point]] : []));
 
@@ -179,12 +187,14 @@
       return state;
     }
 
-    function snapshot() {
+    function snapshot({includeDeck = true} = {}) {
       const positions = [];
       const pockets = Array(state.slots.length).fill(null);
+      const held = includeDeck ? null : new Set(state.deckOrder);
       for (const [id, placement] of state.placements) {
-        if (placement.kind === 'pocket') pockets[placement.slot] = id;
-        else positions.push([id, [...placement.point]]);
+        if (placement.kind === 'pocket') {
+          if (!held?.has(id)) pockets[placement.slot] = id;
+        } else positions.push([id, [...placement.point]]);
       }
       return {desk:Object.fromEntries(positions), pockets, slots:[...state.slots]};
     }
@@ -261,16 +271,51 @@
       return {ok:true};
     }
 
-    function take(id, point) {
+    function take(id, point, {deckTop = false, fromBook = false} = {}) {
       const current = readLatest();
       if (!validIds.has(id)) return reject('unknown-card');
       if (current.placements.get(id)?.kind !== 'pocket') return reject('not-in-pocket');
+      if (deckTop && current.deckOrder?.[0] !== id) return reject('stale');
+      if (fromBook && current.deckOrder?.includes(id)) return reject('stale');
       if (!isPoint(point)) return reject('invalid-point');
       const next = new Map(current.placements);
       next.set(id,desk(point));
-      write({...current, placements:next});
+      write({...current, placements:next, deckOrder:current.deckOrder?.filter(card => card !== id)});
       sceneDesk.set(id,[...point]);
       return {ok:true, point:[...point]};
+    }
+
+    function initializeDeck() {
+      const current = readLatest();
+      if (current.deckOrder !== undefined) return false;
+      const deckOrder = current.slots.filter(id => {
+        const place = current.placements.get(id);
+        return place?.kind === 'pocket' && !place.userStored;
+      }).slice(0,10);
+      write({...current, deckOrder});
+      return true;
+    }
+
+    function rotateDeck(id) {
+      const current = readLatest();
+      const order = current.deckOrder;
+      if (!order || order.length < 2 || order[0] !== id) return false;
+      write({...current, deckOrder:[...order.slice(1),id]});
+      return true;
+    }
+
+    function returnToDeck(id, lastPoint, {position = 'top'} = {}) {
+      if (position !== 'top' && position !== 'bottom') return false;
+      const current = readLatest();
+      const slot = current.assigned.get(id);
+      if (!checkDesk(current,id,slot,false).ok || !isPoint(lastPoint)) return false;
+      const next = new Map(current.placements);
+      next.set(id,pocket(slot,lastPoint));
+      const order = (current.deckOrder ?? []).filter(card => card !== id);
+      const deckOrder = position === 'top' ? [id,...order] : [...order,id];
+      write({...current, placements:next, deckOrder});
+      sceneDesk.delete(id);
+      return true;
     }
 
     const mapReturn = id => id && state.mapReturns && Object.hasOwn(state.mapReturns,id) ? state.mapReturns[id] : undefined;
@@ -387,6 +432,10 @@
         next.placements.set(id,kind === 'collect' ? pocket(slot,point) : desk(point));
       }
       next.batch = kind === 'collect' ? {entries} : undefined;
+      if (kind === 'restore' && next.deckOrder) {
+        const restored = new Set(entries.map(entry => entry.id));
+        next.deckOrder = next.deckOrder.filter(id => !restored.has(id));
+      }
       if (kind === 'collect' && bookPose !== undefined) next.batch.bookPose = copyPose(bookPose);
       for (const entry of entries) {
         Object.freeze(entry.point);
@@ -427,6 +476,7 @@
     }
 
     return {trackHistory, moveFamily, rememberSheet,forgetSheet,get sheetLast(){return !!history.at(-1)?.restore;},undo, snapshot, location, slotFor, syncDesk, completeCatalog, canPark, park, take, mapReturn, moveMapCard,
+      initializeDeck, deckOrder:() => state.deckOrder ?? [], inDeck:id => state.deckOrder?.includes(id) ?? false, rotateDeck, returnToDeck,
       batchSnapshot, prepareBatch, commitBatch};
   }
 

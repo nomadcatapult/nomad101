@@ -93,7 +93,8 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
   let station,pose,dirty=true,surfaces=[],previous,drag,showing=false;
   const world=p=>station.fromBase(p,pose);
   const local=p=>station.toBase(p,pose);
-  const tether=()=>({...world(center),radius:1750});
+  const reach=p=>p.anchor.name==='ruler'?3600:1750;
+  const tether=p=>({...world(center),radius:reach(p)});
   function body(p,point,scale=1) {
     const round=p.anchor.name==='compass';
     return {...point,width:(round?176:443)*scale,height:(round?176:51)*scale,
@@ -139,6 +140,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
     if(!drag)return;
     const {id,p,turn}=drag;
     drag=null;
+    toolPhysics.refreshDeck?.();
     if(viewport.hasPointerCapture(id))viewport.releasePointerCapture(id);
     if(cancel){p.at=destination(p);p.turn=turn;}
     dirty=true;
@@ -148,6 +150,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
     const flight=p.fly;
     if(!flight)return;
     p.fly=null;
+    toolPhysics.refreshDeck?.();
     for(const finalize of flight.pushed)finalize();
     if(flight.pushed.size||flight.nudged)toolPhysics.save();
     save(p);
@@ -176,7 +179,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
       p.contact??={
         nudge(next) {
           if(p.fly||drag?.p===p)return;
-          p.at=window.NomadA08.limitRadius(next,world(center),1750);
+          p.at=window.NomadA08.limitRadius(next,world(center),reach(p));
           dirty=true;
           invalidate();
         },
@@ -204,7 +207,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
     flight.solids=contacts(p,now);
     flight.sim=window.NomadTableContact.create({...shot,angle:b.angle,
       halfX:b.width/2,halfY:b.height/2,depth:p.height,mass:b.round?2.8:1.5,
-      friction:window.NomadTableSettings?.getFriction(),restitution:b.round?.24:.31,tether:tether(),
+      friction:window.NomadTableSettings?.getFriction(),restitution:b.round?.24:.31,tether:tether(p),
       getSolids:()=>flight.solids,
       moveCard:(id,next)=>{
         flight.nudged=true;
@@ -212,6 +215,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
       }});
     flight.last=now;
   }
+  let lastSolidTools=0;
   function update(progress,now){
     if(!pose)return false;
     const folding=previous===1&&progress<1;
@@ -245,6 +249,10 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
       Object.assign(p.anchor.userData.worldBounds,bounds(p));
       p.anchor.userData.worldBounds.elevation+=p.pop.lift;
     }
+    // The saved ruler can materialise after the first deck layout.
+    const solidTools=progress===1?tools.reduce((mask,p,i)=>
+      !p.fly&&!p.pop.sim&&p!==drag?.p&&p.scale ? mask|(1<<i) : mask,0):0;
+    if(solidTools!==lastSolidTools){lastSolidTools=solidTools;toolPhysics.refreshDeck?.();}
     if(animating)invalidate();
     return changed||animating;
   }
@@ -253,7 +261,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
     if(drag.rotating)return;
     const {p,offset,height}=drag;
     const point=camera.toWorld(drag.screen,height);
-    p.at=window.NomadA08.limitRadius({x:point.x+offset.x,y:point.y+offset.y},world(center),1750,125);
+    p.at=window.NomadA08.limitRadius({x:point.x+offset.x,y:point.y+offset.y},world(center),reach(p),125);
   }
   function move(e){
     if(!drag||drag.id!==e.pointerId)return;
@@ -295,6 +303,7 @@ export function createMapTools(THREE,{mapRect:rect,viewport,camera,view,invalida
     if(surfaces.some(s=>s.elevation>height && overlapsTool({ ...camera.toWorld(point,s.elevation),width:0,height:0,angle:0 },s)))return;
     e.stopImmediatePropagation();e.preventDefault();camera.stop();
     viewport.setPointerCapture(e.pointerId);
+    toolPhysics.refreshDeck?.();
     drag={id:e.pointerId,p,height,turn:p.turn,trail:[{...point,time:e.timeStamp}],screen:point,offset:{x:p.at.x-picked.point.x,y:p.at.y+picked.point.y}};
   },options);
   viewport.addEventListener('pointermove',move,options);

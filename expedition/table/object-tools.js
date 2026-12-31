@@ -280,6 +280,16 @@
       Object.assign(gesture,{mode:'object-placement',axis:'move',base,z,at,offset:{x:at.x-base.x,y:at.y-base.y}});
       updatePointer(gesture,screen);
     }
+    function dragFromBody(gesture,screen,id) {
+      if (blocked || selected) return false;
+      const object=adapter.pick(gesture.start);
+      if (!object || object.id!==id) return false;
+      cancelHold(gesture);
+      choose(object);
+      gesture.commitOnRelease=true;
+      dragHeld(gesture,screen);
+      return true;
+    }
     // A secondary drag starts over the selected model, never over the
     // full-viewport SVG that also receives outside taps to finish an edit.
     function beginSecondary(start) {
@@ -359,6 +369,10 @@
       if (!selected) return;
       if (!screen) {clear();return;}
       updatePointer(g,screen);
+      if (g.commitOnRelease) {
+        if (!clear(true)) clear();
+        return;
+      }
       if (g.axis==='outside' && !g.moved) {clear(true);return;}
       if (edit?.movingPlant) {
         if (!invalid) edit.target=edit.movingPlant;
@@ -409,7 +423,7 @@
       get movingPlant(){return edit?.movingPlant;},
       get preview(){return edit?.target!==edit?.base?edit?.target:undefined;},
       get selection(){return selected ? [item()].filter(Boolean) : [];},
-      paint,clear,choose,beginHold,cancelHold,beginHandle,beginSecondary,changeButtons,dragHeld,updatePointer,endPointer,key,
+      paint,clear,choose,beginHold,cancelHold,beginHandle,beginSecondary,changeButtons,dragHeld,dragFromBody,updatePointer,endPointer,key,
       releaseHeld(released){if(!released)clear();},
       clearOutside(screen){if(selected&&!adapter.contains(item(),screen))return clear(true);return false;}};
   }

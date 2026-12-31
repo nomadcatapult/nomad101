@@ -119,7 +119,7 @@
 
 .table-paper .reader-category {
   margin: 0 0 7px;
-  color: var(--paper-accent);
+  color: var(--sheet-tone,var(--paper-accent));
   font: 750 13px/1.25 system-ui, sans-serif;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -587,7 +587,7 @@
 .foldout-heading { color: var(--foldout-ink); }
 .table-paper--foldout .foldout-heading .reader-category {
   margin: 0 0 3px;
-  color: #5b6b59;
+  color: var(--sheet-tone,#5b6b59);
   font: 680 13px/1.1 system-ui, sans-serif;
   letter-spacing: .12em;
 }
@@ -915,14 +915,14 @@
 #paper-layer .table-paper--article[data-root-compact] .reader-heading h2 {
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--root-lines,2);overflow:hidden
 }
-.table-paper--article .habitat-level {position:absolute;top:4px;right:30px;font:600 11px/13px monospace;color:#6c5647;pointer-events:none}
+.table-paper--article .habitat-level {position:absolute;top:4px;right:30px;font:600 11px/13px monospace;color:var(--sheet-tone,#6c5647);pointer-events:none}
 
 #paper-layer .table-paper--module-overview .reader-heading {padding-inline:0}
 .table-paper--module-overview .reader-heading:has(> .habitat-level) {
   display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:8px;
 }
 .table-paper--module-overview .reader-heading > .habitat-level {
-  position:static;white-space:nowrap;color:var(--paper-accent);font:600 13px/1.25 monospace;
+  position:static;white-space:nowrap;color:var(--sheet-tone,var(--paper-accent));font:600 13px/1.25 monospace;
 }
 .table-paper--module-overview .reader-heading > :is(h2,.reader-names) {grid-column:1/-1}
 .table-paper--module-overview .paper-flow > .table-paper-map {

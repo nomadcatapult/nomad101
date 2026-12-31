@@ -33,7 +33,7 @@
 #table-settings legend { padding: 0; font-size: .9rem; font-weight: 700; }
 #table-friction-hint { margin: 4px 0 11px; color: #5a4c37; font-size: .8rem; line-height: 1.35; }
 
-.table-friction-row {
+.table-friction-row, .binding-position {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
@@ -42,9 +42,9 @@
 }
 
 .table-friction-row + .table-friction-row { margin-top: 6px; }
-.table-friction-row output { min-width: 2ch; color: #5a4c37; font-variant-numeric: tabular-nums; }
-.table-friction-row input { grid-column: 1 / -1; width: 100%; min-height: 38px; margin: 0; accent-color: #526947; }
-#table-settings [data-friction-reset] {
+.table-friction-row output, .binding-position output { min-width: 2ch; color: #5a4c37; font-variant-numeric: tabular-nums; }
+.table-friction-row input, .binding-position input { grid-column: 1 / -1; width: 100%; min-height: 38px; margin: 0; accent-color: #526947; }
+#table-settings :is([data-friction-reset],[data-binding-reset]) {
   min-height: 44px;
   padding: 5px 11px;
   border: 1px solid #a8926c;
@@ -54,7 +54,12 @@
   font-size: .85rem;
 }
 
-#table-settings [data-friction-reset]:hover { background: #faf1da; }
+#table-settings :is([data-friction-reset],[data-binding-reset]):hover { background: #faf1da; }
+#table-settings #table-binding { padding-bottom: 12px; border-bottom: 1px solid #ad976e70; }
+.binding-colors { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 10px; }
+.binding-colors label { display: flex; align-items: center; gap: 6px; flex: 1 0 auto; font-size: .85rem; }
+.binding-colors input { width: 48px; height: 44px; padding: 3px; border: 1px solid #a8926c; border-radius: 6px; background: #fff3d5; cursor: pointer; }
+.binding-position { margin-bottom: 7px; }
 
 #table-languages { margin-block: 9px 13px; border-bottom: 1px solid #ad976e70; }
 #table-languages p { color: #5a4c37; margin: 3px 0 7px; font-size: .77rem; line-height: 1.4; }
@@ -247,3 +252,15 @@
 #desk-files .desk-space button {white-space:normal}
 #desk-files>label {font-size:12px}
 #desk-files>label input {flex-shrink:0}
+
+#desk-switcher .desk-notice:not([hidden]) {
+  position:absolute; left:50px; top:0; display:flex; align-items:flex-start;
+  width:max-content; max-width:min(344px,calc(100vw - 126px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  color:#493722; border:1px solid #846a464a; border-radius:15px;
+  background:linear-gradient(145deg,#fffcf0,#efe3c7); box-shadow:0 3px 12px #47321b24,inset 0 1px #fff;
+}
+#desk-switcher:has(#desk-trigger[aria-expanded=true]) .desk-notice { visibility:hidden }
+.desk-notice button { color:inherit; background:none; border:none; min-width:42px; height:42px; border-radius:14px; font:22px Georgia,serif }
+.desk-notice button:first-child { color:#954522; font-weight:bold }
+.desk-notice button:hover { background:#86612f18 }
+.desk-notice .desk-notice-body { margin:0; padding:11px 0; font:500 13px/1.46 system-ui; overflow-wrap:anywhere }

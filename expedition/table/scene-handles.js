@@ -2,7 +2,7 @@ import { createToolPicker } from './scene-pick.js?v=130d';
 
 // One model-space unit corresponds to one unit of the paper. Only the
 // tolerance for pointer input is specified in pixels.
-const arm=17, gap=7.5, plane=.08, turnDistance=21, scaleDistance=16;
+const arm=17, gap=7.5, plane=.08, gripRadius=1.56, turnDistance=21, scaleDistance=16;
 const colors = {
   selected:[0x948573,0xd6c6a7,0xeadbbc,0x6d6256,0xc4ad88],
   scale:[0x14534c,0x257864,0x1e6c5b,0x382c1b,0xd09951],
@@ -130,7 +130,7 @@ export function createLeafHandles(THREE,context,papers) {
     scale:guidePaths(paths.scale,18.5),
   };
   const forms={
-    resize:cord(THREE,lines.resize,1.56,true),
+    resize:cord(THREE,lines.resize,gripRadius,true),
     rotate:cord(THREE,lines.rotate,1.38,false),
     scale:cord(THREE,lines.scale,1.2,false)
   };
@@ -216,14 +216,31 @@ export function createLeafHandles(THREE,context,papers) {
     if(running)invalidate();
   }
   const point=new THREE.Vector3();
+  const grabPlane=new THREE.Plane(),normalMatrix=new THREE.Matrix3();
+  const grabNormal=new THREE.Vector3(),grabOrigin=new THREE.Vector3(),localPoint=new THREE.Vector3();
+  const toLocal=new THREE.Matrix4();
   function screen(x,y) {
     point.set(owner.width/2+x,-owner.height/2-y,plane).applyMatrix4(root.matrixWorld);
     return camera.toScreen({x:point.x,y:-point.y},point.z);
   }
-  // Only visible solid strokes participate. The touch margin resolves to the
-  // closest physical stroke, then uses the common depth test of other tools.
-  function hit(x,y,type) {
-    if(!owner||!root.parent||phase!=='selected')return;
+  // The band follows the sheet and the two arms of its resize bracket.
+  // Size it in stock units so the cant stays reachable at any camera zoom.
+  function cornerBand(position){
+    const {x,y}=localPoint.copy(position).applyMatrix4(toLocal);
+    const west=x<owner.width/2,north=-y<owner.height/2;
+    const u=west?x:owner.width-x,v=north?-y:owner.height+y;
+    const inner=arm+gripRadius-gap;
+    if(u < -gap||v < -gap||u > inner||v > inner)return;
+    return north?(west?0:1):(west?3:2);
+  }
+  const stockAt=target=>target?.closest?.('.table-paper,.board-card');
+  function hit(x,y,type,target) {
+    if(!owner?.root?.visible||!root.parent||phase!=='selected')return;
+    // A press can arrive while the previous bracket is retracting.
+    const stock=type!=='touch'&&stockAt(target);
+    if(stock && stock!==ink.parentElement)return;
+    if(window.NomadSceneTools?.toolAt?.(x,y))return;
+    grabNormal.set(0,0,1).applyMatrix3(normalMatrix.getNormalMatrix(root.matrixWorld)).normalize();
     const r=viewport.getBoundingClientRect();
     const project=(mesh,[u,v])=>{
       point.set(u,v,0).applyMatrix4(mesh.matrixWorld).project(view);
@@ -243,28 +260,21 @@ export function createLeafHandles(THREE,context,papers) {
         }
       }
     }
-    let tip;
-    // An emerging stroke can be the nearest candidate while it is still
-    // hidden under the paper. Keep the exposed tip eligible until the
-    // stroke itself passes the depth test.
-    if(type!=='touch' && hover>=0 && owner.sheet){
-      const q=corners[hover],edge=screen(q.lx-q.dx*gap,q.ly-q.dy*gap);
-      const radius=Math.min(4,Math.hypot(q.x-edge.x,q.y-edge.y)*.55);
-      if(Math.hypot(x-r.left-edge.x,y-r.top-edge.y)<=radius){
-        // The stock has a rounded cut. Sample just inside the cut, even
-        // where the visual tip itself is empty.
-        tip=screen(q.lx-q.dx*(gap+4),q.ly-q.dy*(gap+4));
-      }
-    }
-    if(!candidate && !tip)return;
-    if(window.NomadSceneTools?.toolAt?.(x,y))return;
     const picked=candidate && pick(candidate.u,candidate.v);
-    if(picked?.hit.object.travel?.to && (picked.action==='resize'||picked.action==='rotate'))return {corner:picked.hit.object.userData.corner,action:picked.action};
-    // The tip of the paper lies just inside the visible L. A quick press
-    // can also arrive before the animated bracket reaches its destination.
-    // Keep the target tiny at low zoom and depth-test BOTH surfaces.
-    if(tip && pick(r.left+tip.x,r.top+tip.y,owner.sheet) && exposed(hover))
-      return {corner:names[hover],action:'resize'};
+    if(picked?.hit.object.travel?.to && (picked.action==='resize'||picked.action==='rotate')){
+      grabPlane.setFromNormalAndCoplanarPoint(grabNormal,picked.hit.point);
+      // Test at the press as well as at the stroke the tolerance snapped to.
+      if(pick.onPlane(x,y,grabPlane,()=>picked.hit.object,{grip:mesh=>mesh}))
+        return {corner:picked.hit.object.userData.corner,action:picked.action};
+    }
+    if(!owner.sheet?.visible)return;
+    toLocal.copy(root.matrixWorld).invert();
+    // Use the actual stock first, including the bevel. Where the rounded
+    // stock ends, keep the remaining gap at the plane of the paper.
+    grabOrigin.set(0,0,0).applyMatrix4(root.matrixWorld);
+    grabPlane.setFromNormalAndCoplanarPoint(grabNormal,grabOrigin);
+    const index=pick.onPlane(x,y,grabPlane,cornerBand,{surface:owner.sheet,grip:i=>brackets[i]});
+    if(index!=null)return {corner:names[index],action:'resize'};
   }
   function hoverAt(index,turn=false) {
     if(!owner||phase!=='selected'||(index===hover&&turn===outward))return;
@@ -303,29 +313,34 @@ export function createLeafHandles(THREE,context,papers) {
   // Unselected sheets only borrow the rig on a mouse approach. A corner
   // press still goes through the ordinary depth-tested selection path.
   const approachRadius=()=>Math.max(16,Math.SQRT2*gap*(camera.pose.zoom||1)+9);
-  function approach(e,p) {
-    if(!papers || !['mouse','pen'].includes(e.pointerType) || window.NomadSceneTools?.overTopic?.(e.clientX,e.clientY))return;
-    let best=approachRadius(),entry;
+  function approach(e,p,stock) {
+    if(!papers || !['mouse','pen'].includes(e.pointerType))return;
+    // Respect the frontmost pointer target even for pages of the same
+    // article. From outside, rank the real tips, not the offset brackets.
+    let best=approachRadius()+Math.SQRT2*gap*(camera.pose.zoom||1),entry;
     for(const sheet of papers.values()){
       const s=sheet.snapshot;
       if(!s?.habitat || s.carrying || !s.ink || s.progress<1 || s.curl || s.rotating || !sheet.root.visible)continue;
+      if(stock && stock!==s.ink.parentElement)continue;
       for(const dx of [-1,1])for(const dy of [-1,1]){
-        const x=dx<0?-gap:sheet.width+gap,y=dy<0?gap:-sheet.height-gap;
+        const x=dx<0?0:sheet.width,y=dy<0?0:-sheet.height;
         point.set(x,y,plane).applyMatrix4(sheet.spread.matrixWorld);
         const q=camera.toScreen({x:point.x,y:-point.y},point.z);
         const d=Math.hypot(q.x-p.x,q.y-p.y);
         if(d<best){entry=sheet;best=d;}
       }
     }
-    if(entry&&entry!==owner) update(entry,entry.snapshot,true);
+    if(entry&&entry!==owner&&!window.NomadSceneTools?.overTopic?.(e.clientX,e.clientY)) update(entry,entry.snapshot,true);
   }
   function move(e) {
     if(e.pointerType==='touch'||e.buttons)return;
     if(phase!=='selected'||e.target.closest?.('dialog,.glass-panel,.terrain-editor,[data-panel-toggle],#table-toolbox'))return leave();
     const r=viewport.getBoundingClientRect();
     const p={x:e.clientX-r.left,y:e.clientY-r.top};
-    if(!owner)approach(e,p);
+    const stock=stockAt(e.target);
+    if(!owner || (stock ? stock!==ink.parentElement : papers?.size>1))approach(e,p,stock);
     if(!owner)return;
+    if(stock && stock!==ink.parentElement)return leave();
     // At high magnification a fixed-radius hover circle would hide the arc
     // halfway to it. Keep it available along the approach to the actual grip.
     let index=-1,best=approachRadius()+1;
@@ -337,17 +352,11 @@ export function createLeafHandles(THREE,context,papers) {
     });
     const actual=hit(e.clientX,e.clientY,e.pointerType);
     if(index<0)index=names.indexOf(actual?.corner);
-    if(index<0 && (ink.previewHabitatHandle||owner.snapshot.localGrips)){
-      // A jump straight onto a second sheet must switch the shared rig in
-      // this very event, even when the old grip is still sliding back.
-      const prior=owner;
-      approach(e,p);
-      if(owner!==prior)return move(e);
-      return leave();
-    }
+    if(index<0 && (ink.previewHabitatHandle||owner.snapshot.localGrips))return leave();
     if(index>=0&&index!==hover) {
       // Crossing a row must not summon a rotation arrow over the next tab.
-      if(window.NomadSceneTools?.overTopic?.(e.clientX,e.clientY)||!exposed(index))return leave();
+      const gripped=actual?.action==='resize' && actual.corner===names[index];
+      if(window.NomadSceneTools?.overTopic?.(e.clientX,e.clientY)||(!gripped&&!exposed(index)))return leave();
     }
     pointer={x:e.clientX,y:e.clientY};
     // Stop just inside the paper for the grip alone. Continuing to its

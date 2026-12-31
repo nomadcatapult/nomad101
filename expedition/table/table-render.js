@@ -1,29 +1,33 @@
-import {createLeafHandles} from './scene-handles.js?v=161b';
+import {articleTethers} from './article-tethers.js';
+import {createLeafHandles} from './scene-handles.js?v=166a';
 import {createKinship} from './scene-kinship.js?v=149c';
 import {createSpaceRenderer} from './space-tools-render.js?v=136b';
 import {createToolPicker} from './scene-pick.js';
 import {makeBoard} from '../card-3d/card-geometry.js';
 import {loadStudioStock} from '../card-3d/card-face.js?v=2037';
-import {createSceneTools} from './scene-tools.js?v=158a';
+import {createSceneTools} from './scene-tools.js?v=175';
 import { createCanopy } from './table-canopy.js?v=141e';
 import { crownContact } from './plant-contact.js?v=94';
 import { createTextureBudget } from './texture-budget.js?v=2037';
 import {Vector3} from '../card-3d/vendor/three.core.js';
 import {createBackend} from './table-backend.js?v=127';
-import { createBoardMaterials } from '../card-3d/board-materials.js?v=149b';
+import { createBoardMaterials } from '../card-3d/board-materials.js?v=172';
 import { makeStudioPaper, makeStudioOverviewPaper } from '../card-3d/studio-paper.js?v=58';
 import { createVegetation3D } from './vegetation-3d.js?v=plant-scale4';
-import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=161b';
+import { createWorldPaper, paperContactHeight } from './paper-world-3d.js?v=188';
 import { createNaclWorld } from './nacl-world.js?v=149b';
 import { createSaltScene } from './salt-scene.js?v=2037';
+import {createDeckFloor, createDeckMachine} from './deck-machine.js?v=173';
+import {createDeckDrive} from './deck-drive.js?v=173';
 import { makeWoodBoard } from './wood-board.js?v=2.0.18';
+import { createPaperLinks } from './paper-links.js?v=170a';
 import { createMapPaper } from './board-map-3d.js?v=144';
-import { createStationProps } from './station-props.js?v=134b';
+import { createStationProps } from './station-props.js?v=171';
 import { createBuildLabel } from './build-label-3d.js?v=plaque1';
 import { createElementSpecimen } from './element-specimen-3d.js';
-import { createCollectionBookShadow } from './collection-book-shadow.js?v=book-recovery1';
+import { createCollectionBookShadow } from './collection-book-shadow.js?v=166a';
 import './surface-orientation.js';
-import { boardHeight, createCardLayer } from './render-split-cards.js?v=163a';
+import { boardHeight, createCardLayer } from './render-split-cards.js?v=173';
 import { setupLighting, resetShadowTarget, createShadowFitter } from './render-split-shadows.js?v=2037';
 import { createRenderLayout } from './table-render-layout.js?v=149b';
 
@@ -109,7 +113,7 @@ function disposeMesh(root) {
 }
 
 export async function makeTableRenderer({
-  space, propSupports, canDragProp, toolPhysics, toolSupports, syncInk, resumeToolTouch,
+  space, propSupports, canDragProp, toolPhysics, toolSupports, syncInk, resumeToolTouch, deskDice,
   storage, allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
@@ -134,6 +138,7 @@ export async function makeTableRenderer({
       ...queueProbe?.snapshot()};
   }
   const scene = new THREE.Scene();
+  const deckDrive = createDeckDrive(invalidate);
   scene.background = new THREE.Color(0xe8dbc0);
   const view = new THREE.PerspectiveCamera();
   const key = setupLighting(renderer, scene, mobile, THREE, keyOffset);
@@ -178,7 +183,8 @@ export async function makeTableRenderer({
     [paper, boards, worldPaper] = await Promise.all([
       track('paper', makeStudioPaper(THREE, {...floorStock, persistent: true})),
       track('wood', createBoardMaterials(THREE, renderer, {compact: mobile})),
-      track('sheets', createWorldPaper(THREE, renderer, {scene,view,viewport,camera,invalidate})),
+      track('sheets', createWorldPaper(THREE, renderer, {scene,view,viewport,camera,invalidate,
+        get reduced(){return reduceMotion;},get boards(){return boards;}})),
       viewport.dataset.view === 'map' ? track('map', map.print.decode()) : undefined,
     ]);
     backendAttempt?.check?.();
@@ -190,14 +196,14 @@ export async function makeTableRenderer({
     staged.length=0;
   }
 
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(floorSize, floorSize), paper.material);
+  const floorSurface = createDeckFloor(THREE, floorSize);
+  const floor = new THREE.Mesh(floorSurface.geometry, paper.material);
   let bookShadow;
   const bookCasters = [];
   let useBookCasters;
-  const floorUV = floor.geometry.getAttribute('uv');
-  const originUV = floorUV.array.slice();
   floor.receiveShadow = true;
   scene.add(floor);
+  const deckMachine = createDeckMachine(THREE,scene);
   const versionLabel = createBuildLabel(THREE,packageLabel);
   if (versionLabel) scene.add(versionLabel.mesh);
   const overviewStock = makeStudioOverviewPaper(THREE, paper.material.map, floorStock);
@@ -206,7 +212,7 @@ export async function makeTableRenderer({
   let pendingMap;
   let lastMapPose;
   let mapGripHighlighted = false;
-  let strapPull = 0;
+  let strapPull = 0, closingGrip = 0;
 
   function prepareMapFold() {
     pendingMap ??= import('./webgl-fold-map.js?v=144').then(async ({createFoldMap}) => {
@@ -234,17 +240,20 @@ export async function makeTableRenderer({
     return foldingMap?.getSurface(!folded);
   }
 
-  function sceneGripPoint(id,packed=false) {
+  function sceneGripPoint(id,folded=false) {
     if (id === 'map') {
       positionMap();
-      if (packed) {
+      if (folded) {
         const grip=foldingMap?.packetGripPoint();
         return grip && !mapCornerCovered(grip) ? grip : null;
       }
       return mapPaper.cornerGripPoint();
     }
     const point = bookLoaded?.strapGripPoint();
-    return point && {x:point.x,y:-point.y,z:point.z};
+    const grip=point && {x:point.x,y:-point.y,z:point.z};
+    const center = folded && grip && bookLoaded.strapGripPoint(true);
+    if (center) grip.claspCenter = {x:center.x,y:-center.y,z:center.z};
+    return grip && (folded || !mapCornerCovered(grip)) ? grip : undefined;
   }
 
   function setSceneGrip(id,state) {
@@ -253,11 +262,16 @@ export async function makeTableRenderer({
       mapPaper.setCornerGrip(state);
       foldingMap?.setCornerGrip(state);
     } else {
+      if(collectionBook?.animating)return;
       strapPull = state.progress;
       bookLoaded?.setStrapGrip(state);
     }
     shadowsDirty = true;
     invalidate();
+  }
+
+  function bookClaspCovered(point,z) {
+    return mapCornerCovered({...camera.toWorld(point,z),z});
   }
   scene.add(mapPaper.group);
   const props = createStationProps(THREE, {mapRect, periodicRect, viewport, camera, view, invalidate, canDragProp, toolPhysics,
@@ -293,6 +307,8 @@ export async function makeTableRenderer({
   if (wood) scene.add(wood.mesh);
   let plants = [];
   let activePapers = [];
+  const tethers = articleTethers(THREE,scene);
+  const paperLinks = createPaperLinks(THREE,scene,{storage,view,viewport});
   let activeSalt;
   let activeNacl;
   let terrain;
@@ -529,13 +545,7 @@ export async function makeTableRenderer({
   function anchorFloor() {
     const x = Math.round(target.x / floorStep) * floorStep;
     const y = Math.round(target.y / floorStep) * floorStep;
-    if (floor.position.x === x && floor.position.y === y) return;
     floor.position.set(x, y, 0);
-    // Keep grain and impressions in fixed table coordinates when the floor mesh moves.
-    for (let item = 0; item < floorUV.count; item += 1) {
-      floorUV.setXY(item, originUV[item * 2] + x / floorSize, originUV[item * 2 + 1] + y / floorSize);
-    }
-    floorUV.needsUpdate = true;
   }
 
   function updateCamera(width, height, pose, optics) {
@@ -557,6 +567,7 @@ export async function makeTableRenderer({
   function setPapers(snapshots) {
     if (snapshots.length === activePapers.length && snapshots.every((item, i) => item === activePapers[i])) return;
     activePapers = snapshots;
+    paperLinks.update(activePapers,woodRect);
     props.markDirty();
     invalidate();
   }
@@ -589,6 +600,14 @@ export async function makeTableRenderer({
 
   function setCollectionBook(snapshot) {
     if (collectionBook === snapshot) return;
+    // Capture before clearing pointer feedback. The moving mesh and its
+    // ground shadow use the same continuation, even on a skipped first frame.
+    if(snapshot?.animating&&!snapshot.target){
+      if(!collectionBook?.animating||collectionBook.target)closingGrip=strapPull;
+      strapPull=globalThis.NomadCollectionBookLayout.closingTonguePull(snapshot.open,closingGrip);
+    }else if(snapshot?.animating||!snapshot?.target||collectionBook?.animating){
+      closingGrip=strapPull=0;
+    }
     collectionBook = snapshot;
     invalidate();
   }
@@ -627,7 +646,7 @@ export async function makeTableRenderer({
         coverReported = true;
         window.NomadLocalJournal.mark('book-cover',graphicsSample());
       }
-      return visible;
+      if (!visible) return false;
     }
     if ((collectionBook.animating || presented && (visible || nearby)) && !bookLoaded && !bookPending) {
       // Keep the printed cover during camera motion. Wake up even at 10%,
@@ -642,7 +661,7 @@ export async function makeTableRenderer({
       }
       bookPending = true;
       window.NomadDiagnostics?.mark('book-import');
-      import('./collection-book-3d.js?v=164d').then(({createCollectionBook3D}) => {
+      import('./collection-book-3d.js?v=168a').then(({createCollectionBook3D}) => {
         if (!dead) window.NomadDiagnostics?.mark('book-create');
         if (!dead) return createCollectionBook3D(THREE, renderer, scene, invalidate, phone,
           gpu ? (root, camera, lighting) => compileOne(root, camera, lighting, false) : undefined);
@@ -671,7 +690,7 @@ export async function makeTableRenderer({
     const screenWidth = Math.max(...points.map(point=>point.x))-Math.min(...points.map(point=>point.x));
     const lowDetail = (phone || width <= 660) && screenWidth < (bookLowDetail ? 600 : 530);
     if (bookLoaded.root.visible !== show || show && (renderedBook !== collectionBook || bookLowDetail !== lowDetail)) {
-      bookLoaded.set({...collectionBook, visible:show, lowDetail});
+      bookLoaded.set({...collectionBook, visible:show, lowDetail, strapPull});
       renderedBook = show ? collectionBook : undefined;
       bookLowDetail = lowDetail;
       shadowsDirty = true;
@@ -765,13 +784,22 @@ export async function makeTableRenderer({
     shadowsDirty = true;
   }
 
-  const personal=window.NomadPersonal?.scene({createLeafHandles,THREE,scene,view,camera,viewport,invalidateInk:invalidate,
-    invalidate:()=>{shadowsDirty=true;invalidate();},createToolPicker,makeBoard,loadStudioStock});
+  const personal=window.NomadPersonal?.scene({createLeafHandles,THREE,scene,view,camera,viewport,boards,invalidateInk:invalidate,
+    createPersonalStrap:args=>window.NomadPersonalCard.createPersonalStrap({...args,boards}),
+    invalidate:()=>{shadowsDirty=true;invalidate();if(activePapers.length)syncInk?.();},createToolPicker,makeBoard,loadStudioStock});
   const tools=createSceneTools({THREE,scene,view,camera,viewport,cards,toolSupports,sheetMesh:worldPaper.sheetMesh,
     invalidate:()=>{shadowsDirty=true;invalidate();},nextFrame:invalidate,getPapers:()=>activePapers,syncInk,resumeToolTouch});
   let initialGPU = gpu ? 'cold' : 'ready';
   const previewMode=globalThis.NOMAD_CONTENT?.mode==='preview' && document.documentElement.dataset.deskPreview;
   const previewCover=previewMode==='kitchen'||previewMode==='diary';
+  let dice;
+  if (deskDice) {
+    import('./dice-experiment.js?v=172').then(({mountDiceExperiment}) => {
+      if (dead || lost) return;
+      dice = mountDiceExperiment({THREE, scene, view, camera, viewport, motion: reduceMotion,
+        invalidate:()=>{shadowsDirty=true;invalidate();}, deckDrive, periodicRect, canDragProp, boards});
+    }).catch(error => console.warn('Dice tray unavailable', error));
+  }
   let timeline;
   if(previewMode==='timeline'){
     try {
@@ -827,7 +855,7 @@ export async function makeTableRenderer({
     trace?.stage('objects');
     plantRenderer?.update({...planting,camera:view,reduced:reduceMotion.matches});
     if (plantRenderer?.react(view,cards,now)) invalidate();
-    if (worldPaper.layout(activePapers)) {
+    if (worldPaper.layout(activePapers,now)) {
       for (const sheet of activePapers) sheet.paint();
       shadowsDirty = true;
     }
@@ -852,10 +880,12 @@ export async function makeTableRenderer({
     if (nacl?.animating) invalidate();
     if (layoutTabs(now)) invalidate();
     tools.update(now);
+    if (dice?.update(now)) shadowsDirty = true;
     trace?.stage('map');
     const bounds = mapFraming(width, height);
     if(spaceRender?.update(bounds)) shadowsDirty=true;
     if(personal?.update?.(bounds)) shadowsDirty=true;
+    if (tethers.update(activePapers,cards,personal,woodRect,paperTabs,worldPaper.toolRoots)) invalidate();
     const {visible, coversView} = bounds;
     const mapState = foldingMap?.state;
     trace?.stage('objects');
@@ -894,6 +924,8 @@ export async function makeTableRenderer({
       (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
     setKeyShadow(key, gpu, compact, shadows, normalShadowIntensity * shadowWeight);
     const depthPass = scheduleKeyShadow(renderer, key, gpu);
+    deckMachine.update(deckDrive.state);
+    floorSurface.update(floor.position.x, floor.position.y, deckDrive.state.home);
     floor.visible = folded || !coversView || !mapPaper.ready;
     floor.material = (mapOverview && !continuousPaper) || (compact && bookAnimating) ? overviewStock : paper.material;
     trace?.stage('book');
@@ -1104,8 +1136,11 @@ export async function makeTableRenderer({
   function destroy() {
     if (dead) return;
     dead = true;
+    dice?.dispose();
     timeline?.dispose();
     personal?.destroy();
+    tethers.dispose();
+    paperLinks.dispose();
     kinship.dispose();
     queueProbe?.stop();
     tools.dispose();
@@ -1144,6 +1179,7 @@ export async function makeTableRenderer({
     paper.material.map.dispose();
     if (paper.material.bumpMap !== paper.material.map) paper.material.bumpMap?.dispose();
     floor.geometry.dispose();
+    deckMachine.dispose();
     bookShadow?.dispose();
     paper.material.dispose();
     overviewStock.dispose();
@@ -1178,6 +1214,7 @@ export async function makeTableRenderer({
   function setWoodPose(rect,bounds) {
     woodRect = rect;
     wood?.set(rect);
+    paperLinks.update(activePapers,woodRect);
     visibleWoodBounds = bounds;
     shadowsDirty = true;
     invalidate();
@@ -1206,7 +1243,12 @@ export async function makeTableRenderer({
     }
     return strongest;
   }
-  return {brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+  return {deckDrive, brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+    pickReadingTool:worldPaper.pickTool,pickPersonalSheet:worldPaper.pickPersonalSheet,pickPaperLink:paperLinks.pick,setPaperLinkBend(id,bend,save){
+      paperLinks.setBend(id,bend,save);
+      invalidate();
+    },
+    personalCovers:()=>personal?.covers?.()??[],
     setKinship:kinship.set,moveKinship:kinship.move,pickKinship:kinship.pick,pickKinshipElevation:kinship.elevation,
-    toolSolids:props.solids, sceneGripPoint, setSceneGrip, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
+    toolSolids:props.solids, sceneGripPoint, setSceneGrip, bookClaspCovered, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

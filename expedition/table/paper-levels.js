@@ -220,7 +220,16 @@ export function measuredLevels({leaf,level,steps,show,measure=()=>leaf.offsetHei
     // reading budget: end at the last whole paragraph it can actually show.
     return saved?height:Math.min(height,thresholds[levelAt(width,height)]);
   }
-  return {leaf,level,sectionHeight,settleHeight,steps:reading(steps),levelAt:(width,height)=>reading(levelAt(width,height)),fit,minHeight:w=>bounds(w).low,maxHeight:w=>bounds(w).high,maxWidth,reachableHeight};
+  // A text editor's blank writing area is not a committed reading size.
+  // On subsequent visits preserve the chosen proportions unless new line
+  // wrapping would silently switch to a different authored paragraph.
+  function authoredHeight(width,height,index){
+    const {low,thresholds}=bounds(width);
+    if(!Number.isInteger(index))return low;
+    const wanted=Math.max(0,Math.min(index,steps));
+    return levelAt(width,height)===wanted ? Math.max(low,Math.min(900,height)) : thresholds[wanted];
+  }
+  return {leaf,level,sectionHeight,authoredHeight,settleHeight,steps:reading(steps),levelAt:(width,height)=>reading(levelAt(width,height)),fit,minHeight:w=>bounds(w).low,maxHeight:w=>bounds(w).high,maxWidth,reachableHeight};
 }
 
 export function sectionLeaf(panel,layoutById){

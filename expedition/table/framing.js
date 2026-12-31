@@ -117,12 +117,17 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go, invalidat
     enter, leave, range, update, paperPose,
     resume(id, origin) { active = {key:id,origin:{x:origin.x,y:origin.y}}; },
     reset() { dismiss(); leave(); returning = undefined; action.hidden = true; },
-    intro(label,card,focus) {
+    intro(label,card,focus,deckHome) {
       const f = frame();
       const bottom = 305;
       const near = card && card.y === -835 && Math.abs(card.x) <= 530;
       const scene = near ? {x:Math.min(-215,card.x-135),y:label.y-35,
         width:Math.max(215,card.x+135)-Math.min(-215,card.x-135),height:1140} : {x:-410,y:label.y-45,width:820,height:bottom-label.y+45};
+      if(deckHome && document.documentElement.dataset.tableStartup === 'pending') {
+        const left=Math.min(scene.x,deckHome.x-394);
+        scene.width+=scene.x-left;
+        scene.x=left;
+      }
       camera.fly(camera.fit(scene,{...f,height:f.height-44},1,{side:0,manualPitch:0,roll:0}),0);
       if(!card)return;
       const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -132,7 +137,15 @@ window.NomadFraming = function ({camera, toolbox, frame, language, go, invalidat
           ready??=now;
           if(now-ready>320){
             focus();
-            camera.fly(camera.fit({x:card.x-155,y:card.y-205,width:310,height:410},frame(),1.24),
+            const target={x:card.x-155,y:card.y-205,width:310,height:410};
+            if(deckHome && document.documentElement.dataset.tableStartup === 'webgl') {
+              const left=Math.min(target.x,deckHome.x-394);
+              const right=Math.max(target.x+target.width,deckHome.x+326);
+              target.height=Math.max(target.height,deckHome.y+480-target.y);
+              target.x=left;
+              target.width=right-left;
+            }
+            camera.fly(camera.fit(target,frame(),1.24),
               reduced?0:780,false,undefined,()=>{
                 if(reduced)return;
                 const tab=document.querySelector('#table-tabs:not([hidden]) [data-tab="article"]');

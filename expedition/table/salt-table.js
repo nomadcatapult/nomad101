@@ -22,7 +22,7 @@
       const saved = JSON.parse((storage ?? window.localStorage).getItem(storageKey));
       if (saved?.version === 1 && ['free', 'pinned', 'away'].includes(saved.mode) && validPoint(saved.anchor)) {
         return { mode: saved.mode, anchor: saved.anchor, selected: findStage(saved.selected)?.id ?? null,
-          tokens: window.NomadAmed?.validLayout?.(saved.tokens) ? saved.tokens : undefined };
+          tokens: window.NomadSaltProcess?.validLayout?.(saved.tokens) ? saved.tokens : undefined };
       }
     } catch { /* The table also works with storage disabled. */ }
     return null;
@@ -106,23 +106,23 @@
     const slot = plane.querySelector('.salt-slot');
     const flat = plane.querySelector('.salt-flat');
     const note = plane.querySelector('.salt-note');
-    const amed = window.NomadAmed?.mount(plane, motion, camera, state?.tokens, tokens => {
+    const saltProcess = window.NomadSaltProcess?.mount(plane, motion, camera, state?.tokens, tokens => {
       if (!state) return;
       state.tokens = tokens;
       persist();
     });
-    if (amed) plane.style.zIndex = '1';
-    const regional = document.createElement('button');
-    regional.type = 'button';
+    if (saltProcess) plane.style.zIndex = '1';
+    const viewSwitch = document.createElement('button');
+    viewSwitch.type = 'button';
     const [processName, tokenLabel, pondLabel] = ({ru:['Добыча соли','Фишки','Пруды'],id:['Produksi garam','Keping','Tambak'],es:['Producción de sal','Fichas','Salinas']})[window.NomadLocale.current().primary] || ['Salt making','Tokens','Ponds'];
-    regional.onclick = () => {
+    viewSwitch.onclick = () => {
       if (!state || state.mode === 'free') onFocus(true);
       if (state && state.mode !== 'free') {
         save(state.mode, state.anchor, state.selected ? null : stages[0].id);
         onFocus(false);
       }
     };
-    if (amed) context.append(regional);
+    if (saltProcess) context.append(viewSwitch);
     const actions = new Map([...context.querySelectorAll('[data-salt-action]')].map(button => [button.dataset.saltAction, button]));
     for (const [action, button] of actions) button.addEventListener('click', () => {
       const handler = {pin: () => onFocus(true), carry: onReturn.carry, return: onReturn.attach,
@@ -141,14 +141,14 @@
       actions.get('article').hidden = reading;
       actions.get('back').hidden = !reading;
       slot.hidden = state?.mode !== 'away';
-      markerLayer.hidden = reading || !open || Boolean(amed && !state.selected);
-      flat.hidden = Boolean(amed && !state?.selected);
+      markerLayer.hidden = reading || !open || Boolean(saltProcess && !state.selected);
+      flat.hidden = Boolean(saltProcess && !state?.selected);
       const selected = findStage(state?.selected);
       note.hidden = reading || !open || !selected;
-      regional.hidden = reading || !open;
-      if (amed) context.querySelector('strong').textContent = open && !selected ? processName : saltText?.sceneTitle ?? 'Соляные пруды';
-      regional.textContent = selected ? tokenLabel : pondLabel;
-      amed?.show(open && !reading && !selected);
+      viewSwitch.hidden = reading || !open;
+      if (saltProcess) context.querySelector('strong').textContent = open && !selected ? processName : saltText?.sceneTitle ?? 'Соляные пруды';
+      viewSwitch.textContent = selected ? tokenLabel : pondLabel;
+      saltProcess?.show(open && !reading && !selected);
       for (const [index, stage] of stages.entries()) {
         const active = stage === selected;
         markers[index].setAttribute('aria-pressed', String(active));
@@ -192,7 +192,7 @@
       const pulse = Math.max(0, 1 - (now - pulseStart) / 380);
       if (state) {
         const origin = siteOrigin(state.anchor, amount);
-        onRender({...origin, scale, amount: amed && !state.selected ? 0 : amount, dom: overMap(siteOrigin(state.anchor)), selected: state.selected, pulse: Math.sin(pulse * Math.PI)});
+        onRender({...origin, scale, amount: saltProcess && !state.selected ? 0 : amount, dom: overMap(siteOrigin(state.anchor)), selected: state.selected, pulse: Math.sin(pulse * Math.PI)});
       }
       if (change || pulse > 0) schedule();
     }
@@ -241,7 +241,7 @@
     }
 
     function pickFlat(point, webgl) {
-      if (!state || (amed && !state.selected) || state.mode === 'free' || amount < .25) return undefined;
+      if (!state || (saltProcess && !state.selected) || state.mode === 'free' || amount < .25) return undefined;
       const origin = siteOrigin(state.anchor, amount);
       if (webgl && !overMap(siteOrigin(state.anchor))) return undefined;
       const ground = camera.toWorld(point, 1);
@@ -254,9 +254,9 @@
     function focusRect(card) {
       if (!state || state.mode === 'free') return { x: card.x - 130, y: card.y - 168, width: 260, height: 336 };
       const {x, y} = state.anchor;
-      if (amed && !state.selected) return {x:x-460+(viewport.clientWidth<600?52:0),y:y-195,width:920,height:1200};
+      if (saltProcess && !state.selected) return {x:x-460+(viewport.clientWidth<600?52:0),y:y-195,width:920,height:1200};
       if (sideNote()) return {x: x - 376, y: y + siteOffset - 184, width: 376 + footprint.width / 2 + 28 + noteWidth + 8, height: 416};
-      return {x: x - 376, y: y - 168, width: 752, height: siteOffset + noteOffset + (amed ? 785 : 570)};
+      return {x: x - 376, y: y - 168, width: 752, height: siteOffset + noteOffset + (saltProcess ? 785 : 570)};
     }
 
     refresh();

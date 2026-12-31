@@ -60,7 +60,7 @@ export function create(T, materials, brassEnvironment) {
           return normalize(max(abs(facing), 1e-6)*n - slope);
         }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-        vec2 strapLocal = vec2(vMapUv.x * 145.0 - ${(strapStamp * strapLength).toFixed(5)}, (vMapUv.y - .5) * 19.3);
+        vec2 strapLocal = vec2(vNormalMapUv.x * 145.0 - ${(strapStamp * strapLength).toFixed(5)}, (vNormalMapUv.y - .5) * 19.3);
         float strapInside = strapStampState.x * smoothstep(.83, 1.0, vStrapFace);
         float strapShape = strapArrow(strapLocal);
         float strapAA = max(fwidth(strapShape), .18);
@@ -336,7 +336,7 @@ export function create(T, materials, brassEnvironment) {
 
   // The long band follows both boards and the changing spine. The short end
   // unwraps from the rear board. Fixed arc lengths keep its free tip from stretching.
-  const strapY=-6.3;
+  let strapY=-6.3, strapOffset=0;
   function faceBandZ(x) { return .17-.46*(1-ease(clamp((x-14.8)/3))); }
   function frontPoint(x,z) {
     return {x:shift-x*cos(phi)+(z-axisZ)*sin(phi), z:axisZ+x*sin(phi)+(z-axisZ)*cos(phi)};
@@ -361,7 +361,9 @@ export function create(T, materials, brassEnvironment) {
   let bookProgress = 0;
   const gripFine = [], gripCoarse = [], gripShared = [];
   function tonguePath(t) {
-    return closurePath(t,release,gripProgress*(.76+.24*gripProgress));
+    const p=closurePath(t,release,gripProgress);
+    p.y+=strapOffset;
+    return p;
   }
   function ribbon(name,path,tess,length,reinforcement=()=>0,stamp=false) {
     // Section goes around the rounded selvages and returns along the reverse face.
@@ -501,12 +503,12 @@ export function create(T, materials, brassEnvironment) {
     button.position.set(p.x,p.y,p.z);
     button.rotation.y=Math.atan2(p.nx,p.nz);
   }
-  function setOpen(value, animating = false) {
+  function setOpen(value, animating = false, pull = 0) {
     const t=clamp(Number(value)||0);
     if (t === bookProgress && reducedDetail === animating) return;
     bookProgress = t;
     if (t < .999) {
-      gripProgress = 0;
+      gripProgress = pull;
       strapStampState.value.y = 0;
     }
     strapStampState.value.x = ease(clamp((t-.91)/.08));
@@ -546,9 +548,29 @@ export function create(T, materials, brassEnvironment) {
     }
     return true;
   }
-  function strapGripPoint() {
-    return bookProgress >= .999 ? ribbonPoint(tonguePath(strapStamp), 0, -.53) : undefined;
+  function strapGripPoint(claspCenter = false) {
+    if(bookProgress<=.12) return claspCenter
+      ? ribbonPoint(tonguePath(studT),0,tonguePly(studT)+capProfile.at(-1)[1])
+      : ribbonPoint(tonguePath(.965),0,1.4);
+    // The painted arrow and brass socket are both affordances on the loose end.
+    return bookProgress >= .999 ? ribbonPoint(tonguePath((strapStamp+studT)/2), 0, -.53) : undefined;
+  }
+  function setBinding(binding) {
+    const {strap,spine,offset} = binding;
+    materials.cover.userData.setEdition?.(binding);
+    beltMat.color.set(strap);
+    strapMat.color.set(strap);
+    selvedge.color.set(strap).multiplyScalar(.65);
+    canvasMat.color.set(spine);
+    shoulderMat.color.set(spine);
+    if(strapOffset===offset)return;
+    strapOffset=offset;
+    strapY=-6.3+offset;
+    stud.position.y=contact.y+offset;
+    const coarse=reducedDetail;
+    reducedDetail=undefined;
+    setOpen(bookProgress,coarse,gripProgress);
   }
   setOpen(0);
-  return {root,setOpen,setStrapGrip,strapGripPoint,slots:pages.slots};
+  return {root,setOpen,setBinding,setStrapGrip,strapGripPoint,slots:pages.slots};
 }

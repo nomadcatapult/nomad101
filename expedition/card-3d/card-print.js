@@ -29,6 +29,11 @@
     technology: { label: 'Технологии', color: '#86513b' },
     substance: { label: 'Вещества', color: '#5b5277' },
   };
+  function ribbonStyle(category) {
+    return typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
+      : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())
+      ?? { ...categories.resource, label: category || '' };
+  }
   let paperPromise;
   let grainPromise;
   let fontPromise;
@@ -154,12 +159,12 @@
     ctx.stroke();
   }
 
-  function drawStock(ctx, grain) {
+  function drawStock(ctx, grain, quietFrame) {
     drawGrain(ctx, grain, '#f0e9db');
     drawCutFibers(ctx, ['#5e524234', '#8a7e6852', '#fffdf2ae', '#fffdf27a']);
-    strokeFrame(ctx, 0, 6, '#7569581b');
-    strokeFrame(ctx, 2.1, 3.1, '#fffdf4c2');
-    strokeFrame(ctx, 0, 1.6, '#5a524685');
+    strokeFrame(ctx, 0, 6, quietFrame ? '#7569580d' : '#7569581b');
+    strokeFrame(ctx, 2.1, 3.1, quietFrame ? '#fffdf461' : '#fffdf4c2');
+    strokeFrame(ctx, 0, 1.6, quietFrame ? '#5a524642' : '#5a524685');
   }
 
   function coverPath(ctx) {
@@ -320,12 +325,22 @@
     });
   }
 
-  function drawIdentification(ctx, labels, family) {
+  function drawIdentification(ctx, labels, family, drawNames) {
+    if (drawNames) drawNames(ctx, family);
+    else drawIdentificationInk(ctx, labels, family);
+    ctx.fillStyle = '#6d63558f';
+    ctx.fillRect(art.x, identificationRule, art.width, 2);
+    ctx.fillStyle = '#fffaf098';
+    ctx.fillRect(art.x, identificationRule + 2, art.width, 2);
+  }
+
+  function drawIdentificationInk(ctx, labels, family = 'Georgia, serif') {
     const colors = {title:'#302b25', scientific:'#4b443a', language:'#544b3d'};
     ctx.save();
     ctx.resetTransform();
     const runs = layoutIdentification(ctx, labels, family);
     ctx.restore();
+    ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     for (const run of runs) {
@@ -333,10 +348,7 @@
       ctx.fillStyle = colors[run.kind];
       ctx.fillText(run.text, run.x, run.y);
     }
-    ctx.fillStyle = '#6d63558f';
-    ctx.fillRect(art.x, identificationRule, art.width, 2);
-    ctx.fillStyle = '#fffaf098';
-    ctx.fillRect(art.x, identificationRule + 2, art.width, 2);
+    ctx.restore();
   }
 
   function drawLevel(ctx, level, strongPrint) {
@@ -420,18 +432,16 @@
     }
   }
 
-  async function render({ title, latin, category, categoryLabel, nameLines = [], illustration, alternateArtwork, level = 0, printScale = 1.5, strongPrint = false, requireArtwork = false, signal }) {
+  async function render({ title, latin, category, categoryLabel, nameLines = [], illustration, alternateArtwork, level = 0, printScale = 1.5, strongPrint = false, requireArtwork = false, signal, drawNames, quietFrame = false }) {
     const [grain, image, oswald] = await Promise.all([loadCardGrain(), loadImage(illustration, signal), loadHeadingFont()]);
     signal?.throwIfAborted();
     const alternate = alternateArtwork && alternateArtwork !== illustration;
     if (requireArtwork && illustration && !image && !alternate) throw new Error('Card artwork could not be loaded');
-    const style = typeof category === 'object' && category !== null ? { ...categories.resource, ...category }
-      : categories[category] ?? Object.values(categories).find(({ label }) => label.toLowerCase() === String(category).toLowerCase())
-      ?? { ...categories.resource, label: category || '' };
+    const style = ribbonStyle(category);
     const scale = Number.isFinite(printScale) ? Math.min(1.5, Math.max(.125, printScale)) : 1.5;
     const { surface, context } = canvas(scale);
     context.imageSmoothingQuality = 'high';
-    drawStock(context, grain.stock);
+    drawStock(context, grain.stock, quietFrame);
     drawRibbon(context, categoryLabel ? {...style, label:categoryLabel} : style, strongPrint);
     if (alternate) {
       if (!checkedCover(context, image)) {
@@ -441,7 +451,7 @@
       }
     } else drawCover(context, image);
     drawIdentification(context, {title, latin, nameLines, upright:category === 'substance'},
-      oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif');
+      oswald ? 'NomadCardHeading, Georgia, serif' : 'Georgia, serif', drawNames);
     drawLevel(context, level, strongPrint);
 
     return surface;
@@ -458,7 +468,8 @@
   }
 
   globalThis.NomadCardPrint = Object.freeze({
-    bindAssets, render, masks, loadStudioStock, layoutIdentification, cardArtBounds, cardRibbonBounds, levelBounds,
+    ribbonColor: category => ribbonStyle(category).color,
+    bindAssets, render, masks, loadStudioStock, layoutIdentification, drawIdentificationInk, cardArtBounds, cardRibbonBounds, levelBounds,
   });
   if (document.currentScript?.src) bindAssets(document.currentScript.src);
 })();

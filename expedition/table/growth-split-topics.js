@@ -73,26 +73,6 @@ function restingRow(cards,left,right){
     return item;
   });
 }
-function fanTail(cards,left,right){
-  if(!cards.length)return [];
-  // Reserve space for every later piece, including a long intermediate one.
-  // On a resting stack every piece stays under the cover. Only the
-  // temporarily fanned tail can run beyond it while reading a caption.
-  const edge=cards.reduce((value,c,i)=>i?Math.min(value,Math.max(12,(right-left-c.w)/i)):value,strip);
-  const limit=cards.map(c=>right-c.w);
-  for(let i=limit.length-2;i>=0;i--)limit[i]=Math.min(limit[i],limit[i+1]-edge);
-  // When only the tail hangs beyond the cover, a wide intermediate
-  // caption must not cause the remaining edges to fan out into empty space.
-  if(left>limit[0])return cards.map((card,i)=>({...card,x:left+card.w/2+9*i}));
-  let start=left;
-  return cards.map((card,i)=>{
-    const result={...card,x:start+card.w/2};
-    let step=card.w+gap;
-    for(let j=i+1;j<cards.length;j++)step=Math.min(step,(limit[j]-start)/(j-i));
-    start+=step;
-    return result;
-  });
-}
 // A shorter top label must cover the ends of all longer pieces, otherwise
 // the exposed suffix at the right can be read as part of its caption.
 function coverEnds(cards){
@@ -126,37 +106,46 @@ export function topicLayout(width,widths,touch=false) {
   return {cards:coverEnds(restingRow(pieces,left,right)),depth:pieces.length?tip:0};
 }
 
-// Moving forwards through an already fanned stack must not accumulate
-// the widths of all previous captions. Keep the ray on the same printed
-// piece throughout the motion, with some room left for the next step.
-const retreat=w=>w-topicCut-5;
+const retreat=w=>w-topicCut-2;
 export function topicSpread(cards,index,width,pointer){
   const at=cards[index];
   if(!at)return cards;
-  const base=leftEdge(at);
-  const start=Number.isFinite(pointer)?Math.max(base,pointer-retreat(at.w)):base;
   const next=cards[index+1];
+  const base=leftEdge(at);
+  const pointerAt=Number.isFinite(pointer)?pointer:width;
+  const pointerEdge=Number.isFinite(pointer)?Math.min(width-at.w,pointer-retreat(at.w)):0;
+  const start=Math.max(pointerEdge,Math.min(base,pointerAt));
+  if(!next){
+    return start!==base?cards.map((r,i)=>i===index?{...r,x:start+r.w/2}:r):cards;
+  }
+  const overlap=start+at.w-leftEdge(next);
+  if(overlap<=topicCut+.01 && start===base)return cards;
 
-  if(start===base && (!next||leftEdge(next)>=base+at.w-topicCut-.01))return cards;
-  // In the last few pixels before a full stack is needed, move the
-  // whole tail together. Repacking it would cover a different caption.
-  if(start===base && cards.every((r,i)=>!i || leftEdge(r)>=leftEdge(cards[i-1])+cards[i-1].w-clearSeam)){
-    const shift=base+at.w-topicCut-leftEdge(next);
-    return cards.map((r,i)=>i<=index?r:{...r,x:r.x+shift});
+  const shift=Math.max(0,overlap-topicCut);
+  const rest=cards.slice(index+1);
+  const tailEnd=Math.max(...rest.map(r=>leftEdge(r)+r.w));
+  if(start===base && overlap<=clearSeam+.01 && tailEnd+shift>width)return cards;
+  const slideLeft=index>0 && (rest.length===1 || tailEnd+shift>width);
+  if(slideLeft && base>0){
+    const edge=Math.min(pointerAt,Math.max(Math.min(8*index,base),pointerEdge,start-shift));
+    const previous=cards.slice(0,index);
+    // Keep a visible leading edge on every preceding piece where the row allows it.
+    const step=Math.min(strip,edge/index);
+    let limit=edge;
+    for(let i=index-1;i>=0;i--){
+      const r=previous[i];
+      limit=Math.max(0,Math.min(leftEdge(r),limit-step));
+      if(limit<leftEdge(r))previous[i]={...r,x:limit+r.w/2};
+    }
+    return [...previous,{...at,x:edge+at.w/2},...rest];
   }
-  const expanded={...at,x:start+at.w/2};
-  const previous=cards.slice(0,index);
-  // When walking to the right, keep the old pieces connected to the
-  // newly exposed one. The last tab must never become a detached island.
-  let edge=start;
-  for(let i=index-1;i>=0;i--){
-    const r=previous[i];
-    if(leftEdge(r)+r.w+gap>=edge)break;
-    edge-=r.w-topicCut;
-    previous[i]={...r,x:edge+r.w/2};
-  }
-  const tail=fanTail(cards.slice(index+1),start+at.w-topicCut,width-margin);
-  return coverEnds([...previous,expanded,...tail]);
+
+  // Fan the following pieces right, spending only the available sheet width.
+  if(tailEnd+shift<=width)return cards.map((r,i)=>i<index?r:i===index?{...r,x:start+r.w/2}:{...r,x:r.x+shift});
+  const tailLimit=Math.min(...rest.map((r,i)=>width-r.w-8*i));
+  const tailStart=Math.max(leftEdge(next),Math.min(leftEdge(next)+shift,tailLimit));
+  if(tailStart<=leftEdge(next) && start===base)return cards;
+  return [...cards.slice(0,index),{...at,x:start+at.w/2},...coverEnds(restingRow(rest,tailStart,width))];
 }
 
 export const topicPickers=new Set();
@@ -208,7 +197,7 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     if(!value){over=focus=-1;anchor=undefined;}
     spread();
   }
-  let aim=layout.cards,tween,ownerWidth=root.width,anchor;
+  let aim=layout.cards,tween,ownerWidth=root.width,raised=-1,anchor;
   function place(i,x,y){
     const {rect,button}=subjects[i];
     rect.x=x;rect.y=y;
@@ -225,6 +214,7 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     const chosen=left.indexOf(subjects[i]);
     const base=topicLayout(root.width,left.map(s=>s.width),touch);
     const active=expanded?topicSpread(base.cards,chosen,root.width,i===over?anchor:undefined):base.cards;
+    raised=active[chosen]?.x!==base.cards[chosen]?.x?i:-1;
     const next=subjects.map((s,j)=>{
       if(s.open)return {...s.rect,y:-s.rect.h/2-3};
       const r=active[left.indexOf(s)];
@@ -243,8 +233,8 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
   }
   function hover(i,pointer){
     if(i===over)return;
-    const r=subjects[i]?.rect;
-    anchor=r && Number.isFinite(pointer)?Math.min(pointer,leftEdge(r)+retreat(r.w)):undefined;
+    const rect=subjects[i]?.rect;
+    anchor=rect && Number.isFinite(pointer)?Math.min(pointer,leftEdge(rect)+retreat(rect.w)):undefined;
     over=i;spread();
   }
   function advance(){
@@ -352,6 +342,7 @@ export function makeTopicPicker({rootElement,root,locale,subjects,available,open
     get visible(){return ready && !disposed && rootElement.isConnected && !rootElement.hidden;},
     get focus(){return focus;},
     get hovered(){return over>=0;},
+    get raised(){return raised;},
     close(){},
     update(visible){
       const initial=!ready,resize=root.width!==ownerWidth;

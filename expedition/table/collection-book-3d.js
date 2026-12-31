@@ -1,5 +1,5 @@
-import { create as createBook } from './collection-book-model.js?v=104';
-import { createBookMaterials } from './collection-book-materials.js?v=163a';
+import { create as createBook } from './collection-book-model.js?v=168a';
+import { createBookMaterials } from './collection-book-materials.js?v=168c';
 
 const {scale:unitsPerMillimetre, miniatureScale, columnsPerPage, rowsPerPage} = globalThis.NomadCollectionBookLayout;
 const standardTile = {tileWidth:160, tileHeight:256};
@@ -328,6 +328,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
   const {materials, textures, anisotropy, brassEnvironment} = await createBookMaterials(THREE, renderer, phone);
   const tile = phone ? phoneTile : standardTile;
   const model = createBook(THREE, materials, brassEnvironment);
+  let binding;
   const root = new THREE.Group();
   root.name = 'Collection journal on the table';
   root.visible = false;
@@ -479,9 +480,9 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     publishDetails();
   }
 
-  function changeEdition(layout) {
+  function changeEdition(layout, keepCurrent) {
     const revision = layout.navigation?.revision;
-    const transition = !layout.navigation?.instant && editionRevision !== undefined && revision !== editionRevision
+    const transition = !keepCurrent && !layout.navigation?.instant && editionRevision !== undefined && revision !== editionRevision
       && open >= .999 && layout.open >= .999 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (transition && editionRequest?.revision === revision) {
       editionRequest.layout = layout;
@@ -498,6 +499,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
         tile.mesh.material.needsUpdate = true;
       }
     }
+    if (keepCurrent) return;
     if (!transition) {
       editionRevision = revision;
       printFolio(layout.navigation);
@@ -555,8 +557,18 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     if (animating !== moving) {
       for (const page of pagePrints) page.pauseUploads(moving && progress < open);
     }
-    if (!moving || (layout.target && (editionRevision === undefined || editionRevision === layout.navigation?.revision))) changeEdition(layout);
+    // The controller drops its print cache as soon as closing starts.
+    // The visible sheets keep their last edition until the cover hides them.
+    const showPages = progress > .10;
+    const keepCurrent = !openingRequested && showPages;
+    if (keepCurrent || !moving || (openingRequested && (editionRevision === undefined || editionRevision === layout.navigation?.revision))) {
+      changeEdition(layout, keepCurrent);
+    }
     if (!root.visible) return;
+    if(layout.binding && layout.binding!==binding){
+      binding=layout.binding;
+      model.setBinding(binding);
+    }
     root.position.set(layout.x, -layout.y, layout.elevation ?? 0);
     root.rotation.z = -(layout.yaw ?? 0) * Math.PI / 180;
     root.scale.setScalar(layout.scale ?? unitsPerMillimetre);
@@ -564,11 +576,11 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
       open = progress;
       animating = moving;
       reducedGeometry = reduceGeometry;
-      model.setOpen(open, reducedGeometry);
+      model.setOpen(open, reducedGeometry, layout.strapPull);
     }
-    if (open > .10) printsResident = true;
-    for (const page of pagePrints) page.show(open > .10);
-    for (const part of ink) part.mesh.visible = open > .10;
+    if (showPages) printsResident = true;
+    for (const page of pagePrints) page.show(showPages);
+    for (const part of ink) part.mesh.visible = showPages;
   }
 
   function releaseFoldedPrints() {
@@ -643,8 +655,8 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     if (model.setStrapGrip(state)) invalidate?.();
   }
 
-  function strapGripPoint() {
-    const local = root.visible && !animating ? model.strapGripPoint() : undefined;
+  function strapGripPoint(claspCenter) {
+    const local = root.visible && !animating ? model.strapGripPoint(claspCenter) : undefined;
     return local ? model.root.localToWorld(local) : undefined;
   }
 

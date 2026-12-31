@@ -125,16 +125,26 @@
     return {...load,height:load.height*(1-u)**2*(1+2*u)};
   }
 
+  const cardWindow=36;
+
   // Use the input clock, not the render loop. Weight each millisecond of
   // motion equally, including a partial interval across the window boundary.
-  function releaseVelocity(trail, point, time, toWorld) {
+  function measureRelease(trail, point, time, toWorld, windowMs, isCard) {
     const end=trail?.at(-1);
-    const windowMs=56;
     if (!end || !Number.isFinite(time) || time < end.time || time-end.time >= windowMs) return;
     // A release can carry the final movement, particularly on touch screens.
     // Ignore subpixel changes from rounding the pointerup coordinates.
     const moved=point && Math.hypot(point.x-end.x,point.y-end.y)>1;
     const last=moved ? {x:point.x,y:point.y,time} : end;
+    if (isCard) {
+      // A touch device can keep emitting stationary samples until release.
+      let stillSince=last.time;
+      for (let i=trail.length-1; i>=0; i--) {
+        if (Math.hypot(trail[i].x-last.x,trail[i].y-last.y)>1) break;
+        stillSince=trail[i].time;
+      }
+      if (time-stillSince>=26) return;
+    }
     const from=Math.max(trail[0].time, time-windowMs);
     let first=last;
     for (let i=trail.length-1; i>=0; i--) {
@@ -159,10 +169,34 @@
     // Ease into a throw, limiting both table travel and apparent travel at
     // high magnification. The contact solver still owns braking and impact.
     const t=clamp((speed-.28)/.29,0,1);
-    const limit=Math.min(.86,1.1*length/(speed*dt));
-    const gain=t*t*(3-2*t)*limit*Math.tanh(.58*length/(dt*limit))/length;
+    const limit=isCard ? Math.min(1.85,2.3*length/(speed*dt))
+                       : Math.min(.86,1.1*length/(speed*dt));
+    const freshness=1-clamp((time-last.time-windowMs*.43)/(windowMs*.57),0,1);
+    const worldSpeed=length/dt;
+    const launch=isCard ? .68*worldSpeed*(speed-.28)/speed : .72*worldSpeed;
+    const gain=freshness*t*t*(3-2*t)*limit*Math.tanh(launch/limit)/length;
     return {x:x*gain,y:y*gain};
   }
 
-  window.NomadTableDragPose = { create, holdFlex, releaseFlex, sampleFlex, releaseVelocity };
+  function releaseVelocity(trail, point, time, toWorld, windowMs=56) {
+    return measureRelease(trail, point, time, toWorld, windowMs, false);
+  }
+
+  function cardVelocity(trail, point, time, toWorld) {
+    return measureRelease(trail, point, time, toWorld, cardWindow, true);
+  }
+
+  function cardSamples(trail, event, pointFrom) {
+    for (const sample of [...(event.getCoalescedEvents?.() ?? []), event]) {
+      const last=trail.at(-1);
+      if (last && sample.timeStamp < last.time) continue;
+      const pose={...pointFrom(sample),time:sample.timeStamp};
+      if (last?.time === pose.time) trail[trail.length-1]=pose;
+      else trail.push(pose);
+    }
+    // Keep one sample before the velocity window for interpolation.
+    while(trail.length>2 && event.timeStamp-trail[1].time>cardWindow) trail.shift();
+  }
+
+  window.NomadTableDragPose = { create, holdFlex, releaseFlex, sampleFlex, releaseVelocity, cardVelocity, cardSamples };
 })();

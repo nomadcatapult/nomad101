@@ -1,5 +1,5 @@
-const tabTop = -.22;
-const tabDepth = 2.41;
+const tabTop = -(globalThis.NomadCardStock?.inset ?? .187);
+const tabDepth = globalThis.NomadCardStock?.tabDepth ?? 2.0485;
 
 // Screen projections and picking share one raycaster per renderer. Keep the
 // current viewport and late-loaded scene objects live across resize and restore.

@@ -39,7 +39,7 @@
   },
   // Estimate the exposed space under the free edge. A note on a tall book
   // should cast a short shadow unless it actually overhangs the cover.
-  edgeGap(face,elevation,supports) {
+  edgeGap(face,elevation,supports,depth=.45) {
     const [,,right,left]=face.points;
     let gap=0;
     for(const t of [.08,.5,.92]) {
@@ -53,13 +53,13 @@
           return (end.x-a.x)*(p.y-a.y)-(end.y-a.y)*(p.x-a.x)>=-1e-5;
         })) level=Math.max(level,surface.heightAt(p));
       }
-      gap+=Math.max(0,elevation-.45-level);
+      gap+=Math.max(0,elevation-depth-level);
     }
     return Math.min(16,gap/3);
   },
   height(rest,body,terrain,riders=[]) {
     const below=terrain.filter(s=>!(s.cardOrder>body.cardOrder));
-    return rest.minimum(body,below.concat(riders),.45,0,0);
+    return rest.minimum(body,below.concat(riders),body.depth??.45,0,0);
   },
   stack(rest,rows,terrain) {
     const core=globalThis.NomadContactCore;
@@ -80,7 +80,7 @@
       const face=rest.face(body,{...flat,elevation});
       const supports=terrain.filter(s=>!(s.cardOrder>body.cardOrder)).concat(riders);
       const bend=!graph.above.get(body).length && this.edgeBend?.(body,elevation,supports);
-      poses.set(body,{elevation,face,bend,gap:this.edgeGap(face,elevation,supports)});
+      poses.set(body,{elevation,face,bend,gap:this.edgeGap(face,elevation,supports,body.depth)});
     }
     return rows.map(body=>poses.get(body));
   },

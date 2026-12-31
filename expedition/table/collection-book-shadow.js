@@ -28,6 +28,7 @@ export function createCollectionBookShadow(THREE, scene, light) {
     const lx=light.x/light.z, ly=light.y/light.z;
     if (lastLayout?.open===layout.open && lastLayout.x===layout.x && lastLayout.y===layout.y
       && lastLayout.scale===layout.scale && lastLayout.elevation===layout.elevation && lastLayout.yaw===layout.yaw
+      && lastLayout.binding?.offset===layout.binding?.offset
       && lastLightX===lx && lastLightY===ly && lastStrapPull===strapPull) return;
     lastLayout = layout;
     lastLightX=lx;

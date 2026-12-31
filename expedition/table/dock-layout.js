@@ -57,6 +57,7 @@
   new ResizeObserver(measureRail).observe(rail);
 
   const tooltipScope = 'button';
+  const inferredHints = new WeakMap();
   let hintedButton;
   function updateHint(button) {
     if (button === mine) {
@@ -65,7 +66,15 @@
     }
     const label = button.getAttribute('aria-label') || button.querySelector('.tool-caption, [data-l10n], span:not(.tool-icon)')?.textContent.trim()
       || button.textContent.trim() || button.getAttribute('title');
-    if (label && button.dataset.dockHint !== label) {
+    const current = button.dataset.dockHint;
+    // A short visible label ("Next") can have a more useful authored hint
+    // ("Write on paper"). Only keep inferring hints for uncustomized buttons.
+    if (current && current !== label && current !== inferredHints.get(button)) {
+      if (hintedButton === button) overflowHint.textContent = current;
+      return;
+    }
+    if (label) inferredHints.set(button,label);
+    if (label && current !== label) {
       // The current action can change while the pointer stays on one button.
       if (hintedButton === button && overflowHint.textContent === button.dataset.dockHint)
         overflowHint.textContent = label;
@@ -118,6 +127,54 @@
   updateHint(finish);
   const salt = document.getElementById('salt-context');
   const memory = document.getElementById('table-memory');
+  // Storage and recovery messages belong to the desk, independently of the selected tool.
+  const desk=document.getElementById('desk-switcher');
+  if(desk && memory){
+    const notice=document.createElement('aside');
+    notice.className='desk-notice';
+    const toggle=document.createElement('button'),dismiss=document.createElement('button');
+    toggle.type=dismiss.type='button';
+    toggle.textContent='!';
+    toggle.setAttribute('aria-controls',memory.id);
+    dismiss.textContent='×';
+    notice.append(toggle,memory,dismiss);
+    desk.append(notice);
+    memory.className='desk-notice-body';
+    let timer,last;
+    const show=expanded=>{
+      clearTimeout(timer);
+      const labels=({
+        ru:['Развернуть уведомление','Свернуть уведомление','Скрыть уведомление'],
+        es:['Mostrar aviso','Contraer aviso','Descartar aviso'],
+        id:['Buka pemberitahuan','Ciutkan pemberitahuan','Tutup pemberitahuan']
+      })[document.documentElement.lang]||['Expand notification','Collapse notification','Dismiss notification'];
+      toggle.title=labels[+expanded];
+      toggle.setAttribute('aria-label',toggle.title);
+      toggle.setAttribute('aria-expanded',String(expanded));
+      dismiss.title=labels[2];dismiss.setAttribute('aria-label',dismiss.title);
+      memory.hidden=!expanded;
+      dismiss.hidden=!expanded;
+    };
+    toggle.onclick=()=>show(memory.hidden);
+    dismiss.onclick=()=>{
+      clearTimeout(timer);notice.hidden=true;
+      document.getElementById('desk-trigger')?.focus({preventScroll:true});
+    };
+    notice.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){show(false);toggle.focus({preventScroll:true});event.stopPropagation();}
+    });
+    const refresh=()=>{
+      const text=memory.textContent.trim();
+      if(text===last)return;
+      last=text;notice.hidden=!text;
+      show(!!text);
+      if(text)timer=setTimeout(()=>{
+        if(!notice.matches(':hover,:focus-within'))show(false);
+      },8000);
+    };
+    new MutationObserver(refresh).observe(memory,{childList:true,characterData:true,subtree:true});
+    refresh();
+  }
   const status = document.getElementById('table-dock-status');
   const originalMapLabel = () => mapLink.querySelector('.tool-caption').textContent.trim();
   const returnCard = originalReturn.cloneNode(true);
@@ -142,10 +199,15 @@
     const scene = viewport.dataset.view;
     const packed = mapActions.dataset.state === 'folded';
     const reading = !bar.hidden && !bar.querySelector('[data-collapse]').hidden;
+    // The camera may still be over the map after deselection or a reload.
+    // Centering alone belongs in Places, not in a second toolbar row.
+    const canReturn = !originalReturn.hidden && !bar.hidden;
+    const hasMapAction = !range.hidden || !mapActions.hidden || canReturn ||
+      (cameraAction && !cameraAction.hidden && !bar.querySelector('[data-kinship-back][aria-description]:not([hidden])'));
     const contexts = [
       ['book',book,book && !book.hidden],
       ['salt',salt,!salt.hidden && (!reading || scene === 'salt')],
-      ['map',mapRow,!mapTools.hidden],
+      ['map',mapRow,!mapTools.hidden && hasMapAction],
       [reading ? 'paper' : 'card',bar,!bar.hidden && !['periodic','map'].includes(scene)]
     ];
     const planting=!plant.hidden;
@@ -169,7 +231,7 @@
     if (name === 'paper' && back && !back.hidden && back.parentElement !== bar) bar.append(back);
     if (name !== 'paper' && back?.parentElement === bar) salt.append(back);
     setLabel(mapLink,packed && scene === 'map' ? fold.textContent : originalMapLabel());
-    returnCard.hidden = originalReturn.hidden || bar.hidden;
+    returnCard.hidden = !canReturn;
     setLabel(returnCard,originalReturn.getAttribute('aria-label'));
     const target = active === bar ? (reading ? bar : selection) : mapCommands;
     rangeAction.hidden = planting || Boolean(bar.querySelector('[data-kinship-back][aria-description]:not([hidden])')) || !cameraAction || cameraAction.hidden || ![bar,mapRow].includes(active) ||
@@ -181,20 +243,21 @@
     for (const child of dock.children) {
       if (child === handle) continue;
       const terrain = dock.hasAttribute('data-terrain-dock');
-      const blocked = child.id === 'terrain-dock' ? !terrain : terrain || closed || child.hasAttribute('data-dock-away');
+      const typing = closed && child.matches?.('#personal-editor[data-inline]:not([hidden]),#personal-builder:not([hidden])');
+      const blocked = !typing && (child.id === 'terrain-dock' ? !terrain : terrain || closed || child.hasAttribute('data-dock-away'));
       if (blocked && child.contains(document.activeElement)) {
         (terrain ? dock.querySelector('#terrain-dock button:not([hidden])') || handle : closed ? handle : navigation.querySelector('[aria-pressed="true"]') || settings).focus({preventScroll:true});
       }
       if (child.inert !== blocked) child.inert = blocked;
     }
-    dock.toggleAttribute('data-notice',Boolean(status.textContent || memory.textContent));
+    dock.toggleAttribute('data-notice',Boolean(status.textContent || (!desk && memory.textContent)));
   }
   const changes = new MutationObserver(records => {
     if (records.some(r => r.type !== 'attributes' || r.oldValue !== r.target.getAttribute(r.attributeName))) reconcile();
   });
   changes.observe(dock,{attributes:true,attributeFilter:['class','data-book-selected','data-terrain-dock'],attributeOldValue:true});
   changes.observe(viewport,{attributes:true,attributeFilter:['data-view']});
-  for (const el of [bar,plant,salt,mapTools,originalReturn,bar.querySelector('[data-collapse]'),mapActions]) {
+  for (const el of [bar,plant,salt,mapTools,range,originalReturn,bar.querySelector('[data-collapse]'),mapActions]) {
     changes.observe(el,{attributes:true,attributeOldValue:true,attributeFilter:['hidden','data-state']});
   }
   for (const el of [status,memory]) changes.observe(el,{childList:true,characterData:true,subtree:true});
@@ -213,6 +276,33 @@
   window.NomadLocale?.subscribe(reconcile);
   navigation.before(overflowHint);
   const defaultHint=()=>dock.classList.contains('is-panel-collapsed')?'':plant.hidden?dock.dataset.kinshipHint||dock.dataset.deckHint||'':plantHint.textContent;
+  // A personal pocket can share its title with several recipes. The same
+  // serving information as the list is readable before extracting the card.
+  let pocketHint;
+  function describePocket(event){
+    if(event.type==='pointerover' && event.pointerType==='touch')return;
+    const slot=event.target.closest('.collection-book-pocket[data-personal-id]');
+    if(!slot||slot.disabled||slot.contains(event.relatedTarget)||dock.classList.contains('is-panel-collapsed'))return;
+    const row=window.NomadPersonal?.bookCards?.().find(item=>item.id===slot.dataset.personalId);
+    if(!row)return;
+    const lang=window.NomadLocale?.current().primary;
+    const title=window.NomadDeskFile?.personalTitle?.(row,lang) || row.title;
+    const subtitle=window.NomadPersonalCard?.subtitle?.(row);
+    const pocket=window.NomadCollectionBook.labelsFor(lang).full;
+    const selected=slot.getAttribute('aria-pressed')==='true';
+    const number=[...slot.parentElement.querySelectorAll('.collection-book-pocket')].indexOf(slot)+1;
+    const label=[pocket+' '+number,subtitle,(!subtitle||!selected)&&title].filter(Boolean).join(' · ');
+    if(!label)return;
+    pocketHint={slot,label};
+    overflowHint.textContent=label;
+  }
+  function clearPocket(event){
+    if(!pocketHint || pocketHint.slot.contains(event.relatedTarget))return;
+    if(overflowHint.textContent===pocketHint.label)overflowHint.textContent=defaultHint();
+    pocketHint=undefined;
+  }
+  for(const type of ['pointerover','focusin'])viewport.addEventListener(type,describePocket,true);
+  for(const type of ['pointerout','focusout','pointerdown','pointercancel'])viewport.addEventListener(type,clearPocket,true);
   const contextualHint=new MutationObserver(()=>{
     if(![...dock.querySelectorAll('button[data-dock-hint]:hover, button[data-dock-hint]:focus-visible')].some(button=>button.offsetWidth))
       overflowHint.textContent=defaultHint();

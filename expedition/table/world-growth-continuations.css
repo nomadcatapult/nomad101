@@ -966,7 +966,7 @@ html:is([data-paper-pointer=mouse],[data-paper-pointer=pen],:not([data-touch-inp
 
 .world-growth-page[data-habitat] .habitat-level {
   position:absolute; right:30px; top:4px; font:600 11px/13px monospace;
-  color:#6c5647; pointer-events:none;
+  color:var(--sheet-tone,#6c5647); pointer-events:none;
 }
 .world-growth-page[data-habitat] .habitat-level[hidden] { display:none; }
 
@@ -1001,3 +1001,15 @@ html:is([data-paper-pointer=mouse],[data-paper-pointer=pen],:not([data-touch-inp
   }
   .world-growth-page[data-paper-card="maize"] .module-data-table thead th:not(:first-child) {width:auto}
 }
+
+.habitat-close-target {
+  position:absolute;
+  pointer-events:none;
+  z-index:1;
+}
+.habitat-close-target[hidden],
+.has-webgl-paper .habitat-close-target {display:none}
+.habitat-close-target[data-corner$="w"] {left:0}
+.habitat-close-target[data-corner$="e"] {right:0}
+.habitat-close-target[data-corner^="n"] {top:0}
+.habitat-close-target[data-corner^="s"] {bottom:0}

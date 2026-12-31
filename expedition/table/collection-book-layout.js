@@ -143,8 +143,9 @@
   const tabStockHeight = 7.45;
   const selectedTabLift = 0;
 
-  const strapSegments = [20, 5.22, 21.6, 5.61, 43.7];
+  const strapSegments = [20, 5.22, 21.6, 5.61, 21.3, 22.4];
   const strapLength = strapSegments.reduce((total, segment) => total + segment, 0);
+  const bendLength = strapSegments[2] + strapSegments[3] + strapSegments[4];
   const studT = .877;
   const capProfile = [
     [.05,.5],[4.7,.5],[5.87,.63],[6.15,.82],[6.3,1.04],[6.23,1.27],[5.99,1.42],
@@ -161,6 +162,12 @@
   const tonguePly = t => .54 * ease(clamp((t - .5) / .18));
   const tongueRelease = progress => ease(clamp(progress / .29));
 
+  // Start at the hand's exact curvature. Keep winding the loose end as
+  // the cover swings, then let the wrap around the spine take up the bend.
+  function closingTonguePull(progress,grip) {
+    return clamp(grip)*(1+.18*(1-progress))*tongueRelease(progress);
+  }
+
   function frontCasePose(progress) {
     const opening = clamp((progress - .12) / .88);
     return {opening, angle:Math.PI * (1 - opening), shift:-10 * ease(opening)};
@@ -169,7 +176,12 @@
   function tonguePath(t, release, pull = 0) {
     const lower = lerp(Math.PI / 2, .232, release);
     const upper = lerp(Math.PI, -.042, release);
-    const tangents = [0, 0, lower, lower, upper, upper];
+    // Bend the loose tongue at constant arc length, leaving the snap on
+    // a straight section so its two metal pieces move as one rigid fitting.
+    const load = Math.max(0,Math.min(1.18,pull));
+    const bend = 1.02 * load * (.76 + .24 * load);
+    const tangents = [0, 0, lower, lower + bend * strapSegments[2] / bendLength,
+      upper + bend * (strapSegments[2] + strapSegments[3]) / bendLength, upper + bend, upper + bend];
     let x = 118.1, z = -.64, remaining = t * strapLength, angle = 0;
     for (const [index, length] of strapSegments.entries()) {
       const distance = Math.min(remaining, length);
@@ -187,8 +199,7 @@
     }
     const taper = clamp((t - .62) / .36);
     const round = t > .974 ? 2.05 * (1 - Math.sqrt(Math.max(0, 1 - ((t - .974) / .026) ** 2))) : 0;
-    const load = pull * ease(clamp((t - .28) / .72));
-    return {x:x-3.6*load, z:z+1.4*load, nx:Math.sin(angle), nz:-Math.cos(angle), y:-6.15 - .42 * Math.sin(t * 2.6),
+    return {x, z, nx:Math.sin(angle), nz:-Math.cos(angle), y:-6.15 - .42 * Math.sin(t * 2.6),
       width:16.95 + 2.45 * ease(taper) - round * 2};
   }
 
@@ -277,12 +288,13 @@
     const surfaces = [];
     const start = Math.floor(Math.min(...samples.map(p => p.left)) / 8) * 8;
     const limit = Math.max(...samples.map(p => p.right));
+    const offset=layout.binding?.offset ?? globalThis.NomadBookBinding?.current()?.offset ?? 0;
     for (let left = start; left < limit; left += 8) {
       const right = Math.min(left + 8, limit);
       const across = samples.filter(p => p.right >= left - .7 && p.left <= right + .7);
       if (!across.length) continue;
-      const first = Math.min(...across.map(p => p.first));
-      const last = Math.max(...across.map(p => p.last));
+      const first = Math.min(...across.map(p => p.first))-offset;
+      const last = Math.max(...across.map(p => p.last))-offset;
       const top = Math.max(...across.map(p => p.top));
       const bottom = Math.min(...across.map(p => p.bottom));
       const begin = Math.max(left, Math.min(...across.map(p => p.left)));
@@ -351,7 +363,7 @@
     scale, columnsPerPage, rowsPerPage, slotsPerPage, slotCount:pockets.length, pocketRects,
     miniatureScale, miniatureWidth, miniatureHeight, closedCaseElevation,
     seatHeight, bookLift, paperStock, pockets, indexTabs, stickerProfile, tabIconPaths, tabStockHeight, selectedTabLift, pageExtent:bounds.pages, pivots,
-    strapLength, studT, capProfile, socketProfile, tonguePath, tongueRelease, tonguePly, strapSurfaces,
+    strapLength, studT, capProfile, socketProfile, tonguePath, tongueRelease, closingTonguePull, tonguePly, strapSurfaces,
     supportSurfaces, frontCasePose, bindingPath,
     motionFootprint:layout => rectangle(layout, [-154, -126, 216, 101]),
     openBounds:layout => rectangle(layout, bounds.open),

@@ -30,7 +30,7 @@ export function readingTabs(articleId,locale,sections) {
   // Keep the old standalone warning addressable by saved ranges. A desk
   // with only an old observation already has that same notice attached.
   const attached=articleId==='maize' && sections.find(s=>s.id==='observation')?.notice;
-  const rows=sections.slice(1).filter(s=>s.paragraphs.join('').trim() &&
+  const rows=sections.slice(1).filter(s=>(s.authoredLevels || s.paragraphs.join('').trim()) &&
     !(attached && s.id==='warning' && s.paragraphs.length===1 && s.paragraphs[0]===attached));
   const tabs=readingGroups[articleId];
   const result=[];

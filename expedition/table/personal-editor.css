@@ -1,9 +1,10 @@
 /* A catalog selection can remain parked behind the personal card. */
-#table-toolbox:has(#personal-pencil:not([hidden])) #selection-bar {display:none!important}
-#table-toolbox[data-personal-editor]:not(.is-panel-collapsed) > :not(#personal-editor,.dock-handle,.table-dock-status,.dock-d03-hint) {
+#table-toolbox:is([data-personal-selected],[data-personal-editor],[data-personal-builder]) > :is(#selection-bar,[data-dock-active]),
+#table-toolbox[data-personal-builder] > :is(#personal-editor,#personal-actions),
+#table-toolbox.is-panel-collapsed > :is(#personal-editor,#personal-actions) {
   display:none!important;
 }
-#table-toolbox #personal-editor:not([hidden]) {
+#table-toolbox:where(:not([data-personal-builder],.is-panel-collapsed)) #personal-editor:not([hidden]) {
   display:grid!important; gap:5px; padding:6px 8px 3px;
   color:var(--glass-ink,#302e28); font:500 13px/1.3 system-ui,sans-serif;
 }
@@ -23,19 +24,38 @@
   color:inherit; font:600 20px/1 system-ui,sans-serif;
 }
 #table-toolbox #personal-editor button:disabled {opacity:.45}
-#table-toolbox #personal-editor button:nth-last-child(-n+2) {font-size:13px}
-#table-toolbox #personal-editor button:nth-last-child(2) {margin-left:auto; color:#882f20}
-#table-toolbox #personal-editor button:last-child {background:#375744; color:#fff9e9; padding:3px 10px}
+#table-toolbox #personal-editor .personal-tools :is(button:nth-last-child(-n+2),#personal-next) {font-size:13px}
+#table-toolbox #personal-editor .personal-tools button:nth-last-child(2) {color:#882f20}
+#table-toolbox #personal-editor #personal-next {background:#375744; color:#fff9e9; padding:3px 10px; order:2}
+#table-toolbox #personal-editor:not([data-more]) .personal-card-tools,
+#table-toolbox :is(#personal-actions,#personal-editor):not([data-more]) button[data-secondary],
+#table-toolbox #personal-actions:not(:has(#personal-store:not([hidden]))) [data-more-button],
+#personal-pencil .tool-caption {display:none!important}
+#table-toolbox #personal-actions #personal-show-page[data-strap-key]:not(:focus-visible) {
+  position:absolute; clip-path:inset(50%); overflow:hidden; width:1px; height:1px; min-width:0; min-height:0; padding:0; pointer-events:none;
+}
+#table-toolbox :is(#personal-actions,#personal-editor) button[data-dock-hint]:is(:hover,:focus-visible,[aria-expanded=true]) {background:#fff9e5a0}
 #desk-files .desk-personal:not([hidden]) {display:grid; gap:6px; margin-block:6px; min-width:0}
 #desk-files .desk-personal > div {display:flex; flex-wrap:wrap; gap:4px}
 #desk-files .desk-personal > div > button {flex:1; width:auto; padding:5px; white-space:normal; min-height:38px; overflow-wrap:anywhere}
 #desk-files .desk-personal .personal-list {display:grid; max-height:24dvh; overflow:auto}
 #desk-files .desk-personal .personal-list:empty {display:none}
 #desk-files .desk-personal .personal-list button {text-align:left; justify-content:flex-start}
+#desk-files .desk-personal .personal-list select {
+  min-height:36px;
+  max-width:100%;
+  padding:4px 8px;
+  font:inherit;
+  color:inherit;
+  background:#fffbf1;
+  border:1px solid var(--glass-line);
+  border-radius:6px;
+}
 @container (width < 350px) {
   #table-toolbox #personal-editor button:not([hidden]) {padding-inline:4px; min-width:30px}
 }
-#table-toolbox #personal-editor[data-inline] > :is(div:first-child,textarea:not(.personal-paper-input)) {display:none!important}
+#table-toolbox #personal-editor[data-inline]:not([data-title-active]) > div:first-child,
+#table-toolbox #personal-editor[data-inline]:not([data-body-active]) > textarea:not(.personal-paper-input) {display:none!important}
 #table-toolbox #personal-editor #personal-mode:not([hidden]) {min-width:36px;color:#375744}
 #table-toolbox #personal-editor #personal-mode:is(:hover,:focus-visible) {background:#fff9eb}
 #table-toolbox #personal-editor[data-inline]:not([hidden]) {padding-top:0}
@@ -61,24 +81,29 @@
   background:rgba(255,255,255,.54);
 }
 #table-toolbox #personal-actions button:disabled {opacity:.45}
-#table-toolbox #personal-actions #personal-store:not([hidden]),
-#table-toolbox #personal-editor #personal-add-cover:not([hidden]) {background:#375744;color:#fff9e9}
+#table-toolbox #personal-actions button[data-dock-hint]:not([hidden]),
+#table-toolbox #personal-editor .personal-tools button[data-dock-hint]:not([hidden]) {
+  min-width:40px; min-height:42px; padding:4px; background:transparent;
+}
+#table-toolbox #personal-actions #personal-store:not([hidden]) {order:2}
+#table-toolbox:is([data-personal-selected],[data-personal-editor],[data-personal-builder]) #table-dock-status:empty {
+  position:static; height:0; margin:0;
+}
 #table-toolbox #personal-editor #personal-cover-warning:not([hidden]) {
   flex-basis:100%; padding:5px; font:600 13px/1.3 system-ui; color:#882f20;
 }
 #table-toolbox #personal-editor #personal-cancel-cover:not([hidden]) + #personal-remove-cover {color:#882f20}
-#table-toolbox #personal-editor .personal-tools {gap:3px}
+#table-toolbox #personal-editor .personal-tools {gap:3px;justify-content:center}
 #table-toolbox #personal-editor:not([hidden]) {max-height:70dvh;overflow-y:auto;overscroll-behavior:contain}
 
 /* The authoring form occupies the system dock, never a screen-space page. */
-#table-toolbox[data-personal-builder]:not(.is-panel-collapsed) > :not(#personal-builder,.dock-handle,.table-dock-status) {display:none!important}
 #table-toolbox.is-panel-collapsed #personal-builder,
 #table-toolbox #personal-builder [hidden],
 #table-toolbox #personal-builder output:empty {display:none!important}
 #table-toolbox:not(.is-panel-collapsed) #personal-builder {
-  box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1fr);
+  box-sizing:border-box; display:flex; flex-wrap:wrap; justify-content:center; align-items:center;
   gap:7px; width:100%; min-width:0;
-  max-height:min(78dvh,650px); overflow:auto; overscroll-behavior:contain;
+  max-height:min(78dvh,650px,calc(100dvh - 120px)); overflow:auto; overscroll-behavior:contain;
   padding:10px; color:var(--glass-ink,#302e28); font:500 14px/1.3 system-ui,sans-serif;
 }
 #personal-builder strong {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -102,6 +127,70 @@
   padding:5px 9px; border-radius:9px; white-space:normal;
 }
 #table-toolbox #personal-builder button:disabled {opacity:.46}
-#table-toolbox #personal-builder #personal-save {color:white;background:#375744}
 #table-toolbox #personal-builder :is(#personal-delete-section,[data-delete-level]) {color:#882f20}
 #table-toolbox #personal-builder #personal-paragraphs button {min-height:32px; background:none}
+
+#table-toolbox #personal-actions button[data-dock-hint]:not([hidden]) {width:auto;display:inline-flex;gap:5px;align-items:center}
+#table-toolbox #personal-actions .personal-caption {font-size:13px;white-space:nowrap}
+#table-toolbox #personal-actions #personal-pencil .tool-caption {display:inline!important;font-size:13px}
+#table-toolbox #personal-builder #personal-close-builder {font-size:22px;line-height:1;min-width:36px;background:transparent}
+#table-toolbox #personal-builder #personal-add-section {margin-left:auto}
+#table-toolbox #personal-builder > div:last-child {position:sticky;bottom:0;background:var(--glass-bg,#eee4cf);border-radius:8px}
+@media(max-width:600px){
+ #table-toolbox #personal-actions #personal-pencil .tool-caption,#table-toolbox #personal-store .personal-caption {display:none!important}
+ #table-toolbox:not(.is-panel-collapsed) #personal-builder {max-height:min(53dvh,calc(100dvh - 116px));gap:5px}
+}
+
+#table-toolbox #personal-editor[data-cover] > textarea:not(.personal-paper-input) {display:none!important}
+#table-toolbox #personal-editor .personal-tools-toggle:not([hidden]) {font-size:13px}
+#table-toolbox #personal-editor .personal-tools-toggle[aria-expanded=true] {background:#37574419}
+#table-toolbox #personal-builder #personal-paragraphs {max-height:30dvh}
+#table-toolbox #personal-builder > div:last-child {position:static;background:none}
+
+#table-toolbox #personal-actions #personal-pencil .tool-caption {display:none!important}
+#table-toolbox #personal-editor:not([hidden]) {padding:15px 10px 6px;gap:8px}
+#table-toolbox #personal-editor .personal-card-tools:not([hidden]) {justify-content:center;gap:8px;padding-bottom:7px;border-bottom:1px solid #67583f30}
+#table-toolbox #personal-editor .personal-tools {flex-wrap:wrap;gap:2px}
+#table-toolbox #personal-editor .personal-tools button[data-dock-hint]:not([hidden]) {min-width:36px;padding:4px}
+#table-toolbox #personal-editor #personal-next:not([hidden]) {background:transparent;color:inherit;order:1}
+#table-toolbox #personal-builder > div:not([hidden]) {justify-content:center;gap:4px}
+#table-toolbox #personal-builder #personal-add-section {margin:0}
+#table-toolbox #personal-builder #personal-draft-nav {overflow-x:auto;justify-content:safe center;touch-action:pan-x}
+#table-toolbox #personal-builder button:not([hidden]) {flex:none;min-width:38px;background:transparent}
+#table-toolbox #personal-builder button[aria-pressed=true] {background:#37574420;box-shadow:inset 0 -2px #375744}
+#table-toolbox #personal-builder textarea {height:74px}
+body:has(#table-toolbox:is([data-personal-builder],[data-personal-editor])) #table-viewport:not(.is-panning) {cursor:default}
+
+#table-toolbox #personal-editor[data-inline]:not([hidden]) {padding-top:12px}
+#table-toolbox #personal-builder #personal-draft-nav .draft-name {min-width:34px;padding:0 6px;font-variant-numeric:tabular-nums}
+#table-toolbox #personal-builder #personal-draft-nav .draft-name[aria-pressed=true] {background:#edc78070;box-shadow:inset 0 -2px #b17e36}
+#table-toolbox #personal-builder #personal-draft-nav .draft-level {
+  flex:0 0 40px; width:40px; padding-inline:0; font-variant-numeric:tabular-nums;
+}
+#table-toolbox #personal-builder #personal-draft-nav:not([hidden]) {
+  display:flex;flex:1 1 0;flex-wrap:nowrap;min-width:0;justify-content:safe center;gap:2px;
+}
+#table-toolbox #personal-builder #personal-draft-actions:not([hidden]) {display:flex;flex:0 0 auto;gap:2px}
+#table-toolbox #personal-builder #personal-draft-nav:empty {display:none}
+#table-toolbox #personal-builder :is(#personal-draft-fields,#personal-feedback) {order:1;flex:0 0 100%}
+#table-toolbox.is-panel-collapsed #personal-builder:has(#personal-draft-fields:not([hidden])) {display:block!important;position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
+
+#table-toolbox #personal-editor[data-inline][data-body-active] > textarea:not(.personal-paper-input) {height:64px}
+#table-toolbox #personal-editor[data-inline][data-title-active] > div:first-child {display:flex}
+
+/* A collapsed dock owns only the handle. Keep the input bridge focusable
+   for typing on the actual card while its visual controls are parked. */
+#table-toolbox.is-panel-collapsed[data-context-layout] > :not(.dock-handle) {
+  display:none!important;
+}
+#table-toolbox.is-panel-collapsed:not([data-personal-builder]) > #personal-editor[data-inline]:not([hidden]),
+#table-toolbox.is-panel-collapsed > #personal-builder:has(#personal-draft-fields:not([hidden])) {
+  display:block!important;position:fixed!important;inset:0 auto auto 0!important;
+  width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;
+  margin:0!important;padding:0!important;overflow:hidden!important;opacity:0;pointer-events:none;
+  clip-path:inset(50%);
+}
+#table-toolbox.is-panel-collapsed > #personal-editor[data-inline] > :not(.personal-paper-input),
+#table-toolbox.is-panel-collapsed > #personal-builder > :not(#personal-draft-fields) {display:none!important}
+#table-toolbox.is-panel-collapsed {overflow:visible}
+#table-toolbox #personal-editor .personal-tools {align-items:center;justify-content:center}

@@ -1,7 +1,7 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
-import { curlLimit } from './habitat-resize.js?v=161b';
+import { curlLimit, foldTarget, foldLabels, foldMarkSize, paintFoldTarget, foldReveal, revealFoldTarget } from './habitat-resize.js?v=174';
 
-import {printTexture} from './scene-curl-print.js?v=151a';
+import {printTexture} from './scene-curl-print.js?v=174';
 
 // Cut the actual bevel and both caps at the same cylinder generators.
 // Radial board rings alone let long triangles bridge the curved edge.
@@ -11,8 +11,7 @@ function curlSurface(THREE, width, height, seed) {
   const board = makeBoard(THREE, {width, height, seed, radius:6, irregularity:.8, rings:2});
   const original = board.attributes.position.array, normals = board.attributes.normal.array;
   const source = board.index.array, cap = board.groups[0].count, stride = cap / 9;
-  // Keep one narrow ring for the red release cue. UVs follow the stock,
-  // including new vertices created by cuts through this ring.
+  // Keep the narrow cap ring as the cylinder cuts its original UVs.
   for (let i=1; i<=stride; i++) {
     const k = 3 * (i+stride);
     original[3*i] = original[k] * (1-6/width);
@@ -124,22 +123,51 @@ function beginCurl(THREE, {grain, face, edge}, entry, snapshot) {
   const surface = curlSurface(THREE,width,height,snapshot.id + '/' + snapshot.mode);
   const {geometry} = surface;
   const front = face.clone(), back = face.clone(), rim = edge.clone();
-  front.map = printTexture(THREE, grain, ink, width, height);
+  // Match makeLeaf's mirrored grain and relief without resampling to a canvas.
+  for(const channel of ['map','bumpMap']){
+    if(!face[channel])continue;
+    const map=front[channel]=face[channel].clone();
+    map.repeat.set(width/490,height/490);map.offset.y=.5;
+  }
   front.vertexColors = true;
-  front.bumpMap = null;
+
+  rim.vertexColors = true;
   back.color.setHex(0xf2dfbf);
   const mesh = new THREE.Mesh(geometry, [front, rim, back]);
   mesh.name = 'habitat-curl';
   mesh.castShadow = mesh.receiveShadow = true;
+  const canvas=document.createElement('canvas');
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  const size=foldMarkSize(entry);
+  const markGeometry=new THREE.PlaneGeometry(size,size);
+  const markInk=new THREE.MeshBasicMaterial({
+    map:texture,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1
+  });
+  const mark=new THREE.Mesh(markGeometry,markInk);
+  mark.name = 'sheet-close-target';
+  mark.raycast=()=>{};
+  mark.visible=false;
+  mesh.add(mark);
   entry.spread.add(mesh);
   entry.sheet.visible = false;
-  const opacity = ink.style.opacity;
-  ink.style.opacity = '0';
-  return {mesh, ...surface, rimColor:rim.color.clone(), ink, dispose() {
-    ink.style.opacity = opacity;
+  // Keep the browser's original glyphs on the flat part. Only the indices
+  // beyond the tangent carry baked pigment. The text texture stays unchanged.
+  const film=new THREE.BufferGeometry();
+  for(const name of ['position','normal','uv','color'])film.setAttribute(name,geometry.attributes[name]);
+  film.setIndex(new THREE.BufferAttribute(new geometry.index.array.constructor(geometry.index.count),1).setUsage(THREE.DynamicDrawUsage));
+  const pigment=new THREE.MeshBasicMaterial({map:printTexture(THREE,grain,ink,width,height),
+    transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+  const moving=new THREE.Mesh(film,pigment);
+  moving.frustumCulled=false;moving.raycast=()=>{};mesh.add(moving);
+  const {opacity,maskImage,maskComposite}=ink.style;
+  return {mesh, mark,film,opacity, rimTone:rim.color.clone(), ...surface, ink, dispose() {
+    Object.assign(ink.style,{opacity,maskImage,maskComposite});
+    film.dispose();pigment.map.dispose();pigment.dispose();
     mesh.removeFromParent();
     geometry.dispose();
-    front.map.dispose();
+    markGeometry.dispose();markInk.dispose();texture.dispose();
+    front.map?.dispose();front.bumpMap?.dispose();
     front.dispose();
     rim.dispose();
     back.dispose();
@@ -149,7 +177,7 @@ function beginCurl(THREE, {grain, face, edge}, entry, snapshot) {
 
 // Bend a strip around a cylinder tangent to the untouched sheet, then continue
 // along its tangent. The two faces keep their spacing and their original UVs.
-function deform(entry, {curl, sheetBounds, rotation=0}, depth) {
+function deform(entry, {curl, sheetBounds, rotation=0}, depth,view) {
   const {width, height, activeCurl:{mesh, original, normals}} = entry;
   const {position, normal, color, uv} = mesh.geometry.attributes;
   const {corner, dx=0, dy=0, amount, close=0, toX, toY} = curl;
@@ -181,15 +209,30 @@ function deform(entry, {curl, sheetBounds, rotation=0}, depth) {
   const bend = extent + (span * .51 - extent) * close;
   const radius = r+(7-r)*close;
   const turn = Math.PI;
-  // Carry the release cue around the paper, visible even under a fingertip.
-  const ready = curl.ready && !close && !curl.closing;
-  // Use the complete outer cap ring, including rounded and irregular edges.
-  // A distance threshold would catch parts of the second ring on short sides.
-  const {stride, distances} = entry.activeCurl;
+  const showMark = (curl.armed || curl.returning) && !close && !curl.closing;
+  const ready = curl.ready && showMark;
+  const {distances,rimTone} = entry.activeCurl;
+  if (ready) mesh.material[1].color.setHex(0xa61913);
+  else mesh.material[1].color.copy(rimTone);
   const falloff=5 + .24*bend;
-  function red(i) { return ready && i>stride && i<=2*stride ? 1 : 0; }
-  if(ready)mesh.material[1].color.setHex(0xa61913);
-  else mesh.material[1].color.copy(entry.activeCurl.rimColor);
+  const {mark}=entry.activeCurl;
+  if(showMark){
+    const label=curl.label??foldLabels.en;
+    const key=`${corner}/${label}/${ready}`;
+    const reveal=ready?1:foldReveal(entry,amount);
+    if(mark.userData.paint!==key||mark.userData.reveal!==reveal){
+      const texture=mark.material.map;
+      if(mark.userData.paint!==key)paintFoldTarget(texture.image,entry,corner,label,ready);
+      revealFoldTarget(texture.image,entry,corner,reveal);
+      mark.userData.reveal=reveal;
+      texture.needsUpdate=true;
+      mark.userData.paint=key;
+    }
+    // The marked arc lies beyond the crease on the stationary printed face.
+    const halfMark=foldMarkSize(entry)/2;
+    mark.position.set(sx*(halfMark-width/2),sy*(halfMark-height/2),0);
+  }
+  mark.visible=Boolean(showMark);
   function vertex(i,from,to,t,distance) {
     const j=from*3,k=to*3,u=1-t;
     const x=original[j]*u+original[k]*t, y=original[j+1]*u+original[k+1]*t;
@@ -206,14 +249,61 @@ function deform(entry, {curl, sheetBounds, rotation=0}, depth) {
     normal.setXYZ(i, a + nx * rotate, b + ny * rotate, c * cos - along * sin);
     // Contact under the overhang is also visible when shadow maps are off.
     const shade = 1 - .32 * amount * Math.exp(-Math.abs(distance) / falloff);
-    const cue=red(from)*u+red(to)*t;
-    color.setXYZ(i, shade, shade*(1-.975*cue), shade*(1-.965*cue));
+    color.setXYZ(i,shade,shade,shade);
   }
   for(let i=0;i<distances.length;i++) {
     distances[i]=bend-(original[i*3]*nx+original[i*3+1]*ny+span/2);
     vertex(i,i,i,0,distances[i]);
   }
   sliceSurface(entry.activeCurl,radius,falloff,vertex);
+  const {film,ink,opacity}=entry.activeCurl;
+  const ids=mesh.geometry.index.array,uvs=uv.array;
+  const bent=i=>bend>width*(uvs[i*2]-.5)*nx+height*(uvs[i*2+1]-.5)*ny+span/2+.0001;
+  let count=0;
+  for(let i=0;i<mesh.geometry.groups[0].count;i+=3){
+    if(!close&&!bent(ids[i])&&!bent(ids[i+1])&&!bent(ids[i+2]))continue;
+    film.index.array[count++]=ids[i];film.index.array[count++]=ids[i+1];film.index.array[count++]=ids[i+2];
+  }
+  film.setDrawRange(0,count);
+  film.index.clearUpdateRanges();
+  if(count){film.index.addUpdateRange(0,count);film.index.needsUpdate=true;}
+  ink.style.opacity=close?'0':opacity;
+  // Clip the stationary ink at the turned edge, independently of the existing
+  // scene occlusion clipPath. The second mask clears only the lettering band.
+  const angle=Math.atan2(nx,ny);
+  const masks=[`linear-gradient(${angle}rad,transparent ${bend}px,black ${bend+.45}px)`];
+  // The overhang is a reflected right angle, not an infinite extension
+  // of the crease. Keep the letters along both exposed sides of the flap.
+  const reach=2*bend-Math.PI*radius;
+  if(reach>bend){
+    let tipX=(sx>0?0:width)+nx*reach,tipY=(sy<0?0:height)-ny*reach;
+    // Project the back of the raised flap onto the plane of the DOM ink.
+    // Its reflected edges remain parallel, but the apparent tip moves with tilt.
+    if(view?.isPerspectiveCamera){
+      const eye=entry.spread.worldToLocal(view.getWorldPosition(mesh.position.clone()));
+      const z=2*radius+depth;
+      const parallax=z/Math.max(1,eye.z-z);
+      tipX+=(tipX-eye.x)*parallax;
+      tipY+=(tipY+eye.y)*parallax;
+    }
+    const dot=sx*nx+sy*ny;
+    const start=Math.atan2(sx-2*dot*nx,sy-2*dot*ny)-Math.PI/4;
+    masks.push(`conic-gradient(from ${start}rad at ${tipX}px ${tipY}px,transparent 0deg 90deg,black 90deg)`);
+  }
+  if(showMark){
+    const R=foldTarget(entry).radius,L=mark.material.map.image.foldHalfText;
+    const cornerAt=`${sx>0?'left':'right'} ${sy<0?'top':'bottom'}`;
+    const x=sx>0?R*Math.SQRT1_2:width-R*Math.SQRT1_2;
+    const y=sy<0?R*Math.SQRT1_2:height-R*Math.SQRT1_2;
+    const reveal=mark.userData.reveal,band=foldTarget(entry).halfWidth;
+    // Let the original ink show through until the pencil reaches the label.
+    const t=Math.min(1,Math.max(0,(reveal-.18)/.46));
+    const fade=1-t*t*(3-2*t);
+    masks.push('radial-gradient(circle at '+cornerAt+',black '+(R-band-2)+'px,rgba(0,0,0,'+fade+') '+(R-band+1)+'px '+(R+band-1)+'px,black '+(R+band+2)+'px)',
+      'radial-gradient(circle at '+x+'px '+y+'px,transparent '+(L+1)+'px,black '+(L+7)+'px)');
+  }
+  ink.style.maskComposite=masks.map((_,i)=>showMark&&i>=masks.length-2?'add':'intersect').join(', ');
+  ink.style.maskImage=masks.join(',');
   const fly = close * close * (3 - 2 * close);
   const x = width / 2, y = height / 2;
   const u = Number.isFinite(toX) ? toX - sheetBounds.x - x : 0;
@@ -252,7 +342,7 @@ export function createHabitatCurl(THREE, stock) {
     }
     // A root's normal return to the card already owns the animation clock.
     // Keep its bent mesh until landing instead of showing a flat first frame.
-    deform(entry,curl.closing?{...snapshot,curl:{...curl,close:1-progress}}:snapshot,stock.stockDepth);
+    deform(entry,curl.closing?{...snapshot,curl:{...curl,close:1-progress}}:snapshot,stock.stockDepth,stock.view);
     return true;
   }
   function drop(entry) {

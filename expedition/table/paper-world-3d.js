@@ -1,7 +1,8 @@
 import { makeBoard } from '../card-3d/card-geometry.js';
-import { createHabitatCurl } from './scene-curl.js?v=161b';
-import { createLeafHandles } from './scene-handles.js?v=161b';
+import { createHabitatCurl } from './scene-curl.js?v=174';
+import { createLeafHandles } from './scene-handles.js?v=166a';
 import { loadStudioStock } from '../card-3d/card-face.js?v=2037';
+import { createToolPicker } from './scene-pick.js';
 
 const stockDepth = 1.7;
 // Raised ink stays below a second piece of paper lying on this one.
@@ -37,6 +38,9 @@ export async function createWorldPaper(THREE, renderer, context) {
   const padEdge = new THREE.MeshStandardMaterial({ color: 0xc0a179, roughness: .97 });
   const foldFace = new THREE.MeshStandardMaterial({ color: 0xedd8b8, map: stampGrain, roughness: .97 });
   const group = new THREE.Group();
+  const toolRoots = new THREE.Group();
+  group.add(toolRoots);
+  const pickTool=context&&createToolPicker({view:context.view,scene:context.scene,viewport:context.viewport,THREE,root:toolRoots});
   const papers = new Map();
 
   function makeMesh(geometry, materials) {
@@ -141,7 +145,7 @@ export async function createWorldPaper(THREE, renderer, context) {
     material.stencilZPass = THREE.ReplaceStencilOp;
     material.stencilZFail = THREE.ReplaceStencilOp;
   }
-  const curls = createHabitatCurl(THREE, {grain, face, edge, stockDepth});
+  const curls = createHabitatCurl(THREE, {grain, face, edge, stockDepth,view:context?.view});
   let handles;
   const turnShadow=new THREE.MeshBasicMaterial({
     vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,
@@ -275,7 +279,67 @@ export async function createWorldPaper(THREE, renderer, context) {
     }
   }
 
+  function dropPencil(entry){
+    if(!entry.pencil)return;
+    entry.pencil.tools.dispose();
+    entry.pencil.anchor.removeFromParent();
+    entry.pencil=null;
+  }
+
+  function updatePencil(entry,now,updated){
+    const {snapshot,width,height}=entry;
+    const {personalOwner:owner,personalSection:section}=snapshot;
+    const show=Boolean(snapshot.personalPencil&&snapshot.progress>.999&&!snapshot.moving);
+    let pencil=entry.pencil;
+    if(!pencil&&show&&context?.boards){
+      const anchor=new THREE.Group();
+      anchor.name='reading-pencil/'+owner;
+      anchor.userData.tabStockDepth=stockDepth;
+      anchor.matrixAutoUpdate=false;
+      toolRoots.add(anchor);
+      const tools=globalThis.NomadPersonalCard.createTools({
+        boards:context.boards,mesh:anchor,row:{id:owner,kind:'article',width,height},readOnly:true,
+      });
+      tools.update(true,false);
+      const tab=anchor.getObjectByName('personal-tool/edit');
+      tab.userData.readingOwner=owner;
+      tab.userData.readingSection=section;
+      pencil=entry.pencil={anchor,tools,tab,amount:0,time:now,show};
+    }
+    if(!pencil)return false;
+    const {anchor,tab,amount}=pencil;
+    if(pencil.show!==show){
+      pencil.show=show;
+      pencil.time=now;
+    }
+    const target=show?1:0;
+    if(amount===target&&!updated){
+      pencil.time=now;
+      return false;
+    }
+    if(amount!==target){
+      const step=context.reduced?.matches?1:Math.max(1,now-pencil.time)/(show?185:130);
+      pencil.amount=show?Math.min(1,amount+step):Math.max(0,amount-step);
+      if(pencil.amount!==target)context.invalidate();
+    }
+    pencil.time=now;
+    if(!pencil.amount){
+      dropPencil(entry);
+      return true;
+    }
+    tab.userData.action=show?'personal-tool:edit:'+owner:null;
+    const eased=pencil.amount*pencil.amount*(3-2*pencil.amount);
+    tab.position.x=tab.userData.extendedX+(1-eased)*(tab.userData.travel+6);
+    entry.sheet.updateWorldMatrix(true,false);
+    anchor.matrix.copy(entry.sheet.matrixWorld);
+    anchor.matrixWorldNeedsUpdate=true;
+    anchor.updateMatrixWorld(true);
+    return true;
+  }
+
+
   function removePaper(key, entry) {
+    dropPencil(entry);
     handles?.drop(entry);
     curls.drop(entry);
     window.NomadLeafMotion.reset(entry);
@@ -285,7 +349,7 @@ export async function createWorldPaper(THREE, renderer, context) {
     papers.delete(key);
   }
 
-  function layout(snapshots) {
+  function layout(snapshots,now=performance.now()) {
     const live = new Set();
     let changed = false;
     for (const snapshot of snapshots) {
@@ -302,11 +366,13 @@ export async function createWorldPaper(THREE, renderer, context) {
       }
       if (!entry) papers.set(key, entry = makePaper(snapshot, width, height));
       const curlKey = snapshot.habitat ? JSON.stringify([snapshot.selected,snapshot.rotating,snapshot.rotation,snapshot.curl]) : '';
-      if (entry.snapshot === snapshot && entry.curlKey === curlKey) continue;
-      entry.curlKey = curlKey;
-      entry.snapshot = snapshot;
-      updatePaper(entry, snapshot);
-      changed = true;
+      const updated=entry.snapshot !== snapshot || entry.curlKey !== curlKey;
+      if(updated){
+        entry.curlKey = curlKey;
+        entry.snapshot = snapshot;
+        updatePaper(entry, snapshot);
+      }
+      if(updatePencil(entry,now,updated)||updated)changed=true;
     }
     for (const [key, entry] of papers) if (!live.has(key)) {
       removePaper(key, entry);
@@ -330,5 +396,12 @@ export async function createWorldPaper(THREE, renderer, context) {
   function sheetMesh(snapshot) {
     return papers.get(`${snapshot.id}/${snapshot.mode}`)?.sheet;
   }
-  return { group, layout, dispose, pullStock, sheetMesh };
+  function pickPersonalSheet(x,y,owner){
+    for(const entry of papers.values()){
+      const {snapshot,sheet}=entry;
+      if(snapshot.personalOwner!==owner||snapshot.moving||snapshot.progress<.999)continue;
+      if(pickTool?.(x,y,sheet))return snapshot.personalSection;
+    }
+  }
+  return { group, layout, dispose, pullStock, sheetMesh, pickTool,pickPersonalSheet,toolRoots };
 }

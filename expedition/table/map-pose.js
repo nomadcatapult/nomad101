@@ -39,7 +39,7 @@
         for (const name of ['compass','ruler']) {
           const p=next.tools[name];
           if (Array.isArray(p) && (p.length===2 || p.length===3 && Math.abs(p[2])<=180) && p.every(Number.isFinite)
-            && Math.hypot(p[0]-base.width/2,p[1]-base.height/2)<=1750.001) valid[name]=Object.freeze([...p]);
+            && Math.hypot(p[0]-base.width/2,p[1]-base.height/2)<=(name==='ruler'?3600.001:1750.001)) valid[name]=Object.freeze([...p]);
         }
         if (Object.keys(valid).length) tools=Object.freeze(valid);
       }

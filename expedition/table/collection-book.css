@@ -24,6 +24,19 @@
   transform: translateZ(var(--book-cover-rise, 0px));
 }
 .collection-book-cover:hover { box-shadow: inset 0 0 0 4px #cfab6d, 0 14px 0 #a79168, 0 20px 1px #343425, var(--book-cover-shadow); }
+.collection-book[data-book-style="recipes"] .collection-book-cover {
+  background: #245549 url('collection-book-assets/recipe-medallion.webp') center 40% / 20% auto no-repeat;
+}
+.collection-book[data-book-style="diary"] .collection-book-cover {background:#713130}
+.collection-book-cover-title {
+  position:absolute;
+  top:22%;
+  inset-inline:5%;
+  text-align:center;
+  color:#ebc987;
+  font:bold 24px Georgia,serif;
+}
+.collection-book[data-book-high-strap] .collection-book-cover-title {top:70%}
 .collection-book-clasp {
   position: absolute;
   right: -4%;

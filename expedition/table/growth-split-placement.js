@@ -7,6 +7,65 @@ export const hardObstacle=box=>!box.paperSupport;
 export const sameRect=(a,b)=>['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<.02);
 export const overlaps=(a,b)=>a.x+.02<b.x+b.width && b.x+.02<a.x+a.width && a.y+.02<b.y+b.height && b.y+.02<a.y+a.height;
 
+function paperBounds(rect){
+  const c=Math.abs(Math.cos(rect.rotation||0)),s=Math.abs(Math.sin(rect.rotation||0));
+  const width=rect.width*c+rect.height*s,height=rect.height*c+rect.width*s;
+  return {x:rect.x+(rect.width-width)/2,y:rect.y+(rect.height-height)/2,width,height};
+}
+
+export function coversOwner(rect,card){
+  return Boolean(card && overlaps(paperBounds(rect),card));
+}
+
+export function besideOwner(rect,card,from){
+  if(!coversOwner(rect,card))return rect;
+  const box=paperBounds(rect);
+  const gap=8;
+  const options=[
+    {x:card.x-box.x-box.width-gap,y:0},
+    {x:card.x+card.width-box.x+gap,y:0},
+    {x:0,y:card.y-box.y-box.height-gap},
+    {x:0,y:card.y+card.height-box.y+gap}
+  ];
+  // While extracting, keep the paper on the side of the card where
+  // its cover starts. A diagonal pull cannot flip to the far edge.
+  const origin=from && paperBounds(from);
+  const gaps=origin && [card.x-origin.x-origin.width,origin.x-card.x-card.width,
+    card.y-origin.y-origin.height,origin.y-card.y-card.height];
+  const side=gaps && Math.max(...gaps);
+  const delta=side>=0 && gaps ? options[gaps.indexOf(side)] :
+    options.sort((a,b)=>Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y))[0];
+  return {...rect,x:rect.x+delta.x,y:rect.y+delta.y};
+}
+
+// A section's stock is clipped while it is tucked under the cover.
+export function clearExtractingOwner(final,slide,card,root){
+  const {width,height}=final;
+  const {x,y,rotation=0,cut=0,trim=0}=slide;
+  const stock={x:final.x+x+trim-Math.sin(rotation)*cut/2,
+    y:final.y+y+(1+Math.cos(rotation))*cut/2,width:width-2*trim,height:height-cut,rotation};
+  if(stock.width<=0 || stock.height<=0)return slide;
+  const free=besideOwner(stock,card,root);
+  if(free===stock)return slide;
+  return {...slide,x:x+free.x-stock.x,y:y+free.y-stock.y};
+}
+
+export function limitAtOwner(initial,rect,card){
+  if(!coversOwner(rect,card))return rect;
+  if(coversOwner(initial,card))return besideOwner(rect,card);
+  let lo=0,hi=1,clear=initial;
+  const angle=rect.rotation||0,startAngle=initial.rotation||0;
+  const turn=Math.atan2(Math.sin(angle-startAngle),Math.cos(angle-startAngle));
+  for(let i=0;i<14;i++){
+    const t=(lo+hi)/2;
+    const next={...initial,rotation:startAngle+turn*t};
+    for(const key of ['x','y','width','height','elevation'])next[key]=initial[key]+(rect[key]-initial[key])*t;
+    if(coversOwner(next,card))hi=t;
+    else {lo=t;clear=next;}
+  }
+  return clear;
+}
+
 // Read live positions and occupancy for each proposal. Measurements belong to one paper.
 export function createModulePlacement({
   layer, locale, model, stockUnit, layoutById, sections, articleId, root, card, a08,
@@ -58,6 +117,12 @@ export function createModulePlacement({
   }
 
   function restoreLanding(page,placement){
+    const clear=besideOwner(placement.rect,card);
+    if(clear!==placement.rect){
+      const support=a08.place(clear,'growth/'+articleId+'/'+page.id,root,true);
+      if(!support.blocked)return {...placement,...support,docked:false,reserves:[],reserveOrigin:undefined};
+      placement={...placement,manual:false};
+    }
     const rows=activeRows();
     const own=rows.filter(row=>overlaps(row.rect,placement.rect));
     if(placement.manual){
@@ -289,7 +354,9 @@ export function createModulePlacement({
     try{
       // A committed gesture may end just past the last paragraph after a
       // line reflows. Keep that margin while still fitting the current text.
-      const height=saved?.exact ? Math.max(measure.minHeight(width),Math.min(900,target))
+        const height=Number.isInteger(saved?.level) && page.blocks.some(b=>b.authoredLevels) ?
+          measure.authoredHeight(width,target,saved.level)
+          :saved?.exact ? Math.max(measure.minHeight(width),Math.min(900,target))
         :measure.sectionHeight(width,target,!!saved);
       page.width=width;
       page.height=height;
@@ -367,7 +434,7 @@ export function createModulePlacement({
         const upper=cy-h-page.height-16-root.elevation;
         const x=fit({...start,y:upper,elevation:model.depth}).x;
         const candidates=[x,start.x,...obstacles.flatMap(o=>[o.x-page.width-12,o.x+o.width+12])];
-        for(const left of [...new Set(candidates)].sort((a,b)=>Math.abs(a-x)-Math.abs(b-x))){
+        for(const left of [...new Set(candidates)].sort((a,b)=>Math.abs(a-x)-Math.abs(b-x)).slice(0,8)){
           if(Math.abs(left-x)>page.width*1.5)continue;
           const sheet={...start,x:left,y:upper};
           if(obstacles.some(o=>overlaps(o,sheet)))continue;
@@ -398,6 +465,28 @@ export function createModulePlacement({
         if(!support.blocked)return {page,placement:{...support,docked:false,parent:'root',side,
           sourceParent:'root',reserves:[],reserveOrigin:{parent:root,sheet}}};
       }
+      // Search the free strips alongside the owner before stacking. A
+      // bounded sample keeps a click cheap on a crowded table.
+      const nearby=[];
+      for(const [side,x,y] of slots){
+        const horizontal=side==='down'||side==='top';
+        const origin=horizontal?x:y;
+        const edges=obstacles.flatMap(o=>horizontal?
+          [o.x-page.width-12,o.x+o.width+12]:
+          [o.y-page.height-12,o.y+o.height+12]);
+        const offsets=[...new Set(edges)].sort((a,b)=>Math.abs(a-origin)-Math.abs(b-origin));
+        for(const at of offsets.slice(0,4)){
+          const sheet=fit({...start,x:horizontal?at:x,y:horizontal?y:at});
+          const distance=Math.hypot(sheet.x-start.x,sheet.y-start.y);
+          nearby.push({sheet,side,distance});
+        }
+      }
+      for(const {sheet,side} of nearby.sort((a,b)=>a.distance-b.distance)){
+        if(overlaps(sheet,cover)||obstacles.some(o=>overlaps(o,sheet)))continue;
+        const support=a08.place(sheet,'growth/'+articleId+'/'+page.id,root);
+        if(!support.blocked)return {page,placement:{...support,docked:false,parent:'root',side,
+          sourceParent:'root',reserves:[],reserveOrigin:{parent:root,sheet}}};
+      }
       // A second topic may have no vacant visible slot. Lay it on top of
       // existing paper rather than sending its final paragraphs off-screen.
       // Prefer the least overlap and leave access to the remaining tabs.
@@ -411,7 +500,8 @@ export function createModulePlacement({
         Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));
       const choices=[];
       for(const [side,x,y] of [...slots,
-        ...headers.map(r=>['top',r.x,r.y+r.height+4]),
+        ...headers.slice().sort((a,b)=>Math.hypot(a.x-start.x,a.y-start.y)-Math.hypot(b.x-start.x,b.y-start.y))
+          .slice(0,8).map(r=>['top',r.x,r.y+r.height+4]),
         ['top',cx-w-page.width-16,cy-h-page.height-16],
         ['top',cx+w+16,cy-h-page.height-16],
         ['left',cx-w-page.width-16,cy+h+gap],
@@ -424,11 +514,11 @@ export function createModulePlacement({
           {...sheet,y:index.y-sheet.height},{...sheet,y:index.y+index.height}
         ]:[sheet];
         for(const candidate of free){
-          if(solid.some(o=>overlaps(o,candidate)))continue;
+          if(coversOwner(candidate,card) || solid.some(o=>overlaps(o,candidate)))continue;
           const drift=Math.abs(candidate.x-sheet.x)+Math.abs(candidate.y-sheet.y);
           const cost=rows.reduce((n,o)=>n+area(o,candidate),0)+
             headers.reduce((n,o)=>n+area(o,candidate)*7,0)+
-            (card?area(card,candidate)*2:0)+area(cover,candidate)+drift*1000;
+            area(cover,candidate)+drift*1000;
           choices.push({sheet:candidate,side,cost,drift});
         }
       }
@@ -441,7 +531,8 @@ export function createModulePlacement({
     const near=[start.x,...obstacles.flatMap(o=>[o.x-page.width-16,o.x+o.width+16])]
       .sort((a,b)=>Math.abs(a-start.x)-Math.abs(b-start.x));
     const ys=[start.y,...obstacles.map(o=>o.y+o.height+16).filter(y=>y>start.y)].sort((a,b)=>a-b);
-    for(const y of new Set(ys))for(const x of new Set(near)){
+    const columns=[...new Set(near)],lines=[...new Set(ys)];
+    for(const y of (manual?lines:lines.slice(0,5)))for(const x of (manual?columns:columns.slice(0,7))){
       if(Math.abs(x-start.x)>1850 || y-start.y>3000)continue;
       const sheet={...start,x,y};
       if(obstacles.some(o=>overlaps(o,sheet)))continue;

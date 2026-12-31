@@ -124,6 +124,8 @@
     root.style.setProperty('--book-elevation', `${rect.elevation ?? 20}px`);
 
     const cover = button('collection-book-cover', labels.open);
+    const coverTitle = element('span','collection-book-cover-title');
+    cover.append(coverTitle);
     cover.dataset.collectionCover = '';
     cover.setAttribute('aria-controls', 'collection-book-spread book-context');
     const clasp = element('span','collection-book-clasp');
@@ -593,6 +595,18 @@
     render(state);
     return {
       element:root, render, setPose, slotAt, rectForSlot,
+      setCover(style,title,offset) {
+        root.dataset.bookStyle = style ?? 'atlas';
+        root.toggleAttribute('data-book-high-strap',offset > 30);
+        root.setAttribute('aria-label',title ?? labels.title);
+        cover.setAttribute('aria-label',title ? labels.open+' · '+title : labels.open);
+        if (coverTitle.textContent !== (title ?? '')) {
+          heading.children[0].textContent=title ?? labels.title;
+          heading.children[1].textContent=title ?? labels.short;
+          controls.setAttribute('aria-label',title ?? labels.title);
+          coverTitle.textContent=title??'';
+        }
+      },
       setWorldPose(point, yaw) {
         root.style.left = `${point.x}px`;
         root.style.top = `${point.y}px`;
