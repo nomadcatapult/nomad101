@@ -8,7 +8,7 @@
   const words = {
     ru: {
       title: 'Диагностика', on: 'Отчёты включены', off: 'Отчёты выключены', owner: 'Журнал разработчика',
-      intro: 'Чтобы находить сбои, Nomad Catapult может автоматически получать через Cloudflare версию приложения, тип устройства и браузера, события и показатели графики. Без содержимого доски.',
+      intro: 'Чтобы находить сбои и длительные просадки FPS, Nomad Catapult может автоматически получать через Cloudflare версию приложения, тип устройства и браузера, события и показатели графики. Без содержимого доски.',
       terms: 'В активной базе — до 14 дней. Cloudflare видит IP и может обрабатывать данные за рубежом. Сними отметку, чтобы остановить отправку и очистить очередь.',
       age: 'Согласие даёт совершеннолетний пользователь или законный представитель ребёнка.',
       more: 'Данные, сроки, права и контакты', toggle: 'Делиться отчётами о сбоях',
@@ -19,7 +19,7 @@
     },
     en: {
       title: 'Diagnostics', on: 'Reports on', off: 'Reports off', owner: 'Developer log',
-      intro: 'To investigate crashes, Nomad Catapult can automatically receive the app version, device and browser category, events and graphics metrics via Cloudflare. Board contents are excluded.',
+      intro: 'To investigate crashes and sustained frame rate drops, Nomad Catapult can automatically receive the app version, device and browser category, events and graphics metrics via Cloudflare. Board contents are excluded.',
       terms: 'Reports stay in the active database for up to 14 days. Cloudflare sees your IP address and may process data abroad. Uncheck to stop sharing and clear the queue.',
       age: 'Only adults may consent, for themselves or as a child’s legal representative.',
       more: 'Data, retention, rights and contact', toggle: 'Share crash reports',
@@ -30,7 +30,7 @@
     },
     es: {
       title: 'Diagnóstico', on: 'Envío activado', off: 'Envío desactivado', owner: 'Registro de desarrollo',
-      intro: 'Para investigar fallos, Nomad Catapult puede recibir automáticamente mediante Cloudflare la versión de la aplicación, el tipo de dispositivo y navegador, eventos y datos gráficos. Se excluye el contenido de la mesa.',
+      intro: 'Para investigar fallos y caídas prolongadas de FPS, Nomad Catapult puede recibir automáticamente mediante Cloudflare la versión de la aplicación, el tipo de dispositivo y navegador, eventos y datos gráficos. Se excluye el contenido de la mesa.',
       terms: 'Hasta 14 días en la base activa. Cloudflare ve tu IP y puede procesar datos en otros países. Desmarca la casilla para detener el envío y vaciar la cola.',
       age: 'Solo los adultos pueden consentir por sí mismos o como representantes legales de un menor.',
       more: 'Datos, plazos, derechos y contacto', toggle: 'Compartir informes de fallos',
@@ -41,7 +41,7 @@
     },
     id: {
       title: 'Diagnostik', on: 'Laporan aktif', off: 'Laporan nonaktif', owner: 'Log pengembang',
-      intro: 'Untuk menelusuri gangguan, Nomad Catapult dapat menerima versi aplikasi, jenis perangkat dan peramban, peristiwa serta metrik grafis secara otomatis melalui Cloudflare. Isi papan tidak disertakan.',
+      intro: 'Untuk menelusuri gangguan dan penurunan FPS berkepanjangan, Nomad Catapult dapat menerima versi aplikasi, jenis perangkat dan peramban, peristiwa serta metrik grafis secara otomatis melalui Cloudflare. Isi papan tidak disertakan.',
       terms: 'Maksimal 14 hari di basis data aktif. Cloudflare melihat IP dan dapat memproses data di luar negeri. Hapus centang untuk berhenti mengirim dan mengosongkan antrean.',
       age: 'Persetujuan diberikan oleh orang dewasa untuk diri sendiri atau sebagai wali sah anak.',
       more: 'Data, masa simpan, hak dan kontak', toggle: 'Bagikan laporan gangguan',

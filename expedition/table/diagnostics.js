@@ -88,7 +88,60 @@
       localStorage.setItem(saved,JSON.stringify(prev));
     } catch {}
   }
+  // Measure presented scene updates, not monitor refresh or the optional FPS HUD.
+  // A renderer error with reason draw and gapMs denotes sustained missed frames.
+  let lastEnd, span=0, count=0, slow=0, worstDraw=0, worstWait=0, touched=false;
+  let nextDrop=0, nextCritical=0, dropTimer;
+  function resetWindow(){
+    lastEnd=undefined;
+    span=count=slow=worstDraw=worstWait=0;
+    touched=false;
+  }
+  function resetPerformance(){
+    resetWindow();
+    if(dropTimer!==undefined)clearTimeout(dropTimer);
+    dropTimer=undefined;
+    nextDrop=nextCritical=0;
+  }
+  function presented(requested,start,end,gesture,sample){
+    if(!recorder || document.hidden || !(run || window.NomadBasicReports?.active) ||
+       !Number.isFinite(requested) || !(requested<=start && start<=end))return resetWindow();
+    const previous=lastEnd;
+    // Break the series on idle periods. A slow in-flight request counts even
+    // when the next request was only queued at the preceding frame's end.
+    if(previous===undefined || end<=previous || requested-previous>45 && end-requested<50){
+      resetWindow();
+      lastEnd=end;
+      touched=gesture;
+      return;
+    }
+    // Sparse input (including a held finger) does not imply a slow GPU.
+    const gap=end-(requested-previous>45 ? requested : previous);
+    lastEnd=end;
+    span+=gap;
+    count++;
+    if(gap>=50)slow++;
+    worstDraw=Math.max(worstDraw,end-start);
+    worstWait=Math.max(worstWait,start-Math.max(previous,requested));
+    touched ||= gesture;
+    if(span<1000 || count<2)return;
+    const mean=span/count, critical=mean>=180;
+    if(mean>=1000/18 && slow*2>=count && end>=(critical?nextCritical:nextDrop) && dropTimer===undefined){
+      const metrics={...sample(),phase:'renderer',reason:'draw',gesture:touched,
+        gapMs:mean,durationMs:span,drawMs:worstDraw,waitMs:worstWait};
+      nextDrop=end+60000;
+      nextCritical=critical?nextDrop:end+3000;
+      // Storage and network scheduling stay off the rendering path.
+      dropTimer=setTimeout(()=>{
+        dropTimer=undefined;
+        mark('error',metrics);
+      },0);
+    }
+    resetWindow();
+    lastEnd=end;
+  }
   function stop(){
+    resetPerformance();
     detach();
     if(timer!==undefined)clearTimeout(timer);
     timer=pending=key=run=owner=undefined;
@@ -182,7 +235,7 @@
       return true;
     }catch{return false;}
   }
-  window.NomadLocalJournal={setEnabled,mark,frame,report,clear,incident,event,
+  window.NomadLocalJournal={setEnabled,mark,frame,report,clear,incident,event,presented,resetPerformance,
     get ownerActive(){return enabled;},
     get active(){return enabled || !!window.NomadBasicReports?.active;}};
   window.addEventListener?.('storage',e=>{
@@ -191,11 +244,11 @@
   });
   sync();
   if(!recorder)return;
-  window.addEventListener?.('pagehide',e=>{detach();mark('pagehide',{persisted:e.persisted});});
+  window.addEventListener?.('pagehide',e=>{resetWindow();detach();mark('pagehide',{persisted:e.persisted});});
   window.addEventListener?.('pageshow',e=>{if(e.persisted){sync();attach();}mark('pageshow',{persisted:e.persisted});});
   window.addEventListener?.('error',()=>mark('error'));
   window.addEventListener?.('unhandledrejection',()=>mark('rejection'));
-  document.addEventListener?.('visibilitychange',()=>mark(document.hidden?'hidden':'visible'));
+  document.addEventListener?.('visibilitychange',()=>{resetWindow();mark(document.hidden?'hidden':'visible');});
   function beforeAction(e){
     if(e.type==='click'&&e.detail!==0)return;
     if(!run&&!window.NomadBasicReports?.active)return;

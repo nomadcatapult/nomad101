@@ -162,8 +162,10 @@
     }
     if(!journal.incident(row)||!accepted())return;
     // Coalesce repeated errors, keeping a real graphics fallback even after an earlier JS error.
+    const drop=kind==='error' && row.phase==='renderer' && row.reason==='draw' && row.gapMs>0;
+    if(drop && (alarms>=3 || queue().length>=2))return;
     if(alarms>=6||now-lastAlarm<3000&&!['gpu-fallback','device-lost','recovery'].includes(kind))return;
-    lastAlarm=now;
+    if(!drop)lastAlarm=now;
     alarms++;
     try{
       const data={version:build.version,platform,browser,events:ring.slice()};
@@ -175,6 +177,7 @@
     }catch{}
   }
   function stop(){
+    journal.resetPerformance?.();
     cancelCheckpoint();
     clearTimeout(timer);timer=undefined;
     request?.abort();request=null;

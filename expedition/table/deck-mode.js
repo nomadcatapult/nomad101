@@ -121,9 +121,21 @@ export function createDeck(ctx, {preview = false} = {}) {
       id:'Seret kartu ke meja atau letakkan di atas pintu di kiri',
       es:'Arrastra la ficha a la mesa o colócala sobre la trampilla de la izquierda'
     }[locale.current().primary]);
+    let hintTimeout;
+    function clearHint(){
+      clearTimeout(hintTimeout);
+      hintTimeout=undefined;
+      delete toolbox.dataset.deckHint;
+    }
     function hint(show){
-      if(show && toolbox.dataset.deckHint!==instruction())toolbox.dataset.deckHint=instruction();
-      else if(!show && toolbox.dataset.deckHint)delete toolbox.dataset.deckHint;
+      if(show){
+        clearTimeout(hintTimeout);
+        hintTimeout=undefined;
+        const text=instruction();
+        if(toolbox.dataset.deckHint!==text)toolbox.dataset.deckHint=text;
+      } else if(hintTimeout===undefined && toolbox.dataset.deckHint) {
+        clearHint();
+      }
     }
     function surfaces(){
       const ids=available();
@@ -395,7 +407,10 @@ export function createDeck(ctx, {preview = false} = {}) {
       if(!a || animating)return;
       animating=true;
       if(stackLift?.frame!==undefined)cancelAnimationFrame(stackLift.frame);
-      hint(false);
+      if(toolbox.dataset.deckHint){
+        clearTimeout(hintTimeout);
+        hintTimeout=setTimeout(clearHint,900);
+      }
       if(a.pointer != null && viewport.hasPointerCapture(a.pointer))viewport.releasePointerCapture(a.pointer);
       const ids=available();
       const take=!cancel && !blocked() && ids[0]===a.id && Math.hypot(a.dx,a.dy)>=a.threshold;
@@ -461,7 +476,7 @@ export function createDeck(ctx, {preview = false} = {}) {
     window.addEventListener('pointerdown',down,capture);
     window.addEventListener('pointermove',move,capture);
     for(const name of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(name,up,capture);
-    window.addEventListener('blur',()=>{hint(false);release(true);},capture);
+    window.addEventListener('blur',()=>{release(true);clearHint();},capture);
     window.addEventListener('wheel',()=>{if(!active)hint(false);},{...capture,passive:true});
     function withinViewport(screen) {
       const rect=viewport.getBoundingClientRect();
@@ -500,7 +515,7 @@ export function createDeck(ctx, {preview = false} = {}) {
     return {render,surfaces,acceptGroup,canReceive,beginHatch,animateReturn,focus,command,dispose(){
       if(raf!==undefined)cancelAnimationFrame(raf);
       controller.abort();
-      hint(false);
+      clearHint();
       const held = active;
       active=undefined;
       stackLift=undefined;

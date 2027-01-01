@@ -7114,8 +7114,28 @@ window.installDeskPointerRelease = function ({
   let cardSweep;
   let sweepClick;
 
-  function sweepCardPose(card) {
-    return cardSweep?.poses.get(card);
+  // Keep the actual stack aligned for hit testing and hatch admission. Only
+  // the displayed pose travels from the contact point to the moving hand.
+  function sweepCardPose(card, now) {
+    const target=cardSweep?.poses.get(card);
+    if (!target?.origin || now===undefined || motion.matches) return target;
+    const from=target.origin;
+    const t=clamp((now-from.time)/155,0,1);
+    if(t>=1){
+      target.origin=undefined;
+      return target;
+    }
+    animateBodies();
+    const lift=1-(1-t)**3;
+    const travel=t*t*(3-2*t);
+    const turn=((target.angle-from.angle)%360+540)%360-180;
+    return {
+      x:from.x+(target.x-from.x)*travel,
+      y:from.y+(target.y-from.y)*travel,
+      angle:from.angle+turn*travel,
+      elevation:from.elevation+(target.elevation-from.elevation)*lift,
+      tiltX:from.tiltX*(1-lift), tiltY:from.tiltY*(1-lift)
+    };
   }
 
   // Clip the pointer segment to the projected top face, including its corners.
@@ -7156,7 +7176,9 @@ window.installDeskPointerRelease = function ({
     contacts.sort((a, b) => a.entry - b.entry || b.pose.elevation - a.pose.elevation || b.card.z - a.card.z);
     if (!sweep.poses.size && contacts.length) sweep.heading = contacts[0].card.angle;
     for (const {card, pose} of contacts) {
-      sweep.poses.set(card, {});
+      const offset=landingOffset(card,now,false);
+      const origin={...pose,time:now,x:card.x+(offset?.x??0),y:card.y+(offset?.y??0),angle:card.angle};
+      sweep.poses.set(card, {origin});
       sweep.floor = Math.max(sweep.floor, pose.elevation);
     }
     const size = sweep.poses.size;
@@ -7177,6 +7199,10 @@ window.installDeskPointerRelease = function ({
   function finishCardSweep(point, now, commit) {
     const sweep = cardSweep;
     if (!sweep) return;
+    // A short flick can finish during pickup. Continue from the last visible
+    // pose with the existing landing animation, keeping throw velocity intact.
+    const visible=new Map();
+    if(commit)for(const card of sweep.poses.keys())visible.set(card,sweepCardPose(card,now));
     cardSweep = undefined;
     sweepClick = {id:sweep.id,time:now};
     if (viewport.hasPointerCapture(sweep.id)) viewport.releasePointerCapture(sweep.id);
@@ -7214,7 +7240,12 @@ window.installDeskPointerRelease = function ({
       const x = at.x + (dx * forward - dy * spread) / distance + (index % 3 - 1) * 2;
       const y = at.y + (dy * forward + dx * spread) / distance + (index % 5 - 2) * 3;
       if (fast) card.angle += spread / 4;
-      if (!motion.matches) landingOffsets.set(card, {x:card.x-x,y:card.y-y,start:now,drop:!fast});
+      const from=visible.get(card);
+      if (!motion.matches) {
+        card.landing.elevation=from.elevation;
+        const turn=((from.angle-card.angle)%360+540)%360-180;
+        landingOffsets.set(card, {x:from.x-x,y:from.y-y,angle:turn,start:now,drop:!fast && !sweep.poses.get(card).origin});
+      }
       Object.assign(card, {x,y});
       settleAtRoots(card, now);
     }
@@ -8307,7 +8338,7 @@ window.installDeskPointerRelease = function ({
     }
     animateBodies();
     const k=delta.drop ? 1-t*t : (1-t)**2;
-    return {x:delta.x*k,y:delta.y*k};
+    return {x:delta.x*k,y:delta.y*k,angle:(delta.angle??0)*k};
   }
   function a08World(articleId) {
     const contactEnabled=()=>window.NomadTableSettings?.contactsEnabled()!==false;
@@ -8596,12 +8627,13 @@ window.installDeskPointerRelease = function ({
     order.forEach((card, index) => {
       const node = nodes.get(card.id);
       const active = selected?.id === card.id;
-      const swept=sweepCardPose(card);
+      const swept=sweepCardPose(card,now);
       const pulled = card.bookPull;
       const held = Boolean(swept || pulled && !pulled.deposit || gesture?.mode === 'card' && gesture.card === card);
       const offset=landingOffset(card,now,held);
+      const drawAngle=swept?.angle ?? card.angle+(offset?.angle??0);
       const drawX=swept?.x ?? card.x+(offset?.x??0),drawY=swept?.y ?? card.y+(offset?.y??0);
-      const slot = swept ? {top:swept.elevation,restingTop:swept.elevation,depth:cardDepth,tiltX:0,tiltY:0} : physical.get(card) ?? {top:pulled.elevation, restingTop:pulled.elevation, depth:cardDepth*pulled.scale, tiltX:0, tiltY:0};
+      const slot = swept ? {top:swept.elevation,restingTop:swept.elevation,depth:cardDepth,tiltX:swept.tiltX??0,tiltY:swept.tiltY??0} : physical.get(card) ?? {top:pulled.elevation, restingTop:pulled.elevation, depth:cardDepth*pulled.scale, tiltX:0, tiltY:0};
       let visualScale = pulled?.scale ?? (held ? gesture?.bookScale : undefined) ?? 1;
       if (card.bookGrow) {
         const elapsed = motion.matches ? 1 : clamp((now - card.bookGrow.start) / 145, 0, 1);
@@ -8634,7 +8666,7 @@ window.installDeskPointerRelease = function ({
         else paintedCards.delete(node);
         node.style.left = `${drawX+(lockTug?.x??0)}px`;
         node.style.top = `${drawY+(lockTug?.y??0)}px`;
-        node.style.setProperty('--card-angle', `${swept?.angle ?? card.angle}deg`);
+        node.style.setProperty('--card-angle', `${drawAngle}deg`);
         node.style.zIndex = swept ? 200+Math.round(swept.elevation) : lockTug ? 180 : 10 + index;
         node.dataset.x = String(card.x);
         node.dataset.y = String(card.y);
@@ -8667,7 +8699,7 @@ window.installDeskPointerRelease = function ({
       }
       if (tableRenderer) {
         models.push({
-          id: card.id, x: drawX, y: drawY, angle: swept?.angle ?? card.angle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
+          id: card.id, x: drawX, y: drawY, angle: drawAngle, tiltX, tiltY, elevation, depth: slot.depth, bottom: elevation - slot.depth,
           scale:visualScale, flex:window.NomadTableDragPose.sampleFlex(card,now,motion.matches,animateBodies) ?? feeding?.get(card.id),
           pocketPrint:card.pocketPrint,
           batchReturn:Boolean(pulled && bookBatch?.plan.kind === 'restore'),
@@ -14322,6 +14354,7 @@ window.installDeskPointerRelease = function ({
       const renderer = await makeTableRenderer({
         space, syncInk:syncPaperInk, toolSupports:()=>tableSurfaces(paperFootprints()).map(rect=>cardRest.rectangle(rect)), resumeToolTouch:touch=>{nativePaperPointer=touch;},
         storage, deskDice:window.NOMAD_CONTENT?.mode==='preview' && !experiment && !contactsDemo,
+        deskGesture:() => Boolean(gesture || cardSweep || stackHold),
         cameraGesture:() => Boolean(gesture?.heldCamera?.pair) || gesture?.mode === 'touch-camera' || gesture?.mode === 'pan',
         toolPhysics:{
           refreshDeck:animateBodies,

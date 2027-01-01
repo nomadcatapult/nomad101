@@ -114,7 +114,7 @@ function disposeMesh(root) {
 
 export async function makeTableRenderer({
   space, propSupports, canDragProp, toolPhysics, toolSupports, syncInk, resumeToolTouch, deskDice,
-  storage, allowGPU = true, backendAttempt, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
+  storage, allowGPU = true, backendAttempt, deskGesture = () => false, cameraGesture = () => false, viewport, camera, tabs, woodRect, woodFrame, map, mapRect, mapPose, getMapPose, periodicRect, periodicPose, packageLabel, onFirstFrame, onCardReady, onCardEvicted, onCardError, onCardPrintChanged, onPocketFrame,
   onCollectionBookReady, onCollectionBookFrame, onCollectionBookError, onStartupBookFrame, onSceneGripFrame, onUnavailable,
 }) {
   // Keep print density on iOS, but avoid a second multisampled colour/depth
@@ -437,7 +437,7 @@ export async function makeTableRenderer({
   });
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const target = new THREE.Vector3();
-  let frame = 0;
+  let frame = 0, requestedAt;
   let dead = false;
   let lost = false;
   let lastLoss = -Infinity;
@@ -478,6 +478,7 @@ export async function makeTableRenderer({
 
   function invalidate() {
     if (!frame && !dead && !lost && !document.hidden) {
+      requestedAt=window.NomadLocalJournal?.active ? performance.now() : undefined;
       window.NomadSceneFPS?.request();
       frame = requestAnimationFrame(render);
     }
@@ -813,7 +814,9 @@ export async function makeTableRenderer({
     frame = 0;
     if (initialGPU === 'preparing') return;
     if (dead || !hasLayout) return;
-    const localStart = window.NomadLocalJournal?.active && now>=nextLocalSample ? performance.now() : undefined;
+    const requested=requestedAt;
+    const profileStart=window.NomadLocalJournal?.active ? performance.now() : undefined;
+    const localStart = now>=nextLocalSample ? profileStart : undefined;
     const trace=window.NomadSceneFPS?.journal;
     trace?.begin();
     const width = viewport.clientWidth;
@@ -918,7 +921,7 @@ export async function makeTableRenderer({
     trace?.stage('objects');
     const liveDesktopBook = !compact && collectionBook?.animating && bookLoaded?.root.visible;
     const reuseShadow = bookAnimating && !visiblePacket && !liveDesktopBook;
-    const continuousPaper = gpu && !compactStationFlight && !bookAnimating;
+    const continuousPaper = gpu && !compactStationFlight;
     const shadowWeight = !mapOverview ? 1 : continuousPaper ? overviewShadowWeight(bounds, mapRect, pose.zoom) : 0;
     const shadows = !compactStationFlight && shadowWeight > 0 &&
       (reuseShadow ? Boolean(key.shadow.map) : updateShadows(width, height, pose.zoom));
@@ -927,7 +930,9 @@ export async function makeTableRenderer({
     deckMachine.update(deckDrive.state);
     floorSurface.update(floor.position.x, floor.position.y, deckDrive.state.home);
     floor.visible = folded || !coversView || !mapPaper.ready;
-    floor.material = (mapOverview && !continuousPaper) || (compact && bookAnimating) ? overviewStock : paper.material;
+    // The book has its own animated contact shadow. Keep the lit floor and
+    // the world shadow contribution while the cover moves.
+    floor.material = mapOverview && !continuousPaper ? overviewStock : paper.material;
     trace?.stage('book');
     const liveBookShadow = Boolean(compact && bookLoaded?.root.visible && floor.visible);
     if (liveBookShadow) bookShadow ??= createCollectionBookShadow(THREE, scene, keyOffset);
@@ -1031,11 +1036,13 @@ export async function makeTableRenderer({
       // Start the remaining artwork after the first scene has been presented.
       if (collectionBook || [...cards.values()].some(entry => !entry.model)) invalidate();
     }
+    if(profileStart!==undefined)window.NomadLocalJournal.presented?.(
+      requested,profileStart,performance.now(),Boolean(cameraGesture() || deskGesture()),graphicsSample);
     if (localStart!==undefined && window.NomadLocalJournal?.active) {
       nextLocalSample = now+2000;
       let cardsInFrame=0;
       for (const entry of cards.values()) if (entry.inView && entry.pivot?.visible) cardsInFrame++;
-      window.NomadLocalJournal.frame({...graphicsSample(),gesture:cameraGesture(),view:destination,zoomPct:Math.round(pose.zoom*100),
+      window.NomadLocalJournal.frame({...graphicsSample(),gesture:Boolean(cameraGesture() || deskGesture()),view:destination,zoomPct:Math.round(pose.zoom*100),
         cards:cardsInFrame,durationMs:Math.round(performance.now()-localStart)});
     }
     if (window.NomadSceneFPS) {

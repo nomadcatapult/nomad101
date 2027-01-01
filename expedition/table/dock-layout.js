@@ -43,6 +43,10 @@
   overflowHint.className = 'dock-d03-hint';
   overflowHint.setAttribute('aria-hidden','true');
   dock.append(overflowHint);
+  const deckHintText = document.createElement('span');
+  deckHintText.className = 'dock-deck-hint-text';
+  const hintHidden = () => dock.classList.contains('is-panel-collapsed')
+    || dock.hasAttribute('data-terrain-dock') || dock.hasAttribute('data-model-dock');
 
   function measureRail() {
     if (!rail.clientWidth) return;
@@ -215,7 +219,7 @@
     const [name,active] = planting ? ['plant',bar] : contexts.find(c => c[2]) || [scene === 'periodic' ? 'periodic' : 'idle'];
     if (dock.dataset.context !== name) {
       dock.dataset.context = name;
-      overflowHint.textContent = planting ? plantHint.textContent : '';
+      showDefaultHint();
     }
     for (const [,node] of contexts) {
       if (!node) continue;
@@ -239,7 +243,7 @@
     if (target !== rangeAction.parentElement) target.append(rangeAction);
     rangeAction.classList.toggle('is-return',target === mapCommands);
     setLabel(rangeAction,cameraAction?.textContent);
-    if (closed) overflowHint.textContent = '';
+    if (hintHidden() && overflowHint.firstChild) overflowHint.textContent = '';
     for (const child of dock.children) {
       if (child === handle) continue;
       const terrain = dock.hasAttribute('data-terrain-dock');
@@ -255,7 +259,7 @@
   const changes = new MutationObserver(records => {
     if (records.some(r => r.type !== 'attributes' || r.oldValue !== r.target.getAttribute(r.attributeName))) reconcile();
   });
-  changes.observe(dock,{attributes:true,attributeFilter:['class','data-book-selected','data-terrain-dock'],attributeOldValue:true});
+  changes.observe(dock,{attributes:true,attributeFilter:['class','data-book-selected','data-terrain-dock','data-model-dock'],attributeOldValue:true});
   changes.observe(viewport,{attributes:true,attributeFilter:['data-view']});
   for (const el of [bar,plant,salt,mapTools,range,originalReturn,bar.querySelector('[data-collapse]'),mapActions]) {
     changes.observe(el,{attributes:true,attributeOldValue:true,attributeFilter:['hidden','data-state']});
@@ -275,14 +279,24 @@
   else document.addEventListener('DOMContentLoaded',connect,{once:true});
   window.NomadLocale?.subscribe(reconcile);
   navigation.before(overflowHint);
-  const defaultHint=()=>dock.classList.contains('is-panel-collapsed')?'':plant.hidden?dock.dataset.kinshipHint||dock.dataset.deckHint||'':plantHint.textContent;
+  function showDefaultHint(){
+    const deckText = !hintHidden() && plant.hidden && dock.dataset.deckHint;
+    if (deckText) {
+      if (deckHintText.textContent !== deckText) deckHintText.textContent = deckText;
+      if (deckHintText.parentElement !== overflowHint) overflowHint.replaceChildren(deckHintText);
+      return;
+    }
+    const text = hintHidden() ? '' : plant.hidden ? dock.dataset.kinshipHint || '' : plantHint.textContent;
+    if (overflowHint.textContent !== text || deckHintText.parentElement === overflowHint)
+      overflowHint.textContent = text;
+  }
   // A personal pocket can share its title with several recipes. The same
   // serving information as the list is readable before extracting the card.
   let pocketHint;
   function describePocket(event){
     if(event.type==='pointerover' && event.pointerType==='touch')return;
     const slot=event.target.closest('.collection-book-pocket[data-personal-id]');
-    if(!slot||slot.disabled||slot.contains(event.relatedTarget)||dock.classList.contains('is-panel-collapsed'))return;
+    if(!slot||slot.disabled||slot.contains(event.relatedTarget)||hintHidden())return;
     const row=window.NomadPersonal?.bookCards?.().find(item=>item.id===slot.dataset.personalId);
     if(!row)return;
     const lang=window.NomadLocale?.current().primary;
@@ -298,14 +312,16 @@
   }
   function clearPocket(event){
     if(!pocketHint || pocketHint.slot.contains(event.relatedTarget))return;
-    if(overflowHint.textContent===pocketHint.label)overflowHint.textContent=defaultHint();
+    if(overflowHint.textContent===pocketHint.label)showDefaultHint();
     pocketHint=undefined;
   }
   for(const type of ['pointerover','focusin'])viewport.addEventListener(type,describePocket,true);
   for(const type of ['pointerout','focusout','pointerdown','pointercancel'])viewport.addEventListener(type,clearPocket,true);
-  const contextualHint=new MutationObserver(()=>{
+  const contextualHint=new MutationObserver(records=>{
+    if (!dock.dataset.deckHint && records.every(record => record.attributeName === 'data-deck-hint')
+        && deckHintText.parentElement !== overflowHint) return;
     if(![...dock.querySelectorAll('button[data-dock-hint]:hover, button[data-dock-hint]:focus-visible')].some(button=>button.offsetWidth))
-      overflowHint.textContent=defaultHint();
+      showDefaultHint();
   });
   contextualHint.observe(plantHint,{childList:true});
   contextualHint.observe(dock,{attributes:true,attributeFilter:['data-kinship-hint','data-deck-hint']});
@@ -313,7 +329,7 @@
   const hintTarget = event => event.target.closest('button[data-dock-hint]');
   function show(event) {
     const button = hintTarget(event);
-    if (!button) return;
+    if (!button || hintHidden()) return;
     if (event.type === 'focusin') {
       if (!button.matches(':focus-visible')) return;
       button.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -330,7 +346,7 @@
     const button = hintTarget(event);
     if (button && !button.contains(event.relatedTarget)) {
       hintedButton = undefined;
-      overflowHint.textContent = defaultHint();
+      showDefaultHint();
     }
   }
   for (const type of ['pointerout','focusout','pointercancel']) dock.addEventListener(type,clearHint);
