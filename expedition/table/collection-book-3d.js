@@ -300,8 +300,9 @@ function createDetailTile(THREE, geometry, anisotropy, profile) {
     },
     dispose() {
       tile.detach();
-      texture.dispose();
+      mesh.dispose?.();
       material.dispose();
+      texture.dispose();
       canvas.width = canvas.height = 0;
     },
   };
@@ -392,6 +393,12 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     publishDetails();
   }
 
+  function releaseDetailTiles() {
+    clearDetails();
+    for (const tile of detailTiles) tile.dispose();
+    detailTiles.length = 0;
+  }
+
   function refine(camera, width, height, ratio, pose, idle) {
     // The table supplies its live camera here before drawing the next frame.
     // Start linking on demand. The existing flat binding remains available
@@ -413,7 +420,8 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     }
     canPromoteDetail = root.visible && open >= .999 && !animating && pose.zoom >= 1.55 && idle;
     if (!root.visible || open < .999 || animating || pose.zoom < 1.55) {
-      clearDetails();
+      if (phone && (!root.visible || pose.zoom < 1.4)) releaseDetailTiles();
+      else clearDetails();
       lastView = undefined;
       return;
     }
@@ -425,9 +433,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
     }
     const profile = phone || width <= 660 ? phoneDetail : devicePixelRatio >= 1.75 ? wideDetail : compactDetail;
     if (profile !== detailProfile) {
-      clearDetails();
-      for (const tile of detailTiles) tile.dispose();
-      detailTiles.length = 0;
+      releaseDetailTiles();
       detailProfile = profile;
       lastView = undefined;
     }
@@ -586,10 +592,8 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
   function releaseFoldedPrints() {
     if (!printsResident || disposed || (firstShaderPass && !shadersReady)) return;
     printsResident = false;
-    clearDetails();
+    releaseDetailTiles();
     lastView = undefined;
-    for (const tile of detailTiles) tile.dispose();
-    detailTiles.length = 0;
     for (const page of pagePrints) page.releaseGPU();
     for (const part of ink) part.mesh.material.map.dispose();
   }
@@ -615,9 +619,7 @@ export async function createCollectionBook3D(THREE, renderer, scene, invalidate,
 
   function restoreContext() {
     if (disposed) return;
-    clearDetails();
-    for (const tile of detailTiles) tile.dispose();
-    detailTiles.length = 0;
+    releaseDetailTiles();
     lastView = prepared = firstShaderPass = undefined;
     for (const page of pagePrints) page.restoreContext();
     for (const part of ink) part.mesh.material.map.needsUpdate = true;

@@ -465,10 +465,11 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       }
     }
   }
-  // Interpolate the paper only. The handle keeps the raw gesture in the
-  // local frame of the sheet, including when the opposite corner is rotated.
+  // Interpolate the paper only. The handle tracks the gesture within the
+  // usable dimensions in the local frame of the sheet.
   function follow(d,curl){
     const {rect,initial,corner}=d;
+    const {minH}=atMinimum(entry.habitat,rect,minWidth);
     const now=performance.now();
     if(d.frame)cancelAnimationFrame(d.frame);
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -487,9 +488,9 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
       // Beyond the last useful size the grip yields a little, then resists.
       // Keep this separate from the unbounded sample used by the fold gesture.
       const end=rect.height+.01>=entry.habitat.reachableHeight(rect.width);
-      const travel=(raw,limit)=>end && raw>limit ? limit+14*Math.tanh((raw-limit)/14) : raw;
-      const x=(corner.endsWith('w')?-1:1)*(travel(d.prev.rawW,rect.width)-r.width);
-      const y=(corner.startsWith('n')?-1:1)*(travel(d.prev.rawH,rect.height)-r.height);
+      const travel=(raw,floor,limit)=>end && raw>limit ? limit+14*Math.tanh((raw-limit)/14) : Math.max(floor,raw);
+      const x=(corner.endsWith('w')?-1:1)*(travel(d.prev.rawW,minWidth,rect.width)-r.width);
+      const y=(corner.startsWith('n')?-1:1)*(travel(d.prev.rawH,minH,rect.height)-r.height);
       d.trail={x,y,end};
       preview(r,{...curl,trail:d.trail});
     }

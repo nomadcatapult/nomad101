@@ -61,7 +61,7 @@
 }
 .note-print-body {translate:0 var(--ink-y,0px);clip-path:inset(calc(-1 * var(--ink-y,0px)) 0 0);padding:5px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:26px}
 @media (prefers-reduced-motion:no-preference) {
-  .note-facet {animation:note-settle .22s cubic-bezier(.27,.12,.36,1)}
+  .note-fold:not(.note-fold-landing) .note-facet {animation:note-settle .22s cubic-bezier(.27,.12,.36,1)}
   @keyframes note-settle {from {transform:translateZ(0)}}
 }
 @media (prefers-reduced-motion:no-preference) {

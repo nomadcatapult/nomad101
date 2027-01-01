@@ -3,6 +3,14 @@
 // The editor owns the stable draw order
 // and passes only geometry, never text or DOM nodes, into the solver.
 (globalThis.NomadContactCore ??= {}).notes = {
+  dragLift: 8,
+  // The same progress drives elevation and curvature so every point on
+  // the paper travels directly from the lifted plane to its resting height.
+  landing(from,to,elapsed,duration=220) {
+    const t=Math.max(0,Math.min(1,elapsed/duration));
+    const bend=t*t*(3-2*t);
+    return {elevation:from+(to-from)*bend,bend,done:t===1};
+  },
   // Five static cross sections. Sample in world space to handle a rotated
   // timber edge and exclude a card that was put on top of the paper.
   tabProfile(body,elevation,supports,depthAt,side,y) {
@@ -300,7 +308,7 @@ window.NomadNoteSurface=(()=>{
     if(folded && (project || folded.masked)) {
       folded.masked=Boolean(project);
       for(const {ink,part} of folded.planes) {
-        const path=project ? project(part) || 'none' : '';
+        const path=project ? project({...part,drop:part.drop*folded.amount,slope:part.slope*folded.amount}) || 'none' : '';
         if(ink.style.clipPath!==path) ink.style.clipPath=path;
       }
     }
@@ -314,16 +322,17 @@ window.NomadNoteSurface=(()=>{
     cover(node,masks.get(node) || '');
     for(const button of node.querySelectorAll('[data-corner],[data-turn-corner]')) button.style.removeProperty('--note-z');
   }
-  function paint(node,note,body,bend,elevation,supports) {
-    geometry.set(node,{body,elevation,supports,depthAt:bend?.depthAt??zero});
+  function paint(node,note,body,bend,elevation,supports,amount=1) {
+    const depthAt=bend ? (x,y)=>amount*bend.depthAt(x,y) : zero;
+    geometry.set(node,{body,elevation,supports,depthAt});
     tabs(node);
     if(!bend || node.matches('.is-editing,.has-sections')) {
       clear(node);
       return;
     }
     const {halfX:w,halfY:h}=body;
-    const {segments,depthAt}=bend;
-    const key=JSON.stringify([w,h,body.angle,note.title,note.body,bend.axes,depthAt(-w,-h),depthAt(w,-h),depthAt(w,h),depthAt(-w,h)]);
+    const {segments}=bend;
+    const key=JSON.stringify([w,h,body.angle,note.title,note.body,bend.axes,bend.depthAt(-w,-h),bend.depthAt(w,-h),bend.depthAt(w,h),bend.depthAt(-w,h)]);
     const last=prints.get(node);
     if(node.classList.contains('is-selected')) {
       for(const button of node.querySelectorAll('[data-corner],[data-turn-corner]')){
@@ -331,7 +340,11 @@ window.NomadNoteSurface=(()=>{
         button.style.setProperty('--note-z',(1-depthAt(corner.endsWith('w')?-w:w,corner.startsWith('n')?-h:h))+'px');
       }
     }
-    if(last?.key===key) return;
+    if(last?.key===key) {
+      last.amount=amount;
+      last.layer.style.transform=amount===1?'':'scaleZ('+amount+')';
+      return;
+    }
     const text=node.querySelector('textarea');
     // Scroll the original transparent textarea and offset the same ink on
     // every visible plane. There is only one native scroll position.
@@ -342,6 +355,10 @@ window.NomadNoteSurface=(()=>{
     node.style.setProperty('--ink-y',-text.scrollTop+'px');
     const layer=document.createElement('div');
     layer.className='note-fold';
+    if(amount<1) {
+      layer.classList.add('note-fold-landing');
+      layer.style.transform='scaleZ('+amount+')';
+    }
     layer.setAttribute('aria-hidden','true');
     const tip=Math.max(...segments.map(p=>p.drop+p.slope*(p.end-p.start)));
     const shadow=document.createElement('div');
@@ -395,10 +412,13 @@ window.NomadNoteSurface=(()=>{
     last?.layer.remove();
     node.append(layer);
     node.classList.add('has-bend');
-    prints.set(node,{layer,key,planes,tip});
+    prints.set(node,{layer,key,planes,tip,amount});
     cover(node,masks.get(node)||'');
   }
-  return {tabs,paint,clear,cover,depth:node=>prints.get(node)?.tip??0};
+  return {tabs,paint,clear,cover,depth(node){
+    const print=prints.get(node);
+    return print ? print.tip*print.amount : 0;
+  }};
 })();
 
 ;
@@ -466,6 +486,7 @@ window.NomadNotes = {
     const wrap = degrees => ((degrees % 360 + 540) % 360) - 180;
     const papers = new Map(), levels = new WeakMap();
     const faces = new WeakMap(), moving = new Set();
+    const landings = new WeakMap();
     let settle, readTerrain, lastPhysical, loadFrame;
     let loads=[];
     function cacheLoads() {
@@ -535,7 +556,26 @@ window.NomadNotes = {
         [...papers.values()].filter(n=>n!==node).map(n=>faces.get(n)).filter(Boolean) : [];
       return noteElevation?.({...note,angle:degrees,halfX:w/2+pad,halfY:h/2+pad},supports,riders) ?? 116;
     }
-    function queueStack() {
+    function paintStack(note,node,row,pose,z,supports,bendAmount=1) {
+      if(Math.abs(z-levels.get(node))>.01) place(note,node,z);
+      if(note.card) window.NomadNoteSurface?.paint(node,note,row,pose?.bend,z,supports,bendAmount);
+      if(note.card && lastPhysical) cover(note,node,lastPhysical);
+    }
+    function land(note,node,row,pose,z,supports,landing) {
+      landing.target={row,pose,z,supports};
+      if(landing.frame) return;
+      function draw(now) {
+        if(landings.get(node)!==landing || !node.isConnected) return;
+        landing.start??=now;
+        const {row,pose,z,supports}=landing.target;
+        const step=window.NomadContactCore.notes.landing(landing.from,z,now-landing.start);
+        if(step.done) landings.delete(node);
+        paintStack(note,node,row,pose,step.elevation,supports,Math.max(.001,step.bend));
+        if(!step.done) landing.frame=requestAnimationFrame(draw);
+      }
+      landing.frame=requestAnimationFrame(draw);
+    }
+    function queueStack(immediate=false) {
       clearTimeout(settle);
       if(!papers.size || !readTerrain) return;
       settle=setTimeout(()=>{
@@ -559,11 +599,14 @@ window.NomadNotes = {
             faces.set(node,pose.face);
             node.style.setProperty('--note-gap',pose.gap.toFixed(2)+'px');
           }
-          if(Math.abs(z-levels.get(node))>.01) place(note,node,z);
-          if(note.card) window.NomadNoteSurface?.paint(node,note,rows[i],pose?.bend,z,supports);
-          if(note.card && lastPhysical) cover(note,node,lastPhysical);
+          const landing=landings.get(node);
+          if(landing && !clearance(note,node)) land(note,node,rows[i],pose,z,supports,landing);
+          else {
+            landings.delete(node);
+            paintStack(note,node,rows[i],pose,z,supports);
+          }
         });
-      },80);
+      },immediate?0:80);
     }
     function promote(note) {
       const index=notes.indexOf(note);
@@ -1078,12 +1121,21 @@ window.NomadNotes = {
         if (e.pointerType === 'touch' && selected !== selection && text.classList.contains('can-scroll') &&
             Math.abs(e.clientY-drag.y)>Math.abs(e.clientX-drag.x)) return;
         if (!drag.moved && note.card) {
+          if(landings.delete(node)){
+            drag.z=levels.get(node);
+            drag.start=camera.toWorld({x:drag.x,y:drag.y},drag.z);
+          }
           select();
-          if(!drag.corner) note.cardOrder=topOrder;
+          if(!drag.corner) {
+            note.cardOrder=topOrder;
+            window.NomadNoteSurface.clear(node);
+            node.style.setProperty('--note-gap','0px');
+          }
           window.NomadNoteSurface.cover(node,'');
         }
         drag.moved = true;
         const {initial,start,corner} = drag;
+        const lift=note.card && !corner ? window.NomadContactCore.notes.dragLift : 0;
         if (!corner) node.classList.add('is-lifted');
         const point = worldPoint(e,drag.z);
         if (corner === 'turn') {
@@ -1097,7 +1149,7 @@ window.NomadNotes = {
           if (!corner) {
             let z = drag.z;
             for (let i=0;i<4;i++) {
-              const next = supportHeight(note,node);
+              const next = supportHeight(note,node)+lift;
               if (Math.abs(next-z)<.01) break;
               z = next;
               const projected = worldPoint(e,z);
@@ -1105,30 +1157,33 @@ window.NomadNotes = {
             }
           }
         }
-        place(note,node);
+        place(note,node,supportHeight(note,node)+lift);
         const layer=node.querySelector('.note-fold');
         if(corner && layer) layer.style.scale=(width(note)/width(initial))+' '+(height(note)/height(initial));
       };
       node.onpointerup = node.onpointercancel = node.onlostpointercapture = e => {
         if (drag?.id !== e.pointerId) return;
-        const {initial,moved} = drag;
+        const {initial,moved,corner} = drag;
         drag.turn?.removeAttribute('data-turn-active');
         node.querySelector('.note-fold')?.style.removeProperty('scale');
         drag = null;
         moving.delete(node);
         node.classList.remove('is-lifted');
-        queueStack();
+        const drop=moved && !corner && note.card && readTerrain;
+        const animateDrop=drop && !matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (e.type !== 'pointerup') {
           for (const field of ['x','y','width','height','angle','cardOrder']) {
             if (field in initial) note[field] = initial[field];
             else delete note[field];
           }
-          place(note,node);
+          place(note,node,animateDrop ? supportHeight(note,node)+window.NomadContactCore.notes.dragLift : undefined);
         } else if (moved) { promote(note); save(); }
         else if (!moved && note.card) {
           select();
           node.focus({preventScroll:true});
         }
+        if(animateDrop) landings.set(node,{from:levels.get(node)});
+        queueStack(drop);
       };
       node.onkeydown = e => {
         e.stopPropagation();

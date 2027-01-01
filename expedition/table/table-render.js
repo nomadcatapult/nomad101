@@ -1245,6 +1245,12 @@ export async function makeTableRenderer({
     view.updateMatrixWorld();
     matrix.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse).multiply(board.matrixWorld);
     const m=matrix.elements,hw=viewport.clientWidth/2,hh=viewport.clientHeight/2;
+    // A stationary lens needs neither a new CPU raster nor another GPU upload.
+    if(lens.x===inspection.x && lens.y===inspection.y && lens.hw===hw && lens.hh===hh &&
+        lens.previous?.equals(matrix))return;
+    lens.previous ??= new THREE.Matrix4();
+    lens.previous.copy(matrix);
+    Object.assign(lens,{x:inspection.x,y:inspection.y,hw,hh});
     const radius=Math.min(182,hw*.62,hh*.62);
     for(let j=0,i=0;j<h;j++){
       const y=((j+.5)/h-.5)*304;

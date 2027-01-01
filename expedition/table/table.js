@@ -6625,8 +6625,9 @@ window.installDeskPointerRelease = function ({
     }
     if (event.type === 'pointerup') {
       if (previous.mode === 'book-press') {
-        if (previous.bookButton.hasAttribute('data-collection-cover')) visitCollectionBook();
-        else collectionBook.tapSlot(previous.slot);
+        if (previous.bookButton.hasAttribute('data-collection-cover')) {
+          if (event.pointerType !== 'touch') visitCollectionBook();
+        } else collectionBook.tapSlot(previous.slot);
       } else if (previous.mode === 'book-extract' && previous.tapPocket && !previous.card) {
         collectionBook.tapSlot(previous.slot);
       }
@@ -10391,10 +10392,18 @@ window.installDeskPointerRelease = function ({
     const closed=!collectionBook.open;
     if ((closed || collectionBook.snapshot.open >= .999) && !collectionBook.snapshot.animating && !bookInsertion && !objectTools.active && !plantMode) {
       let grip = tableRenderer?.sceneGripPoint('book',closed);
-      if (!grip && !closed && !$('#collection-book').matches('[data-webgl="true"]')) {
-        const page = bookLayout.pageBounds(bookOrigin);
-        const base = {x:page.x+page.width*1.012,y:page.y+page.height*.5-(collectionBook.snapshot.binding?.offset??0)*(bookOrigin.scale??bookLayout.scale)};
-        grip = {...bookPose.point(base,bookDisplayPose),z:collectionBook.surface.elevation+.17};
+      if (!grip && !$('#collection-book').matches('[data-webgl="true"]')) {
+        if (closed) {
+          // The flat cover places its clasp from 75% to 104% across the cover.
+          const {x,y,width,height,elevation} = bookCover;
+          const z = elevation + 1;
+          const at = fraction => ({...bookPose.point({x:x+width*fraction,y:y+height*.5},bookDisplayPose),z});
+          grip = {...at(.94),claspCenter:at(.895)};
+        } else {
+          const page = bookLayout.pageBounds(bookOrigin);
+          const base = {x:page.x+page.width*1.012,y:page.y+page.height*.5-(collectionBook.snapshot.binding?.offset??0)*(bookOrigin.scale??bookLayout.scale)};
+          grip = {...bookPose.point(base,bookDisplayPose),z:collectionBook.surface.elevation+.17};
+        }
       }
       if (grip) {
         const unit = bookOrigin.scale ?? bookLayout.scale;
@@ -10403,7 +10412,11 @@ window.installDeskPointerRelease = function ({
         if (closed) {
           tab.inwardReach = 2 * Math.max(...bookLayout.capProfile.map(([radius]) => radius)) * unit;
           tab.claspCenter = grip.claspCenter;
-          tab.covered = point => tableRenderer?.bookClaspCovered(point,grip.claspCenter?.z ?? grip.z);
+          tab.covered = point => tableRenderer
+            ? tableRenderer.bookClaspCovered(point,grip.claspCenter?.z ?? grip.z)
+            : Boolean(document.elementsFromPoint(point.x,point.y)
+              .find(node => node.matches('.board-card[data-card], [data-collection-cover]'))
+              ?.matches('.board-card[data-card]'));
         }
       }
     }
@@ -12717,6 +12730,12 @@ window.installDeskPointerRelease = function ({
     const previous=ids.indexOf(stack?.current);
     const index=((previous<0 ? (change ? 0 : Math.min(1,ids.length-1)) : previous)+change+ids.length)%ids.length;
     stack={ids,index,current:ids[index],x:point.x,y:point.y};
+    return positionInspection(point);
+  }
+
+  function positionInspection(point){
+    stack.x=point.x;
+    stack.y=point.y;
     if(tableRenderer)tableRenderer.inspectCard?.(stack);
     else {
       const inspector=$('#stack-inspector');
@@ -12735,9 +12754,25 @@ window.installDeskPointerRelease = function ({
     tableRenderer?.inspectCard?.(null);
   }
   window.addEventListener('blur',clearStack);
-  viewport.addEventListener('pointerleave',clearStack);
+  viewport.addEventListener('pointerleave',()=>{if(!peekFinger)clearStack();});
 
   let stackHold, peekFinger;
+  // Safari emits GestureEvents independently of the captured PointerEvents.
+  // Consume the whole gesture, even if the modifier finger lifts first.
+  let stackGesture=false;
+  for(const type of ['gesturestart','gesturechange','gestureend','touchstart','touchmove','wheel']){
+    window.addEventListener(type,e=>{
+      if(type==='wheel' && !e.ctrlKey)return;
+      const native=type.startsWith('gesture');
+      const held=!!(stackHold || cardSweep);
+      if(type==='gesturestart')stackGesture=held;
+      const block=held || (native && stackGesture);
+      if(type==='gestureend')stackGesture=false;
+      if(!block)return;
+      if(e.cancelable)e.preventDefault();
+      e.stopImmediatePropagation();
+    },{capture:true,passive:false});
+  }
   function sweepTouchHeld(){return stackHold?.mode==='gather';}
   function stopStackHold(){
     if(stackHold)stackHold.button.setAttribute('aria-pressed','false');
@@ -12751,6 +12786,7 @@ window.installDeskPointerRelease = function ({
     button.addEventListener('pointerdown',e=>{
       e.preventDefault();e.stopPropagation();
       if(stackHold || gesture || cardSweep)return;
+      camera.stop();
       stackHold={mode,button,id:e.pointerId};
       button.setPointerCapture(e.pointerId);
       button.setAttribute('aria-pressed','true');
@@ -12765,13 +12801,21 @@ window.installDeskPointerRelease = function ({
         return;
       }
       if(stackHold.mode!=='peek' || e.pointerType!=='touch')return;
-      if(name==='pointerdown' && viewport.contains(e.target)){
+      if(name==='pointerdown' && peekFinger===undefined && viewport.contains(e.target)){
         peekFinger=e.pointerId;
         viewport.setPointerCapture(e.pointerId);
       }
-      if(e.pointerId!==peekFinger)return;
+      if(e.pointerId!==peekFinger){
+        if(name==='pointerdown' && viewport.contains(e.target))e.stopImmediatePropagation();
+        return;
+      }
+      if(name==='lostpointercapture' && e.target!==viewport)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(name==='pointerdown'||name==='pointermove')showStack(scenePoint(e),name==='pointerdown' && stack ? 1 : 0);
+      if(name==='pointerdown')showStack(scenePoint(e),stack ? 1 : 0);
+      else if(name==='pointermove'){
+        if(stack)positionInspection(scenePoint(e));
+        else showStack(scenePoint(e));
+      }
       else peekFinger=undefined;
     },true);
   }
