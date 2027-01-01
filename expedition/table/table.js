@@ -4164,6 +4164,7 @@ window.NomadDockMenu=(()=>{
       hold={r,id:e.pointerId,z,at:point(e),start:camera.toWorld(point(e),z),initial:{...r},position,selecting,strap:target.strap,tool:target.tool,toolDepth:target.z,...grip};
       if(hold.tool==='pattern')previewPattern(e);
       if(r.kind==='card'&&!grip&&!selecting&&!hold.strap&&!hold.tool){
+        if(e.pointerType==='touch' && !inline())hold.downTime=e.timeStamp;
         hold.readerDrag=target.header&&personalReader?.isOpen?.(r.id);
         hold.legacyCarry=target.header&&reader?.owner===r;
         if(!hold.readerDrag&&!hold.legacyCarry)hold.trail=[{...hold.at,time:e.timeStamp}];
@@ -4177,6 +4178,14 @@ window.NomadDockMenu=(()=>{
       if(hold.tool==='pattern'){previewPattern(e);return;}
       if(hold.trail)window.NomadTableDragPose.cardSamples(hold.trail,e,point);
       if(!hold.moved&&Math.hypot(e.clientX-at.x,e.clientY-at.y)<6)return;
+      if(!hold.moved && hold.downTime!==undefined && window.NomadTableDragPose.panOnCard(e,hold.downTime)){
+        hold.panOrigin=camera.toWorld(at);
+        hold.moved=true;
+      }
+      if(hold.panOrigin){
+        camera.set(camera.anchored(hold.panOrigin,point(e),camera.pose.zoom));
+        return;
+      }
       if(hold.readerDrag && !hold.carry){
         hold.carry=personalReader.beginCarry(r,initial,(p,raised)=>{
           if(r.x===p.x&&r.y===p.y)return;
@@ -4208,6 +4217,11 @@ window.NomadDockMenu=(()=>{
       if(hold?.id!==e.pointerId)return;
       take(e);
       const {r,moved,initial,blocked,action,position,selecting,cancelled,strap,tool,toolDepth,patternIndex,trail,z,start,carry,readerDrag,legacyCarry,at}=hold;
+      if(hold.panOrigin){
+        hold=null;
+        suppress={...point(e),until:performance.now()+450};
+        return;
+      }
       const draftPanel=hold.draftPanel;
       hold=null;
       if(draftPanel){
@@ -5664,10 +5678,8 @@ window.createDeskCameraControls = function ({
   const zoomRuler = $('.zoom-ruler');
   const zoomHandle = $('.zoom-handle');
   const cameraMode = $('[data-camera-mode]');
-  const touchOrbitButton = $('[data-touch-orbit]');
   const fullscreenButton = $('[data-fullscreen]');
   let flatView = false;
-  let touchOrbit = false;
   let reflectionX = 26;
   let reflectionY = 28;
   let targetReflectionX = reflectionX;
@@ -5710,12 +5722,6 @@ window.createDeskCameraControls = function ({
     if (!desk.openPaper && desk.view !== 'salt') setView('free');
   }
 
-  function setTouchOrbit(active) {
-    touchOrbit = active;
-    touchOrbitButton.setAttribute('aria-pressed', String(active));
-    if (!active && (desk.gesture?.mode === 'touch-roll' || (desk.gesture?.mode === 'orbit' && desk.gesture.touch))) desk.gesture = { mode: 'wait-release' };
-  }
-
   function setupFullscreen() {
     const root = document.documentElement;
     const enter = root.requestFullscreen || root.webkitRequestFullscreen;
@@ -5743,14 +5749,13 @@ window.createDeskCameraControls = function ({
     update();
   }
 
-  function setCameraMode(flat,keepArticle=false) {
+  function setCameraMode(flat,fromButton=false) {
     flatView = flat;
     cameraMode.dataset.cameraMode = flat ? 'flat' : 'auto';
     cameraMode.setAttribute('aria-pressed', String(flat));
     cameraMode.title = t(flat ? 'table.perspective' : 'table.topView');
     cameraMode.setAttribute('aria-label', cameraMode.title);
-    setTouchOrbit(false);
-    resetCameraAngle(keepArticle);
+    resetCameraAngle(fromButton);
   }
 
   function dimGlass() {
@@ -5791,7 +5796,7 @@ window.createDeskCameraControls = function ({
     clearTimeout(reflectionIdle);
   }
 
-  function resetCameraAngle(keepArticle=false) {
+  function resetCameraAngle(fromButton=false) {
     const center = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
     desk.camera.stop();
     let next=desk.camera.anchored(desk.camera.toWorld(center), center, desk.camera.pose.zoom,
@@ -5799,7 +5804,7 @@ window.createDeskCameraControls = function ({
     // The explicit top-view button may project the reading sheet off the
     // desk. Keep a fully visible article in view without zooming, moving
     // the paper or altering history restores and deliberate offscreen poses.
-    const sheet=keepArticle && desk.openPaper?.committedRoot;
+    const sheet=fromButton && desk.openPaper?.committedRoot;
     if(sheet && !sheet.rotation && !desk.gesture){
       const frame={x:0,y:0,width:viewport.clientWidth,height:viewport.clientHeight};
       if(desk.camera.reveal(sheet,[frame])===desk.camera.pose){
@@ -5807,7 +5812,8 @@ window.createDeskCameraControls = function ({
         if(visible.zoom===next.zoom)next=visible;
       }
     }
-    desk.camera.set(next);
+    if(fromButton)desk.camera.fly(next,320,false);
+    else desk.camera.set(next);
   }
 
   function pivot(point, elevation = 0) {
@@ -5907,7 +5913,7 @@ window.createDeskCameraControls = function ({
   function beginTouchCamera(id, point, elevation = 0, contacts) {
     const pair = touchPair(contacts);
     const base = beginOrbit(id, contacts ? point : pair.middle, true, elevation);
-    return { ...base, mode:touchOrbit?'touch-roll':'touch-camera', pair,
+    return { ...base, mode:'touch-camera', pair,
       anchor:base.origin, bearing:pair.bearing, tooClose:pair.distance<18 };
   }
 
@@ -5936,8 +5942,7 @@ window.createDeskCameraControls = function ({
     // Drop travel past a stop so reversing direction works immediately.
     base.pitch += manualPitch-desired;
     const angles = {manualPitch, zoomTilt:0};
-    if (base.mode === 'touch-roll') angles.roll = wrap(base.roll + delta*180/Math.PI, orbitRoll);
-    else angles.azimuth = base.azimuth + delta;
+    angles.azimuth = base.azimuth + delta;
     const next = desk.camera.anchored(base.anchor, base.center, base.zoom*current.distance/start.distance, angles);
     desk.camera.setWheel(next, invalidate);
     if (!desk.openPaper && desk.view !== 'salt' && desk.view !== 'free') setView('free');
@@ -5959,7 +5964,6 @@ window.createDeskCameraControls = function ({
     zoomIn.addEventListener('click', () => zoomCentered(desk.camera.pose.zoom * 1.2));
     zoomOut.addEventListener('click', () => zoomCentered(desk.camera.pose.zoom / 1.2));
     cameraMode.addEventListener('click', () => setCameraMode(!flatView,true));
-    touchOrbitButton.addEventListener('click', () => setTouchOrbit(!touchOrbit));
   }
 
   function bindGlass() {
@@ -5970,10 +5974,9 @@ window.createDeskCameraControls = function ({
 
   return {
     minZoom, maxZoom, zoomRuler, zoomHandle, paintZoom, setupZoomRuler, setupFullscreen, bindButtons, bindGlass,
-    zoomCentered, setTouchOrbit, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit, navigate, dragMode,
+    zoomCentered, setCameraMode, resetCameraAngle, beginOrbit, rollCamera, turnOrbit, navigate, dragMode,
     touchPair, beginTouchCamera, updateTouchCamera, queueTouchCamera,
     get flatView() { return flatView; },
-    get touchOrbit() { return touchOrbit; },
   };
 };
 
@@ -6556,7 +6559,7 @@ window.createDeskStationNavigation = function ({
 // The desk owns the live pointer map and gesture. Flush the two-finger camera
 // before removing a pointer, then transfer ownership or finish the gesture.
 window.installDeskPointerRelease = function ({
-  viewport, pointers, timedInput, scenePoint, endMove, camera, cameraControls, beginOrbit,
+  viewport, pointers, timedInput, scenePoint, endMove, camera,
   updateTouchCamera, touchPair, $, tabs, collectionBook, visitCollectionBook, clearStack,
   objectTools, select, activateBook, releaseBookFocus, drawCards, updateDock,
   state,
@@ -6591,16 +6594,15 @@ window.installDeskPointerRelease = function ({
     if (previous.frame) {
       cancelAnimationFrame(previous.frame);
       if (event.type === 'pointerup' && pointers.size===2 &&
-          (previous.mode==='touch-camera' || previous.mode==='touch-roll')) updateTouchCamera(previous, touchPair());
+          previous.mode==='touch-camera') updateTouchCamera(previous, touchPair());
     }
     pointers.delete(event.pointerId);
     if (event.type === 'pointercancel' && viewport.hasPointerCapture(event.pointerId)) {
       viewport.releasePointerCapture(event.pointerId);
     }
-    if (pointers.size && (previous.mode === 'touch-camera' || previous.mode === 'touch-roll' || previous.mode === 'wait-release')) {
+    if (pointers.size && (previous.mode === 'touch-camera' || previous.mode === 'wait-release')) {
       const [[id, point]] = pointers;
       if (event.type !== 'pointerup' || previous.mode === 'wait-release') state.gesture = { mode: 'wait-release' };
-      else if (previous.mode === 'touch-roll' && cameraControls.touchOrbit) state.gesture = beginOrbit(id, point, true);
       else {
         const anchorZ=previous.anchor?.anchorZ ?? 0;
         const origin=camera.toWorld(point,anchorZ);
@@ -6613,8 +6615,7 @@ window.installDeskPointerRelease = function ({
     state.gesture = undefined;
     if (pointers.size === 1) {
       const [[id, point]] = pointers;
-      state.gesture = cameraControls.touchOrbit ? beginOrbit(id, point, true)
-        : { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
+      state.gesture = { id, mode: 'pan', start: point, origin: camera.toWorld(point), pose: { ...camera.pose } };
       return;
     }
     if (event.type === 'pointerup' && (previous.card || previous.mode !== 'pending')) {
@@ -6682,7 +6683,7 @@ window.installDeskPointerRelease = function ({
   viewport.addEventListener('touchstart', event => {
     // Cancel the native long-press action only after the scene has claimed a real object.
     if (event.touches.length === 1 && sceneObjectTouch() && !allowsNativeSelection(event.target)) event.preventDefault();
-    if (event.touches.length > 1 && ['touch-camera', 'touch-roll'].includes(state.gesture?.mode)) event.preventDefault();
+    if (event.touches.length > 1 && state.gesture?.mode === 'touch-camera') event.preventDefault();
   }, {passive:false});
   viewport.addEventListener('contextmenu', event => {
     if (!allowsNativeSelection(event.target) && (sceneObjectTouch() || event.target.closest('[data-collection-cover], [data-scene-fold]')
@@ -6948,7 +6949,7 @@ window.installDeskPointerRelease = function ({
       set gesture(value) { gesture = value; },
     },
   });
-  const { minZoom, maxZoom, zoomRuler, zoomHandle, zoomCentered, setTouchOrbit, setCameraMode,
+  const { minZoom, maxZoom, zoomRuler, zoomHandle, zoomCentered, setCameraMode,
     resetCameraAngle, beginOrbit, rollCamera, turnOrbit, touchPair, beginTouchCamera,
     updateTouchCamera, queueTouchCamera } = cameraControls;
   const mobileControls = matchMedia('(max-width: 660px), (any-pointer: coarse) and (max-height: 500px)');
@@ -7307,7 +7308,6 @@ window.installDeskPointerRelease = function ({
       event.stopImmediatePropagation();
     }
   }, {capture:true});
-  window.addEventListener('blur', () => finishCardSweep(undefined, performance.now(), false));
   window.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !cardSweep) return;
     event.preventDefault();
@@ -7797,7 +7797,6 @@ window.installDeskPointerRelease = function ({
         handle.setAttribute('aria-label', t(`table.${hidden ? 'expand' : 'collapse'}${label}`));
         handle.title = handle.getAttribute('aria-label');
         for (const control of controls) control.inert = hidden;
-        if (hidden && key === 'zoom') setTouchOrbit(false);
       };
       // Keep the focused text field from removing its toolbar row between down and click.
       if(key==='dock')handle.addEventListener('pointerdown',event=>{
@@ -12756,11 +12755,12 @@ window.installDeskPointerRelease = function ({
     return hits.sort((a,b)=>b.z-a.z || b.card.z-a.card.z).map(hit=>hit.card);
   }
 
-  function showStack(point,change=0) {
-    const ids=stackAt(point).map(card=>card.id);
+  function showStack(point,change=0,fresh=false) {
+    // A touch chooses the visible face. Only explicit wheel steps dig deeper.
+    const ids=(fresh && tableRenderer?.inspectionHits?.(point,id=>nodes.has(id))) || stackAt(point).map(card=>card.id);
     if(!ids.length){clearStack();return false;}
-    const previous=ids.indexOf(stack?.current);
-    const index=((previous<0 ? (change ? 0 : Math.min(1,ids.length-1)) : previous)+change+ids.length)%ids.length;
+    const previous=fresh ? -1 : ids.indexOf(stack?.current);
+    const index=(Math.max(0,previous)+change+ids.length)%ids.length;
     stack={ids,index,current:ids[index],x:point.x,y:point.y};
     return positionInspection(point);
   }
@@ -12785,10 +12785,16 @@ window.installDeskPointerRelease = function ({
     $('#stack-inspector').hidden=true;
     tableRenderer?.inspectCard?.(null);
   }
-  window.addEventListener('blur',clearStack);
+
   viewport.addEventListener('pointerleave',()=>{if(!peekFinger)clearStack();});
 
   let stackHold, peekFinger;
+  // A new primary touch means there are no other live touch contacts.
+  window.addEventListener('pointerdown',event=>{
+    if(event.pointerType==='touch' && event.isPrimary &&
+       (primaryTouch || nativePaperPointer || cameraFingers.size || stackHold || cardSweep || pointers.size))
+      interruptDeskInput();
+  },true);
   // Safari emits GestureEvents independently of the captured PointerEvents.
   // Consume the whole gesture, even if the modifier finger lifts first.
   let stackGesture=false;
@@ -12843,15 +12849,15 @@ window.installDeskPointerRelease = function ({
       }
       if(name==='lostpointercapture' && e.target!==viewport)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(name==='pointerdown')showStack(scenePoint(e),stack ? 1 : 0);
+      if(name==='pointerdown')showStack(scenePoint(e),0,true);
       else if(name==='pointermove'){
         if(stack)positionInspection(scenePoint(e));
-        else showStack(scenePoint(e));
+        else showStack(scenePoint(e),0,true);
       }
       else peekFinger=undefined;
     },true);
   }
-  window.addEventListener('blur',stopStackHold);
+
   function scenePoint(event) { return { x: event.clientX, y: event.clientY }; }
 
   // Keyboard focus may scroll the clipped DOM scene independently of the shared camera.
@@ -12988,12 +12994,33 @@ window.installDeskPointerRelease = function ({
     event.stopImmediatePropagation();
     cancelHeldCard();
   },true);
-  window.addEventListener('blur',()=>{
-    cancelHeldCard();
-    for (const id of cameraFingers.keys()) if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
+  // WebKit can suspend the page without pointerup, pointercancel or capture loss.
+  // Cancel the gesture as a unit: ending fingers one by one starts a new pan.
+  function interruptDeskInput() {
+    const ids=new Set([...pointers.keys(),...cameraFingers.keys(),peekFinger,primaryTouch?.id,nativePaperPointer?.id]);
+    const hold=stackHold;
+    if(gesture?.frame)cancelAnimationFrame(gesture.frame);
+    stopHeldCamera(false);
+    if(gesture)endMove();
+    gesture=primaryTouch=nativePaperPointer=handledPointer=recoveredPeriodicTap=undefined;
+    recoverPeriodicTap=false;
+    pointers.clear();
     cameraFingers.clear();
-    primaryTouch=undefined;
-  });
+    if(edgeFrame)cancelAnimationFrame(edgeFrame);
+    edgeFrame=0;
+    viewport.classList.remove('is-panning');
+    finishCardSweep(undefined,performance.now(),false);
+    sweepClick=undefined;
+    stopStackHold();
+    stackGesture=false;
+    clearStack();
+    if(hold?.button.hasPointerCapture(hold.id))hold.button.releasePointerCapture(hold.id);
+    for(const id of ids)if(id!=null && viewport.hasPointerCapture(id))viewport.releasePointerCapture(id);
+  }
+  window.addEventListener('blur',interruptDeskInput);
+  window.addEventListener('pagehide',interruptDeskInput,true);
+  window.addEventListener('pageshow',event=>{if(event.persisted)interruptDeskInput();});
+  document.addEventListener('visibilitychange',interruptDeskInput);
 
   viewport.addEventListener('wheel', timedInput(event => {
     if (!event.ctrlKey && !event.shiftKey && scrollableSheet(event.target)) return;
@@ -13150,7 +13177,7 @@ window.installDeskPointerRelease = function ({
     const control = !coveringCard && event.target.closest('#table-tabs, [data-board-interactive], a, button:not(.board-card)');
     const bookBody = !node && !foldHandle && !objectHandle &&
       (bookButton?.hasAttribute('data-collection-cover') || !control && !event.target.closest('.table-paper') && bookAt(point));
-    const wantsOrbit = event.button === 1 || event.button === 2 || (event.button === 0 && (event.altKey || (touch && cameraControls.touchOrbit && !control && !bookBody)));
+    const wantsOrbit = event.button === 1 || event.button === 2 || (event.button === 0 && event.altKey);
     if (touch && !pointers.size && !nativePaperPointer && primaryTouch && primaryTouch.id!==event.pointerId)
       nativePaperPointer=primaryTouch;
     const joiningTouch = touch && Boolean(pointers.size || (nativePaperPointer && nativePaperPointer.id !== event.pointerId));
@@ -13250,7 +13277,7 @@ window.installDeskPointerRelease = function ({
         ? collectionBook.pocketId(slot) : undefined;
       const extract = occupied && bookExtractGesture(event.pointerId, point, slot, occupied);
       gesture = extract ? {...extract, tapPocket:true} : {
-        id:event.pointerId, mode:'book-press', start:point, point, slot, bookButton,
+        id:event.pointerId, mode:'book-press', start:point, point, slot, bookButton, touch,
         origin:camera.toWorld(point), pose:{...camera.pose},
       };
       if (bookButton.hasAttribute('data-collection-cover')) {
@@ -13435,7 +13462,7 @@ window.installDeskPointerRelease = function ({
       return;
     }
     if (gesture.mode === 'wait-release' || gesture.mode === 'journal-folding') return;
-    if (gesture.mode === 'touch-camera' || gesture.mode === 'touch-roll') {
+    if (gesture.mode === 'touch-camera') {
       queueTouchCamera(gesture, tableRenderer?.invalidate);
       return;
     }
@@ -13493,6 +13520,10 @@ window.installDeskPointerRelease = function ({
           objectTools.dragFromBody(gesture,pointer,bookStationId)) return;
       objectTools.cancelHold(gesture);
       clearStack();
+      if (gesture.card && !gesture.pendingThrow && window.NomadTableDragPose.panOnCard(event,gesture.inputTime)) {
+        gesture.card=undefined;
+        gesture.origin=camera.toWorld(gesture.start);
+      }
       if (gesture.pendingThrow && !gesture.caughtThrow && !atCard(gesture.card, pointer)) {
         clearTimeout(gesture.catchTimer);
         gesture.card = undefined;
@@ -13588,7 +13619,7 @@ window.installDeskPointerRelease = function ({
   }
 
   window.installDeskPointerRelease({
-    viewport, pointers, timedInput, scenePoint, endMove, camera, cameraControls, beginOrbit,
+    viewport, pointers, timedInput, scenePoint, endMove, camera,
     updateTouchCamera, touchPair, $, tabs, collectionBook, visitCollectionBook, clearStack,
     objectTools, select, activateBook, releaseBookFocus, drawCards, updateDock,
     state: {
@@ -13604,15 +13635,6 @@ window.installDeskPointerRelease = function ({
       set handledPointer(value) { handledPointer = value; },
       get salt() { return salt; },
     },
-  });
-  window.addEventListener('blur',()=>{
-    if(gesture?.mode!=='grid-article'&&gesture?.mode!=='paper-link')return;
-    const {id}=gesture;
-    if(gesture.mode==='paper-link')endMove();
-    else finishGridPull(gesture);
-    gesture=undefined;
-    pointers.delete(id);
-    if(viewport.hasPointerCapture(id))viewport.releasePointerCapture(id);
   });
   const deckControls = $('#deck-context');
   const deckStatus = $('[data-deck-status]', deckControls);
@@ -13766,8 +13788,7 @@ window.installDeskPointerRelease = function ({
         receiveLoad:group=>{if(trySweepHatch(group))savePositions();},
         canReturn:deckReturnEligible, dropTarget:deckReturnTarget, hatchBlocked:deskHatchBlocked,
         controls:deckControls,
-        ownsInput:(point,event) => (event.pointerType==='touch' && cameraControls.touchOrbit)
-          || window.NomadPersonal?.ownsPoint?.(event.clientX,event.clientY)
+        ownsInput:(point,event) => window.NomadPersonal?.ownsPoint?.(event.clientX,event.clientY)
           || (!tabs.hidden && !tabs.inert && tableRenderer?.pickTab(point)),
       }));
       refreshDeckTrigger();

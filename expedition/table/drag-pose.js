@@ -198,5 +198,10 @@
     while(trail.length>2 && event.timeStamp-trail[1].time>cardWindow) trail.shift();
   }
 
-  window.NomadTableDragPose = { create, holdFlex, releaseFlex, sampleFlex, releaseVelocity, cardVelocity, cardSamples };
+  // Classify once at the first movement outside tap slop. A swipe remains
+  // a pan even when it slows or the finger pauses over the same card.
+  function panOnCard(event,downTime) {
+    return event.pointerType==='touch' && event.timeStamp-downTime<180;
+  }
+  window.NomadTableDragPose = { panOnCard, create, holdFlex, releaseFlex, sampleFlex, releaseVelocity, cardVelocity, cardSamples };
 })();

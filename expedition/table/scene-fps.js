@@ -77,7 +77,7 @@
           .map(({kind,ms,navigation})=>({kind,ms,navigation:['navigate','reload','back_forward'].includes(navigation)?navigation:undefined}));
     } catch {}
   }
-  const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl webgpu pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch touch-roll card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
+  const codes = new Set(('frame input idle hidden resume start lost restored reset flat webgl webgpu pending unknown wheel pointerdown pointermove pointerup pointercancel touch mouse pen pan orbit pinch card drag pending journal-path map-cord growth-step scene-fold plant-place object-move object-resize tab desk free map book paper article periodic tree pocket intro collection salt touch-camera wait-release mouse-roll map-cord-done book-extract book-press grid-article card-drag plant-drag move resize rotate lostpointercapture').split(' '));
   const code = value => codes.has(value) ? value : 'unknown';
   const stages=['objects','map','book','textures','compile','canopy','draw','copy','callbacks'];
   const objects=['map','book','cards','sheets','plants'];

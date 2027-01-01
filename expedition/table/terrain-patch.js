@@ -526,7 +526,6 @@ export function createTerrainPatch({THREE,scene,view,camera,viewport,invalidate,
   }
   listen(viewport,'pointerdown',e=>{
     if(!previous||e.button!==0||e.altKey||e.target.closest('button,input,a')||e.isPrimary===false)return;
-    if(e.pointerType==='touch'&&document.querySelector('[data-touch-orbit][aria-pressed="true"]'))return;
     const cellId=hit(e);
     if(cellId===undefined)return;
     e.stopImmediatePropagation();

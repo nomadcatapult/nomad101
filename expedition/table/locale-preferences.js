@@ -200,7 +200,6 @@
     'table.camera': ['Камера', 'Camera', 'Kamera', 'Cámara'],
     'table.topView': ['Вид сверху', 'Top view', 'Tampak atas', 'Vista desde arriba'],
     'table.perspective': ['Перспектива', 'Perspective', 'Perspektif', 'Perspectiva'],
-    'table.orbit': ['Поворот камеры', 'Rotate camera', 'Putar kamera', 'Girar la cámara'],
     'table.fullscreen': ['На весь экран', 'Enter full screen', 'Masuk ke layar penuh', 'Ver a pantalla completa'],
     'table.exitFullscreen': ['Выйти из полноэкранного режима', 'Exit full screen', 'Keluar dari layar penuh', 'Salir de pantalla completa'],
     'table.fullscreenUnavailable': ['Полноэкранный режим недоступен в этом браузере.', 'Full screen is unavailable in this browser.', 'Layar penuh tidak tersedia di peramban ini.', 'La pantalla completa no está disponible en este navegador.'],

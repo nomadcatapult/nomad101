@@ -5,7 +5,8 @@
   const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
   const angle = (a,b) => Math.atan2(a.y-b.y,a.x-b.x);
   const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
-  const previewDelay = 300, holdDuration = 460;
+  const mouseHold = {previewDelay:300,holdDuration:460};
+  const touchHold = {previewDelay:90,holdDuration:300};
 
   // One interaction and one set of paths for model and paper corners. Model
   // controls use SVG, the paper renderer sweeps the same paths into solids.
@@ -225,6 +226,7 @@
       const object=adapter.pick(gesture.start);
       if (!object || !adapter.objects().some(o=>o.id===object.id)) return false;
       cancelHold();
+      const {previewDelay,holdDuration}=gesture.touch ? touchHold : mouseHold;
       const start=performance.now();
       held={gesture,object,visible:false,progress:0};
       function tick(now) {
@@ -281,7 +283,8 @@
       updatePointer(gesture,screen);
     }
     function dragFromBody(gesture,screen,id) {
-      if (blocked || selected) return false;
+      // Touch pickup goes through beginHold. Only the mouse may bypass it.
+      if (gesture.touch || blocked || selected) return false;
       const object=adapter.pick(gesture.start);
       if (!object || object.id!==id) return false;
       cancelHold(gesture);

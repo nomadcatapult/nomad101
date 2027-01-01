@@ -1212,6 +1212,22 @@ export async function makeTableRenderer({
     canvas.width = canvas.height = 0;
   }
 
+  // At first contact use the drawn meshes, including rounded corners, tilt
+  // and the actual camera projection. No ray casts while dragging the lens.
+  let inspectionRay;
+  function inspectionHits(point,nodesOnDesk){
+    inspectionRay ??= new THREE.Raycaster();
+    inspectionRay.setFromCamera({x:2*point.x/viewport.clientWidth-1,y:1-2*point.y/viewport.clientHeight},view);
+    const hits=[];
+    for(const [id,entry] of cards){
+      if(!entry.pivot?.visible || !entry.model?.board.visible || entry.snapshot.pocketTransfer ||
+         entry.snapshot.deckShaft || entry.snapshot.deckBase || !nodesOnDesk(id))continue;
+      const [hit]=inspectionRay.intersectObject(entry.model.board,false);
+      if(hit)hits.push({id,distance:hit.distance});
+    }
+    return hits.sort((a,b)=>a.distance-b.distance).map(hit=>hit.id);
+  }
+
   // Repaint only the target's printed triangles through the depth buffer.
   // Its transform and UVs stay identical, including under opaque props.
   let inspection, lens, fadeStart;
@@ -1231,11 +1247,18 @@ export async function makeTableRenderer({
       return;
     }
     const w=120,h=192;
+    const face=board.material[0];
     if(!lens){
       const pixels=new Uint8Array(w*h*4);
       const alpha=new THREE.DataTexture(pixels,w,h);
       alpha.minFilter=alpha.magFilter=THREE.LinearFilter;
-      const print=new THREE.MeshBasicMaterial({alphaMap:alpha,transparent:true,depthWrite:false,depthTest:false,toneMapped:false});
+      // Use the original paper, varnish and ink shading. Strict depth rejection
+      // leaves already exposed pixels (and their real shadows) untouched.
+      const print=face.clone();
+      print.onBeforeCompile=face.onBeforeCompile;
+      print.customProgramCacheKey=face.customProgramCacheKey;
+      if(face.isNodeMaterial)print.outputNode=face.outputNode;
+      Object.assign(print,{alphaMap:alpha,transparent:true,depthWrite:false,depthTest:true,depthFunc:THREE.GreaterDepth});
       const skip=new THREE.MeshBasicMaterial({visible:false});
       const mesh=new THREE.Mesh(board.geometry,[print,skip]);
       mesh.renderOrder=30000;
@@ -1247,7 +1270,8 @@ export async function makeTableRenderer({
     mesh.geometry=board.geometry;
     if(mesh.parent!==board)board.add(mesh);
     print.opacity=opacity;
-    print.map=cards.get(inspection.current).model.print.map;
+    print.map=face.map;
+    print.color.copy(face.color);
     board.updateWorldMatrix(true,false);
     view.updateMatrixWorld();
     matrix.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse).multiply(board.matrixWorld);
@@ -1315,7 +1339,7 @@ export async function makeTableRenderer({
     }
     return strongest;
   }
-  return {inspectCard, deckDrive, brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+  return {inspectCard, inspectionHits, deckDrive, brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
     pickReadingTool:worldPaper.pickTool,pickPersonalSheet:worldPaper.pickPersonalSheet,pickPaperLink:paperLinks.pick,setPaperLinkBend(id,bend,save){
       paperLinks.setBend(id,bend,save);
       invalidate();
