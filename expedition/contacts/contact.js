@@ -17,7 +17,7 @@
 
   // Flight positions use table units and velocities use units per second.
   function createFlight({x,y,bottom,angle=0,halfX,halfY,depth:bodyDepth,vx,vy,mass,
-    getSolids,friction={},moveBody=()=>{},emit=()=>{},restitution=0,tether,arc},
+    getSolids,friction={},moveBody=()=>{},emit=()=>{},restitution=0,tether,arc,travelLimit=187},
     {floor,tolerance,overlaps,support,intersect,validNudge}) {
     const body = { x, y, bottom, angle, halfX, halfY, depth:bodyDepth, vx, vy, vz: 0, phase: 'air', surface: '', settled: false };
     const dampingRate = { ...tuning, table: friction.table ?? tuning.table, paper: friction.paper ?? tuning.paper };
@@ -172,7 +172,7 @@
       const damping = arc ? 1 : Math.exp(-dampingRate[body.surface || 'air'] * dt * (body.surface ? dragOf(body.material,body.surface) : 1));
       body.vx *= damping;
       body.vy *= damping;
-      if (arc ? age>=arc.seconds : traveled >= 187 || age > .52) body.vx = body.vy = 0;
+      if (arc ? age>=arc.seconds : traveled >= travelLimit || age > .52) body.vx = body.vy = 0;
       if (body.phase === 'slide' && !support(body, solids)) {
         body.phase = 'air';
         body.surface = '';

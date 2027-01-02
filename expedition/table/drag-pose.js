@@ -6,7 +6,7 @@
   const tiltLimit = 7;
   const restLimit = 12;
   const duration = 310;
-  const cardHoldDelay = 180;
+  const cardHoldDelay = 145;
   const degrees = Math.PI / 180;
   const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
   const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -132,7 +132,7 @@
   // motion equally, including a partial interval across the window boundary.
   function measureRelease(trail, point, time, toWorld, windowMs, isCard) {
     const end=trail?.at(-1);
-    if (!end || !Number.isFinite(time) || time < end.time || time-end.time >= windowMs) return;
+    if (!end || !Number.isFinite(time) || time < end.time || time-end.time >= (isCard?56:windowMs)) return;
     // A release can carry the final movement, particularly on touch screens.
     // Ignore subpixel changes from rounding the pointerup coordinates.
     const moved=point && Math.hypot(point.x-end.x,point.y-end.y)>1;
@@ -144,9 +144,10 @@
         if (Math.hypot(trail[i].x-last.x,trail[i].y-last.y)>1) break;
         stillSince=trail[i].time;
       }
-      if (time-stillSince>=26) return;
+      // At 30–40 Hz a normal release can trail the last move by an entire frame.
+      if (time-stillSince>=52) return;
     }
-    const from=Math.max(trail[0].time, time-windowMs);
+    const from=Math.max(trail[0].time, (isCard?last.time:time)-windowMs);
     let first=last;
     for (let i=trail.length-1; i>=0; i--) {
       const prev=trail[i];
@@ -161,20 +162,20 @@
       }
       first=prev;
     }
-    const dt=Math.max(12,time-first.time);
+    const dt=Math.max(12,(isCard?last.time:time)-first.time);
     const speed=Math.hypot(last.x-first.x,last.y-first.y)/dt;
-    if (!(speed>.28)) return;
+    if (!(speed>(isCard?.32:.28))) return;
     const a=toWorld(first),b=toWorld(last);
     const x=b.x-a.x,y=b.y-a.y,length=Math.hypot(x,y);
     if (!(length>0)) return;
     // Ease into a throw, limiting both table travel and apparent travel at
     // high magnification. The contact solver still owns braking and impact.
     const t=clamp((speed-.28)/.29,0,1);
-    const limit=isCard ? Math.min(1.85,2.3*length/(speed*dt))
+    const limit=isCard ? Math.min(5.2,3.8*length/(speed*dt))
                        : Math.min(.86,1.1*length/(speed*dt));
-    const freshness=1-clamp((time-last.time-windowMs*.43)/(windowMs*.57),0,1);
+    const freshness=isCard ? 1-clamp((time-last.time-30)/22,0,1) : 1-clamp((time-last.time-windowMs*.43)/(windowMs*.57),0,1);
     const worldSpeed=length/dt;
-    const launch=isCard ? .68*worldSpeed*(speed-.28)/speed : .72*worldSpeed;
+    const launch=isCard ? .94*worldSpeed*(speed-.28)/speed : .72*worldSpeed;
     const gain=freshness*t*t*(3-2*t)*limit*Math.tanh(launch/limit)/length;
     return {x:x*gain,y:y*gain};
   }
@@ -219,5 +220,15 @@
     pan(event){return !this.held && panOnCard(event,this.start);}
     cancel(){if(this.timer!==undefined)clearTimeout(this.timer);}
   }
-  window.NomadTableDragPose = { CardPress, cardHoldDelay, panOnCard, create, holdFlex, releaseFlex, sampleFlex, releaseVelocity, cardVelocity, cardSamples };
+  // Capture can migrate during a touch without the contact ending. Only
+  // reclaim a live contact. Real pointercancel and page suspension still end it.
+  function recoverTouch(viewport,event){
+    if(event.type!=='lostpointercapture'||event.pointerType!=='touch')return false;
+    if(event.target!==viewport||viewport.hasPointerCapture(event.pointerId))return true;
+    try{
+      viewport.setPointerCapture(event.pointerId);
+      return viewport.hasPointerCapture(event.pointerId);
+    }catch{return false;}
+  }
+  window.NomadTableDragPose = { recoverTouch, CardPress, cardHoldDelay, panOnCard, create, holdFlex, releaseFlex, sampleFlex, releaseVelocity, cardVelocity, cardSamples };
 })();

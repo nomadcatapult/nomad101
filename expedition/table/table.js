@@ -573,7 +573,9 @@ window.createTableStorage = function(onUnavailable,prefix='') {
       shape({open:bool,category:token,page:index,slot:nullable(index),bookId:optional(bookId)}),
       fixed,
       v => fixed(v) || shape({version,...station,width:number(200,3800),height:number(160,2300),
-        grainX:optional(coord),grainY:optional(coord)})(v),
+        grainX:optional(coord),grainY:optional(coord),thickness:optional(number(8,248)),
+        material:optional(one('walnut','oak','ash','rosewood','black-marble','white-marble',
+          'green-marble','slate','granite','sandstone','brass','steel'))})(v),
       fixed,
       shape({version,...station,folded:bool,tools:optional(v=>record(v)&&Object.keys(v).length>0&&
         Object.entries(v).every(([key,p])=>['ruler','compass'].includes(key)&&(tuple(2)(p)||tuple(3)(p)&&Math.abs(p[2])<=180)&&
@@ -1774,6 +1776,7 @@ window.NomadDockMenu=(()=>{
       b.style.removeProperty('background-color');
       b.innerHTML=icon(b.dataset.spaceMode||'undo');
     }
+    grid.insertBefore(terrain.querySelector('[data-space-mode="panel"]'),grid.querySelector('#dock-tools'));
     // Notes are mounted separately after the workspace.
     const bindNote=()=>{
       const b=grid.querySelector('#notes-add');
@@ -2911,6 +2914,7 @@ window.NomadDockMenu=(()=>{
     const [addLabel,removeLabel,confirmLabel,showLabel,closeLabel,storeLabel,takeLabel,bookLabel,errorLabel,recipeLabel]=labels[language]||labels.en;
     let rows=[],broken=false;
     try{rows=decode(storage.getItem(key));}catch{broken=true;}
+    const initialOrder=highest;
     const dock=document.getElementById('table-toolbox');
     const fly=focusPersonal??((target,done)=>camera.fly(target,motion.matches?0:260,false,undefined,done));
     const codes=[...new Set([language,...(languages?.().secondary||[])])].filter(code=>Object.hasOwn(words,code));
@@ -3183,7 +3187,10 @@ window.NomadDockMenu=(()=>{
         visible=visible.filter(r=>r!==builder.replaced);
         visible.push(...builder.sheets);
       }
-      loads=visible.map(r=>supportBody(r,r.cardOrder??highest));
+      // Legacy rows acquire the same order they used when first opened.
+      // Keep it as cards are added during this editing session.
+      loads=visible.map(r=>({...supportBody(r,r.cardOrder??(rows.includes(r)?initialOrder:highest)),
+        personalId:rows.includes(r)?r.id:undefined, kind:r.kind}));
       const poses=loads.length?noteElevation.stack(loads,read?.()):[];
       levels.clear();
       visible.forEach((r,i)=>levels.set(r.id,poses[i].elevation));
@@ -4152,7 +4159,7 @@ window.NomadDockMenu=(()=>{
           bottom:levels.get(other.id)-bodyDepth(other),top:levels.get(other.id),
         })),
       ];
-      const shot=contact.create({x:r.x,y:r.y,angle:r.angle,bottom,depth,
+      const shot=contact.create({x:r.x,y:r.y,angle:r.angle,bottom,depth,travelLimit:Infinity,
         halfX:r.width/2,halfY:r.height/2,vx:velocity.x*1000,vy:velocity.y*1000,
         mass:window.NomadContactCore.materials.mass('card'),
         friction:window.NomadTableSettings?.getFriction(),getSolids});
@@ -4312,6 +4319,7 @@ window.NomadDockMenu=(()=>{
     for(const event of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(event,e=>{
       if(hold?.id!==e.pointerId)return;
       take(e);
+      if(hold.press&&window.NomadTableDragPose.recoverTouch(viewport,e))return;
       const {r,moved,initial,blocked,action,position,selecting,cancelled,strap,tool,toolDepth,patternIndex,trail,z,start,carry,readerDrag,legacyCarry,at}=hold;
       hold.press?.cancel();
       if(hold.covered)outlinePersonal?.(null);
@@ -4430,9 +4438,11 @@ window.NomadDockMenu=(()=>{
       get editingSurface(){return surface();},
       togglePage:id=>!!picked&&picked.id===id&&togglePage(),
       isOpen:id=>!!id&&(session?.row.id===id||reader?.owner.id===id),
-      get selection(){return selection;},menu:redrawMenu,loads:()=>loads,supports(fn){
+      get selection(){return selection;},menu:redrawMenu,loads:()=>loads,
+      order:()=>Math.max(0,...rows.map(row=>row.cardOrder??0)),supports(fn,immediate){
       read=fn;
       if(!rows.length||hold||flightFrame!==undefined)return;
+      if(immediate){layout();return;}
       clearTimeout(timer);timer=setTimeout(()=>{if(!hold&&flightFrame===undefined)layout();},65);
     }};
     layout(true);redrawMenu();
@@ -4450,8 +4460,8 @@ window.NomadDockMenu=(()=>{
     isOpen:id=>editor?.isOpen(id)??false,
     tableTap:(p,time)=>editor?.tableTap(p,time),
     create:(k)=>editor?.create(k)??false,
-    supports(fn,z){if(Number.isFinite(z))highest=z;editor?.supports(fn);},
-    loads:()=>editor?.loads()??[]};
+    supports(fn,z,immediate){if(Number.isFinite(z))highest=z;editor?.supports(fn,immediate);},
+    loads:()=>editor?.loads()??[],order:()=>editor?.order()??0};
 })();
 
 
@@ -4461,6 +4471,49 @@ window.NomadDockMenu=(()=>{
 (() => {
   const key='nomad101.space.v1';
   const limit={marks:64,panels:32,blocks:12};
+  const step=10, tileCells=32, vertexLimit=24000, vertexMax=10000, heightMax=138, waterMax=48;
+  const vertexKey=(i,j)=>i+','+j;
+  const field=rows=>new Map((rows??[]).map(row=>[vertexKey(row[0],row[1]),row]));
+  const vertex=(vertices,i,j,channel=2)=>vertices.get(vertexKey(i,j))?.[channel]??0;
+  function heightAt(vertices,x,y,channel=2){
+    const i=Math.floor(x/step),j=Math.floor(y/step);
+    const dx=x/step-i,dy=y/step-j,a=vertex(vertices,i,j,channel),d=vertex(vertices,i+1,j+1,channel);
+    if(dx>=dy)return a+(vertex(vertices,i+1,j,channel)-a)*(dx-dy)+(d-a)*dy;
+    return a+(vertex(vertices,i,j+1,channel)-a)*(dy-dx)+(d-a)*dx;
+  }
+  function terrainSupports(vertices,rect){
+    const minX=Math.floor(rect.x/step),minY=Math.floor(rect.y/step);
+    const maxX=Math.ceil((rect.x+rect.width)/step),maxY=Math.ceil((rect.y+rect.height)/step);
+    const surfaces=[];
+    if(!vertices.size)return surfaces;
+    function cell(x,y){
+      const a=vertex(vertices,x,y),b=vertex(vertices,x+1,y),c=vertex(vertices,x,y+1),d=vertex(vertices,x+1,y+1);
+      if(!(a||b||c||d))return;
+      const left=x*step,top=y*step,right=left+step,bottom=top+step;
+      const nw={x:left,y:top},ne={x:right,y:top},se={x:right,y:bottom},sw={x:left,y:bottom};
+      const bounds={left,top,right,bottom};
+      function add(points,gx,gy){
+        surfaces.push({points,bounds,solid:true,heightAt:p=>a+(gx*(p.x-left)+gy*(p.y-top))/step});
+      }
+      if(a||b||d)add([nw,ne,se],b-a,d-b);
+      if(a||c||d)add([nw,se,sw],d-c,c-a);
+    }
+    if((maxX-minX)*(maxY-minY)<=vertices.size*4){
+      for(let y=minY;y<maxY;y++)for(let x=minX;x<maxX;x++)cell(x,y);
+    }else{
+      const seen=new Set();
+      for(const [i,j,z] of vertices.values()){
+        if(!z)continue;
+        for(let y=j-1;y<=j;y++)for(let x=i-1;x<=i;x++){
+          if(x<minX||x>=maxX||y<minY||y>=maxY)continue;
+          const key=vertexKey(x,y);
+          if(seen.has(key))continue;
+          seen.add(key);cell(x,y);
+        }
+      }
+    }
+    return surfaces;
+  }
   const fields=(obj,names)=>obj && typeof obj==='object' && !Array.isArray(obj) &&
     Object.keys(obj).length===names.length && names.every(name=>Object.hasOwn(obj,name));
   const between=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -4470,8 +4523,33 @@ window.NomadDockMenu=(()=>{
     typeof m.name==='string' && m.name.trim().length>0 && m.name.length<=64 && locationOK(m) &&
     between(m.zoom,.1,2.8)&&between(m.zoomTilt,0,1)&&between(m.manualPitch,-67,67)&&
     between(m.side,-Math.PI/6,Math.PI/6)&&between(m.azimuth,-Math.PI,Math.PI)&&between(m.roll,-180,180);
-  const validPanel=p=>fields(p,['x','y','width','height','elevation'])&&locationOK(p)&&
-    p.width===520&&p.height===360&&p.elevation===24.1;
+  const panelKeys=['x','y','width','height','elevation'];
+  const panelId=index=>'space-panel-'+index;
+  const legacyPanel=p=>fields(p,panelKeys)&&p.width===520&&p.height===360&&p.elevation===24.1;
+  function validPanel(p,index){
+    if(!p||!locationOK(p))return false;
+    if(legacyPanel(p))return true;
+    const keys=[...panelKeys,'id','angle','thickness','grainX','grainY'];
+    if(Object.hasOwn(p,'material'))keys.push('material');
+    return fields(p,keys)&&p.id===panelId(index)&&between(p.angle,-180,180)&&
+      p.elevation===p.thickness+.1&&Boolean(globalThis.NomadWoodCargo?.stock(p));
+  }
+  const panelObject=(p,index)=>({...p,id:panelId(index),spacePanel:true,
+    x:p.x+p.width/2,y:p.y+p.height/2,z:p.elevation,yaw:p.angle??0,thickness:p.thickness??24,
+    grainX:p.grainX??0,grainY:p.grainY??0});
+  function panelRecord(item){
+    const {id,width,height,thickness,grainX,grainY,material}=item;
+    const angle=((item.yaw+180)%360+360)%360-180;
+    return {id,x:item.x-width/2,y:item.y-height/2,width,height,elevation:thickness+.1,
+      angle,thickness,grainX,grainY,...(material===undefined?{}:{material})};
+  }
+  function panelBounds(p){
+    if(!p.angle)return p;
+    const angle=p.angle*Math.PI/180;
+    const c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle));
+    const width=p.width*c+p.height*s,height=p.width*s+p.height*c;
+    return {x:p.x+(p.width-width)/2,y:p.y+(p.height-height)/2,width,height};
+  }
   const validBlock=b=>fields(b,['x','y','heights','sources'])&&locationOK(b)&&
     list(b.heights,4225,v=>Number.isInteger(v)&&between(v,8,138))&&b.heights.length===4225&&
     list(b.sources,32,p=>Array.isArray(p)&&p.length===2&&p.every(Number.isInteger)&&between(p[0],0,4224)&&between(p[1],9,139))&&
@@ -4479,10 +4557,18 @@ window.NomadDockMenu=(()=>{
   const blockRect=b=>({x:b.x-480,y:b.y-480,width:960,height:960});
   const overlap=(a,b)=>a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height;
   function valid(state){
-    if(!fields(state,['version','marks','panels','blocks'])||state.version!==1||
+    const keys=['version','marks','panels','blocks'];
+    if(state&&Object.hasOwn(state,'terrain'))keys.push('terrain');
+    if(!fields(state,keys)||state.version!==1||
        !list(state.marks,limit.marks,validMark)||!list(state.panels,limit.panels,validPanel)||
        !list(state.blocks,limit.blocks,validBlock))return false;
-    const footprints=[...state.panels,...state.blocks.map(blockRect)];
+    if(keys.length===5){
+      const coordinate=n=>Number.isInteger(n)&&between(n,-vertexMax,vertexMax);
+      const validVertex=row=>Array.isArray(row)&&row.length===4&&row.every(Number.isInteger)&&
+        coordinate(row[0])&&coordinate(row[1])&&between(row[2],0,heightMax)&&between(row[3],0,waterMax)&&(row[2]||row[3]);
+      if(!list(state.terrain,vertexLimit,validVertex)||field(state.terrain).size!==state.terrain.length)return false;
+    }
+    const footprints=[...state.panels.map(panelBounds),...state.blocks.map(blockRect)];
     return footprints.every((r,i)=>!footprints.slice(0,i).some(s=>overlap(s,r)));
   }
   function capture(camera,name){
@@ -4509,11 +4595,43 @@ window.NomadDockMenu=(()=>{
     const words=(r,e)=>ru?r:e;
     const noRoom=words('Нужно свободное место. Отдалите камеру или сдвиньте стол.','Zoom out or pan to a clear area.');
     const failed=words('Не удалось сохранить изменения стола.','Could not save table changes.');
-    let render,tool,stroke,dock,refresh=()=>{},undo;
-    const objects=()=>[...data.panels,...data.blocks.map(blockRect),...obstacles()];
+    let render,tool,stroke,dock,refresh=()=>{},undo,owner,radius=72;
+    let terrain=field(data.terrain);
+    const objects=()=>[...data.panels.map(panelBounds),...data.blocks.map(blockRect),...obstacles()];
+    let draft,draftRecord;
+    const panelObjects=()=>data.panels.map(panelObject);
+    const panelIndex=item=>data.panels.findIndex((_,i)=>panelId(i)===item?.id);
+    function checkPanel(item){
+      const index=panelIndex(item);
+      if(index<0)return;
+      const previous=data.panels[index],next=panelRecord(item);
+      if(!validPanel(next,index))return;
+      const same=panelKeys.every(key=>previous[key]===next[key])&&(previous.angle??0)===next.angle;
+      if(!same){
+        const from=panelBounds(previous),to=panelBounds(next);
+        if(obstacles().some(r=>overlap(from,r)||overlap(to,r))||
+          data.panels.some((p,i)=>i!==index&&overlap(to,panelBounds(p)))||
+          data.blocks.some(block=>overlap(to,blockRect(block)))||terrainSupports(terrain,to).length)return;
+      }
+      return {index,next};
+    }
+    function editPanel(item){
+      const candidate=checkPanel(item);
+      if(!candidate){notice(noRoom);return;}
+      const {index,next}=candidate;
+      const panels=data.panels.map((panel,i)=>i===index?next:panel);
+      if(commit({...data,panels},{panels:data.panels,blocks:data.blocks,terrain:data.terrain}))return {saved:true};
+    }
+    function previewPanel(item){
+      if(item===draft)return;
+      draft=item;
+      draftRecord=item?panelRecord(item):undefined;
+      invalidate();
+    }
     function commit(next,previous){
       if(damaged||!valid(next)){notice(failed);return false;}
       try{storage.setItem(key,JSON.stringify(next));}catch{notice(failed);return false;}
+      if(next.terrain!==data.terrain)terrain=field(next.terrain);
       data=next;
       if(previous)undo=previous;
       refresh();invalidate();onChange();
@@ -4524,33 +4642,86 @@ window.NomadDockMenu=(()=>{
       const {id,operation}=stroke;
       stroke=null;
       if(viewport.hasPointerCapture(id))viewport.releasePointerCapture(id);
-      const next=operation.result();
-      if(cancel||!next||!commit(next,{panels:data.panels,blocks:data.blocks}))operation.cancel();
+      if(cancel)operation.cancel();
+      else {
+        const next=operation.result();
+        const previous={panels:data.panels,blocks:data.blocks,terrain:data.terrain};
+        if(!next||!commit(next,previous))operation.cancel();
+        if(operation.limitReached?.())notice(words('Хранилище рельефа заполнено.','Terrain storage is full.'));
+      }
       invalidate();
     }
     function stop(){
       end(true);
-      dock?.remove();dock=tool=undefined;
+      if(dock){
+        dock.remove();dock=undefined;
+        owner.slot.hidden=true;
+        delete owner.toolbar.dataset.terrainDock;
+      }
+      tool=undefined;
       viewport.removeAttribute('data-space-tool');
     }
-    function activate(mode,label,leave){
+    function activate(mode,leave){
       stop();
-      if(!render||camera.terrainSurface){
+      const toolbar=document.getElementById('table-toolbox');
+      const slot=document.getElementById('terrain-dock');
+      if(!render||camera.terrainSurface||!toolbar||!slot||!slot.hidden){
         notice(words('Вернитесь на основной 3D-стол.','Return to the main 3D table.'));
         return;
       }
       leave?.();
       camera.stop();
       tool=mode;viewport.dataset.spaceTool=mode;
-      dock=document.createElement('button');
-      dock.type='button';dock.className='glass-panel';
-      dock.dataset.spaceDone='';
-      dock.textContent=label+'  ·  '+words('Готово','Done')+'  ✓';
-      dock.style.cssText='position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);z-index:110;min-height:44px;max-width:calc(100vw - 124px);padding:6px 12px;border:1px solid #263c2d;border-radius:24px;background:#345740;color:#fff8e3;font:600 14px system-ui';
-      dock.onclick=stop;
-      document.body.append(dock);
+      owner={toolbar,slot};
+      dock=document.createElement('div');
+      dock.className='terrain-editor';
+      dock.dataset.worldBrush=mode==='panel'?'panel':'terrain';
+      function button(text,click){
+        const node=document.createElement('button');
+        node.type='button';node.textContent=text;node.onclick=click;dock.append(node);
+        return node;
+      }
+      for(const [id,text] of modes){
+        if((id==='panel')!==(mode==='panel'))continue;
+        const choose=button(text,()=>{
+          end(true);tool=id;viewport.dataset.spaceTool=id;
+          for(const node of dock.querySelectorAll('[data-space-mode]'))
+            node.setAttribute('aria-pressed',String(node.dataset.spaceMode===id));
+        });
+        choose.dataset.spaceMode=id;
+        choose.setAttribute('aria-label',text);
+        choose.dataset.dockHint=text;
+        const icon=document.querySelector('#dock-menu [data-space-mode="'+id+'"] svg');
+        if(icon&&id!=='panel')choose.replaceChildren(icon.cloneNode(true));
+        choose.setAttribute('aria-pressed',String(id===mode));
+      }
+      if(mode!=='panel'){
+        const label=document.createElement('label');
+        label.textContent=words('Кисть','Brush');
+        const size=document.createElement('input');
+        size.type='range';size.min=30;size.max=150;size.step=6;size.value=radius;
+        size.oninput=()=>{radius=Number(size.value);};
+        label.append(size);dock.append(label);
+      }
+      const back=button(words('Отменить','Undo'),()=>{
+        end(true);
+        restore();
+        back.disabled=!undo;
+      });
+      back.dataset.spaceUndo='';
+      const undoIcon=document.querySelector('#dock-tools-body button:not([data-space-mode]) svg');
+      if(undoIcon){
+        back.setAttribute('aria-label',back.textContent);
+        back.dataset.dockHint=back.textContent;
+        back.replaceChildren(undoIcon.cloneNode(true));
+      }
+      back.disabled=!undo;
+      const done=button('✓',stop);
+      done.setAttribute('aria-label',words('Готово','Done'));
+      done.dataset.spaceDone='';
+      slot.append(dock);slot.hidden=false;toolbar.dataset.terrainDock='landscape';
       notice(mode==='panel'?words('Коснитесь свободного места для панели.','Tap a clear spot for the panel.'):
-        words('Проведите по свободному месту или острову.','Brush an empty spot or an island.'));
+        words('Проведите кистью по свободной поверхности.','Brush over a clear area.'));
     }
     function down(event){
       if(!tool||event.button!==0||event.altKey||!viewport.contains(event.target)||
@@ -4562,15 +4733,19 @@ window.NomadDockMenu=(()=>{
       const point={x:event.clientX,y:event.clientY};
       const world=camera.toWorld(point);
       if(tool==='panel'){
-        const panel={x:world.x-260,y:world.y-180,width:520,height:360,elevation:24.1};
+        const panel=panelRecord({id:panelId(data.panels.length),x:world.x,y:world.y,width:520,height:360,
+          thickness:24,grainX:0,grainY:0,yaw:0});
         if(data.panels.length>=limit.panels){notice(words('Максимум 32 панели.','Up to 32 panels.'));return;}
-        if(objects().some(r=>overlap(panel,r))){notice(noRoom);return;}
-        if(commit({...data,panels:[...data.panels,panel]},{panels:data.panels,blocks:data.blocks}))stop();
+        if(objects().some(r=>overlap(panel,r))||terrainSupports(terrain,panel).length){notice(noRoom);return;}
+        if(commit({...data,panels:[...data.panels,panel]},{panels:data.panels,blocks:data.blocks,terrain:data.terrain})){
+          stop();
+          notice(words('Удерживайте панель, чтобы изменить размер или материал.','Hold the panel to change its size or material.'));
+        }
         return;
       }
-      const operation=render.begin(point,tool,data,obstacles());
+      const operation=render.begin(point,tool,data,obstacles(),radius);
       if(!operation){
-        notice(data.blocks.length>=limit.blocks?words('Максимум 12 островов.','Up to 12 islands.'):noRoom);
+        notice(noRoom);
         return;
       }
       viewport.setPointerCapture(event.pointerId);
@@ -4582,13 +4757,25 @@ window.NomadDockMenu=(()=>{
         if(!stroke||stroke.id!==event.pointerId)return;
         event.stopImmediatePropagation();
         if(type==='pointermove')stroke.operation.move({x:event.clientX,y:event.clientY});
-        else end(type!=='pointerup');
+        else {
+          if(type==='pointerup')stroke.operation.move({x:event.clientX,y:event.clientY});
+          end(type!=='pointerup');
+        }
       },true);
     }
     window.addEventListener('keydown',event=>{
       if(tool&&event.key==='Escape'){event.stopImmediatePropagation();event.preventDefault();stop();}
     },true);
     window.addEventListener('blur',()=>end(true));
+    const modes=[['panel',words('Деревянная панель','Wood panel')],['raise',words('Земля ↑','Raise land')],
+      ['lower',words('Земля ↓','Lower land')],['flat',words('Выровнять','Level')],
+      ['fill',words('Вода ↑','Water ↑')],['drain',words('Вода ↓','Water ↓')]];
+    function restore(){
+      if(!undo)return;
+      const restored={...data,...undo};
+      if(restored.terrain===undefined)delete restored.terrain;
+      if(commit(restored)){undo=undefined;refresh();}
+    }
     function mount(panel,leave){
       function el(parent,tag,label){
         const node=document.createElement(tag);
@@ -4623,14 +4810,14 @@ window.NomadDockMenu=(()=>{
       const grid=el(tools,'div');
       grid.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px';
       for(const [mode,label] of [['panel',words('Деревянная панель','Wood panel')],['raise',words('Земля ↑','Raise land')],['lower',words('Земля ↓','Lower land')],['flat',words('Выровнять','Level')],['fill',words('Вода ↑','Water ↑')],['drain',words('Вода ↓','Water ↓')]]){
-        const b=button(grid,label,()=>activate(mode,label,leave));
+        const b=button(grid,label,()=>activate(mode,leave));
         b.dataset.spaceMode=mode;b.style.backgroundColor='#707c4619';
         b.disabled=damaged;
       }
       const back=button(tools,words('Отменить последнее действие с рельефом или панелью','Undo last terrain or panel edit'),()=>{
         if(!undo)return;
         stop();
-        if(commit({...data,...undo})){undo=undefined;refresh();}
+        restore();
       });
       if(damaged)el(panel,'p',words('Данные пространства повреждены. Запись остановлена.','Invalid space data. Saving stopped.'));
       refresh=()=>{
@@ -4638,6 +4825,8 @@ window.NomadDockMenu=(()=>{
         items.replaceChildren();
         add.disabled=damaged||data.marks.length>=limit.marks;
         back.disabled=!undo;
+        const activeUndo=dock?.querySelector('[data-space-undo]');
+        if(activeUndo)activeUndo.disabled=!undo;
         data.marks.forEach((mark,i)=>{
           const line=el(items,'div');
           const go=button(line,mark.name,()=>{stop();leave?.();jump(camera,mark);onJump();});
@@ -4649,15 +4838,20 @@ window.NomadDockMenu=(()=>{
       };
       refresh();
     }
-    return {mount,panels:()=>data.panels,blocks:()=>data.blocks,attach(renderer){
+    return {mount,stop,panels:()=>data.panels,panelObjects,checkPanel,editPanel,previewPanel,
+      visualPanels:()=>draftRecord?data.panels.map((p,i)=>panelId(i)===draftRecord.id?draftRecord:p):data.panels,
+      blocks:()=>data.blocks,terrain:()=>data.terrain,
+      terrainHeight:({x,y})=>heightAt(terrain,x,y),terrainSupports:rect=>terrainSupports(terrain,rect),attach(renderer){
       render=renderer;
       return ()=>{if(render===renderer){stop();render=undefined;}};
     }};
   }
-  const api=Object.freeze({create,valid,key,capture,jump,blockRect,overlap,limit});
+  const api=Object.freeze({create,valid,key,capture,jump,blockRect,panelBounds,overlap,limit,field,vertex,vertexKey,heightAt,
+    terrainSupports,step,tileCells,vertexLimit,vertexMax,heightMax,waterMax});
   globalThis.NomadSpace=api;
   if(typeof window!=='undefined')window.NomadSpace=api;
 })();
+
 
 ;
 'use strict';
@@ -5218,12 +5412,33 @@ window.createDeskContacts = function ({
 }) {
   let restCache;
   let supportRows = [];
+  let terrainRevision;
+  const terrainPatches=new Map();
+
+  function reliefFor(body) {
+    if(!desk.terrainRevision?.length || !desk.terrainSupports)return [];
+    if(terrainRevision!==desk.terrainRevision){
+      terrainRevision=desk.terrainRevision;terrainPatches.clear();restCache=undefined;
+    }
+    // The whole rotated footprint stays within these bounds even while a
+    // card tilts. Quantize the query to reuse the patch during short moves.
+    const radius=Math.hypot(body.halfX??95,body.halfY??152,cardDepth);
+    const x=Math.floor((body.x-radius)/40)*40,y=Math.floor((body.y-radius)/40)*40;
+    const width=Math.ceil((body.x+radius)/40)*40-x,height=Math.ceil((body.y+radius)/40)*40-y;
+    const key=[x,y,width,height].join(',');
+    if(!terrainPatches.has(key)){
+      if(terrainPatches.size>=128)terrainPatches.delete(terrainPatches.keys().next().value);
+      terrainPatches.set(key,desk.terrainSupports({x,y,width,height}));
+    }
+    return terrainPatches.get(key);
+  }
 
   function tableSurfaces(sheets) {
     return [...(desk.woodRect ? [desk.woodRect] : []), packageLabel, mapSurface(), ...periodicFootprints(), ...bookSupports(), ...(desk.spacePanels??[]), ...sheets];
   }
 
   function supportsCard(surface, card) {
+    if (surface.personalId) return surface.cardOrder < card.z;
     const pose = surface.beneath?.[card.id];
     // Sliding changes the contact patch, only extraction changes layer order.
     return !pose || pose[2] !== card.z;
@@ -5233,13 +5448,15 @@ window.createDeskContacts = function ({
     return { ...cardRest.rectangle(surface), beneath:surface.beneath };
   }
 
-  function settleStack(entries, terrain, landing) {
+  function settleStack(entries, terrain, landing, lowerCards) {
     // Reused support arrays are immutable. A changed prefix creates new
     // arrays even when a card returns to its previous location.
     const notes=desk.noteLoads?.() ?? [];
-    const key = JSON.stringify([terrain, landing, notes, entries.map(({ card, bearing, fixedPose }) =>
-      [card.x, card.y, card.angle, card.z, bearing, fixedPose])]);
-    if (restCache?.key !== key || entries.some(({card,below},i) =>
+    const hasPersonal=notes.some(note=>note.personalId);
+    const source=hasPersonal ? entries : entries.filter(entry=>entry.bearing || lowerCards.has(entry.card));
+    const key = JSON.stringify([terrain, landing, notes, source.map(({ card, bearing, fixedPose, held, tossing }) =>
+      [card.x, card.y, card.angle, card.z, bearing, fixedPose, hasPersonal && held, hasPersonal && tossing])]);
+    if (restCache?.key !== key || restCache.revision!==desk.terrainRevision || source.some(({card,below},i) =>
         card !== restCache.rows[i].card || below !== restCache.rows[i].below)) {
       const surfaces=terrain.map(paperSupport);
       const loads=[];
@@ -5247,7 +5464,7 @@ window.createDeskContacts = function ({
       // solver. Use the real projected contact polygon for the final reaction.
       function nearby(body,allowed) {
         const radius=Math.hypot(body.halfX,body.halfY)+Math.hypot(95,152,cardDepth);
-        return entries.filter(({card,bearing})=>bearing && allowed(card) &&
+        return source.filter(({card,bearing})=>bearing && allowed(card) &&
           (card.x-body.x)**2+(card.y-body.y)**2<=radius*radius).map(entry=>entry.card);
       }
       function addSheet(body, previous, index) {
@@ -5259,7 +5476,7 @@ window.createDeskContacts = function ({
         const mass=window.NomadContactCore.materials.mass('sheet',2*body.halfX,2*body.halfY);
         const inclined=desk.woodRect && cardRest.overlapRise(cardRest.underside(body,
           {elevation:body.depth,tiltX:0,tiltY:0},body.depth),surfaces[0])!==undefined;
-        loads.push({body,mass,cardsBelow,bases,inclined});
+        loads.push({body,mass,cardsBelow,bases:[...bases,...reliefFor(body)],inclined});
       }
       terrain.forEach((s,index)=>{
         if(s.leafBody && s.beneath)
@@ -5268,14 +5485,37 @@ window.createDeskContacts = function ({
       });
       if(landing) addSheet(landing.body,landing.previous);
       for(const note of notes) {
+        if (note.personalId) continue;
         const cardsBelow=nearby(note,card=>card.z<=note.cardOrder);
         if(!cardsBelow.length) continue;
         const mass=window.NomadContactCore.materials.mass('note',2*note.halfX,2*note.halfY);
-        loads.push({body:{...note,depth:note.depth??.45},mass,cardsBelow,bases:surfaces});
+        loads.push({body:{...note,depth:note.depth??.45},mass,cardsBelow,bases:[...surfaces,...reliefFor(note)]});
       }
-      restCache = {key, rows:entries, result:cardRest.stack(entries, surfaces, supportsCard,loads)};
+      // A personal item sits above the ordinary card whose order it records
+      // and below all newer ordinary cards. Array order breaks personal ties.
+      const personal=notes.filter(note=>note.personalId)
+        .map(card=>({card,depth:card.depth,flat:true,bearing:true,below:[]}));
+      const ordered=personal.length ? [...source] : source;
+      personal.sort((a,b)=>a.card.cardOrder-b.card.cardOrder);
+      for(const item of personal){
+        const above=ordered.findIndex(({card})=>card.z>item.card.cardOrder);
+        ordered.splice(above<0?ordered.length:above,0,item);
+      }
+      if (personal.length) {
+        const flat={elevation:0,tiltX:0,tiltY:0};
+        const faces=new Map(ordered.map(({card})=>[card,cardRest.face(card,flat)]));
+        ordered.forEach((entry,i)=>{
+          const {card,flat,below}=entry;
+          const mixed=ordered.slice(0,i).filter(other=>other.bearing && (flat||other.flat) &&
+            cardRest.overlapRise(faces.get(card),faces.get(other.card))!==undefined);
+          ordered[i]={...entry,below:[...below,...mixed.map(other=>other.card)]};
+        });
+      }
+      const relief=new Map(source.map(({card})=>[card,reliefFor(card)]));
+      restCache = {key, revision:desk.terrainRevision, rows:source,
+        ordered,result:cardRest.stack(ordered, surfaces, supportsCard,loads, card=>relief.get(card)??[])};
     }
-    return restCache.result;
+    return {result:restCache.result,ordered:hasPersonal ? restCache.ordered : entries};
   }
 
   function restBlend(elapsed) {
@@ -5377,22 +5617,38 @@ window.createDeskContacts = function ({
         fixedPose: shielding ? desk.gesture.coverPoses.get(card) : undefined,
         bearing: canBear(card) && (!held || shielding) };
     });
-    const targets = settleStack(entries.filter(entry => entry.bearing || lowerCards.has(entry.card)), terrain, landing);
+    const {result:targets,ordered}=settleStack(entries, terrain, landing, lowerCards);
     const arrangement = new Map();
+    const personal = new Map();
+    arrangement.personal = personal;
+    const coveredByPersonal = new Set();
     const raisedCovers = [];
     const atRest = new Set();
-    for (const { card, depth, held, tossing, below, fixedPose } of entries) {
+    for (const {card,below,flat,bearing} of ordered) {
+      if (!flat || !bearing) continue;
+      for (const base of below) coveredByPersonal.add(base);
+    }
+    for (const { card, depth, held, tossing, below, fixedPose, flat } of ordered) {
       const target = targets.get(card);
       const settled = target && below.every(other => atRest.has(other));
       const supports = settled ? target.supports : [
         ...surfaces.filter(surface => supportsCard(surface,card)),
-        ...below.map(other => arrangement.get(other).surface),
+        ...(flat ? [] : reliefFor(card)),
+        ...below.map(other => (arrangement.get(other)??personal.get(other)).surface),
       ];
-      const rest = target?.pose ?? cardRest.rest(card, supports, depth);
+      if (flat) {
+        const elevation=settled ? target.pose.elevation : cardRest.minimum(card,supports,depth,0,0);
+        const surface={...cardRest.face(card,{elevation,tiltX:0,tiltY:0}),cardOrder:card.cardOrder,personalId:card.personalId};
+        personal.set(card,{elevation,surface});
+        if (settled) atRest.add(card);
+        continue;
+      }
+      const rest = target && (settled || !below.some(base=>base.personalId))
+        ? target.pose : cardRest.rest(card, supports, depth);
       const periodicPaper = periodicContact.some(rect => window.NomadTableContact.overlaps(card,rect));
       const nearbySheets = sheets.filter(sheet => window.NomadTablePhysics.overlapsRect(card,sheet));
       // The DOM face has no GPU depth test. Leave covered cards to their meshes.
-      const beneathLeaf = nearbySheets.some(sheet=>!supportsCard(sheet,card));
+      const beneathLeaf = coveredByPersonal.has(card) || nearbySheets.some(sheet=>!supportsCard(sheet,card));
       const papers = !beneathLeaf && (periodicPaper || nearbySheets.length>0);
       let pose = rest;
       if (!restSheets && card.landing && !held) {
@@ -5424,7 +5680,7 @@ window.createDeskContacts = function ({
       arrangement.set(card, { ...pose, depth, restingTop: rest.elevation, top: pose.elevation,
         surface, onPaper: papers, periodicPaper,
         settling: Boolean(card.visualRest?.settling) || Math.abs(rest.tiltX-pose.tiltX) + Math.abs(rest.tiltY-pose.tiltY) >= .055,
-        covered: covered.has(card), landing: Boolean(card.landing) });
+        covered: covered.has(card)||coveredByPersonal.has(card), landing: Boolean(card.landing) });
     }
     const peek = order.find(card => card.id === desk.stack?.current);
     if (peek && desk.gesture?.mode !== 'card') {
@@ -5452,6 +5708,12 @@ window.createDeskContacts = function ({
       material:'sheet', ...contactSurface(sheet,sheet.growthOwner ?? `paper-${index}`),leafBody:sheet.leafBody,beneath:sheet.beneath,
       ...(sheet.leafBody && {face:cardRest.rectangle(sheet), underside:cardRest.rectangle({...sheet,elevation:sheet.bottom,clearance:0})}),
     }));
+    for(const [body,{elevation,surface}] of arrangement.personal){
+      solids.push({id:body.personalId,x:body.x,y:body.y,angle:body.angle,halfX:body.halfX,halfY:body.halfY,
+        bottom:elevation-body.depth,top:surface.heightAt(body),kind:'paper',material:body.kind==='card'?'card':'sheet',
+        mass:window.NomadContactCore.materials.mass(body.kind==='card'?'card':'sheet',body.halfX*2,body.halfY*2),
+        personalId:body.personalId,cardOrder:body.cardOrder});
+    }
     const solidLeaves=solids.filter(solid=>solid.leafBody);
     solids.push(contactSurface(packageLabel, 'nameplate'), {...contactSurface(mapSurface(), 'map'), material:'map', walkable:true}, ...periodicSupports());
     solids.push(...bookSupports().map(surface => ({...contactSurface(surface, `collection-book-${surface.id}`, 'block'),material:'leather'})));
@@ -6707,6 +6969,7 @@ window.installDeskPointerRelease = function ({
     }
     if (!pointers.has(event.pointerId) || !state.gesture) return;
     const previous = state.gesture;
+    if(previous.card && window.NomadTableDragPose?.recoverTouch?.(viewport,event))return;
     // Chrome on Windows releases capture with the context menu event even
     // when the primary button is still down after a chorded rotation.
     if (event.type==='lostpointercapture' && event.pointerType==='mouse' && event.buttons &&
@@ -6790,10 +7053,8 @@ window.installDeskPointerRelease = function ({
       event.stopImmediatePropagation();
       return;
     }
-    if (!event.detail || event.target.closest('.world-object-contour, [data-scene-fold], [data-unfold-wait] button')) return;
-    if (state.handledPointer && performance.now()-state.handledPointer.time<450 &&
-      Math.hypot(event.clientX-state.handledPointer.x,event.clientY-state.handledPointer.y)<14) return;
-    objectTools.clearOutside(scenePoint(event));
+    // Empty taps are handled once by the pending pointerup above. A synthetic
+    // click can arrive well after a pan or pinch and must not clear selection.
   },{capture:true});
 
   const nativeReadable = '.table-paper, a, input, select, textarea, [contenteditable]';
@@ -6806,7 +7067,8 @@ window.installDeskPointerRelease = function ({
   }
   viewport.addEventListener('touchstart', event => {
     // Cancel the native long-press action only after the scene has claimed a real object.
-    if (event.touches.length === 1 && sceneObjectTouch() && !allowsNativeSelection(event.target)) event.preventDefault();
+    if (event.touches.length === 1 && (state.gesture?.card || sceneObjectTouch() && !allowsNativeSelection(event.target))
+        && event.cancelable!==false) event.preventDefault();
     if (event.touches.length > 1 && state.gesture?.mode === 'touch-camera') event.preventDefault();
   }, {passive:false});
   viewport.addEventListener('contextmenu', event => {
@@ -7020,7 +7282,7 @@ window.installDeskPointerRelease = function ({
   let woodDisplayPose = woodPose?.pose;
   function woodStock(pose) {
     const size=window.NomadWoodCargo.stock(pose) ?? window.NomadWoodCargo.stock(woodBase);
-    return {...woodBase,...size,stockSize:woodBase,x:woodCenter.x-size.width/2,y:woodCenter.y-size.height/2};
+    return {...woodBase,...size,elevation:size.thickness+.1,stockSize:woodBase,x:woodCenter.x-size.width/2,y:woodCenter.y-size.height/2};
   }
   let woodRect = woodPose?.support(woodStock(woodDisplayPose)) ?? woodBase;
   let woodCargo;
@@ -7541,7 +7803,7 @@ window.installDeskPointerRelease = function ({
     invalidate:()=>tableRenderer?.invalidate(),
     obstacles:()=>[woodBounds(),mapPose.bounds(mapFoot(),getMapPose()),periodicBounds(),collectionBook.snapshot.bounds,
       packageLabel,...deskObstacles(),...(window.NomadPersonal?.loads?.()??[]).map(noteBounds),
-      ...plantedLayout.map(plantBounds)].filter(Boolean),
+      ...plantedLayout.map(plantBounds),...(deck?.surfaces()??[])].filter(Boolean),
     onChange:()=>{drawCards();navigation.persist();},onJump:()=>{setView('free');navigation.persist();}});
   const sceneFoldHandles = window.NomadSceneFoldHandles.create({world,camera,motion,ids:['map','book','periodic'],
     onClose(id) {
@@ -7565,9 +7827,16 @@ window.installDeskPointerRelease = function ({
       syncSceneFoldHandles();
     },
   });
+  function pickSpacePanel(screen) {
+    const {left,top}=viewport.getBoundingClientRect();
+    const index=tableRenderer?.pickSpacePanel?.({x:screen.x-left,y:screen.y-top});
+    return Number.isInteger(index)?space.panelObjects()[index]:undefined;
+  }
   const objectTools = window.NomadWorldObjectTools.create({
     viewport,world,camera,motion,notice,language:() => locale.current().primary,
     onChange() {
+      const preview=objectTools.preview;
+      space.previewPanel(preview?.spacePanel?preview:undefined);
       if (syncObjectPoses()) drawCards();
       else syncPlanting();
       updateDock();
@@ -7584,6 +7853,7 @@ window.installDeskPointerRelease = function ({
         ...(canSelectBook() ? [bookObject()] : []),
         ...(tableRenderer && !mapChanging ? [mapObject()] : []),
         ...(woodPose ? [woodObject()] : []),
+        ...(tableRenderer ? space.panelObjects() : []),
       ],
       retainedObject(id) {
         return id === mapId && tableRenderer ? mapObject() : undefined;
@@ -7593,6 +7863,7 @@ window.installDeskPointerRelease = function ({
         if (item.id === periodicId) return $('[data-periodic-board] h2').textContent;
         if (item.id === mapId) return t('map.world');
         if (item.id === woodId) return woodLabel();
+        if (item.spacePanel) return locale.current().primary==='ru'?'Панель':'Panel';
         return displayTitle(byId.get(item.cardId));
       },
       footprint(item) {
@@ -7605,11 +7876,12 @@ window.installDeskPointerRelease = function ({
         if (item.id === periodicId) return {...item,width:periodicRect.width,height:periodicRect.height,
           yaw:item.yaw+periodicRect.angle,z:.2};
         if (item.id === mapId) return {...item,z:.2};
-        if (item.id === woodId) return item;
+        if (item.id === woodId || item.spacePanel) return item;
         const diameter = Math.max(24,item.height*.58);
         return {...item,width:diameter,height:diameter,round:true,z:item.z+.15};
       },
       contains(item,screen) {
+        if(item.spacePanel)return pickSpacePanel(screen)?.id===item.id;
         const shape=this.footprint(item);
         const point=camera.toWorld(screen,item.z);
         if (item.cardId && tableRenderer?.pickPlant(screen)?.id===item.id) return true;
@@ -7618,6 +7890,8 @@ window.installDeskPointerRelease = function ({
           Math.abs(dy*Math.cos(a)-dx*Math.sin(a))<=shape.height/2;
       },
       pick(screen) {
+        const panel=pickSpacePanel(screen);
+        if(panel)return panel;
         if (bookAt(screen)) return bookObject();
         const plant = tableRenderer?.pickPlant(screen);
         if (plant && visiblePlantings.some(item=>item.id===plant.id)) return plant;
@@ -7646,9 +7920,13 @@ window.installDeskPointerRelease = function ({
         if (!woodCargo) return 'occupied';
       },
       trim(item,corner,delta) {
-        return window.NomadWoodCargo.resize(item,corner,delta,woodCargo);
+        return window.NomadWoodCargo.resize(item,corner,delta,item.spacePanel?{board:item,cargo:[]}:woodCargo);
+      },
+      resizeHeight(item,steps) {
+        return window.NomadWoodCargo.resizeHeight(item,steps);
       },
       valid(item) {
+        if (item.spacePanel) return Boolean(space.checkPanel(item));
         if (item.id === bookStationId) return bookClear(bookCandidate(item),true);
         if (item.id === mapId) return !mapChanging && mapClear(mapPacked,mapCandidate(item));
         if (item.id === woodId) return Boolean(woodCargo && woodTarget(woodCandidate(item)).ok);
@@ -7683,6 +7961,7 @@ window.installDeskPointerRelease = function ({
         return plant;
       },
       commit(item) {
+        if (item.spacePanel) return space.editPanel(item);
         if (item.id === bookStationId) {
           const candidate = bookCandidate(item);
           if (bookDrag) return commitBookDrag(candidate);
@@ -7743,6 +8022,8 @@ window.installDeskPointerRelease = function ({
       desk: {
         get toolSolids() { return tableRenderer?.toolSolids?.() ?? []; },
         noteLoads: () => [...(woodNotes?.loads?.() ?? []), ...(window.NomadPersonal?.loads?.() ?? [])],
+        get terrainRevision(){return space.terrain?.();},
+        get terrainSupports(){return space.terrainSupports;},
         get spacePanels(){return deck ? [...space.panels(),...deck.surfaces()] : space.panels();},
         get woodRect() { return woodRect; },
         get collectionBook() { return collectionBook; },
@@ -8137,8 +8418,8 @@ window.installDeskPointerRelease = function ({
   }
 
   function woodObject(pose = woodPose.pose) {
-    return {...pose,...(window.NomadWoodCargo.stock(pose) ?? window.NomadWoodCargo.stock(woodBase)),
-      id:woodId,z:woodBase.elevation};
+    const stock=woodStock(pose);
+    return {...pose,...window.NomadWoodCargo.stock(stock),id:woodId,z:stock.elevation};
   }
 
   function woodCandidate(item) {
@@ -8185,7 +8466,9 @@ window.installDeskPointerRelease = function ({
   // A linked reader rests on its cover. Never let the same reader become a
   // support for the cover on the following frame or both climb indefinitely.
   function personalSupports() {
-    return noteSupports(personalSession?.row.kind==='card' ? personalSession.panel : undefined);
+    return noteSupports(personalSession?.row.kind==='card' ? personalSession.panel : undefined)
+      .filter(face=>!throwFlight || face.cardOrder!==throwFlight.card.z)
+      .filter(face=>!gesture?.raised || face.cardOrder!==gesture.card.z);
   }
   function personalElevation(body,supports,riders){
     return noteElevation(body,supports,riders);
@@ -8271,7 +8554,7 @@ window.installDeskPointerRelease = function ({
     const preview = objectTools.preview;
     const next = preview?.id === woodId ? woodCandidate(preview) : woodPose.pose;
     const moved = next.x!==woodDisplayPose.x || next.y!==woodDisplayPose.y || next.yaw!==woodDisplayPose.yaw ||
-      ['width','height','grainX','grainY'].some(key=>next[key]!==woodDisplayPose[key]);
+      ['width','height','grainX','grainY','thickness','material'].some(key=>next[key]!==woodDisplayPose[key]);
     const load = woodCargo;
     if (woodCargo && !objectTools.editing) {
       if (moved) applyCardPoses(woodCargo.original);
@@ -8621,7 +8904,7 @@ window.installDeskPointerRelease = function ({
     const flight = { card, turn, deckRelease, time: now, solids: contactSolids(card, now), pushed:new Set() };
     // The deck is close to the next card. Keep its range short while
     // preserving the difference between a gentle release and a hard flick.
-    const gain = deckRelease ? .52 : 1;
+    const gain = deckRelease ? .78 : 1;
     // Held cards rest on the local slope. The flat flight envelope uses the
     // highest corner instead, so clear that small seam on existing contacts.
     // Never clear a tall obstacle or a neighbour ahead of the moving card.
@@ -8631,7 +8914,7 @@ window.installDeskPointerRelease = function ({
          window.NomadTableContact.overlaps(card,solid)) bottom=solid.top;
     }
     flight.simulation = window.NomadTableContact.create({ x: card.x, y: card.y, angle: card.angle, bottom,
-      mass:window.NomadContactCore.materials.mass('card'),
+      travelLimit:Infinity, mass:window.NomadContactCore.materials.mass('card'),
       friction: window.NomadTableSettings?.getFriction(),
       vx: velocity.x * gain * 1000, vy: velocity.y * gain * 1000, getSolids: () => flight.solids,
       moveCard:(id,next)=>nudgeBody(id,next,flight.solids,flight.pushed) });
@@ -8684,6 +8967,7 @@ window.installDeskPointerRelease = function ({
     outlineShape.setAttribute('points', corners.join(' '));
   }
 
+  let lastWoodSupportElevation;
   function drawCards() {
     const now = performance.now();
     // Keep the first returning pose at its pocket while the renderer stages
@@ -8742,6 +9026,10 @@ window.installDeskPointerRelease = function ({
     if (gesture?.mode === 'card') {
       carrySupports = tableSurfaces(paperFootprints()).map(rect =>
         ({ ...cardRest.rectangle(rect), solid: contactSurface(rect), overhead: !supportsCard(rect,gesture.card) }));
+      for (const [body,{elevation,surface}] of physical.personal) {
+        carrySupports.push({...surface,overhead:!supportsCard(surface,gesture.card),
+          solid:{...body,bottom:elevation-body.depth,top:surface.heightAt(body)}});
+      }
       for (const [card, slot] of physical) if (gesture.card !== card) {
         carrySupports.push({ ...slot.surface, card, slot });
       }
@@ -8850,10 +9138,10 @@ window.installDeskPointerRelease = function ({
     syncSceneFoldHandles();
     updateOcclusionOutline();
     syncPaper();
-    if (!woodCargo) {
-      woodNotes?.refreshSupports(noteSupports, physical, highest);
-      window.NomadPersonal?.supports?.(personalSupports,highest);
-    }
+    const woodHeightChanged=lastWoodSupportElevation!==undefined && woodRect.elevation!==lastWoodSupportElevation;
+    lastWoodSupportElevation=woodRect.elevation;
+    if (!woodCargo) woodNotes?.refreshSupports(noteSupports, physical, highest);
+    if (!woodCargo || woodHeightChanged) window.NomadPersonal?.supports?.(personalSupports,highest,woodHeightChanged);
     syncPlanting();
     scheduleArtwork();
     scheduleFlatPrints();
@@ -9065,12 +9353,69 @@ window.installDeskPointerRelease = function ({
     const name=$('#model-action-name',dock);
     const buttons=Object.fromEntries([...dock.querySelectorAll('button')].map(button=>[button.dataset.modelAction,button]));
     const row=$('.model-row',dock);
+    const finishes=['',...window.NomadWoodCargo.materials];
+    const finishLabels=({
+      ru:'Доска|Орех|Дуб|Ясень|Палисандр|Чёрный мрамор|Белый мрамор|Зелёный мрамор|Сланец|Гранит|Песчаник|Латунь|Сталь',
+      es:'Tabla|Nogal|Roble|Fresno|Palisandro|Mármol negro|Mármol blanco|Mármol verde|Pizarra|Granito|Arenisca|Latón|Acero',
+      id:'Papan|Walnut|Ek|Ash|Sonokeling|Marmer hitam|Marmer putih|Marmer hijau|Batu sabak|Granit|Batu pasir|Kuningan|Baja'
+    }[locale.current().primary]??'Board|Walnut|Oak|Ash|Rosewood|Black marble|White marble|Green marble|Slate|Granite|Sandstone|Brass|Steel').split('|');
+    const samples=document.createElement('div');
+    samples.className='stock-samples';
+    samples.hidden=true;
+    dock.append(samples);
+    function populateSamples(){
+      for(const [i,id] of finishes.entries()){
+        const b=document.createElement('button');
+        b.type='button';b.dataset.finish=id;
+        b.title=finishLabels[i];b.setAttribute('aria-label',b.title);
+        b.style.backgroundImage=id?'url("./materials/'+id+'/sample.webp")':'linear-gradient(95deg,#ac7b4f,#bf9669)';
+        b.onclick=()=>{
+          const selected=objectTools.selection?.[0];
+          if(!selected||(!selected.spacePanel&&selected.id!==woodId)||gesture)return;
+          if(objectTools.editing&&!objectTools.clear(true))return;
+          if(selected.spacePanel){
+            const panel=space.panelObjects().find(item=>item.id===selected.id);
+            if(panel){
+              space.editPanel({...panel,material:id||undefined});
+              objectTools.choose(space.panelObjects().find(item=>item.id===selected.id));
+            }
+            return;
+          }
+          const pose=woodPose.pose;
+          const {saved}=woodPose.commit({...pose,...window.NomadWoodCargo.stock(woodStock(pose)),material:id||undefined});
+          syncWoodPose();
+          if(!saved)notice(t('plant.notSaved'));
+          objectTools.choose(woodObject());
+        };
+        samples.append(b);
+      }
+    }
     const deleted=[];
     let clipboard, brief=true, wasActive=false;
     const selectedPlant=()=>objectTools.selection?.find(item=>item.cardId);
     const title=item=>displayTitle(byId.get(item.cardId));
 
     function paint() {
+      const stock=objectTools.selection?.[0];
+      const board=(stock?.spacePanel||stock?.id===woodId) && !!tableRenderer;
+      samples.hidden=!board;
+      $('.tool-icon',dock).hidden=board;
+      if(board){
+        if(!samples.childElementCount)populateSamples();
+        dock.hidden=buttons.done.hidden=false;
+        row.hidden=buttons.restore.hidden=buttons.dismiss.hidden=true;
+        toolbox.toggleAttribute('data-model-dock',true);
+        if(!wasActive&&toolbox.classList.contains('is-panel-collapsed'))toolbox.querySelector('.dock-handle').click();
+        wasActive=true;
+        const material=stock.material??'';
+        const label=finishLabels[finishes.indexOf(material)]+' · '+[stock.width,stock.height,stock.thickness].map(Math.round).join(' × ');
+        if(name.textContent!==label)name.textContent=label;
+        if(samples.dataset.current!==material){
+          samples.dataset.current=material;
+          for(const b of samples.children)b.setAttribute('aria-pressed',String(b.dataset.finish===material));
+        }
+        return;
+      }
       const item=selectedPlant(), last=deleted.at(-1);
       const recall=!item && !objectTools.active && !plantMode && !catalog.open && brief && (last || clipboard);
       dock.hidden=!item&&!recall;
@@ -9141,7 +9486,7 @@ window.installDeskPointerRelease = function ({
       if (action==='copy' && item) {
         clipboard={...item}; brief=true; paint();return true;
       }
-      if (action==='done' && item) return objectTools.clear(true);
+      if (action==='done' && (item||objectTools.selectedId===woodId||objectTools.selection?.[0]?.spacePanel)) return objectTools.clear(true);
       if (action==='restore' && deleted.length) {
         const last=deleted.at(-1), pose=plantings.pose(last.record,woodRect);
         if (objectTools.active && !objectTools.clear(true)) return true;
@@ -10628,6 +10973,7 @@ window.installDeskPointerRelease = function ({
     objectTools.paint(!plantMode && !catalog.open);
     syncPeriodicGrip();
     if (objectPreview && !objectTools.preview) {
+      if (objectPreview.spacePanel) space.previewPanel();
       if (syncObjectPoses()) drawCards();
       else syncPlanting();
     }
@@ -11656,7 +12002,7 @@ window.installDeskPointerRelease = function ({
   }
   function loadGrowth() {
     if (location.protocol === 'file:') return undefined;
-    growthRequest ??= import('./world-growth-continuations.js?v=192').then(module => { growthModule = module; })
+    growthRequest ??= import('./world-growth-continuations.js?v=215a').then(module => { growthModule = module; })
       .catch(error => console.warn('Article continuation could not be loaded',error));
     return growthRequest;
   }
@@ -13350,6 +13696,7 @@ window.installDeskPointerRelease = function ({
     if (pointers.size > 1) {
       const redraw = gesture?.stationaryHold || gesture?.mode === 'book-extract' && gesture.card;
       releaseJournalTug(journalTug?.gesture, false);
+      if(gesture?.mode==='object-placement'||gesture?.mode==='object-held')gesture.objectCameraHandoff=true;
       endMove();
       gesture = beginTouchCamera(event.pointerId, point, touchHeight(touchPair().middle));
       gesture.periodicPinch = Boolean(joiningPeriodicTouch);
@@ -13382,7 +13729,9 @@ window.installDeskPointerRelease = function ({
     }
     if (objectHandle && !wantsOrbit) {
       const drag = objectTools.beginHandle(objectHandle,point);
-      if (drag) gesture = {id:event.pointerId,...drag,protectTouchSelection:touch};
+      if (drag?.objectBackground) gesture={id:event.pointerId,...drag,point,touch,origin:camera.toWorld(point),
+        pose:{...camera.pose},emptyTable:true};
+      else if (drag) gesture = {id:event.pointerId,...drag,protectTouchSelection:touch};
       else {
         pointers.delete(event.pointerId);
         viewport.releasePointerCapture(event.pointerId);
@@ -13762,7 +14111,7 @@ window.installDeskPointerRelease = function ({
       return;
     }
     if (gesture?.mode === 'object-held') {
-      objectTools.releaseHeld(released);
+      objectTools.releaseHeld(released || gesture.objectCameraHandoff);
       return;
     }
     if (gesture?.mode === 'plant-place') {
@@ -13944,7 +14293,7 @@ window.installDeskPointerRelease = function ({
 
   async function startDeskDeck(renderer) {
     try {
-      const {createDeck} = await import('./deck-mode.js?v=197');
+      const {createDeck} = await import('./deck-mode.js?v=214a');
       if (deck || renderer !== tableRenderer) return;
       if (placements.initializeDeck()) collectionBook.refresh();
       deck = createDeck(Object.assign(Object.create(deckContext()), {
@@ -14538,7 +14887,7 @@ window.installDeskPointerRelease = function ({
     }
     let phase='module';
     window.nomadGraphicsGuard?.arm();
-    const modulePath='./table-render.js?v=210b';
+    const modulePath='./table-render.js?v=216a';
     const reloadModule=previousFailure==='module'||previousFailure==='startup-timeout';
     import(reloadModule?modulePath+'&retry='+attempt:modulePath).then(async ({ makeTableRenderer }) => {
       if (!currentAttempt()) return;
@@ -14686,6 +15035,7 @@ window.installDeskPointerRelease = function ({
   if (!contactsDemo) woodNotes = window.NomadNotes?.mount({camera, world, storage,
     focusNote:rect=>camera.fly(camera.fit(rect,articleFrame(),1.24),motion.matches?0:320),
     language:locale.current().primary, noteElevation, onLoadsChanged:animateBodies});
+  if (!contactsDemo) window.NomadPersonal?.supports(personalSupports,highest);
   if (!contactsDemo) window.NomadPersonal?.mount({camera, viewport, storage, language:locale.current().primary,
     languages:()=>locale.current(),
     focusPersonal:(target,onFinish)=>camera.fly(target,motion.matches?0:420,false,undefined,onFinish),
@@ -14699,9 +15049,11 @@ window.installDeskPointerRelease = function ({
       syncZoomPanel?.();
     },
     noteElevation:personalElevation, outlinePersonal, motion, articleFrame, paperObstacles:paperFootprints,
-    flightSolids:()=>contactSolids(undefined,performance.now()),
+    flightSolids:()=>contactSolids(undefined,performance.now()).filter(solid=>!solid.personalId),
     obstacles:()=>[...deskObstacles(),...(deck?.surfaces()??[]),...space.blocks().map(window.NomadSpace.blockRect)], onChange:()=>navigation.persist(), onLoadsChanged:animateBodies});
   initialPockets = undefined;
+  highest = Math.max(highest,window.NomadPersonal?.order?.()??0);
+  if (!contactsDemo) window.NomadPersonal?.supports(personalSupports,highest,true);
   if (!contactsDemo) collectionBook.refresh();
   if (workspace && !protectedRestore) restorePersonalPocketFrame();
 })();

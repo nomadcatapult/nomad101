@@ -6,6 +6,7 @@
   const angle = (a,b) => Math.atan2(a.y-b.y,a.x-b.x);
   const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
   const mouseHold = {previewDelay:300,holdDuration:460};
+  const board = object => object.id==='wood' || object.spacePanel;
   const touchHold = {previewDelay:90,holdDuration:300};
 
   // One interaction and one set of paths for model and paper corners. Model
@@ -110,13 +111,11 @@
     lines.setAttribute('stroke-width','2');
     lines.setAttribute('stroke-dasharray','6 5');
     cue.before(lines);
-    // The curved guide is shared by the four corners. Its center sits
-    // outside the resize grip, with a full touch target around the arc.
+    // The flat view shows the same active rotation cue as the world grips.
     const turn=document.createElementNS('http://www.w3.org/2000/svg','path');
     turn.setAttribute('class','axis turn-guide');
     turn.setAttribute('d',path('rotate'));
     cue.after(turn);
-    let hover=-1;
     const groups = [...contour.querySelectorAll('g')];
     viewport.append(contour);
     viewport.setAttribute('aria-keyshortcuts','O');
@@ -161,45 +160,27 @@
         cue.setAttribute('transform','translate('+p.x+' '+p.y+') rotate('+angle(p,center)*180/Math.PI+')');
         cue.setAttribute('d',path('scale'));
       }
-      let guide=phase==='rotate'?active:phase==='selected'&&!held?.visible?hover:-1;
-      if(guide<0 && phase==='selected' && !held?.visible) {
-        // On a plant, prefer the near side so the crown doesn't hide the turn cue.
-        const order=shape.round?[...corners].sort((a,b)=>b.y-a.y):corners;
-        guide=corners.indexOf(order[touchGuide(order,viewport)]);
-      }
-      showTurn(guide);
+      showTurn(phase==='rotate'?active:-1);
       corners.forEach(({d},i)=>{
         groups[i].toggleAttribute('data-active',i===active);
         for (const path of groups[i].children) path.setAttribute('d',d);
       });
     }
     function showTurn(index) {
-      adapter.grips?.()?.turn(index);
       if(index>=0) {
         const p=corners[index];
         turn.setAttribute('transform','translate('+p.x+' '+p.y+') rotate('+(p.heading*180/Math.PI)+')');
       }
+      turn.setAttribute('visibility',index>=0?'visible':'hidden');
       turn.toggleAttribute('data-shown',index>=0);
     }
     function nearest(point,outer) {
       const i=nearestCorner(corners,point,outer);
       return i>=0 && adapter.grips?.()?.covered(i,outer) ? -1 : i;
     }
-    function hoverTurn(next) {
-      if(hover===next) return;
-      hover=next;
-      if(phase==='selected') showTurn(hover);
-    }
-    contour.onpointermove=e=>{
-      if(e.pointerType==='touch'||e.buttons||!selected||phase!=='selected')return;
-      const p={x:e.clientX,y:e.clientY};
-      const outer=nearest(p,true);
-      hoverTurn(outer>=0?outer:nearest(p,false));
-    };
-    contour.onpointerleave=()=>hoverTurn(-1);
     function changed() { paint(); onChange(); }
     function choose(object) {
-      selected=object.id;hover=-1;
+      selected=object.id;
       phase='selected'; invalid=false; active=-1;
       adapter.onSelect?.(object);
       status.textContent=adapter.title(object)+' · '+({
@@ -207,6 +188,10 @@
         en:'Arrows move, Shift and arrows rotate, plus and minus resize plants. Enter saves, Escape cancels.',
         es:'Flechas para mover, Mayús y flechas para girar, +/− para plantas. Enter guarda, Escape cancela.',
         id:'Panah menggeser, Shift dan panah memutar, +/− mengubah ukuran tanaman. Enter menyimpan, Escape membatalkan.'
+      }[language()]??'');
+      if (board(object)) status.textContent+=({
+        ru:' Плюс и минус меняют высоту.',en:' Plus and minus change the height.',
+        es:' +/− cambian la altura.',id:' +/− mengubah tinggi.'
       }[language()]??'');
       changed();
     }
@@ -257,7 +242,7 @@
       return true;
     }
     // One transaction spans all refinements. Only an outside tap or Enter
-    // writes to the station and its cargo. A pinch discards the draft.
+    // writes to the station and its cargo.
     function prepare(mode) {
       const base=current();
       if (!base || adapter.blockReason(base,mode) || !edit && adapter.prepare?.(base,mode)) {
@@ -271,15 +256,16 @@
       if (!base || element!==contour) return;
       const shape=adapter.footprint(base);
       const center=camera.toScreen(shape,shape.z);
-      hover=-1;
-      const outer=nearest(start,true);
-      active=outer>=0?outer:nearest(start,false);
-      const inBody=adapter.contains(base,start) || distance(start,center)<21;
-      let axis=outer>=0?'rotate':active>=0?'axis':inBody?'move':'outside';
-      if (base.id==='wood' && axis==='axis') axis='trim';
+      const lift=board(base) && adapter.grips?.()?.heightAt(start);
+      const outer=lift?-1:nearest(start,true);
+      active=lift?-1:outer>=0?outer:nearest(start,false);
+      const inBody=adapter.contains(base,start) || !base.spacePanel && distance(start,center)<21;
+      let axis=lift?'height':outer>=0?'rotate':active>=0?'axis':inBody?'move':'outside';
+      if (axis==='outside') return {mode:'pending',start,objectBackground:true};
+      if (board(base) && axis==='axis') axis='trim';
       const z=axis==='move'?base.z:shape.z;
       const at=camera.toWorld(start,z);
-      phase=axis==='outside'?'selected':axis;
+      phase='selected';
       invalid=false;
       paint();
       return {mode:'object-placement',start,base,axis,z,center,at,offset:{x:at.x-base.x,y:at.y-base.y}};
@@ -319,6 +305,8 @@
       } else if (g.axis==='spin' && (buttons&3)===1) {
         const base=item(),z=base.z,at=camera.toWorld(screen,z);
         Object.assign(g,{axis:'move',base,z,start:screen,at,offset:{x:at.x-base.x,y:at.y-base.y},ready:false,moved:false});
+        phase='selected';
+        paint();
       }
     }
     function setTarget(target) {
@@ -329,7 +317,7 @@
     function updatePointer(g,screen) {
       if (!selected || !screen || !g.moved && distance(g.start,screen)<6) return;
       g.moved=true;
-      if (g.axis==='outside'||g.axis==='fixed') return;
+      if (g.axis==='fixed') return;
       const {base,start,center,z}=g;
       if (g.axis==='axis') {
         const axis=dragAxis(start,center,screen);
@@ -365,6 +353,11 @@
         const next=adapter.trim(base,active,{x:point.x-g.at.x,y:point.y-g.at.y});
         return setTarget(adapter.valid(next)?next:undefined);
       }
+      if (g.axis==='height') {
+        const steps=Math.trunc((start.y-screen.y)/12);
+        const next=adapter.resizeHeight(base,steps);
+        return setTarget(adapter.valid(next)?next:undefined);
+      }
       if (distance(screen,center)<12) return;
       const at=camera.toWorld(screen,z);
       const next=g.axis==='rotate'
@@ -378,13 +371,12 @@
     }
     function endPointer(g,screen) {
       if (!selected) return;
-      if (!screen) {clear();return;}
-      updatePointer(g,screen);
-      if (g.commitOnRelease) {
+      if (!screen && !g.objectCameraHandoff) {clear();return;}
+      if (screen) updatePointer(g,screen);
+      if (screen && g.commitOnRelease) {
         if (!clear(true)) clear();
         return;
       }
-      if (g.axis==='outside' && !g.moved) {clear(true);return;}
       if (edit?.movingPlant) {
         if (!invalid) edit.target=edit.movingPlant;
         delete edit.movingPlant;
@@ -413,15 +405,20 @@
       else {
         const base=item();
         const step=arrows[e.key];
-        const scale=base.cardId && ['+','=','-','_'].includes(e.key);
-        if (!step && !scale) return false;
-        phase=scale?'scale':e.shiftKey?'rotate':'move';
+        const sizing=['+','=','-','_'].includes(e.key);
+        const scale=base.cardId && sizing;
+        const height=board(base) && sizing;
+        if (!step && !scale && !height) return false;
+        phase=height?'height':scale?'scale':e.shiftKey?'rotate':'move';
         if (prepare(phase)) {
           const [dx,dy]=step??[0,0];
           if (phase==='move') {
             const point=camera.toScreen({x:base.x+dx*16,y:base.y+dy*16},base.z);
             const candidate=adapter.site(point,base,{z:base.z});
             setTarget(candidate?.blocked ? undefined : candidate);
+          } else if (height) {
+            const next=adapter.resizeHeight(base,['-','_'].includes(e.key)?-1:1);
+            setTarget(adapter.valid(next)?next:undefined);
           } else {
             const next=scale?resize(base,['-','_'].includes(e.key)?1/1.1:1.1):{...base,yaw:base.yaw+10*(dx+dy)};
             setTarget(adapter.valid(next)?next:undefined);
@@ -430,7 +427,7 @@
       }
       e.preventDefault();return true;
     }
-    return {get active(){return Boolean(selected);},get editing(){return Boolean(edit);},
+    return {get active(){return Boolean(selected);},get selectedId(){return selected;},get editing(){return Boolean(edit);},
       get movingPlant(){return edit?.movingPlant;},
       get preview(){return edit?.target!==edit?.base?edit?.target:undefined;},
       get selection(){return selected ? [item()].filter(Boolean) : [];},

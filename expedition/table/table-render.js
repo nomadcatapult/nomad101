@@ -1,7 +1,7 @@
 import {articleTethers} from './article-tethers.js?v=190';
-import {createObjectGrips,createLeafHandles} from './scene-handles.js?v=210a';
+import {createObjectGrips,createLeafHandles} from './scene-handles.js?v=216a';
 import {createKinship} from './scene-kinship.js?v=149c';
-import {createSpaceRenderer} from './space-tools-render.js?v=136b';
+import {createSpaceRenderer} from './space-tools-render.js?v=216a';
 import {createToolPicker} from './scene-pick.js';
 import {makeBoard} from '../card-3d/card-geometry.js';
 import {loadStudioStock} from '../card-3d/card-face.js?v=2037';
@@ -19,7 +19,7 @@ import { createNaclWorld } from './nacl-world.js?v=149b';
 import { createSaltScene } from './salt-scene.js?v=2037';
 import {createDeckFloor, createDeckMachine} from './deck-machine.js?v=195';
 import {createDeckDrive} from './deck-drive.js?v=195';
-import { makeWoodBoard } from './wood-board.js?v=2.0.18';
+import { makeWoodBoard } from './wood-board.js?v=216a';
 import { createPaperLinks } from './paper-links.js?v=170a';
 import { createMapPaper } from './board-map-3d.js?v=144';
 import { createStationProps } from './station-props.js?v=171';
@@ -301,7 +301,7 @@ export async function makeTableRenderer({
   let plantRendererPromise;
   let planting = {plants:[], preview:null};
   const salt = createSaltScene();
-  const wood = woodRect && makeWoodBoard(THREE, woodRect);
+  const wood = woodRect && makeWoodBoard(THREE, woodRect, invalidate);
   let visibleWoodBounds = woodFrame;
   scene.add(vegetation.group, worldPaper.group, salt.group);
   if (wood) scene.add(wood.mesh);
@@ -1307,7 +1307,8 @@ export async function makeTableRenderer({
   }
 
   const kinship=createKinship({THREE,scene,view,viewport,mobile,invalidate});
-  const spaceRender=space && createSpaceRenderer({THREE,scene,view,camera,space,invalidate});
+  const spaceRender=space && createSpaceRenderer({THREE,scene,view,viewport,camera,space,
+    invalidate:()=>{shadowsDirty=true;invalidate();}});
   const detachProbe = queueProbe && window.NomadDiagnostics?.queueSample?.(queueProbe.snapshot);
   if (gpu) canvas.addEventListener('nomaddevicelost', suspend);
   canvas.addEventListener('webglcontextlost', contextLost);
@@ -1351,7 +1352,7 @@ export async function makeTableRenderer({
       paperLinks.setBend(id,bend,save);
       invalidate();
     },
-    personalCovers:()=>personal?.covers?.()??[],
+    personalCovers:()=>personal?.covers?.()??[],pickSpacePanel:point=>spaceRender?.pick(point),
     setKinship:kinship.set,moveKinship:kinship.move,pickKinship:kinship.pick,pickKinshipElevation:kinship.elevation,
     toolSolids:props.solids, sceneGripPoint, setSceneGrip, bookClaspCovered, setWoodPose, preparePlant, setPlanting, pickPlant, pickTab, setSalt, pickSalt, destroy};
 }

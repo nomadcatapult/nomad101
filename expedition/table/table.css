@@ -81,6 +81,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 #paper-layer .table-paper { cursor: default; }
 
 .board-card {
+  -webkit-touch-callout:none;
   position: absolute;
   display: block;
   width: 190px;
@@ -202,7 +203,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .plant-context [data-plant-hint] { font-size: .78rem; }
 .plant-context button { flex: none; min-height: 44px; padding-inline: 9px; }
 .board-card[data-map-travel] { pointer-events: none; }
-#table-viewport[data-planting='active'], #table-viewport[data-planting='active'] .board-card { cursor: crosshair; }
+#table-viewport[data-planting='active'], #table-viewport[data-planting='active'] .board-card {
+  cursor: crosshair; }
 .selection-bar .collapse-button { grid-column: 3; }
 .range-buttons { grid-column: 2 / -1; display: flex; align-items: stretch; gap: 6px; }
 .range-buttons button { min-height: 34px; padding-inline: 8px; border: 1px solid #b1996b68; font-size: .76rem; }

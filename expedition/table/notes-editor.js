@@ -72,12 +72,13 @@
   stack(rest,rows,terrain) {
     const core=globalThis.NomadContactCore;
     const flat={elevation:0,tiltX:0,tiltY:0};
-    const footprints=rows.map(body=>rest.face(body,flat));
-    const indices=new Map(rows.map((body,i)=>[body,i]));
-    const graph=core.support.graph(rows,body=>{
+    const ordered=[...rows].sort((a,b)=>a.cardOrder-b.cardOrder);
+    const footprints=ordered.map(body=>rest.face(body,flat));
+    const indices=new Map(ordered.map((body,i)=>[body,i]));
+    const graph=core.support.graph(ordered,body=>{
       const i=indices.get(body), bases=[];
       for(let j=0;j<i;j++) {
-        if(rest.overlapRise(footprints[i],footprints[j])!==undefined) bases.push(rows[j]);
+        if(rest.overlapRise(footprints[i],footprints[j])!==undefined) bases.push(ordered[j]);
       }
       return bases;
     });

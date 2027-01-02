@@ -1,4 +1,4 @@
-import { resizeSnap, attachHabitat } from './habitat-resize.js?v=191';
+import { resizeSnap, attachHabitat } from './habitat-resize.js?v=215a';
 import {contentFor,moduleContent,makeMeasure} from './paper-measure.js?v=142f';
 export { mountBlocks, arrangeReader } from './paper-blocks.js';
 import { leafGrid, planGrowth, planLooseGrowth } from './webgl-growth-plan.js?v=leaf-grid1';

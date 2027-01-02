@@ -3,6 +3,9 @@
   const a08=globalThis.NomadA08;
   const activeFlight={stop:null};
   const sheetHoldMs=300;
+  // Only a confirmed tap or carry may expose the sheet controls.
+  a08.touchSheet=e=>e.pointerType==='touch' && e.target.closest?.('.table-paper--article, .world-growth-page') &&
+    !e.target.closest('a,input,select,textarea,[contenteditable],.a08-leather,[data-growth-step],.topic-strip');
   const sheetPanRequests=new WeakSet();
   a08.sheetPanRequested=event=>sheetPanRequests.has(event);
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
@@ -286,6 +289,18 @@
         }
       };
     }
+    function chooseSheet(event){
+      if(!a08.touchSheet(event))return;
+      window.NomadTablePapers?.selectArticle(element);
+      window.dispatchEvent(new CustomEvent('nomad:topics-grab',{detail:element}));
+    }
+    function finishPending(event){
+      if(pending?.pointerId!==event.pointerId)return;
+      const press=pending;
+      pending=undefined;
+      if(event.type==='pointerup' && Math.hypot(event.clientX-press.clientX,event.clientY-press.clientY)<a08.sheetThreshold(event))
+        chooseSheet(press);
+    }
     function begin(event,fromSheet=false) {
       if(event.button!==0 || drag || (canGrab && !canGrab()) || world.covered(event)) return;
       if (event.pointerType !== 'touch') event.stopPropagation();
@@ -345,6 +360,7 @@
           sheetPanRequests.add(event);
           return;
         }
+        chooseSheet(down);
         begin(down,fromSheet);
       }
       move(event);
@@ -366,13 +382,13 @@
     for(const type of ['pointerup','pointercancel','lostpointercapture']) {
       element.addEventListener(type,event=>{
         if(event.target!==element)return;
-        if(pending?.pointerId===event.pointerId)pending=undefined;
+        finishPending(event);
         if(element.dataset.sheetHeld!==undefined)release(event,type!=='pointerup');
       });
     }
     for(const type of ['pointerup','pointercancel','lostpointercapture']) {
       grip.addEventListener(type,event=>{
-        if(pending?.pointerId===event.pointerId)pending=undefined;
+        finishPending(event);
         release(event,type!=='pointerup');
       });
     }

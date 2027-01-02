@@ -2,6 +2,9 @@
 
 (() => {
   const tolerance = .01;
+  const defaultThickness = 24, minThickness = 8, maxThickness = 248, thicknessStep = 8;
+  const materials = Object.freeze(['walnut','oak','ash','rosewood','black-marble','white-marble',
+    'green-marble','slate','granite','sandstone','brass','steel']);
   const canonical = angle => ((angle + 180) % 360 + 360) % 360 - 180;
   const yaw = board => board.yaw ?? board.angle ?? 0;
   const boardId = board => board.id ?? 'wood';
@@ -132,10 +135,16 @@
 
   // Grain coordinates refer to the centre in the original plank's local frame.
   // The same change of origin keeps the load stationary when an edge is trimmed.
-  const stock = ({width,height,grainX=0,grainY=0}={}) =>
-    [width,height,grainX,grainY].every(Number.isFinite) && width>=200 && height>=160 &&
-    width<=3800 && height<=2300 && Math.max(Math.abs(grainX),Math.abs(grainY))<1e8
-      ? {width,height,grainX,grainY} : undefined;
+  const stock = ({width,height,grainX=0,grainY=0,thickness=defaultThickness,material}={}) =>
+    [width,height,grainX,grainY,thickness].every(Number.isFinite) && width>=200 && height>=160 &&
+    width<=3800 && height<=2300 && Math.max(Math.abs(grainX),Math.abs(grainY))<1e8 &&
+    thickness>=minThickness && thickness<=maxThickness && (material===undefined || materials.includes(material))
+      ? {width,height,grainX,grainY,thickness,...(material===undefined?{}:{material})} : undefined;
+
+  function resizeHeight(board, steps) {
+    const thickness=Math.max(minThickness,Math.min(maxThickness,board.thickness+steps*thicknessStep));
+    return {...board,thickness,z:board.z+thickness-board.thickness};
+  }
 
   function rebase(board,load) {
     const dx=load.board.grainX-board.grainX,dy=load.board.grainY-board.grainY;
@@ -163,5 +172,5 @@
       grainX:board.grainX+x,grainY:board.grainY+y};
   }
 
-  globalThis.NomadWoodCargo = Object.freeze({capture,transform,validate,footprint,stock,rebase,resize});
+  globalThis.NomadWoodCargo = Object.freeze({capture,transform,validate,footprint,stock,rebase,resize,resizeHeight,materials});
 })();

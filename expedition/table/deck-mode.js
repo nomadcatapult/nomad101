@@ -468,6 +468,7 @@ export function createDeck(ctx, {preview = false} = {}) {
     }
     function up(e){
       if(!active || animating || active.pointer!==e.pointerId)return;
+      if(window.NomadTableDragPose?.recoverTouch?.(viewport,e))return;
       if(e.type==='pointerup')move(e);
       e.stopImmediatePropagation();release(e.type!=='pointerup',e);
     }

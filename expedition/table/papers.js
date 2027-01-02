@@ -465,6 +465,7 @@ window.NomadPaperLayout = function ({ ui, extra, escape, plantHeight }) {
   },true);
   window.addEventListener('pointerdown',event=>{
     if(event.button!==0 || event.altKey || !event.isPrimary || event.target.closest?.('.topic-strip,.a08-leather'))return;
+    if(window.NomadA08?.touchSheet?.(event))return;
     const id=event.target.closest?.('.board-card[data-card]')?.dataset.card;
     // Picking up a card also picks up its open journal. Keep the physical
     // tab on the same sheet when this turns into a family drag.

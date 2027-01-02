@@ -731,6 +731,7 @@ export function attachHabitat({entry,locale,world,read,begin,preview,cancel,comm
         return;
       }
     }
+    if(window.NomadA08?.touchSheet?.(e))return;
     select(!ui && sheet.contains(e.target));
   };
   window.addEventListener('nomad-habitat-press',event=>pick(event.detail),opts);

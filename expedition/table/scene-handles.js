@@ -1,4 +1,5 @@
 import { createToolPicker } from './scene-pick.js?v=130d';
+import { loadTabLeather } from '../card-3d/tab-leather.js';
 
 // One model-space unit corresponds to one unit of the paper. Only the
 // tolerance for pointer input is specified in pixels.
@@ -522,7 +523,7 @@ export function createObjectGrips(THREE,context){
   scene.add(root);
   const pick=createToolPicker({THREE,root,scene,view,viewport});
   const plane=new THREE.Plane(new THREE.Vector3(0,0,1),0);
-  let state,forms,body,brackets,arrow,guide=-1;
+  let state,forms,body,brackets,arrow,heightTab,tabMaterial;
   function setup(){
     const {paths}=window.NomadWorldObjectTools.handles;
     forms={
@@ -540,6 +541,39 @@ export function createObjectGrips(THREE,context){
     }
     brackets=names.map(name=>make('grip-'+name,forms.bend));
     arrow=make('grip-direction',forms.rotate);
+    const tab=new THREE.Shape();
+    tab.moveTo(-23,0);
+    tab.lineTo(23,0);
+    tab.lineTo(23,-29);
+    tab.quadraticCurveTo(23,-37,15,-37);
+    tab.lineTo(-15,-37);
+    tab.quadraticCurveTo(-23,-37,-23,-29);
+    tab.closePath();
+    const leather=new THREE.ExtrudeGeometry(tab,{depth:2,steps:1,bevelThickness:.6,bevelSize:.6,bevelSegments:2});
+    tabMaterial=new THREE.MeshStandardMaterial({color:0x8a5633,roughness:.94});
+    if(typeof Image!=='undefined')loadTabLeather().then(image=>{
+      if(!image || !heightTab.parent)return;
+      const hide=new THREE.Texture(image);
+      hide.colorSpace=THREE.SRGBColorSpace;
+      hide.repeat.set(1/48,1/39);
+      hide.offset.set(.5,.97);
+      hide.needsUpdate=tabMaterial.needsUpdate=true;
+      tabMaterial.map=hide;
+      invalidate();
+    });
+    heightTab=new THREE.Mesh(leather,tabMaterial);
+    heightTab.name='grip-wood-height';
+    heightTab.userData.action='height';
+    heightTab.visible=false;
+    heightTab.castShadow=heightTab.receiveShadow=true;
+    const ribs=cord(THREE,[[[-12,-16],[12,-16]],[[-12,-23],[12,-23]],[[-12,-30],[12,-30]]],.8,true);
+    forms.height=ribs;
+    ribs.paint(colors.selected);
+    const stitch=new THREE.Mesh(ribs.geometry,body);
+    stitch.position.z=2.55;
+    stitch.userData.action='height';
+    heightTab.add(stitch);
+    root.add(heightTab);
   }
   function set(next){
     if(!next&&!state)return;
@@ -547,9 +581,6 @@ export function createObjectGrips(THREE,context){
     root.visible=!!next;
     if(next&&!forms)setup();
     invalidate();
-  }
-  function turn(i){
-    if(guide!==i){guide=i;invalidate();}
   }
   function update(){
     if(!state)return;
@@ -571,14 +602,20 @@ export function createObjectGrips(THREE,context){
       mesh.position.set(p.lx,-p.ly,1.9*thickness);
       mesh.scale.set(sx,sy,thickness);
     }
-    const scale=phase==='scale'&&active>=0;
-    const i=scale?active:guide;
-    arrow.visible=i>=0&&f===1;
+    heightTab.visible=(shape.id==='wood'||shape.spacePanel===true)&&f===1;
+    if(heightTab.visible){
+      const size=Math.max(.8,Math.min(5,Math.abs(corners[0].dx)/24,shape.width/64));
+      heightTab.scale.set(size,size,1);
+      heightTab.position.set(0,-shape.height/2+5*size,.7);
+      tabMaterial.color.setHex(invalid&&phase==='height'?0x9d3c23:0x8a5633);
+    }
+    const scale=phase==='scale';
+    arrow.visible=active>=0&&f===1&&(scale||phase==='rotate');
     if(!arrow.visible)return;
     const form=scale?forms.scale:forms.rotate;
     form.paint(tint);
     arrow.geometry=form.geometry;
-    const p=corners[i],b=brackets[i];
+    const p=corners[active],b=brackets[active];
     const theta=Math.atan2(-p.ly,p.lx);
     const unit=Math.min(Math.abs(b.scale.x),Math.abs(b.scale.y))*(scale?1:1.24);
     const dist=unit*(scale?18.5:25);
@@ -588,15 +625,22 @@ export function createObjectGrips(THREE,context){
   }
   function covered(i,outer){
     if(!state)return false;
-    const mesh=outer&&arrow.visible&&guide===i?arrow:brackets[i];
+    const mesh=outer&&arrow.visible&&state.active===i?arrow:brackets[i];
     const p=mesh.getWorldPosition(new THREE.Vector3());
     const point=camera.toScreen({x:p.x,y:-p.y},p.z);
     plane.constant=-p.z;
     return pick.onPlane(point.x,point.y,plane,()=>i,{grip:()=>mesh})==null;
   }
-  return {set,turn,update,covered,dispose(){
+  function heightAt({x,y}) {
+    return heightTab?.visible && pick(x,y)?.action==='height';
+  }
+  return {set,update,covered,heightAt,dispose(){
     root.removeFromParent();
     if(forms)for(const form of Object.values(forms))form.geometry.dispose();
+    heightTab?.removeFromParent();
+    heightTab?.geometry.dispose();
+    tabMaterial?.map?.dispose();
+    tabMaterial?.dispose();
     body?.dispose();
   }};
 }

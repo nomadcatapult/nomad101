@@ -282,7 +282,7 @@
 
     // Entries are ordered bottom to top. Keep the original body references
     // in entry.card and entry.below for lookup and load propagation.
-    function stack(entries, terrain, canSupport = () => true, payloads = []) {
+    function stack(entries, terrain, canSupport = () => true, payloads = [], extraSupports = () => []) {
       // One synchronous stack evaluation only. Reuse the last intersection
       // samples for identical supports, including the subsequent load pass.
       // New orientations or changed supporting surfaces miss the cache.
@@ -299,9 +299,12 @@
       function solve(loads, previous) {
         const poses = new Map();
         for (const entry of entries) {
-          const { card, depth, below, fixedPose } = entry;
-          const supports = [...terrain.filter(surface => canSupport(surface,card)), ...below.map(other => poses.get(other).surface)];
-          const pose = fixedPose ?? rest(card, supports, depth, loads.get(card),sample);
+          const { card, depth, below, fixedPose, flat } = entry;
+          const supports = [...terrain.filter(surface => canSupport(surface,card)), ...extraSupports(card),
+            ...below.map(other => poses.get(other).surface)];
+          const pose = fixedPose ?? (flat
+            ? elevationFor(sample(card,supports,depth,0,0),depth,0,0)
+            : rest(card, supports, depth, loads.get(card),sample));
           const old = previous?.get(card);
           const surface = old && old.pose.elevation === pose.elevation &&
             old.pose.tiltX === pose.tiltX && old.pose.tiltY === pose.tiltY

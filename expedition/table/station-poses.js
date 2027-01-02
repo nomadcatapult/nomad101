@@ -72,7 +72,7 @@
     function commit(pose) {
       if (![pose?.x,pose?.y,pose?.yaw].every(Number.isFinite)) return undefined;
       const previous=model.pose;
-      if (kind==='wood') stock=window.NomadWoodCargo.stock(pose) ?? stock;
+      if (kind==='wood') stock=window.NomadWoodCargo.stock({...stock,...pose}) ?? stock;
       model.update({x:pose.x,y:pose.y,yaw:pose.yaw});
       // Opposite successive cuts can restore the centre while changing both extents.
       if (stock && previous===model.pose) {
