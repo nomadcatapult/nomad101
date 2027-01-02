@@ -22,3 +22,14 @@
   #table-toolbox #personal-editor .personal-card-tools button:not([hidden]),
   #table-toolbox #personal-editor .personal-card-tools select{font-size:12px;padding:3px}
 }
+
+#table-toolbox #personal-editor .personal-color-palette:not([hidden]){
+  display:flex;order:1;flex:1 0 100%;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap;
+}
+#table-toolbox #personal-editor .personal-card-tools .personal-color-swatch:not([hidden]){
+  background:var(--swatch);width:38px;height:38px;border-radius:50%;
+  border:3px solid #f0e6d2;box-shadow:0 0 0 1px #60472c44,inset 0 2px 3px #37210838;
+}
+#table-toolbox #personal-editor .personal-card-tools .personal-color-swatch[aria-pressed=true]{
+  outline:2px solid #394b37;outline-offset:0;
+}

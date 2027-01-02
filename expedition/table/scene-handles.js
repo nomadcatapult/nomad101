@@ -88,7 +88,12 @@ function cord(THREE,paths,radius,bound){
   const tint=new THREE.Float32BufferAttribute(new Float32Array(labels.length*3),3);
   geometry.setAttribute('color',tint);
   let last,spin=0;
-  return {geometry,twist(angle){
+  return {geometry,reveal(f){
+    // Single continuous cord. Skip the two end caps until the full reveal.
+    if(f>=1){geometry.setDrawRange(0,indices.length);return;}
+    const skip=Math.floor((rings.length-1)*(1-f)/2);
+    geometry.setDrawRange((sides-2)*3+skip*sides*6,(rings.length-1-2*skip)*sides*6);
+  },twist(angle){
     if(angle===spin)return;
     spin=angle;
     const c=Math.cos(angle),s=Math.sin(angle),p=geometry.attributes.position;
@@ -504,5 +509,94 @@ export function createLeafHandles(THREE,context,papers) {
     for(const form of Object.values(forms))form.geometry.dispose();
     dash.geometry.dispose();dash.material.dispose();
     body.dispose();
+  }};
+}
+
+// The tabletop grips use the same braided cross section as the paper grips.
+// Each corner starts at its bend and unrolls in both directions.
+export function createObjectGrips(THREE,context){
+  const {scene,view,viewport,camera,invalidate}=context;
+  const root=new THREE.Group();
+  root.name='object-grips';
+  root.visible=false;
+  scene.add(root);
+  const pick=createToolPicker({THREE,root,scene,view,viewport});
+  const plane=new THREE.Plane(new THREE.Vector3(0,0,1),0);
+  let state,forms,body,brackets,arrow,guide=-1;
+  function setup(){
+    const {paths}=window.NomadWorldObjectTools.handles;
+    forms={
+      bend:cord(THREE,guidePaths([['M',-21,0],['L',-4,0],['Q',0,0,0,-4],['L',0,-21]],0),1.85,true),
+      rotate:cord(THREE,guidePaths(paths.rotate,25),1.36,false),
+      scale:cord(THREE,guidePaths(paths.scale,18.5),1.25,false)
+    };
+    body=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.93,emissive:0x875019});
+    function make(name,form){
+      const mesh=new THREE.Mesh(form.geometry,body);
+      mesh.name=name;
+      mesh.receiveShadow=true;
+      root.add(mesh);
+      return mesh;
+    }
+    brackets=names.map(name=>make('grip-'+name,forms.bend));
+    arrow=make('grip-direction',forms.rotate);
+  }
+  function set(next){
+    if(!next&&!state)return;
+    state=next;
+    root.visible=!!next;
+    if(next&&!forms)setup();
+    invalidate();
+  }
+  function turn(i){
+    if(guide!==i){guide=i;invalidate();}
+  }
+  function update(){
+    if(!state)return;
+    const {shape,corners,progress,invalid,active,phase}=state;
+    const f=progress*progress*(3-2*progress);
+    const tint=invalid?colors.minimum:colors.scale;
+    const z=shape.z??.2;
+    root.position.set(shape.x,-shape.y,z);
+    root.rotation.z=-(shape.yaw||0)*Math.PI/180;
+    forms.bend.paint(tint);
+    forms.bend.reveal(f);
+    forms.bend.twist((1-f)*1.6);
+    body.emissiveIntensity=.08+.55*Math.sin(Math.PI*f);
+    for(const [i,p] of corners.entries()){
+      const mesh=brackets[i],sx=p.dx/21,sy=-p.dy/21;
+      const unit=Math.min(Math.abs(sx),Math.abs(sy));
+      // Keep the cord against the support even at overview zoom.
+      const thickness=Math.min(unit,1.1);
+      mesh.position.set(p.lx,-p.ly,1.9*thickness);
+      mesh.scale.set(sx,sy,thickness);
+    }
+    const scale=phase==='scale'&&active>=0;
+    const i=scale?active:guide;
+    arrow.visible=i>=0&&f===1;
+    if(!arrow.visible)return;
+    const form=scale?forms.scale:forms.rotate;
+    form.paint(tint);
+    arrow.geometry=form.geometry;
+    const p=corners[i],b=brackets[i];
+    const theta=Math.atan2(-p.ly,p.lx);
+    const unit=Math.min(Math.abs(b.scale.x),Math.abs(b.scale.y))*(scale?1:1.24);
+    const dist=unit*(scale?18.5:25);
+    arrow.position.set(p.lx+dist*Math.cos(theta),-p.ly+dist*Math.sin(theta),1.6*b.scale.z);
+    arrow.rotation.z=theta;
+    arrow.scale.set(unit,unit,b.scale.z);
+  }
+  function covered(i,outer){
+    if(!state)return false;
+    const mesh=outer&&arrow.visible&&guide===i?arrow:brackets[i];
+    const p=mesh.getWorldPosition(new THREE.Vector3());
+    const point=camera.toScreen({x:p.x,y:-p.y},p.z);
+    plane.constant=-p.z;
+    return pick.onPlane(point.x,point.y,plane,()=>i,{grip:()=>mesh})==null;
+  }
+  return {set,turn,update,covered,dispose(){
+    root.removeFromParent();
+    if(forms)for(const form of Object.values(forms))form.geometry.dispose();
+    body?.dispose();
   }};
 }

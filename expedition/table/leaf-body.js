@@ -2,6 +2,9 @@
   'use strict';
   const a08=globalThis.NomadA08;
   const activeFlight={stop:null};
+  const sheetHoldMs=300;
+  const sheetPanRequests=new WeakSet();
+  a08.sheetPanRequested=event=>sheetPanRequests.has(event);
   const arrow={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
   const travel=(distance,radius,soft)=>{
     const band=Math.min(radius,soft);
@@ -303,7 +306,12 @@
         grip.setPointerCapture(event.pointerId);
       }
     }
-    grip.addEventListener('pointerdown',event=>begin(event));
+    grip.addEventListener('pointerdown',event=>{
+      if(event.pointerType!=='touch'){begin(event);return;}
+      if(event.button!==0 || !event.isPrimary || drag || (canGrab && !canGrab()) || world.covered(event))return;
+      pending=event;
+      grip.setPointerCapture(event.pointerId);
+    });
     function move(event) {
       if(drag?.pointer!==event.pointerId) return;
       if(!drag.moved && Math.hypot(event.clientX-drag.press.clientX,event.clientY-drag.press.clientY)<a08.sheetThreshold(event))return;
@@ -324,7 +332,24 @@
       drag.carry=a08.carryTilt(drag.before,drag.start,original,alignment||drag.preview,reduced?.matches);
       place({...(alignment?.pose ?? pose),elevation:ground+3},true);
     }
-    grip.addEventListener('pointermove',move);
+    function movePending(event,fromSheet) {
+      if(pending?.pointerId===event.pointerId) {
+        const distance=Math.hypot(event.clientX-pending.clientX,event.clientY-pending.clientY);
+        if(distance<a08.sheetThreshold(event))return;
+        const down=pending;
+        pending=undefined;
+        if(!(event.buttons&1))return;
+        // Resolve ownership once the pointer leaves tap slop. A quick
+        // swipe stays with the desk even if it later pauses on the sheet.
+        if(event.pointerType==='touch' && event.timeStamp-down.timeStamp<sheetHoldMs) {
+          sheetPanRequests.add(event);
+          return;
+        }
+        begin(down,fromSheet);
+      }
+      move(event);
+    }
+    grip.addEventListener('pointermove',event=>movePending(event,false));
     element.addEventListener('pointerdown',event=>{
       if(event.button!==0 || !event.isPrimary || event.altKey || event.shiftKey || drag || grip.hidden ||
         (canGrab && !canGrab()) || element.hasAttribute('data-module-stowing') ||
@@ -336,15 +361,7 @@
     });
     element.addEventListener('pointermove',event=>{
       if(event.target===grip)return;
-      if(pending?.pointerId===event.pointerId) {
-        const distance=Math.hypot(event.clientX-pending.clientX,event.clientY-pending.clientY);
-        if(distance<a08.sheetThreshold(event))return;
-        const down=pending;
-        pending=undefined;
-        if(!(event.buttons&1))return;
-        begin(down,true);
-      }
-      if(element.dataset.sheetHeld!==undefined)move(event);
+      if(pending || element.dataset.sheetHeld!==undefined)movePending(event,true);
     });
     for(const type of ['pointerup','pointercancel','lostpointercapture']) {
       element.addEventListener(type,event=>{
@@ -353,9 +370,12 @@
         if(element.dataset.sheetHeld!==undefined)release(event,type!=='pointerup');
       });
     }
-    grip.addEventListener('pointerup',event=>release(event,false));
-    grip.addEventListener('pointercancel',event=>release(event,true));
-    grip.addEventListener('lostpointercapture',event=>release(event,true));
+    for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+      grip.addEventListener(type,event=>{
+        if(pending?.pointerId===event.pointerId)pending=undefined;
+        release(event,type!=='pointerup');
+      });
+    }
     grip.addEventListener('keydown',event=>{
       if(event.key==='Escape' && drag){event.stopPropagation();release({pointerId:drag.pointer},true);return;}
       if(!arrow[event.key] || (canGrab && !canGrab())) return;
@@ -393,6 +413,7 @@
         if(drag?.magnet?.parent===parent) drag.magnet=undefined;
       },
       freeze() {
+        pending=undefined;
         stopFall();
         if(drag) {
           const {pointer}=drag;

@@ -6,6 +6,7 @@
   const tiltLimit = 7;
   const restLimit = 12;
   const duration = 310;
+  const cardHoldDelay = 180;
   const degrees = Math.PI / 180;
   const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
   const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -201,7 +202,22 @@
   // Classify once at the first movement outside tap slop. A swipe remains
   // a pan even when it slows or the finger pauses over the same card.
   function panOnCard(event,downTime) {
-    return event.pointerType==='touch' && event.timeStamp-downTime<180;
+    return event.pointerType==='touch' && event.timeStamp-downTime<cardHoldDelay;
   }
-  window.NomadTableDragPose = { panOnCard, create, holdFlex, releaseFlex, sampleFlex, releaseVelocity, cardVelocity, cardSamples };
+  // One press policy for printed and personal cards. Tool hits bypass it.
+  class CardPress {
+    static height = 38;
+    static rise(progress){return this.height * (1-(1-progress)**3);}
+    static threshold(event){return window.NomadA08?.sheetThreshold(event) ?? (event.pointerType==='touch'?11:7);}
+    constructor(event,onHold){
+      this.start=event.timeStamp;
+      if(event.pointerType==='touch')this.timer=setTimeout(()=>{
+        this.held=true;
+        onHold();
+      },cardHoldDelay);
+    }
+    pan(event){return !this.held && panOnCard(event,this.start);}
+    cancel(){if(this.timer!==undefined)clearTimeout(this.timer);}
+  }
+  window.NomadTableDragPose = { CardPress, cardHoldDelay, panOnCard, create, holdFlex, releaseFlex, sampleFlex, releaseVelocity, cardVelocity, cardSamples };
 })();

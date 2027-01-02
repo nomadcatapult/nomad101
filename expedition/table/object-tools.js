@@ -141,7 +141,7 @@
       const display=held?.visible ? held.object : item();
       contour.hidden=!display;
       viewport.toggleAttribute('data-object-editing',Boolean(edit));
-      if (!display) return;
+      if (!display) { adapter.grips?.()?.set(null); return; }
       contour.dataset.object=display.id;
       contour.dataset.phase=held?.visible?'hold':phase;
       contour.toggleAttribute('data-invalid',invalid);
@@ -152,6 +152,8 @@
         return 'M'+a.x+' '+a.y+'L'+b.x+' '+b.y;
       }).join(' '):'');
       corners=project(shape);
+      contour.toggleAttribute('data-scene-grips',Boolean(adapter.grips?.()));
+      adapter.grips?.()?.set({shape,corners,phase,active,invalid,progress:held?.visible?held.progress:1});
       const scale=active>=0 && phase==='scale';
       cue.setAttribute('visibility',scale?'visible':'hidden');
       if (scale) {
@@ -160,7 +162,11 @@
         cue.setAttribute('d',path('scale'));
       }
       let guide=phase==='rotate'?active:phase==='selected'&&!held?.visible?hover:-1;
-      if(guide<0 && phase==='selected' && !held?.visible) guide=touchGuide(corners,viewport);
+      if(guide<0 && phase==='selected' && !held?.visible) {
+        // On a plant, prefer the near side so the crown doesn't hide the turn cue.
+        const order=shape.round?[...corners].sort((a,b)=>b.y-a.y):corners;
+        guide=corners.indexOf(order[touchGuide(order,viewport)]);
+      }
       showTurn(guide);
       corners.forEach(({d},i)=>{
         groups[i].toggleAttribute('data-active',i===active);
@@ -168,6 +174,7 @@
       });
     }
     function showTurn(index) {
+      adapter.grips?.()?.turn(index);
       if(index>=0) {
         const p=corners[index];
         turn.setAttribute('transform','translate('+p.x+' '+p.y+') rotate('+(p.heading*180/Math.PI)+')');
@@ -175,7 +182,8 @@
       turn.toggleAttribute('data-shown',index>=0);
     }
     function nearest(point,outer) {
-      return nearestCorner(corners,point,outer);
+      const i=nearestCorner(corners,point,outer);
+      return i>=0 && adapter.grips?.()?.covered(i,outer) ? -1 : i;
     }
     function hoverTurn(next) {
       if(hover===next) return;

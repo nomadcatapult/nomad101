@@ -19,6 +19,10 @@
 .a08-move span { pointer-events: none; }
 .table-paper .a08-move:not(:focus-visible) { opacity:0; pointer-events:none; }
 .table-paper[data-sheet-held] { cursor:grabbing; user-select:none; -webkit-user-select:none; }
+/* The clipped surface is a scroll container for touch-action hit testing. */
+.table-paper:has(> .a08-move:not([hidden])) > .table-paper-surface:not(.sheet-reading) {
+  touch-action: none;
+}
 [data-a08-edge] { width: min(86px, var(--growth-hit, 48px)); height: min(86px, var(--growth-hit, 48px)); cursor: grab; --tab-pull: 0px; }
 [data-a08-edge] span {
   position: absolute;

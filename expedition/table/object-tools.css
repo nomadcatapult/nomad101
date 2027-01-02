@@ -54,3 +54,6 @@
 @media (prefers-reduced-motion:no-preference) {
   .world-object-contour .turn-guide {transition:opacity .16s ease-out}
 }
+
+/* The flat fallback keeps the SVG. In 3D the ropes and arrows share scene depth. */
+.world-object-contour[data-scene-grips] > svg > :is(g,.axis) { display:none; }

@@ -1,5 +1,5 @@
 import {articleTethers} from './article-tethers.js?v=190';
-import {createLeafHandles} from './scene-handles.js?v=166a';
+import {createObjectGrips,createLeafHandles} from './scene-handles.js?v=210a';
 import {createKinship} from './scene-kinship.js?v=149c';
 import {createSpaceRenderer} from './space-tools-render.js?v=136b';
 import {createToolPicker} from './scene-pick.js';
@@ -308,6 +308,7 @@ export async function makeTableRenderer({
   let plants = [];
   let activePapers = [];
   const tethers = articleTethers(THREE,scene);
+  const objectGrips=createObjectGrips(THREE,{scene,view,viewport,camera,invalidate});
   const paperLinks = createPaperLinks(THREE,scene,{storage,view,viewport});
   let activeSalt;
   let activeNacl;
@@ -538,6 +539,10 @@ export async function makeTableRenderer({
       detailTimer = setTimeout(() => { detailTimer = undefined; invalidate(); }, Math.ceil(detailAfter - now + 5));
     }
     const sharpen = usable && now >= printDensityUntil && (closeBookPrint || [...cards.values()].some(entry => entry.inView));
+    // Keep one stable allocation on mobile WebKit, including during a pinch.
+    // Supersample thin edges without allocating multisampled depth targets.
+    if (compact && fixedCompactDensity && gpu && devicePixelRatio>1.3)
+      return Math.min(devicePixelRatio,1.8,Math.sqrt(1200000/(width*height)));
     const limit = compact ? sharpen ? 1.72 : 1.3 : 1.65;
     const pixels = sharpen ? 980000 : 2700000;
     return Math.min(limit, Math.max(compact ? 1.15 : 1.2, devicePixelRatio), Math.sqrt(pixels / (width * height)));
@@ -888,6 +893,7 @@ export async function makeTableRenderer({
     const bounds = mapFraming(width, height);
     if(spaceRender?.update(bounds)) shadowsDirty=true;
     if(personal?.update?.(bounds)) shadowsDirty=true;
+    objectGrips.update();
     if (tethers.update(activePapers,cards,personal,woodRect,paperTabs,worldPaper.toolRoots)) invalidate();
     const {visible, coversView} = bounds;
     const mapState = foldingMap?.state;
@@ -1147,6 +1153,7 @@ export async function makeTableRenderer({
     dice?.dispose();
     timeline?.dispose();
     personal?.destroy();
+    objectGrips.dispose();
     tethers.dispose();
     paperLinks.dispose();
     kinship.dispose();
@@ -1339,7 +1346,7 @@ export async function makeTableRenderer({
     }
     return strongest;
   }
-  return {inspectCard, inspectionHits, deckDrive, brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
+  return {objectGrips, inspectCard, inspectionHits, deckDrive, brushYaw, update, invalidate, openTerrain, setTravelCard, cardPrint, pocketPrint:id => bookLoaded?.pocketPrint(id), setPapers, setNaclLattice, setElementSpecimen, setPeriodicPose, setPeriodicCrystal, setCollectionBook, setMapOpen, prepareMapFold, mapSurface,
     pickReadingTool:worldPaper.pickTool,pickPersonalSheet:worldPaper.pickPersonalSheet,pickPaperLink:paperLinks.pick,setPaperLinkBend(id,bend,save){
       paperLinks.setBend(id,bend,save);
       invalidate();
